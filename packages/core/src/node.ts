@@ -7,7 +7,7 @@ import {
   PROTOCOL_MAJOR,
   PROTOCOL_VERSION,
 } from "@devpit/protocol";
-import { AllowList } from "./allowlist.ts";
+import { AllowList, type AllowListChange } from "./allowlist.ts";
 import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
 import type { Credentials } from "./credentials.ts";
 import { type Detected, detect as defaultDetect } from "./detect.ts";
@@ -45,6 +45,7 @@ export class DevpitNode {
   private counters = { sessions: () => 0, turns: () => 0 };
   private healthTimer: ReturnType<typeof setInterval> | undefined;
   private unwatch: (() => void) | undefined;
+  private allowListListeners = new Set<(change: AllowListChange) => void>();
   private readonly startedAt = Date.now();
   private stateWrite: Promise<void> = Promise.resolve();
   private lastState: ConnectionState["kind"] = "idle";
@@ -99,6 +100,7 @@ export class DevpitNode {
         // Local log only: which folders agents gained or lost.
         for (const folder of change.added) this.log.info("folder allowed", { folder });
         for (const folder of change.removed) this.log.info("folder no longer allowed", { folder });
+        for (const listener of this.allowListListeners) listener(change);
         if (change.refused.length) {
           this.log.warn("ignored allow-list entries", { refused: change.refused.length });
         }
@@ -131,6 +133,12 @@ export class DevpitNode {
   }
 
   /** Registers the handler for one cloud message type. */
+  /** Calls `listener` on each change of the allow-list file; returns how to stop. */
+  onAllowListChange(listener: (change: AllowListChange) => void): () => void {
+    this.allowListListeners.add(listener);
+    return () => this.allowListListeners.delete(listener);
+  }
+
   on<T extends CloudToNode["type"]>(
     type: T,
     handler: (message: Extract<CloudToNode, { type: T }>) => void | Promise<void>,

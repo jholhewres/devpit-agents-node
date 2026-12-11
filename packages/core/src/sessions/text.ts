@@ -22,7 +22,11 @@ export function typedText(
   from?: { kind: string; id?: string; name?: string },
 ): string {
   const clean = stripControl(text);
-  if (kind === "operator") return clean;
+  // At Claude Code's prompt a leading `!` runs a shell command, `/` a slash command and
+  // `#` writes memory: the cloud's word that this is the operator is not enough for that.
+  // The operator types those in the live terminal.
+  if (kind === "operator")
+    return /^\s*[!/#]/.test(clean) ? `Message from the operator:\n${clean}` : clean;
   const who = from
     ? stripControl(
         `${from.kind}${from.name ? ` ${from.name}` : ""}${from.id ? ` (${from.id})` : ""}`,

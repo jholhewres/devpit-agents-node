@@ -14,6 +14,8 @@ export type Exec = (
     cwd?: string;
     /** Bytes kept from each stream; past it the process is killed (default 1 MiB). */
     maxBytes?: number;
+    /** Written to the process's stdin, which is then closed. */
+    input?: string;
   },
 ) => Promise<ExecResult>;
 
@@ -56,7 +58,7 @@ export const exec: Exec = async (cmd, options = {}) => {
   const proc = Bun.spawn(cmd, {
     stdout: "pipe",
     stderr: "pipe",
-    stdin: "ignore",
+    stdin: options.input !== undefined ? new TextEncoder().encode(options.input) : "ignore",
     // Its own process group, so a kill reaches whatever it started too.
     detached: true,
     ...(options.env ? { env: options.env } : {}),

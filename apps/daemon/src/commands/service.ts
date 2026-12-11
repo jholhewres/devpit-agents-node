@@ -6,13 +6,13 @@ import type { Command, CommandContext } from "../context.ts";
 
 const UNIT = "devpit-node.service";
 
-/** How to start this same program with `run`: the compiled binary, or bun plus the entry file. */
 /** How to run this binary with a command: the compiled binary itself, or bun with the entry file. */
 export function selfCommand(command: string): string[] {
   const compiled = Bun.main.startsWith("/$bunfs/") || Bun.main.startsWith("B:\\~BUN");
   return compiled ? [process.execPath, command] : [process.execPath, Bun.main, command];
 }
 
+/** The command line that starts the node service: this binary with `run`. */
 export function runCommandLine(): string[] {
   return selfCommand("run");
 }

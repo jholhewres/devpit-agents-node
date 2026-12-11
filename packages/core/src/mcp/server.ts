@@ -367,7 +367,10 @@ export class McpServer {
     if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
     const [, , sessionId, event] = path.split("/");
     const identity = this.bearer(req);
-    if (!identity) return new Response("unauthorized", { status: 401 });
+    if (!identity) {
+      this.refused("hook without a valid token");
+      return new Response("unauthorized", { status: 401 });
+    }
     if (identity.category !== "session" || !sessionId || identity.sessionId !== sessionId) {
       this.log.warn("refused a hook for another session");
       return new Response("forbidden", { status: 403 });

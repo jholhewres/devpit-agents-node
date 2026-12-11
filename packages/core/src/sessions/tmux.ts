@@ -27,8 +27,11 @@ export class Tmux {
     private readonly run: Exec = defaultExec,
   ) {}
 
-  private async tmux(args: string[], timeoutMs = 10_000): Promise<ExecResult> {
-    return this.run([this.bin, "-L", this.socket, "-f", this.confPath, ...args], { timeoutMs });
+  private async tmux(args: string[], timeoutMs = 10_000, input?: string): Promise<ExecResult> {
+    return this.run([this.bin, "-L", this.socket, "-f", this.confPath, ...args], {
+      timeoutMs,
+      ...(input !== undefined ? { input } : {}),
+    });
   }
 
   /** An exact-match target: the session itself, or its current pane. */
@@ -94,13 +97,13 @@ export class Tmux {
     await this.tmux(["kill-session", "-t", this.target(name, false)]);
   }
 
-  /** The last `lines` lines of the pane, wrapped lines joined, trailing blank lines dropped. */
   /** The pane's visible screen only, without history. */
   async screen(name: string): Promise<string[]> {
     const result = await this.tmux(["capture-pane", "-p", "-J", "-t", this.target(name)]);
     return result.code === 0 ? result.stdout.split("\n") : [];
   }
 
+  /** The last `lines` lines of the pane, wrapped lines joined, trailing blank lines dropped. */
   async capture(name: string, lines: number, escapes = false): Promise<string[]> {
     const result = await this.tmux([
       "capture-pane",
@@ -139,15 +142,8 @@ export class Tmux {
   /** Pastes text into the pane through a buffer (bracketed when the app asks for it). */
   async paste(name: string, text: string): Promise<void> {
     const buffer = `${name}-in`;
-    const proc = Bun.spawn(
-      [this.bin, "-L", this.socket, "-f", this.confPath, "load-buffer", "-b", buffer, "-"],
-      {
-        stdin: new TextEncoder().encode(text),
-        stdout: "ignore",
-        stderr: "pipe",
-      },
-    );
-    if ((await proc.exited) !== 0) throw new Error("tmux load-buffer failed");
+    const loaded = await this.tmux(["load-buffer", "-b", buffer, "-"], 10_000, text);
+    if (loaded.code !== 0) throw new Error("tmux load-buffer failed");
     const result = await this.tmux([
       "paste-buffer",
       "-d",

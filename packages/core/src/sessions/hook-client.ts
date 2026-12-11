@@ -1,3 +1,6 @@
+import { isAbsolute, join } from "node:path";
+import { writePrivateFile } from "../files.ts";
+
 const LOCAL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/hooks$/;
 
 /**
@@ -30,13 +33,29 @@ export async function postHook(
     body = {};
   }
   try {
-    await fetch(`${url}/${id}/${event}`, {
+    const response = await fetch(`${url}/${id}/${event}`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
     });
+    if (response.ok) return;
   } catch {
     // The node may be restarting; the session goes on.
   }
+  await keepMissed(env.DEVPIT_SESSION_DIR, event, body);
+}
+
+/** The last hook no node took, for the node that takes the session back after a restart. */
+async function keepMissed(
+  dir: string | undefined,
+  event: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  if (!dir || !isAbsolute(dir)) return;
+  const message = typeof body.message === "string" ? body.message.slice(0, 4000) : undefined;
+  await writePrivateFile(
+    join(dir, "hook-missed.json"),
+    JSON.stringify({ event, ...(message ? { message } : {}) }),
+  ).catch(() => {});
 }

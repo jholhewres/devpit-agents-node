@@ -481,3 +481,29 @@ ADRs in `docs/adr/`. Newest last.
   confirms. The brief's fallback never types while the menu is showing (its
   Enter would choose the highlighted option). Found with a real session test
   (`DEVPIT_TEST_REAL_CLAUDE=1`); the fake TUI now shows the same menu.
+- 2026-12-11 · A session's CLI loads no settings from its folder
+  (`--setting-sources ""`): once the node answers the trust menu, a
+  repository's `.claude/settings*.json` hooks would run as the operator and
+  its `permissions.allow` would skip every prompt. Only the node's own
+  `--settings` (its hooks) and the MCP config apply. Checked on Claude Code
+  2.1.345: with `project,local` a repository hook ran, with `""` it did not.
+  Operator-level `CLAUDE.md` and the operator's login still apply.
+- 2026-12-11 · Operator text from the cloud that starts with `!`, `/` or `#`
+  is typed behind a fixed first line, like briefs: the node cannot verify the
+  cloud's `kind: "operator"`, and a leading `!` would run a shell command
+  with no signed approval (ADR-0003). The operator types shell and slash
+  commands in the live terminal.
+- 2026-12-11 · The CLI starts under `env -i` with only `env.sh` and `TERM`:
+  the long-lived tmux server keeps the environment of whichever node started
+  it, and its global variables would otherwise reach every new session.
+- 2026-12-11 · The allow-list is the final word for running sessions too: any
+  allow-list change ends the sessions whose folder is no longer allowed, and a
+  restart does not take back a session whose folder left the list.
+- 2026-12-11 · A taken-back session resumes its last state: the node keeps
+  each reported state in the session folder, and a hook that reached no node
+  (restart in between) is kept by the hook client for the next node. The
+  devpit MCP reuses its last port (`run/mcp-port`), so a session's MCP and
+  hook URLs survive a node restart; `mcpPort` in the config still wins.
+- 2026-12-11 · A session holds at most 32 messages while it is not idle;
+  further sends get `queue_full`. Refused session starts, the trust-menu
+  answer and hook calls without a valid token are logged locally.

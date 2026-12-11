@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +16,7 @@ import {
   Turns,
   textOutcome,
   tmuxSocketFor,
+  writePrivateFile,
 } from "@devpit/node-core";
 import { selfCommand } from "./commands/service.ts";
 import type { CommandContext } from "./context.ts";
@@ -50,11 +52,15 @@ export async function features(
   logger: Logger,
 ): Promise<() => Promise<void>> {
   const credentials = node.credentials;
+  // Sessions outlive the node and keep its MCP and hook URLs: a restart reuses the last port.
+  const portFile = join(ctx.paths.run, "mcp-port");
+  const lastPort = Number.parseInt(await readFile(portFile, "utf8").catch(() => ""), 10);
+  const port = ctx.config.mcpPort ?? (lastPort > 1023 && lastPort < 65536 ? lastPort : undefined);
   const mcp = new McpServer({
     forward: forwardThrough(node.connection),
     version: VERSION,
     logger,
-    ...(ctx.config.mcpPort !== undefined ? { port: ctx.config.mcpPort } : {}),
+    ...(port !== undefined ? { port } : {}),
   });
   const found = anchoredBin(ctx);
   // Anchored keeps scopes apart by git root; without git it would pool them.
@@ -77,6 +83,10 @@ export async function features(
   memory.register(mcp);
   registerNodeTools(mcp, node);
   mcp.start();
+  if (mcp.port !== port) {
+    if (port !== undefined) logger.warn("sessions from before the restart lose the devpit MCP");
+    await writePrivateFile(portFile, String(mcp.port)).catch(() => {});
+  }
 
   const secrets = new SecretStore(ctx.paths.secrets);
   const claudeBin = () =>
@@ -115,7 +125,7 @@ export async function features(
   await sessions.restore();
 
   return async () => {
-    await sessions.stopAll();
+    await sessions.detach();
     turns.stopAll();
     mcp.stop();
     memory.close();

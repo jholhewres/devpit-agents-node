@@ -5,7 +5,8 @@ import { join } from "node:path";
  * A fake interactive `claude` for tmux tests. It reads --settings for its
  * hooks, runs SessionStart, then answers each pasted (bracketed) or typed
  * line with `GOT<<text>>` and runs Stop; `please-ask` runs Notification and
- * `please-exit` exits with 3. Its argv goes to $FAKE_CLAUDE_LOG.argv. With
+ * `please-exit` exits with 3. Its argv goes to $FAKE_CLAUDE_LOG.argv and its
+ * variable names to $FAKE_CLAUDE_LOG.env. With
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
  * starting on "No, exit"; choosing No exits with 1.
  */
@@ -15,6 +16,7 @@ export async function fakeClaudeTui(dir: string): Promise<string> {
   const script = `#!${process.execPath}
 const argv = process.argv.slice(2);
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".argv", argv.join("\\n"));
+if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".env", Object.keys(process.env).join("\\n"));
 const settingsPath = argv[argv.indexOf("--settings") + 1];
 const settings = settingsPath ? await Bun.file(settingsPath).json() : { hooks: {} };
 const transcript = process.env.FAKE_TRANSCRIPT ?? "";

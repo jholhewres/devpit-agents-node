@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import {
@@ -33,6 +33,18 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
 const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
+/** Messages held for a session that is not idle; past it a send is refused. */
+const MAX_QUEUE = 32;
+const savedState = z.object({
+  state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
+  question: z.string().max(4000).optional(),
+});
+/** The session's state as the hook it last fired says, for one the node did not see. */
+const HOOK_STATE: Record<string, SessionStateKind> = {
+  Stop: "idle",
+  Notification: "waiting",
+  UserPromptSubmit: "busy",
+};
 
 const meta = z.object({
   start: z.unknown(),
@@ -89,9 +101,15 @@ export class Sessions {
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly log: Logger;
 
+  private unwatchFolders: (() => void) | undefined;
+
   constructor(private readonly options: SessionsOptions) {
     this.log = options.logger ?? silentLogger;
     const { node, mcp } = options;
+    // Every change, not only `removed`: an in-process edit has already updated the list.
+    this.unwatchFolders = node.onAllowListChange(() => {
+      this.endDisallowed().catch(() => {});
+    });
     node.on("session.start", (m) => this.start(m));
     node.on("session.stop", (m) => this.stop(m.sessionId));
     node.on("session.send", (m) => this.send(m));
@@ -162,6 +180,11 @@ export class Sessions {
     error?: { code: string; message: string },
   ): void {
     s.state = state;
+    // Kept for a node restart: an idle session fires no hook to say so again.
+    writePrivateFile(
+      join(this.options.sessionsDir, s.start.sessionId, "state.json"),
+      JSON.stringify({ state, ...(question ? { question: question.slice(0, 4000) } : {}) }),
+    ).catch(() => {});
     this.options.node.send({
       v: PROTOCOL_MAJOR,
       type: "session.state",
@@ -175,6 +198,13 @@ export class Sessions {
   }
 
   private refuse(start: SessionStart, code: string, message: string): void {
+    // Local record of what the cloud asked for and was refused; the folder stays on this computer.
+    this.log.warn("session refused", {
+      code,
+      agentId: start.agentId,
+      sessionId: start.sessionId,
+      folder: start.folder,
+    });
     if (!ID.test(start.sessionId)) {
       this.options.node.sendError({ code, message }, start.id);
       return;
@@ -193,7 +223,6 @@ export class Sessions {
   async restore(): Promise<void> {
     let ids: string[] = [];
     try {
-      const { readdir } = await import("node:fs/promises");
       ids = await readdir(this.options.sessionsDir);
     } catch {
       return;
@@ -208,24 +237,31 @@ export class Sessions {
       const start = sessionStartSchema.safeParse(data.data.start);
       if (!start.success) continue;
       const name = `dp-${id}`;
-      if (!running.has(name)) {
+      const allowed = this.options.node.allowList.check(start.data.folder).ok;
+      if (!running.has(name) || !allowed) {
+        // A folder the operator removed while the node was down gets no session back.
+        if (running.has(name)) {
+          this.log.warn("session folder no longer allowed; ended", { sessionId: id });
+          await this.options.tmux.kill(name);
+        }
         this.options.node.send({
           v: PROTOCOL_MAJOR,
           type: "session.ended",
           sessionId: id,
-          reason: "lost",
+          reason: running.has(name) ? "stopped" : "lost",
           tail: "",
         });
         await rm(join(this.options.sessionsDir, id), { recursive: true, force: true });
         continue;
       }
       this.options.mcp.grant(this.identity(start.data), data.data.token);
+      const last = await this.lastState(id);
       this.live.set(id, {
         start: start.data,
         name,
         token: data.data.token,
         brief: data.data.brief,
-        state: "busy",
+        state: last.state,
         briefed: true,
         queue: [],
         ...(data.data.transcript ? { transcript: data.data.transcript } : {}),
@@ -235,9 +271,47 @@ export class Sessions {
         ready: true,
         typing: Promise.resolve(),
       });
-      this.state(this.live.get(id) as Live, "busy");
+      this.state(this.live.get(id) as Live, last.state, last.question);
     }
     this.watch();
+  }
+
+  /**
+   * Where a taken-back session stands: the last hook that reached no node
+   * (the hook client keeps it), else the last state the node reported.
+   */
+  private async lastState(id: string): Promise<{ state: SessionStateKind; question?: string }> {
+    const dir = join(this.options.sessionsDir, id);
+    const missed = await readJson(join(dir, "hook-missed.json")).catch(() => undefined);
+    await rm(join(dir, "hook-missed.json"), { force: true }).catch(() => {});
+    const hook = z
+      .object({ event: z.string(), message: z.string().max(4000).optional() })
+      .safeParse(missed);
+    const fromHook = hook.success ? HOOK_STATE[hook.data.event] : undefined;
+    if (fromHook) {
+      return fromHook === "waiting" && hook.success && hook.data.message
+        ? { state: fromHook, question: hook.data.message }
+        : { state: fromHook };
+    }
+    const saved = savedState.safeParse(
+      await readJson(join(dir, "state.json")).catch(() => undefined),
+    );
+    if (!saved.success || saved.data.state === "starting" || saved.data.state === "error")
+      return { state: "busy" };
+    return saved.data.question
+      ? { state: saved.data.state, question: saved.data.question }
+      : { state: saved.data.state };
+  }
+
+  /** Ends the sessions whose folder the operator took off the allow-list. */
+  private async endDisallowed(): Promise<void> {
+    for (const s of [...this.live.values()]) {
+      if (s.ending || this.options.node.allowList.check(s.start.folder).ok) continue;
+      this.log.warn("session folder no longer allowed; ending it", {
+        sessionId: s.start.sessionId,
+      });
+      await this.end(s, "stopped");
+    }
   }
 
   private identity(start: SessionStart): ProcessIdentity {
@@ -338,8 +412,10 @@ export class Sessions {
         ...(prepared.strict ? ["--strict-mcp-config"] : []),
         "--settings",
         settingsPath,
+        // No settings from the repository: its hooks and permissions would run as
+        // the operator once the node answers the trust menu. Only the node's own apply.
         "--setting-sources",
-        "project,local",
+        "",
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
@@ -354,10 +430,8 @@ export class Sessions {
         DEVPIT_HOOK_URL: this.options.mcp.hooksUrl,
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
+        DEVPIT_SESSION_DIR: dir,
       };
-      const unset = Object.keys(process.env)
-        .filter((k) => !(k in env) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
-        .flatMap((k) => ["-u", k]);
       // Values never go on a command line, which other local accounts can read:
       // a private file holds them, and the wrapper loads and removes it.
       const envFile = join(dir, "env.sh");
@@ -369,11 +443,14 @@ export class Sessions {
           .join(""),
       );
       // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
+      // `env -i` drops what the long-lived tmux server inherited: the CLI gets env.sh and the terminal type only.
       const exitFile = join(dir, "exit-code");
+      const inner =
+        '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"';
       const wrapper = [
         "sh",
         "-c",
-        '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"',
+        `exec env -i TERM="$TERM" /bin/sh -c '${inner}' "$0" "$@"`,
         exitFile,
         envFile,
       ];
@@ -381,11 +458,15 @@ export class Sessions {
         name,
         cwd: folder.path,
         env: {},
-        command: [...wrapper, "env", ...unset, ...command],
+        command: [...wrapper, ...command],
       });
       live.ready = true;
       this.state(live, "starting");
-      this.log.info("session started", { sessionId: start.sessionId });
+      this.log.info("session started", {
+        sessionId: start.sessionId,
+        agentId: start.agentId,
+        folder: folder.path,
+      });
       this.watch();
       const fallback = async (): Promise<void> => {
         if (live.briefed || live.ending) return;
@@ -442,7 +523,14 @@ export class Sessions {
     }
     const text = typedText(message.kind, message.text, message.from);
     if (s.state === "idle" && s.briefed && s.ready) await this.type(s, text);
-    else s.queue.push(text);
+    else if (s.queue.length >= MAX_QUEUE) {
+      this.log.warn("session queue full; message refused", { sessionId: s.start.sessionId });
+      this.options.node.sendError(
+        { code: "queue_full", message: "The session already holds the most messages it may." },
+        message.id,
+        message.sessionId,
+      );
+    } else s.queue.push(text);
   }
 
   private async hook(
@@ -578,6 +666,11 @@ export class Sessions {
           const selected = screen.findLast((line) => line.includes("\u276f"));
           const yes =
             selected !== undefined && /\byes\b/i.test(selected) && /trust/i.test(selected);
+          if (yes)
+            this.log.info("answered the folder trust menu for an allowed folder", {
+              sessionId: s.start.sessionId,
+              folder: s.start.folder,
+            });
           await this.options.tmux.keys(s.name, yes ? "Enter" : "Down");
         }
       }
@@ -628,7 +721,10 @@ export class Sessions {
     return s?.ready && !s.ending ? s.name : undefined;
   }
 
-  async stopAll(): Promise<void> {
+  /** Stops watching and serving. The tmux sessions keep running: a restarted node takes them back. */
+  async detach(): Promise<void> {
+    this.unwatchFolders?.();
+    for (const s of this.live.values()) this.options.mcp.revoke(s.token);
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }
