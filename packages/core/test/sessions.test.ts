@@ -839,6 +839,22 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(await Bun.file(stale).exists()).toBe(false);
   }, 30_000);
 
+  test("a stream opened again after a close is closed by the next close", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    for (const type of ["terminal.open", "terminal.close", "terminal.open", "terminal.close"])
+      cloud.send({ v: 1, type, streamId: "sr", sessionId: "s1" } as never);
+    await until(
+      () => cloud.messages("terminal.closed").filter((m) => m.streamId === "sr").length === 2,
+    );
+    const count = cloud.messages("terminal.output").length;
+    await tmux.keys("dp-s1", "-l", "after-reopen");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<after-reopen>>"), 10_000);
+    await Bun.sleep(300);
+    expect(cloud.messages("terminal.output").length).toBe(count);
+  }, 30_000);
+
   test("terminal.open messages back to back leave one stream, and close stops all output", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);

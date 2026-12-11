@@ -62,9 +62,11 @@ export class Terminals {
    */
   private queue: Promise<void> = Promise.resolve();
   private queued = 0;
-  /** Streams with an open or a close waiting in the queue: a close is queued once, and only for them. */
-  private opening = new Set<string>();
-  private closing = new Set<string>();
+  /**
+   * The last open or close queued for each stream: a close is queued only when
+   * it changes something, so closes cannot pile up, and never dropped after a re-open.
+   */
+  private lastQueued = new Map<string, { kind: "open" | "close" }>();
   /** A backlog's refusals are logged once, until the queue drains. */
   private backlogLogged = false;
   private stopped = false;
@@ -83,8 +85,7 @@ export class Terminals {
         );
         return;
       }
-      this.opening.add(m.streamId);
-      return this.inOrder(() => this.open(m)).finally(() => this.opening.delete(m.streamId));
+      return this.track(m.streamId, "open", () => this.open(m));
     });
     node.on("terminal.input", (m) => {
       if (this.queued >= MAX_QUEUED) {
@@ -107,13 +108,10 @@ export class Terminals {
       });
     });
     node.on("terminal.close", (m) => {
-      // Nothing to close, or a close already waiting: not queued, so closes cannot pile up.
-      const known = this.streams.has(m.streamId) || this.opening.has(m.streamId);
-      if (!known || this.closing.has(m.streamId)) return;
-      this.closing.add(m.streamId);
-      return this.inOrder(() => this.close(m.streamId, "closed")).finally(() =>
-        this.closing.delete(m.streamId),
-      );
+      const last = this.lastQueued.get(m.streamId);
+      // A close is already the last thing queued, or there is nothing to close.
+      if (last?.kind === "close" || (!last && !this.streams.has(m.streamId))) return;
+      return this.track(m.streamId, "close", () => this.close(m.streamId, "closed"));
     });
     this.unsubscribe = options.sessions.onEnded((sessionId) => {
       this.inOrder(() => this.closeSession(sessionId, "session_ended")).catch(() => {});
@@ -130,6 +128,14 @@ export class Terminals {
       this.log.error("terminal message failed", { error: (error as Error).message });
     });
     return next;
+  }
+
+  private track(streamId: string, kind: "open" | "close", run: () => Promise<void>): Promise<void> {
+    const op = { kind };
+    this.lastQueued.set(streamId, op);
+    return this.inOrder(run).finally(() => {
+      if (this.lastQueued.get(streamId) === op) this.lastQueued.delete(streamId);
+    });
   }
 
   private backlog(type: string): void {
