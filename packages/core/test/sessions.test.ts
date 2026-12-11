@@ -171,6 +171,34 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).not.toContain("dp-s1");
   }, 30_000);
 
+  test("a session's transcript is taken from the CLI's own config dir, never from another", async () => {
+    const configDir = join(root, "claudin");
+    const transcript = join(configDir, "projects", "p", "t.jsonl");
+    await mkdir(join(configDir, "projects", "p"), { recursive: true });
+    await Bun.write(transcript, "");
+    sessionEnv.CLAUDE_CONFIG_DIR = configDir;
+    sessionEnv.FAKE_TRANSCRIPT = transcript;
+    cloud.send(start());
+    const meta = join(root, "node", "sessions", "s1", "meta.json");
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    await eventually(async () => (await Bun.file(meta).json()).transcript === transcript, 5000);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    await cloud.waitFor("session.ended");
+    // The default config dir is not this node's CLI's: a transcript there is not taken.
+    const elsewhere = join(root, ".claude", "projects", "p", "t.jsonl");
+    await mkdir(join(root, ".claude", "projects", "p"), { recursive: true });
+    await Bun.write(elsewhere, "");
+    sessionEnv.FAKE_TRANSCRIPT = elsewhere;
+    cloud.send(start({ sessionId: "s2" }));
+    await until(
+      () => cloud.messages("session.state").some((m) => m.sessionId === "s2" && m.state === "idle"),
+      10_000,
+    );
+    await Bun.sleep(300);
+    const meta2 = await Bun.file(join(root, "node", "sessions", "s2", "meta.json")).json();
+    expect(meta2.transcript).toBeUndefined();
+  }, 30_000);
+
   test("a new folder's trust menu is answered Yes, never its default No", async () => {
     sessionEnv.FAKE_TRUST = "1";
     cloud.send(start());

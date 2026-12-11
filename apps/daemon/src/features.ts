@@ -91,6 +91,7 @@ export async function features(
     secrets,
     commands,
     agentsDir: ctx.paths.agents,
+    conversationsDir: ctx.paths.conversations,
     runDir: join(ctx.paths.run, "agents"),
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,

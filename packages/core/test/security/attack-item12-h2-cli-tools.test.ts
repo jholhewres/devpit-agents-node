@@ -58,6 +58,7 @@ beforeEach(async () => {
     mcp,
     secrets: new SecretStore(paths.secrets),
     agentsDir: paths.agents,
+    conversationsDir: paths.conversations,
     runDir: join(paths.run, "agents"),
     accountId: "acc1",
     nodeId: "n1",

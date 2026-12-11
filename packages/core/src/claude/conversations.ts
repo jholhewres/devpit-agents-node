@@ -21,22 +21,30 @@ export function claudeConfigDir(env: Record<string, string | undefined>): string
 export class Conversations {
   constructor(private readonly path: string) {}
 
+  /** Throws when the file is there but refused or invalid, so the caller can say so. */
   private async read(): Promise<Record<string, string>> {
-    const parsed = stored.safeParse(await readJson(this.path).catch(() => undefined));
-    return parsed.success ? parsed.data : {};
+    const data = await readJson(this.path);
+    if (data === undefined) return {};
+    const parsed = stored.safeParse(data);
+    if (!parsed.success) throw new Error(`${this.path} is invalid`);
+    return parsed.data;
   }
 
-  /** The config dir `id` was made under; undefined when the node never saw it end a turn. */
+  /** The config dir `id` was made under; undefined when the node never reported it. */
   async configDirOf(id: string): Promise<string | undefined> {
     const all = await this.read();
     return Object.hasOwn(all, id) ? all[id] : undefined;
   }
 
-  async remember(id: string, configDir: string): Promise<void> {
-    if (!cliToken.safeParse(id).success) return;
-    const all = await this.read();
-    delete all[id];
-    all[id] = configDir;
+  /** Records ids under `configDir`; an unreadable store is replaced by a new one. */
+  async remember(ids: string[], configDir: string): Promise<void> {
+    const valid = ids.filter((id) => cliToken.safeParse(id).success);
+    if (!valid.length) return;
+    const all = await this.read().catch(() => ({}) as Record<string, string>);
+    for (const id of valid) {
+      delete all[id];
+      all[id] = configDir;
+    }
     const kept = Object.entries(all).slice(-KEPT);
     await writePrivateFile(this.path, `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`);
   }

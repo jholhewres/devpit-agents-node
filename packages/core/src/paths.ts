@@ -15,6 +15,8 @@ export type NodePaths = {
   terminal: string;
   state: string;
   agents: string;
+  /** Which config dir each agent's CLI conversations were made under. */
+  conversations: string;
   sessions: string;
   memory: string;
   run: string;
@@ -38,6 +40,7 @@ export function nodePaths(home: string): NodePaths {
     terminal: join(home, "terminal.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),
+    conversations: join(home, "conversations"),
     sessions: join(home, "sessions"),
     memory: join(home, "memory"),
     run: join(home, "run"),

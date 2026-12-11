@@ -33,10 +33,10 @@ if [ -n "$resume" ] && [ "$resume" = "\${FAKE_CLAUDE_MISSING:-}" ]; then
     exit 1
   }
   # In sleep mode it answers only when stopped, so a cancel always comes first.
-  if [ "$mode" = "sleep" ]; then trap missing TERM; sleep 30 & wait $!; fi
+  if [ "$mode" = "sleep" ]; then trap missing TERM; : > "$log.ready"; sleep 30 & wait $!; fi
   missing
 fi
-echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
+echo '{"type":"system","subtype":"init","session_id":"'"\${FAKE_CLAUDE_SESSION:-cli-sess-1}"'","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
 case "$mode" in
   sleep) echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30;;
   garbage)

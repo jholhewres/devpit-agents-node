@@ -29,6 +29,7 @@ let mode = "ok";
 let missing = "";
 let configDir: string | undefined;
 let session = "cli-sess-1";
+let timeoutMs: number | undefined;
 let memoryText: string | undefined;
 
 beforeEach(async () => {
@@ -59,6 +60,7 @@ beforeEach(async () => {
   missing = "";
   configDir = undefined;
   session = "cli-sess-1";
+  timeoutMs = undefined;
   memoryText = undefined;
   turns = new Turns({
     node,
@@ -66,11 +68,15 @@ beforeEach(async () => {
     secrets: new SecretStore(paths.secrets),
     commands: new McpCommands(paths.mcpCommands),
     agentsDir: paths.agents,
+    conversationsDir: paths.conversations,
     runDir: join(paths.run, "agents"),
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
     memory: async () => memoryText,
+    get timeoutMs() {
+      return timeoutMs;
+    },
     get env() {
       return {
         PATH: "/usr/bin:/bin",
@@ -374,13 +380,45 @@ describe("turns", () => {
     missing = "prev-sess";
     mode = "sleep";
     cloud.send(start());
-    // Cancelled once the CLI runs: the fake then answers that the conversation is missing.
-    await until(() => existsSync(join(home.home, "claude.calls")));
+    // Cancelled once the CLI waits for it: the fake then answers that the conversation is missing.
+    await until(() => existsSync(join(home.home, "claude.ready")));
     cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
     const done = await cloud.waitFor("turn.done");
     expect(done.status).toBe("cancelled");
     const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
     expect(calls).toHaveLength(1);
+  });
+
+  test("a timed-out turn is not run again, even when its conversation was missing", async () => {
+    missing = "prev-sess";
+    mode = "sleep";
+    timeoutMs = 1500;
+    cloud.send(start());
+    const done = await cloud.waitFor("turn.done", () => true, 10_000);
+    expect(done.status).toBe("error");
+    expect(done.error?.code).toBe("timeout");
+    expect(existsSync(join(home.home, "claude.ready"))).toBe(true);
+    const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a conversation reported by a turn that failed keeps its config dir too", async () => {
+    configDir = join(home.home, "config-a");
+    mode = "fail";
+    const agent = { ...start().agent, cliSessionId: undefined };
+    cloud.send({ ...start(), agent });
+    expect((await cloud.waitFor("turn.done")).cliSessionId).toBe("cli-sess-1");
+    configDir = join(home.home, "config-b");
+    mode = "ok";
+    session = "cli-sess-2";
+    cloud.send(start({ turnId: "turn2", agent: { ...agent, cliSessionId: "cli-sess-1" } }));
+    await until(() => cloud.messages("turn.done").length === 2);
+    expect(cloud.messages("turn.done")[1]?.restarted).toEqual({
+      reason: "config_dir_changed",
+      previous: "cli-sess-1",
+    });
+    const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+    expect(calls[1]).not.toContain("--resume");
   });
 
   test("a conversation made under one config dir is never resumed under another", async () => {

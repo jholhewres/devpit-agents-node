@@ -11,6 +11,7 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { canonical } from "../allowlist.ts";
+import { claudeConfigDir } from "../claude/conversations.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { McpCommands } from "../mcp/commands.ts";
@@ -107,7 +108,7 @@ export type SessionsOptions = {
   pollMs?: number;
   /** Paste the brief this long after start when no SessionStart hook came. */
   briefFallbackMs?: number;
-  /** Where Claude Code keeps transcripts; transcript paths outside it are ignored. */
+  /** Where Claude Code keeps transcripts (its config dir's projects); paths outside it are ignored. */
   transcriptsRoot?: string;
 };
 
@@ -729,7 +730,9 @@ export class Sessions {
   }
 
   private transcriptAllowed(path: string): boolean {
-    const root = resolve(this.options.transcriptsRoot ?? join(homedir(), ".claude", "projects"));
+    const root = resolve(
+      this.options.transcriptsRoot ?? join(claudeConfigDir(childEnv(this.options.env)), "projects"),
+    );
     const full = resolve(path);
     return full.endsWith(".jsonl") && full.startsWith(root + sep);
   }

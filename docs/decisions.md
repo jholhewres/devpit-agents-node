@@ -628,6 +628,10 @@ ADRs in `docs/adr/`. Newest last.
   found") runs once more without `--resume`; any other failure, a cancel or a
   timeout is never retried. The node keeps, per agent (0600, beside the agent
   homes), the config dir each conversation was made under and never resumes one
-  under another. turn.done says so with `restarted` (protocol 1.2, optional, so
+  under another (every id it reports is bound, whatever the turn's end, and only
+  a run that did nothing counts as not found). turn.done says so with `restarted` (protocol 1.2, optional, so
   a 1.1 cloud ignores it); protocol 1.2 stays open for the profile and
   permission fields until it is released.
+- 2026-12-11 · A session's transcripts are read only under its CLI's own config
+  dir (`$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` of the node's
+  HOME), so a node run with another config dir still reads its sessions' replies.

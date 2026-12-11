@@ -4,6 +4,12 @@ const MAX_TEXT = 64_000;
 const clip = (text: string, max = MAX_TEXT) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
+/**
+ * How the CLI says it has no conversation with the id it was asked to resume
+ * (Claude Code 2.1.345, `errors` of its result line; guarded by real-claude.test.ts).
+ */
+export const CONVERSATION_MISSING = "No conversation found";
+
 export type StreamResult = {
   ok: boolean;
   result?: string;
@@ -151,7 +157,11 @@ export function parseStreamLine(line: string): StreamItem[] {
     const errors = Array.isArray(value.errors)
       ? value.errors.filter((e): e is string => typeof e === "string")
       : [];
-    const missing = isError && errors.some((e) => e.startsWith("No conversation found"));
+    // Only a run that did nothing: a conversation that ran a turn was found.
+    const missing =
+      isError &&
+      num(value.num_turns) === 0 &&
+      errors.some((e) => e.startsWith(CONVERSATION_MISSING));
     items.push({
       kind: "result",
       result: {

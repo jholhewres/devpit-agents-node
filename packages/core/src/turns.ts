@@ -5,6 +5,7 @@ import {
   type ErrorInfo,
   type NodeToCloud,
   PROTOCOL_MAJOR,
+  type TurnDone,
   type TurnEvent,
   type TurnStart,
 } from "@devpit/protocol";
@@ -69,6 +70,8 @@ export type TurnsOptions = {
   mcp: McpServer;
   secrets: SecretStore;
   agentsDir: string;
+  /** Where the node keeps which config dir each agent's CLI conversations were made under. */
+  conversationsDir: string;
   /** Where each agent's turn keeps its MCP config and prompt: outside every working folder. */
   runDir: string;
   /** The operator's MCP allowances: stdio commands and http origins. */
@@ -136,7 +139,7 @@ export function claudeTurnArgs(input: {
 }
 
 /** Why a turn began a new CLI conversation instead of the one the cloud named. */
-type TurnRestart = { reason: "not_found" | "config_dir_changed"; previous: string };
+type TurnRestart = NonNullable<TurnDone["restarted"]>;
 
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
@@ -312,13 +315,17 @@ export class Turns {
       const env = childEnv(this.options.env);
       const configDir = claudeConfigDir(env);
       const conversations = new Conversations(
-        join(this.options.agentsDir, ".conversations", `${agent.id}.json`),
+        join(this.options.conversationsDir, `${agent.id}.json`),
       );
       let resume = agent.cliSessionId;
       let restarted: TurnRestart | undefined;
       // A conversation lives in the config dir it was made under: never resumed under another.
       if (resume) {
-        const madeUnder = await conversations.configDirOf(resume).catch(() => undefined);
+        const madeUnder = await conversations.configDirOf(resume).catch((error: Error) => {
+          // Without the store the guard is off: a resume can still fail as not found below.
+          this.log.warn("could not read the agent's conversations", { error: error.message });
+          return undefined;
+        });
         if (madeUnder !== undefined && madeUnder !== configDir) {
           this.log.warn(
             "the CLI conversation was made under another config dir: starting a new one",
@@ -395,6 +402,8 @@ export class Turns {
       const configPath = prepared.configPath;
       const strict = prepared.strict;
       const servers = prepared.servers;
+      // The CLI conversation ids this turn's runs reported, whatever their end.
+      const seen: string[] = [];
       /** One run of the CLI: resuming `resumeId` when given. */
       const attempt = async (resumeId: string | undefined) => {
         const cmd = claudeTurnArgs({
@@ -430,6 +439,7 @@ export class Turns {
               deltaTimer ??= setTimeout(flushDelta, DELTA_FLUSH_MS);
             } else if (item.kind === "event") {
               flushDelta();
+              if (item.event.kind === "init") seen.push(item.event.cliSessionId);
               sendEvent(item.event);
             } else if (item.kind === "result") {
               // A turn the node stopped stays stopped, whatever the CLI reports after.
@@ -469,6 +479,8 @@ export class Turns {
         flushDelta();
         const code = await proc.exited;
         const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
+        // Every id the cloud may store from this run, except one the CLI could not find.
+        if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
         return { code, tail, result, stopped };
       };
       let run = await attempt(resume);
@@ -489,26 +501,25 @@ export class Turns {
         run = await attempt(undefined);
       }
       const { code, tail, result } = run;
-      if (result?.ok && result.cliSessionId) {
-        await conversations.remember(result.cliSessionId, configDir).catch(() => {});
-      }
-      const again = restarted ? { restarted } : {};
+      await conversations.remember(seen, configDir).catch((error: Error) => {
+        this.log.warn("could not record the agent's conversation", { error: error.message });
+      });
       if (running.cancelled) {
-        finish = () => this.done(turnId, "cancelled", started, { ...(result ?? {}), ...again });
+        finish = () => this.done(turnId, "cancelled", started, { ...(result ?? {}), restarted });
       } else if (running.timedOut) {
         finish = () =>
           this.done(turnId, "error", started, {
-            ...again,
+            restarted,
             error: { code: "timeout", message: "The turn took too long and was stopped." },
           });
       } else if (result?.ok) {
-        finish = () => this.done(turnId, "ok", started, { ...result, ...again });
+        finish = () => this.done(turnId, "ok", started, { ...result, restarted });
       } else {
         if (tail) this.log.debug("CLI stderr", { turnId, tail });
         finish = () =>
           this.done(turnId, "error", started, {
             ...(result ?? {}),
-            ...again,
+            restarted,
             error: {
               code: "cli_error",
               message: result?.errorMessage ?? `The CLI exited with code ${code}.`,
