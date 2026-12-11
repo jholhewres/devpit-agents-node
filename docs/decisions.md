@@ -638,4 +638,5 @@ ADRs in `docs/adr/`. Newest last.
   HOME), so a node run with another config dir still reads its sessions' replies.
 - 2026-12-11 · A tool error with no text reaches the CLI as "<tool> failed:
   <message> (<code>)", never as an empty result (Claude Code shows an empty
-  error as "Unknown error"); a data tool's refusal stays marked as data.
+  error as "Unknown error"). Every error result is marked as data, whatever
+  the tool: a refusal may quote what a peer or a person wrote.

@@ -288,7 +288,7 @@ describe("devpit MCP", () => {
     mcp.guard("project_profile_save", (_args, identity) =>
       allow && identity.sessionId === "s1" ? undefined : "Only a learn session saves a profile.",
     );
-    expect((await call()).body.result.content[0].text).toBe(
+    expect((await call()).body.result.content[0].text).toContain(
       "Only a learn session saves a profile.",
     );
     expect(cloud.messages("tool.call")).toEqual([]);

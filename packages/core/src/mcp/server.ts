@@ -465,17 +465,17 @@ export class McpServer {
           }
         }
         const data = outcome.data || TOOLS[name].data;
-        // An error with no text reads as "Unknown error" to the CLI: its reason goes in the
-        // text, marked as data, since a refusal may quote what others wrote.
-        const refused = !outcome.ok && !outcome.content.some((c) => c.text.trim());
-        const content = refused
+        // An error with no text reads as "Unknown error" to the CLI: its reason goes in the text.
+        const textless = !outcome.ok && !outcome.content.some((c) => c.text.trim());
+        const content = textless
           ? [{ type: "text" as const, text: refusalText(name, outcome.error) }]
           : outcome.content;
         return rpcResult(id, {
           content: content.map((c) => ({
             type: "text",
             // An error from a data tool may still carry its text: marked either way.
-            text: data || refused ? markData(c.text, `devpit:${name}`) : c.text,
+            // An error may quote what others wrote, whatever the tool: marked as data too.
+            text: data || !outcome.ok ? markData(c.text, `devpit:${name}`) : c.text,
           })),
           isError: !outcome.ok,
         });
