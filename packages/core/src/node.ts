@@ -95,13 +95,13 @@ export class DevpitNode {
         }
         this.sendSettings();
       },
-      (error, emptied) => {
-        this.log.warn(
-          emptied
-            ? "could not read the allow-list; no folder is allowed until it is fixed"
-            : "cannot watch the allow-list for changes; checking it every 2 s",
-          { error: error.message },
-        );
+      (error, kind) => {
+        const message = {
+          unreadable: "could not read the allow-list; no folder is allowed until it is fixed",
+          unwatched: "cannot watch the allow-list for changes; checking it every 2 s",
+          callback: "could not apply an allow-list change",
+        }[kind];
+        this.log.warn(message, { error: error.message });
       },
     );
     this.connection.start();

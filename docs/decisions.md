@@ -229,3 +229,16 @@ ADRs in `docs/adr/`. Newest last.
   - Accepted for now: `status` and `doctor` show a refused credentials or
     allow-list file as "not paired" or "0 folders", and the single-instance
     check is pid-only (a reused pid after a crash needs a manual restart).
+- 2026-12-11 · Item 9 attack (h1, h3, h4, h5 confirmed, kept as tests):
+  - One `run` per node home is held by a Unix socket inside the private home
+    (`node.sock`), not by the pid in the state file. The kernel drops it when
+    the process dies, so a kill -9 or a reused pid never blocks the next start.
+    `status` counts a node as running only when it answers there, and says
+    "starting" before a new node has written its state. A home path too long
+    for a socket falls back to the pid check. Two starts racing on a dead
+    node's socket file within milliseconds is a known narrow gap.
+  - `status` and `doctor` name a credentials or allow-list file they refused
+    to read and why (doctor fails on it) instead of "not paired" or "0 folders".
+  - A throwing allow-list change callback is logged as a warning.
+  - The node home is always resolved to an absolute path, so a relative
+    `DEVPIT_NODE_HOME` cannot change meaning in the service.

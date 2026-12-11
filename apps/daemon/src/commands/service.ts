@@ -30,10 +30,12 @@ function systemdQuote(value: string, exec = false): string {
 
 function serviceEnv(ctx: CommandContext): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of ["PATH", "DEVPIT_NODE_HOME", "DEVPIT_NODE_CLOUD"]) {
+  for (const key of ["PATH", "DEVPIT_NODE_CLOUD"]) {
     const value = ctx.env[key];
     if (value) env[key] = value;
   }
+  // The home this command used, resolved: the service runs from another folder.
+  if (ctx.env.DEVPIT_NODE_HOME) env.DEVPIT_NODE_HOME = ctx.paths.home;
   // The service runs from another folder: only absolute, plain PATH entries keep their meaning.
   if (env.PATH) {
     const path = env.PATH.split(":").filter((e) => e.startsWith("/") && !hasControl(e));

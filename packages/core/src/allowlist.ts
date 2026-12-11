@@ -13,6 +13,8 @@ const MAX_LINKS = 40;
 const stored = z.object({ folders: z.array(z.string()).max(MAX_FOLDERS) });
 
 export type FolderCheck = { ok: true; path: string } | { ok: false; reason: string };
+/** Why a watch reported an error: the file could not be read (the list is now empty), change events are unavailable, or the change callback threw. */
+export type WatchErrorKind = "unreadable" | "unwatched" | "callback";
 /** What a reload changed: folders granted, revoked, and hand-written entries refused. */
 export type AllowListChange = { added: string[]; removed: string[]; refused: string[] };
 
@@ -228,7 +230,7 @@ export class AllowList {
    */
   watch(
     onChange: (change: AllowListChange) => void,
-    onError: (error: Error, emptied: boolean) => void = () => {},
+    onError: (error: Error, kind: WatchErrorKind) => void = () => {},
     options: { events?: boolean; pollMs?: number } = {},
   ): () => void {
     const dir = dirname(this.path);
@@ -257,11 +259,15 @@ export class AllowList {
           } catch (error) {
             // Only a failed read empties the list; a failing callback below does not.
             this.folders = [];
-            onError(error as Error, true);
+            onError(error as Error, "unreadable");
           }
-          report(before, refused);
+          try {
+            report(before, refused);
+          } catch (error) {
+            // Reported, and later reloads still run.
+            onError(error as Error, "callback");
+          }
         })
-        // A failing callback must not stop later reloads.
         .catch(() => {});
     };
     const soon = () => {
@@ -276,7 +282,7 @@ export class AllowList {
       }
     } catch (error) {
       // Not fatal: the poll below still picks up every change.
-      onError(error as Error, false);
+      onError(error as Error, "unwatched");
     }
     const poll = setInterval(() => {
       if (this.fingerprint() !== seen) soon();

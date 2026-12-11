@@ -1,5 +1,6 @@
-import { AllowList, detect, loadCredentials } from "@devpit/node-core";
+import { detect } from "@devpit/node-core";
 import type { Command } from "../context.ts";
+import { readLocalState } from "../local.ts";
 
 type Check = { name: string; ok: boolean; detail: string; required: boolean };
 
@@ -9,9 +10,8 @@ export const doctorCommand: Command = async (_args, ctx) => {
     ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}),
   });
   const claude = found.clis.find((c) => c.name === "claude");
-  const credentials = await loadCredentials(ctx.paths).catch(() => undefined);
-  const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
-  await list.load().catch(() => {});
+  const local = await readLocalState(ctx);
+  const { credentials, folders } = local;
 
   const checks: Check[] = [
     {
@@ -44,16 +44,21 @@ export const doctorCommand: Command = async (_args, ctx) => {
     {
       name: "paired",
       ok: credentials !== undefined,
-      detail: credentials ? `node ${credentials.nodeId}` : "run `devpit-node pair`",
-      required: false,
+      detail: credentials
+        ? `node ${credentials.nodeId}`
+        : (local.credentialsError ?? "run `devpit-node pair`"),
+      // A refused file is a fault to fix, not a step still to take.
+      required: local.credentialsError !== undefined,
     },
     {
       name: "folders",
-      ok: list.list().length > 0,
-      detail: list.list().length
-        ? `${list.list().length} allowed`
-        : "none yet; run `devpit-node folders add PATH`",
-      required: false,
+      ok: folders > 0,
+      detail: local.foldersError
+        ? local.foldersError
+        : folders
+          ? `${folders} allowed`
+          : "none yet; run `devpit-node folders add PATH`",
+      required: local.foldersError !== undefined,
     },
   ];
   for (const c of checks)

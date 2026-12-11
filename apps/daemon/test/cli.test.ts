@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { systemdUnit } from "../src/commands/service.ts";
+import { holdInstance } from "../src/instance.ts";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
 let dir: string;
@@ -132,12 +133,61 @@ describe("status", () => {
       }),
       { mode: 0o600 },
     );
-    const r = cli(["status"]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("Paired:     yes (node n1)");
-    expect(r.out).toContain(`Running:    yes (pid ${process.pid}`);
-    expect(r.out).toContain("Connected:  yes");
-    expect(r.out).toContain("Sessions:   2");
+    // A pid alone does not make a node running: it must answer on its socket.
+    expect(cli(["status"]).out).toContain("Running:    no");
+    const instance = await holdInstance(home);
+    if (typeof instance === "string") throw new Error(`instance ${instance}`);
+    try {
+      const r = cli(["status"]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("Paired:     yes (node n1)");
+      expect(r.out).toContain(`Running:    yes (pid ${process.pid}`);
+      expect(r.out).toContain("Connected:  yes");
+      expect(r.out).toContain("Sessions:   2");
+    } finally {
+      await instance.release();
+    }
+  });
+
+  test("status says starting while the socket answers but the state is a dead node's", async () => {
+    await pairedHome();
+    const dead = Bun.spawn(["true"]);
+    await dead.exited;
+    await writeFile(
+      join(home, "state.json"),
+      JSON.stringify({
+        pid: dead.pid,
+        startedAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:00:01.000Z",
+        connection: "online",
+        nodeId: "n1",
+        sessions: 0,
+        turns: 0,
+      }),
+      { mode: 0o600 },
+    );
+    const instance = await holdInstance(home);
+    if (typeof instance === "string") throw new Error(`instance ${instance}`);
+    try {
+      const out = cli(["status"]).out;
+      expect(out).toContain("Running:    yes (starting)");
+      expect(out).not.toContain("Connected:");
+    } finally {
+      await instance.release();
+    }
+  });
+
+  test("a second run on the same home is refused while the first holds it", async () => {
+    await pairedHome();
+    const instance = await holdInstance(home);
+    if (typeof instance === "string") throw new Error(`instance ${instance}`);
+    try {
+      const r = cli(["run"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("already running");
+    } finally {
+      await instance.release();
+    }
   });
 
   test("status of an unpaired node says so and exits non-zero", () => {

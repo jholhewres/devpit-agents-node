@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** Where a node keeps its state. One instance per node; nothing global. */
 export type NodePaths = {
@@ -17,8 +17,9 @@ export type NodePaths = {
   run: string;
 };
 
+/** The node home, absolute: a relative DEVPIT_NODE_HOME is resolved where it was given. */
 export function defaultHome(env: Record<string, string | undefined> = process.env): string {
-  return env.DEVPIT_NODE_HOME || join(homedir(), ".devpit-node");
+  return resolve(env.DEVPIT_NODE_HOME || join(homedir(), ".devpit-node"));
 }
 
 export function nodePaths(home: string): NodePaths {

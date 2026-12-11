@@ -1,17 +1,28 @@
-import { AllowList, isAlive, loadCredentials, readRuntimeState } from "@devpit/node-core";
+import { isAlive, readRuntimeState } from "@devpit/node-core";
 import type { Command } from "../context.ts";
+import { instanceAlive, instanceSocket } from "../instance.ts";
+import { readLocalState } from "../local.ts";
 
 export const statusCommand: Command = async (_args, ctx) => {
-  const credentials = await loadCredentials(ctx.paths).catch(() => undefined);
+  const local = await readLocalState(ctx);
+  const credentials = local.credentials;
   const state = await readRuntimeState(ctx.paths.state);
-  const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
-  await list.load().catch(() => {});
-  const running = state !== undefined && state.connection !== "stopped" && isAlive(state.pid);
+  // A node is running only if it answers on its socket: a pid in the state file may be reused.
+  const socket = instanceSocket(ctx.paths.home);
+  const answering = socket ? await instanceAlive(socket) : undefined;
+  const stateLive = state !== undefined && state.connection !== "stopped" && isAlive(state.pid);
+  // The socket answers before a starting node has written its state.
+  const starting = answering === true && !stateLive;
+  const running = (answering ?? true) && stateLive;
 
   ctx.out(`Home:       ${ctx.paths.home}`);
-  ctx.out(`Paired:     ${credentials ? `yes (node ${credentials.nodeId})` : "no"}`);
+  ctx.out(
+    `Paired:     ${credentials ? `yes (node ${credentials.nodeId})` : local.credentialsError ? `unknown: ${local.credentialsError}` : "no"}`,
+  );
   if (credentials) ctx.out(`Cloud:      ${credentials.cloud}`);
-  if (!running) {
+  if (starting) {
+    ctx.out("Running:    yes (starting)");
+  } else if (!running || !state) {
     ctx.out("Running:    no");
   } else {
     ctx.out(`Running:    yes (pid ${state.pid}, since ${state.startedAt})`);
@@ -21,6 +32,8 @@ export const statusCommand: Command = async (_args, ctx) => {
     ctx.out(`Sessions:   ${state.sessions}`);
     ctx.out(`Turns:      ${state.turns}`);
   }
-  ctx.out(`Folders:    ${list.list().length}`);
+  ctx.out(
+    `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.folders}`,
+  );
   return credentials ? 0 : 1;
 };

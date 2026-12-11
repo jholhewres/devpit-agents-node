@@ -151,7 +151,7 @@ describe("resolution and reload", () => {
     expect(refused.length).toBe(4);
   });
 
-  test("a failing change callback does not empty the list", async () => {
+  test("a failing change callback does not empty the list and is reported", async () => {
     await list.add(join(root, "work", "app"));
     await list.add(join(root, "work", "app-evil"));
     const errors: string[] = [];
@@ -159,7 +159,7 @@ describe("resolution and reload", () => {
       () => {
         throw new Error("callback failed");
       },
-      (error) => errors.push(error.message),
+      (error, kind) => errors.push(`${kind}:${error.message}`),
       { events: false, pollMs: 50 },
     );
     try {
@@ -172,7 +172,8 @@ describe("resolution and reload", () => {
       await until(() => list.list().length === 1, 3000);
       await Bun.sleep(100);
       expect(list.list()).toEqual([join(root, "work", "app")]);
-      expect(errors).toEqual([]);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(new Set(errors)).toEqual(new Set(["callback:callback failed"]));
     } finally {
       stop();
     }

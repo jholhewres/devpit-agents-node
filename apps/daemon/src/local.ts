@@ -1,0 +1,28 @@
+import { AllowList, type Credentials, loadCredentials } from "@devpit/node-core";
+import type { CommandContext } from "./context.ts";
+
+/** The node's credentials and allow-list as status and doctor show them, with why a file was refused. */
+export type LocalState = {
+  credentials?: Credentials;
+  credentialsError?: string;
+  folders: number;
+  foldersError?: string;
+};
+
+export async function readLocalState(ctx: CommandContext): Promise<LocalState> {
+  const state: LocalState = { folders: 0 };
+  try {
+    state.credentials = await loadCredentials(ctx.paths);
+  } catch (error) {
+    // The messages name the file and the refusal, never its contents.
+    state.credentialsError = (error as Error).message;
+  }
+  const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
+  try {
+    await list.load();
+    state.folders = list.list().length;
+  } catch (error) {
+    state.foldersError = (error as Error).message;
+  }
+  return state;
+}
