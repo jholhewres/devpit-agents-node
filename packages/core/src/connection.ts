@@ -41,8 +41,10 @@ export type ConnectionOptions = {
   random?: () => number;
   /** Most messages kept while offline; the oldest are dropped past it. */
   queueLimit?: number;
-  /** Ceiling of the offline queue in characters of encoded JSON (default 8 Mi). */
+  /** Ceiling of the offline queue in UTF-16 characters of encoded JSON (default 8 Mi). */
   queueBytes?: number;
+  /** Silence after welcome that marks the connection dead (default 2.5 heartbeats). */
+  deadAfterMs?: number;
   /** How long to wait for the first message (welcome) after the socket opens. */
   welcomeTimeoutMs?: number;
   createSocket?: SocketFactory;
@@ -99,6 +101,7 @@ export class Connection {
       clearTimeout(pending.timer);
       pending.reject(new Error("connection stopped"));
       this.pending.delete(id);
+      this.dropQueued(id);
     }
     this.socket?.close(1000, "stopping");
     this.socket = undefined;
@@ -111,13 +114,20 @@ export class Connection {
       return;
     }
     const data = encodeNodeToCloud(message);
-    this.queue.push({ ...(message.id ? { id: message.id } : {}), data });
-    this.queuedBytes += data.length;
     const limit = this.options.queueLimit ?? 1000;
     const byteLimit = this.options.queueBytes ?? QUEUE_BYTES;
+    // One message larger than the whole ceiling is dropped alone, not the backlog with it.
+    if (data.length > byteLimit) {
+      this.log.warn("dropped a message larger than the send queue", { type: message.type });
+      return;
+    }
+    this.queue.push({ ...(message.id ? { id: message.id } : {}), data });
+    this.queuedBytes += data.length;
     let dropped = 0;
-    while (this.queue.length > limit || (this.queuedBytes > byteLimit && this.queue.length > 1)) {
-      this.queuedBytes -= (this.queue.shift() as { data: string }).data.length;
+    while (this.queue.length > limit || this.queuedBytes > byteLimit) {
+      const oldest = this.queue.shift();
+      if (!oldest) break;
+      this.queuedBytes -= oldest.data.length;
       dropped++;
     }
     if (dropped) this.log.warn("send queue full, dropped oldest messages", { dropped });
@@ -143,6 +153,11 @@ export class Connection {
     if (index === -1) return;
     this.queuedBytes -= this.queue[index]?.data.length ?? 0;
     this.queue.splice(index, 1);
+  }
+
+  /** Silence after which a welcomed connection is dead: 2.5 heartbeats unless set. */
+  private deadAfterMs(): number {
+    return this.options.deadAfterMs ?? this.heartbeatMs * 2.5;
   }
 
   private setState(state: ConnectionState): void {
@@ -201,17 +216,18 @@ export class Connection {
       }
       const message = decoded.message;
       // Before welcome only the welcome deadline counts; a ping cannot stretch it.
-      if (welcomed) this.armDeadTimer(this.heartbeatMs * 2.5);
+      if (welcomed) this.armDeadTimer(this.deadAfterMs());
       switch (message.type) {
         case "welcome":
           welcomed = true;
           this.attempt = 0;
           this.heartbeatMs = message.heartbeatSec * 1000;
-          this.armDeadTimer(this.heartbeatMs * 2.5);
+          this.armDeadTimer(this.deadAfterMs());
+          // The backlog goes first; whatever the callbacks send comes after it.
+          this.flush();
           this.setState({ kind: "online", nodeId: message.nodeId, accountId: message.accountId });
           this.log.info("connected", { nodeId: message.nodeId });
           this.options.onOnline?.(message);
-          this.flush();
           return;
         case "refused":
           this.log.error("the cloud refused this node", { reason: message.reason });

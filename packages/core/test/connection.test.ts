@@ -194,8 +194,8 @@ describe("queue and timers", () => {
     cloud.send(welcome(hello));
     await until(() => delivered().length > 0);
     await sleep(50);
-    expect(delivered().length).toBeLessThan(5);
-    expect(delivered().at(-1)).toBe(4);
+    // Each encoded event is about 90 characters: the newest that fit in 300 survive.
+    expect(delivered()).toEqual([2, 3, 4]);
   });
 
   test("a request that timed out while offline is not sent after the welcome", async () => {
@@ -236,6 +236,48 @@ describe("queue and timers", () => {
     conn?.start();
     await until(() => conn?.online === true);
     expect(cloud.connections).toBe(2);
+  });
+
+  test("a welcomed connection that goes silent past its deadline is dropped and dialled again", async () => {
+    cloud = new FakeCloud();
+    connect(cloud, () => {}, { deadAfterMs: 150 });
+    await until(() => conn?.online === true);
+    await until(() => cloud !== undefined && cloud.connections >= 2, 2000);
+    await until(() => conn?.online === true);
+  });
+
+  test("the backlog is flushed before anything the welcome callbacks send", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h) => {
+        hello = h.id;
+        return undefined;
+      },
+    });
+    connect(cloud, () => {}, { onOnline: () => conn?.send(event(9)) });
+    await until(() => hello !== undefined);
+    conn?.send(event(0));
+    cloud.send(welcome(hello));
+    await until(() => delivered().length === 2);
+    expect(delivered()).toEqual([0, 9]);
+  });
+
+  test("one message larger than the whole queue is dropped alone", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h) => {
+        hello = h.id;
+        return undefined;
+      },
+    });
+    connect(cloud, () => {}, { queueBytes: 400 });
+    await until(() => hello !== undefined);
+    conn?.send(event(0));
+    conn?.send({ ...event(1), event: { kind: "text_delta", text: "x".repeat(1000) } });
+    cloud.send(welcome(hello));
+    await until(() => delivered().length === 1);
+    await sleep(30);
+    expect(delivered()).toEqual([0]);
   });
 
   test("a ping before the welcome does not stretch the welcome deadline", async () => {
