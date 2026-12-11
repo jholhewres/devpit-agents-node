@@ -26,3 +26,11 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · Compatibility: same major, and a minor no older than the
   previous one; a newer minor is accepted.
 - 2026-12-11 · Biome formats code only; Markdown docs are left as written.
+- 2026-12-11 · The pairing answer carries no device keys (attack h7 on item 3):
+  the node does not take a trust root from the cloud's word. Device
+  enrolment, for signed allow-lists and approvals, is a later flow verified on
+  the node.
+- 2026-12-11 · One-line peer text (names, versions, refusal and error
+  messages, verification URLs) refuses control and bidi characters; a
+  verification URL on plain http is accepted only for a loopback host; a
+  decode error echoes an unknown `type` only when it looks like a type name.

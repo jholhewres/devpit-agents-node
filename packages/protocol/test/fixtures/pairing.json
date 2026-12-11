@@ -27,8 +27,7 @@
       "status": "approved",
       "nodeId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3A",
       "accountId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3B",
-      "token": "dpn_Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5",
-      "devices": []
+      "token": "dpn_Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5"
     },
     { "status": "denied" },
     { "status": "expired" }

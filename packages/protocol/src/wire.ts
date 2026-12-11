@@ -51,7 +51,9 @@ function decoderFor<S extends z.ZodDiscriminatedUnion>(union: S) {
     if (record.v !== PROTOCOL_MAJOR) return { ok: false, error: { code: "unsupported_version" } };
     const type = typeof record.type === "string" ? record.type.slice(0, 64) : undefined;
     if (type === undefined || !known.has(type)) {
-      return { ok: false, error: { code: "unknown_type", ...(type ? { type } : {}) } };
+      // Echo the type only when it has the shape of a type name: never raw peer text.
+      const echo = type !== undefined && /^[a-z][a-z0-9_.]{0,63}$/.test(type) ? { type } : {};
+      return { ok: false, error: { code: "unknown_type", ...echo } };
     }
     const result = union.safeParse(record);
     if (!result.success) {

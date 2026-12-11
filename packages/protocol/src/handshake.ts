@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { entityId, message, protocolVersion } from "./envelope.ts";
+import { entityId, label, message, protocolVersion } from "./envelope.ts";
 
 export const nodeOs = z.enum(["linux", "darwin"]);
 export const nodeArch = z.enum(["x64", "arm64"]);
@@ -11,7 +11,7 @@ export const nodeArch = z.enum(["x64", "arm64"]);
 export const hello = message("hello", {
   protocol: protocolVersion,
   node: z.object({
-    version: z.string().min(1).max(64),
+    version: label(64).pipe(z.string().min(1)),
     os: nodeOs,
     arch: nodeArch,
   }),
@@ -30,7 +30,7 @@ export const refusedReason = z.enum(["invalid_token", "revoked", "outdated", "re
 /** Cloud → node: the connection is refused; the cloud closes it after sending this. */
 export const refused = message("refused", {
   reason: refusedReason,
-  message: z.string().max(500).optional(),
+  message: label(500).optional(),
 });
 
 /** Cloud → node keepalive; the node answers `pong` with `re` set to the ping's `id`. */

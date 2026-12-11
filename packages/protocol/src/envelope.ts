@@ -14,6 +14,31 @@ export const entityId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const messageId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const protocolVersion = z.string().regex(/^\d{1,3}\.\d{1,3}$/);
 
+/** Control characters and bidi overrides: never allowed in a one-line label. */
+const UNSAFE = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+/** One line of peer-written text that may be shown or printed: no control or bidi characters. */
+export function label(max: number) {
+  return z
+    .string()
+    .max(max)
+    .refine((s) => !UNSAFE.test(s), { message: "control or bidi character" });
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** An http(s) URL with no control characters; plain http only for a loopback host. */
+export const webUrl = z
+  .url({ protocol: /^https?$/ })
+  .refine((s) => !UNSAFE.test(s), { message: "control or bidi character" })
+  .refine(
+    (s) => {
+      const url = new URL(s);
+      return url.protocol === "https:" || LOOPBACK.has(url.hostname);
+    },
+    { message: "plain http only for a loopback host" },
+  );
+
 const envelopeShape = {
   v: z.literal(PROTOCOL_MAJOR),
   id: messageId.optional(),

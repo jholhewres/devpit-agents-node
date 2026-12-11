@@ -67,11 +67,13 @@ A device grant over HTTPS JSON, in the style of devpit.app's `device_grants`
    verification URL. The operator signs in on the web and approves that code.
 3. The node polls `POST <cloud>/api/node/grants/poll` with `{ grantId,
    pollSecret }` every `interval` seconds and gets `pending`,
-   `slow_down` (new interval), `approved` (`nodeId`, `accountId`, `token`,
-   `devices`), `denied` or `expired`. Errors answer `{ error }` with a non-2xx
-   status.
-4. The node stores the token, ids and device keys in
-   `~/.devpit-node/credentials.json` (0600), next to its private key (0600).
+   `slow_down` (new interval), `approved` (`nodeId`, `accountId`, `token`),
+   `denied` or `expired`. Errors answer `{ error }` with a non-2xx status.
+   The answer never carries device keys: a key the cloud alone vouches for is
+   not a trust root (ADR-0003). Enrolling a device on a node is a later flow,
+   verified on the node itself.
+4. The node stores the token and ids in `~/.devpit-node/credentials.json`
+   (0600), next to its private key (0600).
    Device keys verify allow-lists and approvals once passkeys exist.
 
 No code is typed from the web into the node.
