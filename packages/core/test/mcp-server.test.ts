@@ -214,6 +214,8 @@ describe("devpit MCP", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("This agent may not message that agent.");
     expect(result.content[0].text).toContain("forbidden");
+    // The reason may quote what others wrote: marked as data even from a tool that is not one.
+    expect(result.content[0].text).toContain('<data source="devpit:agent_send"');
   });
 
   test("the reason a data tool's refusal carries stays marked as data", async () => {
