@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { MemoryCategory, MemoryScopeKind } from "@devpit/protocol";
@@ -48,6 +49,10 @@ export type MemoryOptions = {
   backend: MemoryBackend;
   dir: string;
   logger?: Logger;
+  /** Where to find `git`, which makes each scope folder a project of its own for Anchored. */
+  env?: Record<string, string | undefined>;
+  /** Make scope folders git roots (default). Off only for a backend that keeps scopes apart itself. */
+  gitScopes?: boolean;
   /** Characters of memory put in a turn's input. */
   contextBudget?: number;
 };
@@ -57,6 +62,8 @@ export class Memory {
   private ids: Record<string, string> | undefined;
   private readonly log: Logger;
   private refusalLogged = new Map<string, number>();
+  private prepared = new Set<string>();
+  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: MemoryOptions) {
     this.log = options.logger ?? silentLogger;
@@ -75,6 +82,37 @@ export class Memory {
    * The id index, the scope boundary. A file that cannot be read or parsed
    * fails closed: rewriting it would drop every memory's owner.
    */
+  /**
+   * A scope's folder, made a git root: Anchored tells projects apart only by
+   * git root, and keeps, merges and searches memories per project. Plain
+   * folders would share one pool across every scope.
+   */
+  private async prepareScope(scope: Scope): Promise<string> {
+    const dir = this.scopeDir(scope);
+    if (this.prepared.has(dir)) return dir;
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (this.options.gitScopes !== false && !existsSync(join(dir, ".git"))) {
+      const env = this.options.env ?? process.env;
+      const git = Bun.which("git", { PATH: env.PATH ?? "" });
+      if (!git) throw new Error("git not found: memory scopes cannot be kept apart");
+      const proc = Bun.spawn([git, "init", "-q", "--template=", dir], {
+        env: { PATH: env.PATH ?? "", HOME: this.options.dir },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      if ((await proc.exited) !== 0) throw new Error("git init failed for a memory scope");
+    }
+    this.prepared.add(dir);
+    return dir;
+  }
+
+  /** Writes one at a time: the cap and the index see every save before the next. */
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.writes.then(run, run);
+    this.writes = next.catch(() => {});
+    return next;
+  }
+
   private async loadIds(): Promise<Record<string, string>> {
     if (!this.ids) {
       const path = join(this.options.dir, "index.json");
@@ -98,7 +136,12 @@ export class Memory {
   }
 
   /** A refusal, logged at most once a minute per process and scope (never the content). */
-  private denied(identity: ProcessIdentity, what: string, message: string) {
+  private denied(
+    identity: ProcessIdentity,
+    what: string,
+    message: string,
+    code: "scope_denied" | "limit" = "scope_denied",
+  ) {
     const who = `${identity.category}:${identity.agentId ?? identity.sessionId ?? "?"}:${what}`;
     const now = Date.now();
     if (now - (this.refusalLogged.get(who) ?? 0) > 60_000) {
@@ -110,14 +153,23 @@ export class Memory {
         what,
       });
     }
-    return errorOutcome(message, "scope_denied");
+    return errorOutcome(message, code);
   }
 
   private async saveIds(): Promise<void> {
     await writePrivateFile(join(this.options.dir, "index.json"), JSON.stringify(this.ids ?? {}));
   }
 
-  async save(
+  save(
+    identity: ProcessIdentity,
+    scopeKind: MemoryScopeKind,
+    content: string,
+    category: MemoryCategory,
+  ) {
+    return this.exclusive(() => this.saveNow(identity, scopeKind, content, category));
+  }
+
+  private async saveNow(
     identity: ProcessIdentity,
     scopeKind: MemoryScopeKind,
     content: string,
@@ -128,10 +180,15 @@ export class Memory {
       return this.denied(identity, scopeKind, `This process cannot write the ${scopeKind} scope.`);
     const ids = await this.loadIds();
     const owner = key(scope);
-    if (Object.values(ids).filter((k) => k === owner).length >= MAX_PER_SCOPE)
-      return errorOutcome(`The ${scopeKind} scope is full; forget some memories first.`, "limit");
-    const dir = this.scopeDir(scope);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (Object.values(ids).filter((k) => k === owner).length >= MAX_PER_SCOPE) {
+      return this.denied(
+        identity,
+        `full:${scopeKind}`,
+        `The ${scopeKind} scope is full; forget some memories first.`,
+        "limit",
+      );
+    }
+    const dir = await this.prepareScope(scope);
     const id = await this.options.backend.save(dir, content, category);
     // Anchored may merge a save into a memory it already has: one another scope
     // owns stays that scope's.
@@ -153,7 +210,15 @@ export class Memory {
     return owner !== undefined && scopesFor(identity).write.some((s) => key(s) === owner);
   }
 
-  async update(
+  update(
+    identity: ProcessIdentity,
+    id: string,
+    change: { content?: string; category?: MemoryCategory },
+  ) {
+    return this.exclusive(() => this.updateNow(identity, id, change));
+  }
+
+  private async updateNow(
     identity: ProcessIdentity,
     id: string,
     change: { content?: string; category?: MemoryCategory },
@@ -163,7 +228,11 @@ export class Memory {
     return textOutcome(`Updated memory ${id}.`);
   }
 
-  async forget(identity: ProcessIdentity, id: string) {
+  forget(identity: ProcessIdentity, id: string) {
+    return this.exclusive(() => this.forgetNow(identity, id));
+  }
+
+  private async forgetNow(identity: ProcessIdentity, id: string) {
     if (!(await this.writableId(identity, id))) return this.denied(identity, "forget", DENIED);
     await this.options.backend.forget(id);
     const ids = await this.loadIds();
@@ -184,11 +253,14 @@ export class Memory {
     );
     const limit = options.limit ?? 10;
     const found: (MemoryHit & { scope: MemoryScopeKind })[] = [];
+    const owners = new Set(Object.values(ids));
     for (const scope of readable) {
-      // Anchored may file a memory outside its folder's project: ask for more than
-      // needed, so other scopes' hits cannot crowd this scope's out before the filter.
+      // A scope with nothing saved is not searched: an unprepared folder is no project.
+      if (!owners.has(key(scope))) continue;
+      // Ask for more than needed, so hits the backend files elsewhere cannot
+      // crowd this scope's own out before the node's filter.
       const hits = await this.options.backend.search(
-        this.scopeDir(scope),
+        await this.prepareScope(scope),
         query,
         Math.max(limit, FETCH_LIMIT),
         options.category,

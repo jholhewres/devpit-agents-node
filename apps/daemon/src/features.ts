@@ -52,8 +52,12 @@ export async function features(
     logger,
     ...(ctx.config.mcpPort !== undefined ? { port: ctx.config.mcpPort } : {}),
   });
-  const bin = anchoredBin(ctx);
-  if (!bin) logger.warn("Anchored not found: memory lasts only while the node runs");
+  const found = anchoredBin(ctx);
+  // Anchored keeps scopes apart by git root; without git it would pool them.
+  const git = Bun.which("git", { PATH: ctx.env.PATH ?? "" });
+  if (!found) logger.warn("Anchored not found: memory lasts only while the node runs");
+  else if (!git) logger.warn("git not found: memory lasts only while the node runs");
+  const bin = git ? found : undefined;
   const memory = new Memory({
     backend: bin
       ? new AnchoredBackend(bin, join(ctx.paths.memory, "anchored-home"), logger, {
@@ -63,6 +67,8 @@ export async function features(
       : new InMemoryBackend(),
     dir: ctx.paths.memory,
     logger,
+    env: ctx.env,
+    gitScopes: bin !== undefined,
   });
   memory.register(mcp);
   registerNodeTools(mcp, node);

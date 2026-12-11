@@ -409,4 +409,17 @@ ADRs in `docs/adr/`. Newest last.
     scope, so a looping process fills only its own scopes.
   - The Anchored sidecar gets PATH, locale, TZ, TMPDIR and its own HOME
     only, from the environment the embedder passes in.
+- 2026-12-11 · Item 13 attack: Anchored tells projects apart only by git
+  root, and keeps, merges and searches memories per project, so the node's
+  plain scope folders shared one pool: a save in one scope could rewrite the
+  same words in another, and look-alikes crowded a scope's hits out.
+  - Each scope folder is made a git root (`git init --template=`) before
+    Anchored sees it; Anchored stores, merges and searches it as a project
+    of its own. Checked on a real Anchored.
+  - Without git the node keeps memory in process only, like without
+    Anchored.
+  - A scope with nothing saved is not searched (an unprepared folder would
+    be no project, and so match every project).
+  - Saves, updates and forgets run one at a time, so the per-scope cap and
+    the index see each write before the next. A full scope is logged.
 

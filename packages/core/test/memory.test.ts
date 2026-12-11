@@ -266,6 +266,14 @@ test.if(realAnchored)(
       expect(hits).toContain("Project F runs its tests with vitest");
       expect(hits).not.toContain("Project G runs its tests with nextest");
       expect(await real.context(normal, "hello")).toContain("short answers");
+      // The same words in another scope are a memory of their own, never a merge.
+      await real.save(assistant, "operator", "Never deploy on Friday", "preference");
+      const copy = await real.save(normal, "agent", "NEVER DEPLOY ON FRIDAY", "event");
+      expect(copy.ok).toBe(true);
+      const rules = await real.search(assistant, "deploy friday", { scopes: ["operator"] });
+      expect(rules.map((h) => `${h.category}: ${h.content}`)).toContain(
+        "preference: Never deploy on Friday",
+      );
     } finally {
       real.close();
     }
