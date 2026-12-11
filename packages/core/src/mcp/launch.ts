@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpProfile } from "@devpit/protocol";
+import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
@@ -30,6 +31,8 @@ export async function prepareMcp(input: {
   token?: string;
   /** The stdio MCP commands allowed on the node; without it, stdio servers are refused. */
   commands?: McpCommands;
+  /** Where a refused launch is recorded. */
+  logger?: Logger;
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   try {
@@ -55,7 +58,8 @@ export async function prepareMcp(input: {
       nodeId: input.nodeId,
       ...(input.commands ? { commands: input.commands } : {}),
     });
-    const configPath = join(input.dir, "mcp.json");
+    // One file per process: two processes in one folder never share or delete each other's.
+    const configPath = join(input.dir, `mcp-${crypto.randomUUID()}.json`);
     await writeMcpConfig(configPath, config);
     return {
       token,
@@ -69,6 +73,16 @@ export async function prepareMcp(input: {
     };
   } catch (error) {
     input.mcp.revoke(token);
+    if (error instanceof McpConfigError) {
+      // The message names servers, commands and secret names, never a secret's value.
+      input.logger?.warn("refused to start a process: its MCP config", {
+        code: error.code,
+        why: error.message,
+        category: input.identity.category,
+        agentId: input.identity.agentId,
+        turnId: input.identity.turnId,
+      });
+    }
     throw error;
   }
 }

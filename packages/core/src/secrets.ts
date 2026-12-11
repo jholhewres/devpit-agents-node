@@ -28,7 +28,7 @@ export function originOf(url: string): string | undefined {
 /**
  * Local secrets (0600) that MCP profiles reference as ${secret:NAME}; never
  * synced. Each secret lists the origins an http MCP server may receive it at;
- * a stdio server gets it only through a command line the operator approved.
+ * a stdio server gets it only through the env of a command the operator approved.
  */
 export class SecretStore {
   constructor(private readonly path: string) {}

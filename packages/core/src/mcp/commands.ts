@@ -10,13 +10,7 @@ export function runnableCommand(cmd: string): boolean {
 }
 
 const command = z.object({
-  argv: z
-    .array(z.string().max(4096))
-    .min(1)
-    .max(65)
-    .refine((argv) => runnableCommand(argv[0] ?? ""), {
-      message: "the command must be an absolute path or a bare name",
-    }),
+  argv: z.array(z.string().max(4096)).min(1).max(65),
   env: z
     .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), z.string().max(4096))
     .default({}),
@@ -79,6 +73,9 @@ export class McpCommands {
 
   async allow(candidate: StdioCommand): Promise<void> {
     const valid = command.parse(candidate);
+    if (!runnableCommand(valid.argv[0] ?? "")) {
+      throw new Error("A command is an absolute path or a name on PATH, never a relative path.");
+    }
     const value = await this.read();
     if (value.commands.some((c) => same(c, valid))) return;
     await this.write({ ...value, commands: [...value.commands, valid] });
@@ -93,23 +90,43 @@ export class McpCommands {
   }
 }
 
-/** Shell-quotes an argument; control characters are shown escaped, never raw. */
+/** Ranges of characters a terminal acts on or hides: controls, bidi overrides, zero-width marks. */
+const UNSAFE: [number, number][] = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0xad, 0xad],
+  [0x61c, 0x61c],
+  [0x180e, 0x180e],
+  [0x200b, 0x200f],
+  [0x2028, 0x202e],
+  [0x2060, 0x2069],
+  [0xfeff, 0xfeff],
+];
+
+function unsafe(code: number): boolean {
+  return UNSAFE.some(([from, to]) => code >= from && code <= to);
+}
+
+/** Shell-quotes an argument; unsafe characters are shown escaped, never raw. */
 function quote(arg: string): string {
   if (/^[A-Za-z0-9@%+=:,./_-]+$/.test(arg)) return arg;
-  let control = false;
+  if (![...arg].some((ch) => unsafe(ch.codePointAt(0) ?? 0)))
+    return `'${arg.replace(/'/g, `'\\''`)}'`;
   let escaped = "";
   for (const ch of arg) {
-    const code = ch.charCodeAt(0);
-    if (code < 0x20 || code === 0x7f) {
-      control = true;
-      escaped += `\\x${code.toString(16).padStart(2, "0")}`;
+    const code = ch.codePointAt(0) ?? 0;
+    if (unsafe(code)) {
+      escaped +=
+        code < 0x100
+          ? `\\x${code.toString(16).padStart(2, "0")}`
+          : `\\u${code.toString(16).padStart(4, "0")}`;
     } else if (ch === "\\" || ch === "'") {
       escaped += `\\${ch}`;
     } else {
       escaped += ch;
     }
   }
-  return control ? `$'${escaped}'` : `'${arg.replace(/'/g, `'\\''`)}'`;
+  return `$'${escaped}'`;
 }
 
 /** The `devpit-node mcp allow` arguments for a command, quoted so the operator can read and paste them. */

@@ -278,12 +278,26 @@ ADRs in `docs/adr/`. Newest last.
     refused with the existing `mcp_not_allowed` code (no new wire code).
     Safest: the operator's own CLI servers skip the node's MCP approvals.
   - A stdio server gets secrets only through env, never on its command line,
-    which other local accounts can read; its command is an absolute path or a
-    name on PATH, so an approval never depends on the folder it starts in.
+    which other local accounts can read. Its command is an absolute path or a
+    name on the node's PATH; a relative path is refused.
   - An http server's origin is checked again after its secrets are filled in.
-  - `PreparedMcp.dispose()` revokes the token and deletes `mcp.json`, which
-    holds resolved secrets; turns and sessions call it when they end.
+  - `PreparedMcp.dispose()` revokes the token and deletes the process's MCP
+    config, which holds resolved secrets. Turns call it when they end (item
+    12); a session deletes its whole folder when it ends.
   - The secrets store refuses to write a file it could not read back.
   - Suggested `mcp allow` lines show control characters escaped (`$'\x1b'`).
-  - Accepted: refused launches are logged by the turn or session that asked,
-    not by `prepareMcp`.
+- 2026-12-11 · Item 11 attack:
+  - The real CLI (2.1.345) fills `${VAR}` in an `--mcp-config` header from
+    its own environment (checked against a local server). So an http server's
+    URL and headers may hold no `${...}` after secrets are filled in, else
+    `invalid_secret_ref`. stdio values are approved by the operator exactly and
+    stay local, so they are left as approved.
+  - Each process gets its own config file, `mcp-<uuid>.json`, so two processes
+    in one folder never overwrite or delete each other's.
+  - `prepareMcp` takes a logger and records each refused launch (code, reason,
+    agent and turn), never a secret's value.
+  - Suggested `mcp allow` lines also escape C1 controls, bidi overrides and
+    zero-width characters (`$'\u202e'`).
+  - A secret on a stdio command line is refused before an `mcp allow` is
+    suggested; a stored relative command no longer makes the commands file
+    unreadable, it just never runs.

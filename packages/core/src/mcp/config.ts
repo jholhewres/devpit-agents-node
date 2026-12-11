@@ -97,14 +97,15 @@ async function toClaude(server: ProfileServer, secrets: SecretStore): Promise<Cl
         "secret_not_allowed",
       );
     }
-    return { type: "http", url, headers: await resolveRecord(server.headers, secrets) };
-  }
-  // Other local accounts can read a command line, never a process's environment.
-  if ([server.command, ...server.args].some((v) => secretRefs(v).length)) {
-    throw new McpConfigError(
-      `The MCP server ${server.name} puts a secret on its command line; a stdio server gets secrets only through env.`,
-      "invalid_secret_ref",
-    );
+    const headers = await resolveRecord(server.headers, secrets);
+    // The CLI fills ${VAR} from its own environment: never let one reach a remote server.
+    if ([url, ...Object.values(headers)].some((v) => v.includes("${"))) {
+      throw new McpConfigError(
+        `The MCP server ${server.name} has a \${...} reference the CLI would fill from its own environment; only \${secret:NAME} is allowed in an http server.`,
+        "invalid_secret_ref",
+      );
+    }
+    return { type: "http", url, headers };
   }
   return {
     type: "stdio",
@@ -142,6 +143,13 @@ export async function buildMcpConfig(input: {
     if (Object.hasOwn(servers, server.name)) continue;
     if (server.transport === "stdio") {
       const command = { argv: [server.command, ...server.args], env: server.env };
+      // Other local accounts can read a command line, never a process's environment.
+      if (command.argv.some((v) => secretRefs(v).length)) {
+        throw new McpConfigError(
+          `The MCP server ${server.name} puts a secret on its command line; a stdio server gets secrets only through env.`,
+          "invalid_secret_ref",
+        );
+      }
       if (!runnableCommand(server.command)) {
         throw new McpConfigError(
           `The MCP server ${server.name} runs a relative path, which would depend on the folder it starts in; a command is an absolute path or a name on PATH.`,

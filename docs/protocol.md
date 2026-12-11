@@ -102,7 +102,7 @@ device is enrolled, so signed allow-lists and approvals are refused.
 
 A turn or session carries its resolved MCP profile (ADR-0009). The node
 writes the process's MCP config with the devpit Agents MCP first; a profile
-server may not take its name, and names are unique. Two rules keep the cloud
+server may not take its name, and names are unique. These rules keep the cloud
 from running code or moving secrets on its own (ADR-0003):
 
 - A **stdio** server runs only when the operator allowed its exact command,
@@ -120,4 +120,6 @@ from running code or moving secrets on its own (ADR-0003):
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or
   `devpit-node secrets allow NAME ORIGIN`);
-  otherwise the launch is refused with `secret_not_allowed`.
+  otherwise the launch is refused with `secret_not_allowed`. Any other
+  `${...}` in an http server's URL or headers is refused with
+  `invalid_secret_ref`: the CLI would fill it from the node's environment.

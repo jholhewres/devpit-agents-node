@@ -40,6 +40,8 @@ on the machine or where its secrets go (ADR-0003). So:
   `secrets allow NAME ORIGIN`); otherwise `secret_not_allowed`.
 - A stdio command is an absolute path or a name on `PATH`, and secrets reach
   it only through env: a command line is readable by other local accounts.
+- The CLI fills `${VAR}` in an MCP config from its own environment, so an
+  http server's URL and headers may hold no `${...}` but `${secret:NAME}`.
 - "Also load my CLI's own MCP servers" skips these approvals, so it holds only
   when the operator allowed it on the node (`devpit-node mcp cli-servers
   allow`); otherwise the launch is refused with `mcp_not_allowed`.
