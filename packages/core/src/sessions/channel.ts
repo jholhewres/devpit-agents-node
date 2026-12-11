@@ -32,7 +32,11 @@ export class SessionChannel {
     const path = join(dir, basename(this.path));
     // A socket a node left when it did not stop cleanly; the folder is the node's own.
     await rm(path, { force: true });
-    this.server = Bun.serve({ unix: path, fetch: (req) => this.mcp.handle(req, "unix") });
+    this.server = Bun.serve({
+      unix: path,
+      maxRequestBodySize: 1024 * 1024,
+      fetch: (req) => this.mcp.handle(req, "unix"),
+    });
     await chmod(path, 0o600);
   }
 
@@ -78,9 +82,16 @@ export async function runMcpProxy(
         },
         body: line,
       });
+      if (response.status === 202) return;
       const text = (await response.text()).trim();
-      if (response.status === 202 || !text) return;
-      if (response.ok || text.startsWith("{")) write(text.replace(/\n/g, " "));
+      // Only a JSON-RPC answer goes to the CLI; anything else becomes an error for the request.
+      let answer: { jsonrpc?: unknown } | undefined;
+      try {
+        answer = JSON.parse(text) as { jsonrpc?: unknown };
+      } catch {
+        answer = undefined;
+      }
+      if (answer?.jsonrpc === "2.0") write(JSON.stringify(answer));
       else fail(`The devpit node answered ${response.status}.`);
     } catch {
       fail("The devpit node is not reachable.");

@@ -1,6 +1,8 @@
 # devpit MCP tools
 
-Served by the node on `http://127.0.0.1:<port>/mcp` (Streamable HTTP). Every
+Served by the node on `http://127.0.0.1:<port>/mcp` (Streamable HTTP) for
+agent turns, and for sessions on the node's private Unix socket through the
+stdio relay `devpit-node mcp-proxy`; a session token works only there. Every
 process the node starts gets a token scoped to it, its account, its task and
 its **category**; it sees only that category's tools. "Local" tools are
 answered by the node; the rest are forwarded to the cloud as `tool.call` and

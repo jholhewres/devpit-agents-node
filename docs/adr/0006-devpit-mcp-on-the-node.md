@@ -3,9 +3,12 @@
 Status: Accepted (2026-12-10).
 
 ## Decision
-- The node serves one MCP endpoint on 127.0.0.1 (Streamable HTTP). Each agent
-  turn and session it starts gets an MCP config with a token scoped to that
-  process, its account, its task and its tool category.
+- The node serves one MCP endpoint (Streamable HTTP). Agent turns reach it
+  on 127.0.0.1; sessions, which outlive the node, reach it only through the
+  node's private Unix socket, via the stdio relay `devpit-node mcp-proxy`
+  (decided 2026-12-11, see docs/decisions.md). Each agent turn and session it
+  starts gets an MCP config with a token scoped to that process, its account,
+  its task and its tool category.
 - Categories: `assistant`, `technical`, `normal`, `session`. A process sees
   only its category's tools.
 - Local tools (tmux, screen, allow-list checks) are answered by the node; the

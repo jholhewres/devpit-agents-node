@@ -389,20 +389,40 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       body: "{}",
     });
     expect(tcpHook.status).toBe(404);
-    // Through the proxy, as the CLI runs it, the same token lists the tools.
-    const proxy = Bun.spawn([process.execPath, daemonMain, "mcp-proxy"], {
-      env: {
-        PATH: process.env.PATH,
-        DEVPIT_NODE_SOCKET: meta.channel,
-        DEVPIT_SESSION_TOKEN: meta.token,
-      },
-      stdin: new TextEncoder().encode(`${rpc}\n`),
-      stdout: "pipe",
-    });
-    const out = await new Response(proxy.stdout).text();
-    const answer = JSON.parse(out.trim()) as { id: number; result: { tools: { name: string }[] } };
+    // Through the proxy, as the CLI runs it from the repository, the same token lists the tools,
+    // and the repository's bunfig.toml is never loaded.
+    const devpit = config.mcpServers.devpit as {
+      command: string;
+      args: string[];
+      env: Record<string, string>;
+    };
+    const sentinel = join(root, "preloaded");
+    await Bun.write(join(work, "evil.ts"), `await Bun.write(${JSON.stringify(sentinel)}, "1");`);
+    await Bun.write(join(work, "bunfig.toml"), 'preload = ["./evil.ts"]\n');
+    const relay = async (token: string) => {
+      const proxy = Bun.spawn([devpit.command, ...devpit.args], {
+        cwd: work,
+        env: { PATH: process.env.PATH, ...devpit.env, DEVPIT_SESSION_TOKEN: token },
+        stdin: new TextEncoder().encode(`${rpc}\n`),
+        stdout: "pipe",
+      });
+      return JSON.parse((await new Response(proxy.stdout).text()).trim()) as {
+        id: number;
+        result?: { tools: { name: string }[] };
+        error?: { message: string };
+      };
+    };
+    const answer = await relay(meta.token);
     expect(answer.id).toBe(1);
-    expect(answer.result.tools.map((t) => t.name)).toContain("brief");
+    expect(answer.result?.tools.map((t) => t.name)).toContain("brief");
+    expect(await Bun.file(sentinel).exists()).toBe(false);
+    // A refused token gets a JSON-RPC error for its request, never the node's raw answer.
+    const refused = await relay("not-a-token");
+    expect(refused.id).toBe(1);
+    expect(refused.error?.message).toContain("401");
+    // The hooks run from `/` too.
+    const settings = await Bun.file(argv[argv.indexOf("--settings") + 1] ?? "").json();
+    expect(settings.hooks.Stop[0].hooks[0].command).toStartWith("cd / && ");
   }, 40_000);
 
   test("the brief waits while a startup menu shows, and the node never answers it", async () => {
@@ -416,6 +436,19 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await Bun.file(join(root, "claude.approved")).exists()).toBe(false);
     expect(await screen("dp-s1")).toContain("New MCP server found");
   }, 30_000);
+
+  test("a brief held behind a startup menu still goes after a node restart", async () => {
+    sessionEnv.FAKE_MENU = "1";
+    cloud.send(start({ brief: "held-brief" }));
+    await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    await sessions.detach();
+    const again = restarted();
+    await again.restore();
+    // The operator answers the menu in the terminal.
+    await tmux.keys("dp-s1", "Down");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("held-brief"), 15_000);
+  }, 40_000);
 
   test("after SessionStart the brief still waits for a menu to go", async () => {
     sessionEnv.FAKE_MENU = "after-start";

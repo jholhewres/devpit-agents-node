@@ -19,6 +19,10 @@ const args = [
   "--compile",
   "--minify",
   "--sourcemap",
+  // The binary runs in operators' repositories (session hooks, the MCP proxy):
+  // it never loads a .env or bunfig.toml from the folder it starts in.
+  "--no-compile-autoload-dotenv",
+  "--no-compile-autoload-bunfig",
   `${root}apps/daemon/src/main.ts`,
 ];
 if (values.target) args.push(`--target=${values.target}`);

@@ -550,3 +550,11 @@ ADRs in `docs/adr/`. Newest last.
   bracketed paste, so a brief line starting with `!` could run as a shell
   command. An LF is a newline in Claude Code's input; the node's own Enter is
   the only submit.
+- 2026-12-11 · Session hooks and the MCP proxy run from `/`, not from the
+  repository Claude Code starts them in, and the compiled binary is built
+  with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`: Bun
+  would otherwise load a repository's `.env` and `bunfig.toml` (whose
+  `preload` runs code) into the node's own processes.
+- 2026-12-11 · A session held behind a startup menu keeps its brief across a
+  node restart (`briefed` is kept with its state); a node that cannot open
+  the sessions' socket still runs turns and memory, with sessions refused.

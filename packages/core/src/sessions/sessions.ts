@@ -41,6 +41,7 @@ const MAX_QUEUE = 32;
 const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
+  briefed: z.boolean().optional(),
 });
 /** The session's state as the hook it last fired says, for one the node did not see. */
 const HOOK_STATE: Record<string, SessionStateKind> = {
@@ -76,8 +77,8 @@ type Live = {
   typing: Promise<void>;
   /** Writes of its state file, one at a time. */
   saving: Promise<void>;
-  /** A hook arrived since this node tracked it. */
-  hooked?: boolean;
+  /** States reported since this node tracked it. */
+  reported?: number;
   /** When a startup menu other than the trust menu was first seen. */
   menuSince?: number;
 };
@@ -115,6 +116,7 @@ export class Sessions {
   private readonly log: Logger;
 
   private unwatchFolders: (() => void) | undefined;
+  private detached = false;
   /** The devpit MCP and hooks for sessions, on a private socket. */
   readonly channel: SessionChannel;
 
@@ -197,9 +199,11 @@ export class Sessions {
     error?: { code: string; message: string },
   ): void {
     s.state = state;
+    s.reported = (s.reported ?? 0) + 1;
     // Kept for a node restart: an idle session fires no hook to say so again.
     const saved = JSON.stringify({
       state,
+      briefed: s.briefed,
       ...(question ? { question: question.slice(0, 4000) } : {}),
     });
     s.saving = s.saving
@@ -250,7 +254,15 @@ export class Sessions {
   async restore(): Promise<void> {
     // The allow-list decides which sessions come back: it must be read first.
     await this.options.node.load();
-    await this.channel.open();
+    try {
+      await this.channel.open();
+    } catch (error) {
+      // Sessions cannot run without it; the rest of the node still does.
+      this.log.error("cannot open the sessions' private socket; no session runs", {
+        error: (error as Error).message,
+      });
+      return;
+    }
     let ids: string[] = [];
     try {
       ids = await readdir(this.options.sessionsDir);
@@ -299,7 +311,7 @@ export class Sessions {
         token: data.data.token,
         brief: data.data.brief,
         state: last.state,
-        briefed: true,
+        briefed: last.briefed,
         queue: [],
         ...(data.data.transcript ? { transcript: data.data.transcript } : {}),
         ending: false,
@@ -315,7 +327,9 @@ export class Sessions {
       const now = late ?? last;
       const live = this.live.get(id) as Live;
       // A hook that came in meanwhile is newer than anything on disk.
-      if (!live.hooked) this.state(live, now.state, now.question);
+      if (!live.reported) this.state(live, now.state, now.question);
+      // Held behind a startup menu when the node stopped: the brief still waits to go.
+      if (!live.briefed) this.briefWhenReady(live).catch(() => {});
     }
     this.watch();
   }
@@ -324,18 +338,22 @@ export class Sessions {
    * Where a taken-back session stands: the last hook that reached no node
    * (the hook client keeps it), else the last state the node reported.
    */
-  private async lastState(id: string): Promise<{ state: SessionStateKind; question?: string }> {
-    const missed = await this.missedHook(id);
-    if (missed) return missed;
+  private async lastState(
+    id: string,
+  ): Promise<{ state: SessionStateKind; question?: string; briefed: boolean }> {
     const dir = join(this.options.sessionsDir, id);
     const saved = savedState.safeParse(
       await readJson(join(dir, "state.json")).catch(() => undefined),
     );
-    if (!saved.success || saved.data.state === "starting" || saved.data.state === "error")
-      return { state: "busy" };
+    // A brief held behind a startup menu has not gone yet; any other session has had it.
+    const briefed = !saved.success || saved.data.briefed !== false;
+    const missed = await this.missedHook(id);
+    if (missed) return { ...missed, briefed };
+    if (!saved.success || saved.data.state === "error") return { state: "busy", briefed };
+    if (saved.data.state === "starting") return { state: briefed ? "busy" : "starting", briefed };
     return saved.data.question
-      ? { state: saved.data.state, question: saved.data.question }
-      : { state: saved.data.state };
+      ? { state: saved.data.state, question: saved.data.question, briefed }
+      : { state: saved.data.state, briefed };
   }
 
   /** The state the last hook no node took says, once: the file is removed. */
@@ -457,8 +475,9 @@ export class Sessions {
           socket: this.channel.path,
           server: (token) => ({
             type: "stdio",
-            command: proxy[0] ?? "",
-            args: proxy.slice(1),
+            // Claude Code starts it in the repository; it runs from `/` instead.
+            command: "/bin/sh",
+            args: ["-c", 'cd / && exec "$0" "$@"', ...proxy],
             env: { DEVPIT_NODE_SOCKET: this.channel.path, DEVPIT_SESSION_TOKEN: token },
           }),
         },
@@ -466,7 +485,8 @@ export class Sessions {
       token = prepared.token;
       live.token = token;
       if (await abandoned(false)) return;
-      const hook = this.options.hookCommand.map(shellQuote).join(" ");
+      // From `/`, never the repository: a runtime there could load the repository's files.
+      const hook = `cd / && ${this.options.hookCommand.map(shellQuote).join(" ")}`;
       const hooks = Object.fromEntries(
         (["SessionStart", "Stop", "Notification", "UserPromptSubmit"] as const).map((event) => [
           event,
@@ -571,7 +591,7 @@ export class Sessions {
    * The node answers only the trust menu; the operator answers the rest in the terminal.
    */
   private async briefWhenReady(s: Live): Promise<void> {
-    if (s.briefed || s.ending) return;
+    if (s.briefed || s.ending || this.detached) return;
     const screen = (await this.options.tmux.screen(s.name)).join("\n");
     if (TRUST_PROMPT.test(screen) || MENU.test(screen)) {
       if (!TRUST_PROMPT.test(screen)) {
@@ -635,7 +655,6 @@ export class Sessions {
   ): Promise<void> {
     const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
     if (!s || s.ending) return;
-    s.hooked = true;
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
     if (transcript && transcript !== s.transcript && this.transcriptAllowed(transcript)) {
       s.transcript = transcript;
@@ -825,6 +844,8 @@ export class Sessions {
 
   /** Stops watching and serving. The tmux sessions keep running: a restarted node takes them back. */
   async detach(): Promise<void> {
+    // Pending brief retries see it and stop: a node that took the sessions back types instead.
+    this.detached = true;
     this.unwatchFolders?.();
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);
     this.channel.close();
