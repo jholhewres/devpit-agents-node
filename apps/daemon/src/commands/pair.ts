@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { loadCredentials, pair, resolveCloud } from "@devpit/node-core";
+import { loadCredentials, pair, resolveCloud, SettingsStore } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 import { defaultName, nodeArch, nodeOs } from "../platform.ts";
 import { VERSION } from "../version.ts";
@@ -49,6 +49,11 @@ export const pairCommand: Command = async (args, ctx) => {
     if (!result.ok) {
       ctx.err(result.message);
       return 1;
+    }
+    if (values.name) {
+      const settings = new SettingsStore(ctx.paths.settings);
+      await settings.load();
+      await settings.setName(values.name);
     }
     ctx.out(`Paired as node ${result.credentials.nodeId}.`);
     ctx.out(

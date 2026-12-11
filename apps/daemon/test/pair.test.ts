@@ -54,6 +54,7 @@ test("devpit-node pair prints the code, stores 0600 credentials and never prints
   expect(stdout).toContain("WDJB-MJHT");
   expect(stdout).toContain("http://127.0.0.1:5173/pair");
   expect(stdout).toContain("Paired as node n1");
+  expect((await Bun.file(join(home, "settings.json")).json()).name).toBe("studio");
   expect(stdout + stderr).not.toContain("SECRET");
   expect(stdout + stderr).not.toContain("q8Yk3l2Vw9sX0aB4");
   expect((await stat(join(home, "credentials.json"))).mode & 0o777).toBe(0o600);

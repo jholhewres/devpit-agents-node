@@ -43,6 +43,13 @@ export class SettingsStore {
     return { ...DEFAULT_LIMITS, ...this.value.limits };
   }
 
+  /** Keeps the name the operator gave at pairing; a later settings.set from the web still wins. */
+  async setName(name: string): Promise<void> {
+    const next: Stored = stored.parse({ ...this.value, name });
+    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
+    this.value = next;
+  }
+
   /** Applies a change only when its version is newer; returns whether it did. */
   async apply(message: Pick<SettingsSet, "version" | "settings">): Promise<boolean> {
     if (message.version <= this.value.version) return false;

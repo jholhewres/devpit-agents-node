@@ -159,3 +159,5 @@ ADRs in `docs/adr/`. Newest last.
   only its `loggedIn` field is kept: no email or account data leaves the node
   (ADR-0004). Settings are versioned; a `settings.set` applies only when
   newer.
+- 2026-12-11 · The `--name` given to `devpit-node pair` is kept as the node's
+  name; a later `settings.set` from the web still wins.
