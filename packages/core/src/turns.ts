@@ -403,8 +403,12 @@ export class Turns {
       finish = () => this.done(turnId, "error", started, { error: { code, message: text } });
     } finally {
       clearTimeout(timer);
-      // A turn that failed after the spawn must not leave its CLI running.
-      this.kill(running);
+      // A turn that failed after the spawn must not leave its CLI running, nor
+      // free its agent while it still runs (two CLIs would resume one session).
+      if (running.proc && running.proc.exitCode === null) {
+        this.kill(running);
+        await Promise.race([running.proc.exited, Bun.sleep(6000)]);
+      }
       // The config holds resolved secrets: it lives only as long as the turn.
       await prepared?.dispose().catch(() => {});
       const lost = running.lost;

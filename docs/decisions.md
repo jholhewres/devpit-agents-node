@@ -349,6 +349,9 @@ ADRs in `docs/adr/`. Newest last.
   - `turn.done` goes out only after the turn's MCP config is disposed (token
     revoked, file with resolved secrets deleted) and the agent is free, so a
     `turn.start` sent right after it is never refused as busy.
+  - A turn passes the agents' folder as the sweep root: a restart's dead
+    configs are cleared from every agent home. (Superseded below: configs
+    moved to `run/agents/`, which is the root now.)
 - 2026-12-11 · Item 12 review:
   - Turns run with `--tools ""`: no built-in tool at all. Claude Code runs
     Read, Grep and Glob in its working folder without asking even under

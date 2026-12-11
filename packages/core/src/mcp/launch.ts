@@ -106,7 +106,11 @@ export async function prepareMcp(input: {
       input.systemPrompt !== undefined
         ? join(input.dir, `mcp-${tokenDigest(token)}.prompt`)
         : undefined;
-    if (promptPath) await writePrivateFile(promptPath, input.systemPrompt ?? "");
+    if (promptPath)
+      await writePrivateFile(promptPath, input.systemPrompt ?? "").catch(async (error) => {
+        await rm(configPath, { force: true });
+        throw error;
+      });
     return {
       token,
       configPath,
