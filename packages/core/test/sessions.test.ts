@@ -10,6 +10,7 @@ import {
   SecretStore,
   Sessions,
   streamLogger,
+  Terminals,
   Tmux,
   tmuxSocketFor,
 } from "@devpit/node-core";
@@ -28,6 +29,7 @@ let node: DevpitNode;
 let mcp: McpServer;
 let tmux: Tmux;
 let sessions: Sessions;
+let terminals: Terminals;
 let work: string;
 let sessionEnv: Record<string, string | undefined>;
 let bin: string;
@@ -80,11 +82,13 @@ beforeEach(async () => {
     briefFallbackMs: 5000,
     ...(process.env.DEBUG_SESSIONS ? { logger: streamLogger(undefined, "debug") } : {}),
   });
+  terminals = new Terminals({ node, tmux, sessions, dir: paths.run, pollMs: 20 });
   await node.start();
   await until(() => node.connection.online);
 });
 afterEach(async () => {
   if (!hasTmux) return;
+  await terminals.closeAll();
   for (const name of await tmux.list()) await tmux.kill(name);
   await sessions.detach();
   mcp.stop();
@@ -224,6 +228,42 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).toEqual([]);
   }, 30_000);
 
+  test("text printed in the pane after open arrives as terminal.output; input reaches the pane; close stops output", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({
+      v: 1,
+      type: "terminal.open",
+      streamId: "st1",
+      sessionId: "s1",
+      cols: 120,
+      rows: 40,
+    });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "st1");
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      streamId: "st1",
+      data: Buffer.from("typed-live\r").toString("base64"),
+    });
+    const decoded = () =>
+      cloud
+        .messages("terminal.output")
+        .map((m) => Buffer.from(m.data, "base64").toString())
+        .join("");
+    await until(() => decoded().includes("GOT<<typed-live>>"), 10_000);
+    const seqs = cloud.messages("terminal.output").map((m) => m.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => i));
+    cloud.send({ v: 1, type: "terminal.close", streamId: "st1" });
+    await cloud.waitFor("terminal.closed", (m) => m.streamId === "st1");
+    const count = cloud.messages("terminal.output").length;
+    await tmux.keys("dp-s1", "-l", "after-close");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<after-close>>"), 10_000);
+    await Bun.sleep(200);
+    expect(cloud.messages("terminal.output").length).toBe(count);
+  }, 30_000);
+
   test("after a node restart, running sessions are taken back and vanished ones are reported lost", async () => {
     cloud.send(start());
     cloud.send(start({ id: "req2", sessionId: "s2" }));
@@ -339,6 +379,11 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(error.code).toBe("queue_full");
     expect(cloud.messages("error").filter((m) => m.code === "queue_full")).toHaveLength(1);
   }, 30_000);
+  test("terminal.open for an unknown session answers an error", async () => {
+    cloud.send({ v: 1, type: "terminal.open", id: "o1", streamId: "st9", sessionId: "nope" });
+    const error = await cloud.waitFor("error", (m) => m.re === "o1");
+    expect(error.code).toBe("unknown_session");
+  });
 
   test("a restart restores sessions before the node has read its allow-list", async () => {
     cloud.send(start());
@@ -657,4 +702,32 @@ describe.if(hasTmux)("abuse cases", () => {
     });
     expect(wrongKind.status).toBe(403);
   }, 30_000);
+
+  test("terminal.input for a session this node did not start is refused", async () => {
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      id: "i1",
+      streamId: "foreign",
+      data: Buffer.from("rm -rf ~\r").toString("base64"),
+    });
+    const refused = await cloud.waitFor("error", (m) => m.re === "i1");
+    expect(refused.code).toBe("unknown_stream");
+  });
+
+  test("output chunks are bounded in size", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "st2", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "st2");
+    const big = "x".repeat(3000);
+    for (let i = 0; i < 20; i++)
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: big });
+    await until(
+      () => cloud.messages("terminal.output").reduce((n, m) => n + m.data.length, 0) > 60_000,
+      20_000,
+    );
+    for (const m of cloud.messages("terminal.output"))
+      expect(Buffer.from(m.data, "base64").length).toBeLessThanOrEqual(16_384);
+  }, 40_000);
 });

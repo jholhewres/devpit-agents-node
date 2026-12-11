@@ -25,6 +25,7 @@ export * from "./sessions/briefs.ts";
 export * from "./sessions/channel.ts";
 export * from "./sessions/hook-client.ts";
 export * from "./sessions/sessions.ts";
+export * from "./sessions/terminal.ts";
 export * from "./sessions/text.ts";
 export * from "./sessions/tmux.ts";
 export * from "./settings.ts";
