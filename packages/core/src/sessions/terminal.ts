@@ -63,11 +63,22 @@ export class Terminals {
   private queue: Promise<void> = Promise.resolve();
   private queued = 0;
   private stopped = false;
+  private readonly unsubscribe: () => void;
 
   constructor(private readonly options: TerminalsOptions) {
     this.log = options.logger ?? silentLogger;
     const { node } = options;
-    node.on("terminal.open", (m) => this.inOrder(() => this.open(m)));
+    node.on("terminal.open", (m) => {
+      if (this.queued >= MAX_QUEUED) {
+        node.sendError(
+          { code: "busy", message: "The node has too many terminal requests waiting." },
+          m.id,
+          m.streamId,
+        );
+        return;
+      }
+      return this.inOrder(() => this.open(m));
+    });
     node.on("terminal.input", (m) => {
       if (this.queued >= MAX_QUEUED) {
         node.sendError(
@@ -79,14 +90,16 @@ export class Terminals {
       }
       return this.inOrder(() => this.input(m.streamId, Buffer.from(m.data, "base64"), m.id));
     });
-    node.on("terminal.resize", (m) =>
-      this.inOrder(async () => {
+    node.on("terminal.resize", (m) => {
+      // A resize behind a backlog is stale by the time it runs: dropped.
+      if (this.queued >= MAX_QUEUED) return;
+      return this.inOrder(async () => {
         const stream = this.streams.get(m.streamId);
         if (stream) await options.tmux.resize(stream.name, m.cols, m.rows);
-      }),
-    );
+      });
+    });
     node.on("terminal.close", (m) => this.inOrder(() => this.close(m.streamId, "closed")));
-    options.sessions.onEnded((sessionId) => {
+    this.unsubscribe = options.sessions.onEnded((sessionId) => {
       this.inOrder(() => this.closeSession(sessionId, "session_ended")).catch(() => {});
     });
   }
@@ -170,8 +183,24 @@ export class Terminals {
     if (this.streams.has(message.streamId)) return;
     // One stream per session: the pane has one pipe.
     await this.closeSession(message.sessionId, "closed");
+    // closeAll ran during the await: it could not see this stream.
+    if (this.stopped) return;
     const file = join(this.options.dir, `term-${message.streamId}.out`);
-    await writePrivateFile(file, "");
+    try {
+      await writePrivateFile(file, "");
+    } catch (error) {
+      this.log.error("terminal stream file could not be written", {
+        streamId: message.streamId,
+        error: (error as Error).message,
+      });
+      node.send({
+        v: PROTOCOL_MAJOR,
+        type: "terminal.closed",
+        streamId: message.streamId,
+        reason: "error",
+      });
+      return;
+    }
     const stream: Stream = {
       streamId: message.streamId,
       sessionId: message.sessionId,
@@ -200,6 +229,8 @@ export class Terminals {
       return;
     }
     // Closed while the pipe was being set (session end, size limit, shutdown): undo it.
+    // The node began shutting down while the pipe was being set: closeAll did not see this stream.
+    if (this.stopped && !stream.closed) await this.close(stream.streamId, "closed");
     if (stream.closed) {
       await tmux.unpipe(name).catch(() => {});
       await rm(file, { force: true }).catch(() => {});
@@ -281,6 +312,7 @@ export class Terminals {
   /** At shutdown: closes every stream, and opens still queued do nothing. */
   async closeAll(): Promise<void> {
     this.stopped = true;
+    this.unsubscribe();
     for (const id of [...this.streams.keys()]) await this.close(id, "closed");
   }
 }

@@ -857,6 +857,47 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(cloud.messages("terminal.closed").map((m) => m.streamId)).toEqual(["sa", "sb"]);
   }, 30_000);
 
+  test("a shutdown while a stream opens leaves the pane unpiped", async () => {
+    let unpiping: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      unpiping = resolve;
+    });
+    let slowUnpipe = false;
+    const slow = Object.create(tmux) as Tmux;
+    slow.unpipe = async (name) => {
+      if (slowUnpipe) {
+        unpiping();
+        await Bun.sleep(300);
+      }
+      await tmux.unpipe(name);
+    };
+    terminals = new Terminals({
+      node,
+      tmux: slow,
+      sessions,
+      dir: join(root, "node", "run"),
+      pollMs: 20,
+      input: { allowed: async () => true },
+    });
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "sy", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "sy");
+    // A second open closes the first stream; the node shuts down during that close.
+    slowUnpipe = true;
+    cloud.send({ v: 1, type: "terminal.open", streamId: "sz", sessionId: "s1" });
+    await started;
+    await terminals.closeAll();
+    await Bun.sleep(800);
+    const pane = async () =>
+      (
+        await Bun.$`tmux -L ${tmuxSocketFor(join(root, "node"))} display -p -t dp-s1 ${"#{pane_pipe}"}`.text()
+      ).trim();
+    expect(await pane()).toBe("0");
+    expect(cloud.messages("terminal.output").some((m) => m.streamId === "sz")).toBe(false);
+    expect(await Bun.file(join(root, "node", "run", "term-sz.out")).exists()).toBe(false);
+  }, 30_000);
+
   test("a stream whose pane cannot be piped closes and takes no input", async () => {
     const broken = Object.create(tmux) as Tmux;
     broken.pipeToFile = async () => {

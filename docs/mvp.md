@@ -18,7 +18,10 @@ one Linux computer, with Claude Code. Everything else waits.
    agents with a name and a prompt.
 6. **Sessions:** a technical agent opens tmux sessions in allowed folders,
    reads their screen, messages them, stops them. The web shows each session
-   live (xterm.js) and lets the operator type into it.
+   live (xterm.js) and lets the operator type into it once typing is turned
+   on at the node (`devpit-node terminal input allow`, ADR-0003 amendment);
+   until then the node answers `terminal_input_off` and the web shows the
+   terminal watch-only.
 7. **Reporting chain** enforced (ADR-0005): session → agent → assistant →
    the chat the request came from.
 8. **devpit Agents MCP** mandatory in every process, tools by category
