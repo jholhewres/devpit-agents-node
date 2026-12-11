@@ -852,3 +852,19 @@ ADRs in `docs/adr/`. Newest last.
   here set hooks on every event, and counting them would end agent-approved
   edits). An operator whose own hook runs the folder's code (a formatter
   through `package.json`) should keep `assistant-answers` off.
+- 2026-12-11 · Item 30's review after the second attack (one high, one
+  medium, three lows), all fixed with tests:
+  - The folder's settings take edits away unless every key is inert
+    (`$schema`, `permissions`, `model`, `outputStyle`, `language` and the
+    like; an empty `hooks` and plugins all off count as inert). A status
+    line, `apiKeyHelper` and other helpers, `env`, MCP switches and keys the
+    node does not know all count, since Claude Code may run the folder's
+    code for them unasked. So does a `.mcp.json` with servers.
+  - A dot entry that links to a folder in the session's folder has that
+    folder searched for links too, and dot targets match the path as named
+    as well as resolved.
+  - Dot entries in the folders above the session's folder, up to its
+    repository's root, are searched for links into it.
+  - The operator's home is matched through its links, and taken as an
+    argument (Bun's `homedir()` ignores a changed `HOME`), so a linked home
+    no longer pulls the operator's own settings in.

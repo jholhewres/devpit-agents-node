@@ -12,7 +12,7 @@ import {
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
 import { tryCanonical, within } from "../allowlist.ts";
 import type { ParsedAsk } from "./ask.ts";
@@ -213,21 +213,29 @@ const DOT_DEPTH = 4;
 /**
  * Where the dot entry at `path` (`.claude`, `.git`, `.husky`...) leads: its own
  * target when it is a link, and the targets of the links inside it, down to
- * DOT_DEPTH (git's object store, which holds no links, not walked). A tool
- * reads its config through them, so a plain name there is the config too.
- * False when the node could not look through it.
+ * DOT_DEPTH (git's object store, which holds no links, not walked). A linked
+ * folder inside `root` is looked through too. A tool reads its config through
+ * them, so a plain name there is the config too. False when the node could
+ * not look through it.
  */
-function dotTargets(path: string, budget: { dirs: number }, out: string[]): boolean {
-  const target = (link: string) => {
+function dotTargets(path: string, root: string, budget: { dirs: number }, out: string[]): boolean {
+  const queue: { dir: string; depth: number }[] = [];
+  const seen = new Set<string>();
+  /** Records where a link leads, and queues the folder it leads to. */
+  const follow = (link: string, depth: number) => {
     const real = tryCanonical(link);
     if (real) {
       out.push(real);
+      if (depth < DOT_DEPTH && within(real, root) && isDirectory(real))
+        queue.push({ dir: real, depth });
       return true;
     }
     // A dangling link: the file it names would be the config once written.
     try {
       const to = readlinkSync(link);
-      out.push(isAbsolute(to) ? to : join(dirname(link), to));
+      const named = isAbsolute(to) ? to : join(dirname(link), to);
+      const parent = tryCanonical(dirname(named));
+      out.push(parent ? join(parent, basename(named)) : named);
       return true;
     } catch {
       return false;
@@ -239,10 +247,13 @@ function dotTargets(path: string, budget: { dirs: number }, out: string[]): bool
   } catch (error) {
     return ABSENT.has((error as NodeJS.ErrnoException).code ?? "");
   }
-  if (stat.isSymbolicLink()) return target(path);
-  if (!stat.isDirectory()) return true;
-  const queue = [{ dir: path, depth: 0 }];
+  if (stat.isSymbolicLink()) {
+    if (!follow(path, 0)) return false;
+  } else if (stat.isDirectory()) queue.push({ dir: path, depth: 0 });
   for (let next = queue.shift(); next; next = queue.shift()) {
+    const real = tryCanonical(next.dir) ?? next.dir;
+    if (seen.has(real)) continue;
+    seen.add(real);
     if (budget.dirs-- <= 0) return false;
     let entries: Dirent[];
     try {
@@ -255,7 +266,7 @@ function dotTargets(path: string, budget: { dirs: number }, out: string[]): bool
     for (const entry of entries) {
       const child = join(next.dir, entry.name);
       if (entry.isSymbolicLink()) {
-        if (!target(child)) return false;
+        if (!follow(child, next.depth + 1)) return false;
       } else if (
         entry.isDirectory() &&
         next.depth + 1 < DOT_DEPTH &&
@@ -269,6 +280,21 @@ function dotTargets(path: string, budget: { dirs: number }, out: string[]): bool
 }
 
 /**
+ * The folders whose Claude settings and dot entries are the folder's own: the
+ * folder and those above it up to its repository's root (where Claude Code
+ * finds project settings), short of the operator's home, which holds their own.
+ */
+function projectDirs(folder: string, home: string): string[] {
+  const homes = new Set([resolve(home), tryCanonical(home)]);
+  const dirs: string[] = [];
+  for (let dir = folder; !homes.has(dir); dir = dirname(dir)) {
+    dirs.push(dir);
+    if (present(join(dir, ".git")) || dirname(dir) === dir) break;
+  }
+  return dirs;
+}
+
+/**
  * Every instruction file an agent working in the folder may load: those in
  * the folder at any depth (Claude Code loads a nested one when it works
  * there), in each folder above it, and the user's own, with the rules under
@@ -278,6 +304,7 @@ function dotTargets(path: string, budget: { dirs: number }, out: string[]): bool
 function instructionFiles(
   folder: string,
   userDir: string,
+  home: string,
 ): { files: string[]; dotTargets: string[] } | undefined {
   const budget = { dirs: WALK_DIRS };
   const dotBudget = { dirs: WALK_DIRS };
@@ -310,13 +337,30 @@ function instructionFiles(
     (name) => !name.startsWith(".") && name !== "node_modules",
     (path, entry, isFolder) => {
       // A `.claude` that is a link is still the one Claude Code loads.
-      if (entry.name.startsWith(".") && !dotTargets(path, dotBudget, targets)) complete = false;
+      if (entry.name.startsWith(".") && !dotTargets(path, folder, dotBudget, targets))
+        complete = false;
       if (entry.name === ".claude" && (isFolder || isDirectory(path))) {
         if (!claude(path)) complete = false;
       } else if (!isFolder && STEERING_FILES.test(entry.name)) found.push(path);
     },
   );
-  return done && complete ? { files: found, dotTargets: targets } : undefined;
+  if (!done || !complete) return undefined;
+  // A dot entry above the folder, up to its repository's root, may lead into it too.
+  for (const dir of projectDirs(folder, home).slice(1)) {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return undefined;
+    }
+    for (const entry of entries)
+      if (
+        entry.name.startsWith(".") &&
+        !dotTargets(join(dir, entry.name), folder, dotBudget, targets)
+      )
+        return undefined;
+  }
+  return { files: found, dotTargets: targets };
 }
 
 const TRAILING = new Set(")]}>'\"`*_.,;:!?|");
@@ -395,8 +439,8 @@ type Imports = { names: Set<string>; ids: Set<string>; dotTargets: string[] };
  * as deep as Claude Code does: they steer agents as much as the instruction
  * files themselves. Undefined when the node could not look through them all.
  */
-function imported(folder: string, userDir: string): Imports | undefined {
-  const found = instructionFiles(folder, userDir);
+function imported(folder: string, userDir: string, home: string): Imports | undefined {
+  const found = instructionFiles(folder, userDir, home);
   if (!found) return undefined;
   const roots = found.files;
   const imports: Imports = {
@@ -458,7 +502,7 @@ function imported(folder: string, userDir: string): Imports | undefined {
  * leads to, or a file with another name (a hard link). Not cleared when the
  * node cannot tell.
  */
-function steering(path: string, folder: string, userDir: string): boolean {
+function steering(path: string, folder: string, userDir: string, home: string): boolean {
   // Both as named and as resolved: a link in the folder could lead to `.git/config`.
   const real = tryCanonical(path);
   const named = [path, ...(real ? [real] : [])].some(
@@ -472,14 +516,16 @@ function steering(path: string, folder: string, userDir: string): boolean {
   if (!within(real, folder)) return false;
   // A hard link is the same file under a name the node cannot list: `.git/config` maybe.
   if (links(real) !== 1) return true;
-  const imports = imported(folder, userDir);
+  const imports = imported(folder, userDir, home);
   if (!imports) return true;
   const id = identity(real);
-  const name = folded(real);
+  const names = [folded(path), folded(real)];
+  const under = (t: string) => (name: string) =>
+    name === t || name.startsWith(t.endsWith(sep) ? t : t + sep);
   return (
-    imports.names.has(name) ||
+    names.some((n) => imports.names.has(n)) ||
     (id !== undefined && imports.ids.has(id)) ||
-    imports.dotTargets.some((t) => name === t || name.startsWith(t.endsWith(sep) ? t : t + sep))
+    imports.dotTargets.some((t) => names.some(under(t)))
   );
 }
 
@@ -492,7 +538,7 @@ const present = (path: string) => {
   }
 };
 
-/** A file's link count: 1 for a plain file, 0 when it is not there yet, undefined when unknown. */
+/** A file's link count: 1 for a file with one name, a folder or a file not there yet; undefined when unknown. */
 function links(path: string): number | undefined {
   try {
     const stat = statSync(path);
@@ -503,32 +549,74 @@ function links(path: string): number | undefined {
 }
 
 /**
- * Whether the folder's own Claude settings set hooks or turn on plugins, at the
- * folder and above it up to its repository's root (where Claude Code finds
- * them), short of the operator's home: their commands run unasked after an
- * edit and may run what it wrote. True when the node cannot tell.
+ * Settings keys that make Claude Code run nothing. Any other key in the
+ * folder's settings (hooks, a status line, helpers, env, MCP servers,
+ * plugins...) may run the folder's code unasked.
  */
-function folderHooks(folder: string): boolean {
-  const home = homedir();
-  for (let dir = folder; dir !== home; dir = dirname(dir)) {
+const INERT_SETTINGS = new Set([
+  "$schema",
+  "permissions",
+  "model",
+  "cleanupPeriodDays",
+  "includeCoAuthoredBy",
+  "attribution",
+  "outputStyle",
+  "language",
+  "spinnerTipsEnabled",
+  "alwaysThinkingEnabled",
+  "respectGitignore",
+  "companyAnnouncements",
+  "disableAllHooks",
+]);
+
+/** Parsed JSON object from a small file: undefined when absent, null when unreadable or not an object. */
+function jsonObject(file: string): Record<string, unknown> | undefined | null {
+  const text = readSmall(file);
+  if (text === undefined || text === null) return text;
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const empty = (value: unknown) =>
+  typeof value === "object" && value !== null && Object.keys(value).length === 0;
+
+/**
+ * Whether the folder's own Claude settings or MCP servers may run its code
+ * unasked, right after an edit or at the next session: any settings key but
+ * the inert ones (an empty `hooks`, and plugins all turned off, count as
+ * inert), or a `.mcp.json` with servers, in the folder or above it up to its
+ * repository's root. True when the node cannot tell.
+ */
+function folderRunsCode(folder: string, home: string): boolean {
+  for (const dir of projectDirs(folder, home)) {
     for (const name of ["settings.json", "settings.local.json"]) {
-      const text = readSmall(join(dir, ".claude", name));
-      if (text === undefined) continue;
-      if (text === null) return true;
-      let settings: unknown;
-      try {
-        settings = JSON.parse(text);
-      } catch {
+      const settings = jsonObject(join(dir, ".claude", name));
+      if (settings === undefined) continue;
+      if (settings === null) return true;
+      for (const [key, value] of Object.entries(settings)) {
+        if (INERT_SETTINGS.has(key) || (key === "hooks" && empty(value))) continue;
+        if (
+          key === "enabledPlugins" &&
+          typeof value === "object" &&
+          value !== null &&
+          Object.values(value).every((v) => v === false)
+        )
+          continue;
         return true;
       }
-      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return true;
-      const { hooks, enabledPlugins } = settings as Record<string, unknown>;
-      const set = (value: unknown, on: (v: unknown) => boolean) =>
-        value !== undefined &&
-        (typeof value !== "object" || value === null || Object.values(value).some(on));
-      if (set(hooks, () => true) || set(enabledPlugins, (v) => v !== false)) return true;
     }
-    if (present(join(dir, ".git")) || dirname(dir) === dir) break;
+    const mcp = jsonObject(join(dir, ".mcp.json"));
+    if (
+      mcp === null ||
+      (mcp !== undefined && mcp.mcpServers !== undefined && !empty(mcp.mcpServers))
+    )
+      return true;
   }
   return false;
 }
@@ -546,6 +634,8 @@ export function classifyRequest(
   request: ToolRequest,
   folder: string,
   userDir = join(homedir(), ".claude"),
+  /** The operator's home: its own settings are theirs, never the folder's. */
+  home = homedir(),
 ): AskReading {
   const { tool, input, cwd } = request;
   if (tool === BASH) {
@@ -571,7 +661,10 @@ export function classifyRequest(
       approvable:
         inScope &&
         !search &&
-        !(kind === "edit" && (steering(resolved, folder, userDir) || folderHooks(folder))),
+        !(
+          kind === "edit" &&
+          (steering(resolved, folder, userDir, home) || folderRunsCode(folder, home))
+        ),
     };
   }
   return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };

@@ -63,8 +63,11 @@ agent's answer only when all of these hold:
   instruction file imports with `@path`, a file a dot entry links to, or a
   file with a second name (a hard link); checked as named and as resolved,
   and not cleared when the node cannot tell (a folder too big to look
-  through). No edit counts while the folder's own Claude settings set hooks
-  or turn on plugins: their commands run unasked after it. A read through
+  through). No edit counts while the folder's own Claude settings (at the
+  folder and above it, up to its repository's root) hold anything but inert
+  keys (permissions, model and the like), or its `.mcp.json` names servers:
+  hooks, a status line, helpers, env, plugins and MCP servers run the
+  folder's code unasked. A read through
   git does not count either, since the repository's config can name
   programs git runs, nor a read whose flags write a file or run a program
   (`tree -o`, `rg --pre`, `rg --hostname-bin`), nor a command on more than

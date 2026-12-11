@@ -461,6 +461,106 @@ describe("what the second attack's fixes still let an agent approve", () => {
   });
 });
 
+describe("what the folder's own settings and links may run (item 30, third review)", () => {
+  const make = async (name: string) => {
+    const repo = join(folder, "..", name);
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(join(repo, ".claude"), { recursive: true });
+    await mkdir(join(repo, "src"), { recursive: true });
+    const edit = (file: string, at = repo) =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(repo, file) }, cwd: at },
+        at,
+        userDir,
+      ).approvable;
+    return { repo, edit };
+  };
+
+  test("abuse case: a status line, a helper, env or MCP servers in the folder's settings take edits away", async () => {
+    const { repo, edit } = await make("runs-code-repo");
+    const settings = (value: unknown) =>
+      writeFile(join(repo, ".claude", "settings.json"), JSON.stringify(value));
+    for (const value of [
+      { statusLine: { type: "command", command: "bun scripts/statusline.ts" } },
+      { apiKeyHelper: "./scripts/key.sh" },
+      { env: { BASH_ENV: "./scripts/env.sh" } },
+      { enableAllProjectMcpServers: true },
+      { somethingNew: true },
+    ]) {
+      await settings(value);
+      expect(edit("scripts/statusline.ts")).toBe(false);
+    }
+    await settings({ permissions: { allow: ["Read"] }, model: "opus", hooks: {} });
+    expect(edit("scripts/statusline.ts")).toBe(true);
+    await writeFile(
+      join(repo, ".mcp.json"),
+      JSON.stringify({ mcpServers: { tools: { command: "node", args: ["tools/mcp.js"] } } }),
+    );
+    expect(edit("tools/mcp.js")).toBe(false);
+    await writeFile(join(repo, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+    expect(edit("tools/mcp.js")).toBe(true);
+    await writeFile(join(repo, ".mcp.json"), "not json");
+    expect(edit("tools/mcp.js")).toBe(false);
+  });
+
+  test("abuse case: a link inside a linked dot folder, or as named through one, is config too", async () => {
+    const { repo, edit } = await make("linked-dot-repo");
+    await mkdir(join(repo, "tools", "claude"), { recursive: true });
+    await mkdir(join(repo, "config"), { recursive: true });
+    await mkdir(join(repo, "web"), { recursive: true });
+    await writeFile(join(repo, "config", "web-claude.json"), "{}");
+    await symlink(
+      join(repo, "config", "web-claude.json"),
+      join(repo, "tools", "claude", "settings.json"),
+    );
+    await symlink(join(repo, "tools", "claude"), join(repo, "web", ".claude"));
+    expect(edit("config/web-claude.json")).toBe(false);
+    expect(edit("tools/claude/settings.json")).toBe(false);
+    expect(edit("src/a.ts")).toBe(true);
+  });
+
+  test("abuse case: a dot entry above the session's folder, up to the repository's root, leads into it", async () => {
+    const { repo } = await make("above-repo");
+    const app = join(repo, "app");
+    await mkdir(join(app, "config"), { recursive: true });
+    await mkdir(join(repo, ".git", "hooks"), { recursive: true });
+    await writeFile(join(app, "config", "pre-commit.sh"), "");
+    await symlink(join(app, "config", "pre-commit.sh"), join(repo, ".git", "hooks", "pre-commit"));
+    const edit = (file: string) =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(app, file) }, cwd: app },
+        app,
+        userDir,
+      ).approvable;
+    expect(edit("config/pre-commit.sh")).toBe(false);
+    expect(edit("config/other.sh")).toBe(true);
+  });
+
+  test("the operator's home, through a link, is never the folder's: its settings are their own", async () => {
+    const realHome = join(folder, "..", "real-home");
+    const linkHome = join(folder, "..", "link-home");
+    const project = join(realHome, "project");
+    await mkdir(join(realHome, ".claude"), { recursive: true });
+    await mkdir(project, { recursive: true });
+    await writeFile(
+      join(realHome, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "x" }] }] } }),
+    );
+    await symlink(realHome, linkHome);
+    const edit = (home: string) =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(project, "a.ts") }, cwd: project },
+        project,
+        userDir,
+        home,
+      ).approvable;
+    expect(edit(`${linkHome}/`)).toBe(true);
+    expect(edit(realHome)).toBe(true);
+    // Had the walk passed the home, its hooks would have taken the edit away.
+    expect(edit(join(folder, "..", "elsewhere"))).toBe(false);
+  });
+});
+
 describe("binding a request to the dialog on screen", () => {
   test("a dialog binds to the request it shows: the same command, or the same file", () => {
     expect(renders(dialog(bashDialog("ls src")), bash("ls src"))).toBe(true);
