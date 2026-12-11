@@ -8,6 +8,7 @@ import { runCommand } from "./commands/run.ts";
 import { secretsCommand } from "./commands/secrets.ts";
 import { serviceCommand } from "./commands/service.ts";
 import { statusCommand } from "./commands/status.ts";
+import { terminalCommand } from "./commands/terminal.ts";
 import { type Command, createContext } from "./context.ts";
 import { VERSION } from "./version.ts";
 
@@ -27,6 +28,7 @@ Commands:
                                      sent only to the origins allowed for them
   mcp [list|allow -- CMD ARGS|remove -- CMD ARGS]
                                      stdio MCP commands cloud profiles may run here
+  terminal input [allow|deny]        Whether the web may type in live terminals (off by default)
   version                            Print the version
   help                               Show this help
 
@@ -47,6 +49,7 @@ const COMMANDS: Record<string, Command> = {
   service: serviceCommand,
   secrets: secretsCommand,
   mcp: mcpCommand,
+  terminal: terminalCommand,
 };
 
 export async function main(argv: string[]): Promise<number> {

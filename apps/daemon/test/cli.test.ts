@@ -331,6 +331,17 @@ describe("secrets origins", () => {
   });
 });
 
+describe("terminal", () => {
+  test("typing in the live terminal is off until the operator allows it", () => {
+    expect(cli(["terminal", "input"]).out).toContain("may watch, but not type");
+    expect(cli(["terminal", "input", "allow"]).out).toContain("may type");
+    expect(cli(["terminal", "input"]).out).toContain("may type");
+    expect(cli(["terminal", "input", "deny"]).out).toContain("may watch, but not type");
+    expect(cli(["terminal", "input", "maybe"]).code).toBe(2);
+    expect(cli(["terminal"]).code).toBe(2);
+  });
+});
+
 describe("mcp", () => {
   test("mcp cli-servers is off until the operator allows it; relative commands are refused", () => {
     expect(cli(["mcp", "cli-servers"]).out).toContain("may not load");

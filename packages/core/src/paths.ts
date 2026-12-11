@@ -11,6 +11,8 @@ export type NodePaths = {
   allowlist: string;
   secrets: string;
   mcpCommands: string;
+  /** The operator's consent to typing in live terminals from the web. */
+  terminal: string;
   state: string;
   agents: string;
   sessions: string;
@@ -33,6 +35,7 @@ export function nodePaths(home: string): NodePaths {
     allowlist: join(home, "allowlist.json"),
     secrets: join(home, "secrets.json"),
     mcpCommands: join(home, "mcp-commands.json"),
+    terminal: join(home, "terminal.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),
     sessions: join(home, "sessions"),

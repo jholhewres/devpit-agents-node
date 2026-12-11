@@ -10,6 +10,7 @@ import {
   SecretStore,
   Sessions,
   streamLogger,
+  TERMINAL_CHUNK_BYTES,
   Terminals,
   Tmux,
   tmuxSocketFor,
@@ -30,6 +31,8 @@ let mcp: McpServer;
 let tmux: Tmux;
 let sessions: Sessions;
 let terminals: Terminals;
+/** Stands in for the operator's `devpit-node terminal input allow`. */
+let typing = true;
 let work: string;
 let sessionEnv: Record<string, string | undefined>;
 let bin: string;
@@ -82,7 +85,15 @@ beforeEach(async () => {
     briefFallbackMs: 5000,
     ...(process.env.DEBUG_SESSIONS ? { logger: streamLogger(undefined, "debug") } : {}),
   });
-  terminals = new Terminals({ node, tmux, sessions, dir: paths.run, pollMs: 20 });
+  typing = true;
+  terminals = new Terminals({
+    node,
+    tmux,
+    sessions,
+    dir: paths.run,
+    pollMs: 20,
+    input: { allowed: async () => typing },
+  });
   await node.start();
   await until(() => node.connection.online);
 });
@@ -379,6 +390,23 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(error.code).toBe("queue_full");
     expect(cloud.messages("error").filter((m) => m.code === "queue_full")).toHaveLength(1);
   }, 30_000);
+  test("keystrokes sent back to back reach the pane in the order they were sent", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "st4", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "st4");
+    // One message per keystroke, as the web terminal sends them.
+    const word = "typed-from-the-web-0123456789";
+    for (const key of [...word, "\r"])
+      cloud.send({
+        v: 1,
+        type: "terminal.input",
+        streamId: "st4",
+        data: Buffer.from(key).toString("base64"),
+      });
+    await eventually(async () => (await screen("dp-s1")).includes(`GOT<<${word}>>`), 10_000);
+  }, 30_000);
+
   test("terminal.open for an unknown session answers an error", async () => {
     cloud.send({ v: 1, type: "terminal.open", id: "o1", streamId: "st9", sessionId: "nope" });
     const error = await cloud.waitFor("error", (m) => m.re === "o1");
@@ -704,6 +732,21 @@ describe.if(hasTmux)("abuse cases", () => {
   }, 30_000);
 
   test("terminal.input for a session this node did not start is refused", async () => {
+    // A tmux session under the node's own naming that the node did not start.
+    await tmux.newSession({
+      name: "dp-foreign",
+      cwd: work,
+      env: {},
+      command: ["/bin/sh", "-c", 'while read l; do echo "GOT<<$l>>"; done'],
+    });
+    cloud.send({
+      v: 1,
+      type: "terminal.open",
+      id: "o1",
+      streamId: "foreign",
+      sessionId: "foreign",
+    });
+    expect((await cloud.waitFor("error", (m) => m.re === "o1")).code).toBe("unknown_session");
     cloud.send({
       v: 1,
       type: "terminal.input",
@@ -713,7 +756,134 @@ describe.if(hasTmux)("abuse cases", () => {
     });
     const refused = await cloud.waitFor("error", (m) => m.re === "i1");
     expect(refused.code).toBe("unknown_stream");
+    await Bun.sleep(300);
+    expect(await screen("dp-foreign")).not.toContain("rm -rf");
+    expect(cloud.messages("terminal.output")).toEqual([]);
   });
+
+  test("typing from the web is refused until the operator allows it on the node", async () => {
+    typing = false;
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "st7", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "st7");
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      id: "i7",
+      streamId: "st7",
+      data: Buffer.from("!touch pwned\r").toString("base64"),
+    });
+    const refused = await cloud.waitFor("error", (m) => m.re === "i7");
+    expect(refused.code).toBe("terminal_input_off");
+    expect(refused.message).toContain("devpit-node terminal input allow");
+    await Bun.sleep(300);
+    expect(await screen("dp-s1")).not.toContain("pwned");
+    // The operator allows it on the node: the next keystrokes go through.
+    typing = true;
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      streamId: "st7",
+      data: Buffer.from("allowed-now\r").toString("base64"),
+    });
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<allowed-now>>"), 10_000);
+  }, 30_000);
+
+  test("a close sent right after open stops the stream", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "st5", sessionId: "s1" });
+    cloud.send({ v: 1, type: "terminal.close", streamId: "st5" });
+    await cloud.waitFor("terminal.closed", (m) => m.streamId === "st5");
+    const count = cloud.messages("terminal.output").length;
+    await tmux.keys("dp-s1", "-l", "after-close");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<after-close>>"), 10_000);
+    await Bun.sleep(300);
+    expect(cloud.messages("terminal.output").length).toBe(count);
+    expect(await Bun.file(join(root, "node", "run", "term-st5.out")).exists()).toBe(false);
+  }, 30_000);
+
+  test("a node that starts again unpipes its sessions' panes and removes stale stream files", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    const run = join(root, "node", "run");
+    // A node that died with a stream open: its pane still piped to a file.
+    const stale = join(run, "term-old.out");
+    await mkdir(run, { recursive: true });
+    await tmux.pipeToFile("dp-s1", stale);
+    await tmux.keys("dp-s1", "-l", "while-down");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(
+      async () =>
+        (
+          await Bun.file(stale)
+            .text()
+            .catch(() => "")
+        ).includes("while-down"),
+      10_000,
+    );
+    const piped = async () =>
+      (
+        await Bun.$`tmux -L ${tmuxSocketFor(join(root, "node"))} display -p -t dp-s1 ${"#{pane_pipe}"}`.text()
+      ).trim();
+    expect(await piped()).toBe("1");
+    await terminals.reset();
+    expect(await piped()).toBe("0");
+    expect(await Bun.file(stale).exists()).toBe(false);
+    await tmux.keys("dp-s1", "-l", "after-reset");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<after-reset>>"), 10_000);
+    await Bun.sleep(300);
+    expect(await Bun.file(stale).exists()).toBe(false);
+  }, 30_000);
+
+  test("terminal.open messages back to back leave one stream, and close stops all output", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    for (const streamId of ["sa", "sb", "sb"])
+      cloud.send({ v: 1, type: "terminal.open", streamId, sessionId: "s1" });
+    await cloud.waitFor("terminal.closed", (m) => m.streamId === "sa");
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "sb");
+    cloud.send({ v: 1, type: "terminal.close", streamId: "sb" });
+    await cloud.waitFor("terminal.closed", (m) => m.streamId === "sb");
+    const count = cloud.messages("terminal.output").length;
+    await tmux.keys("dp-s1", "-l", "after-both");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<after-both>>"), 10_000);
+    await Bun.sleep(300);
+    expect(cloud.messages("terminal.output").length).toBe(count);
+    expect(cloud.messages("terminal.closed").map((m) => m.streamId)).toEqual(["sa", "sb"]);
+  }, 30_000);
+
+  test("a stream whose pane cannot be piped closes and takes no input", async () => {
+    const broken = Object.create(tmux) as Tmux;
+    broken.pipeToFile = async () => {
+      throw new Error("tmux pipe-pane failed");
+    };
+    terminals = new Terminals({
+      node,
+      tmux: broken,
+      sessions,
+      dir: join(root, "node", "run"),
+      pollMs: 20,
+      input: { allowed: async () => true },
+    });
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "sp", sessionId: "s1" });
+    const closed = await cloud.waitFor("terminal.closed", (m) => m.streamId === "sp");
+    expect(closed.reason).toBe("error");
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      id: "ip",
+      streamId: "sp",
+      data: Buffer.from("x\r").toString("base64"),
+    });
+    expect((await cloud.waitFor("error", (m) => m.re === "ip")).code).toBe("unknown_stream");
+  }, 30_000);
 
   test("a stream whose pane output passes its size limit closes", async () => {
     await terminals.closeAll();
@@ -724,6 +894,7 @@ describe.if(hasTmux)("abuse cases", () => {
       dir: join(root, "node", "run"),
       pollMs: 20,
       maxStreamBytes: 8192,
+      input: { allowed: async () => true },
     });
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
@@ -747,23 +918,49 @@ describe.if(hasTmux)("abuse cases", () => {
   test("the pane is piped only to an absolute file path, never to caller text", async () => {
     cloud.send(start());
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);
-    expect(tmux.pipeToFile("dp-s1", "relative.out")).rejects.toThrow("invalid pipe file");
-    expect(tmux.pipeToFile("dp-s1", "/tmp/x\n; touch pwned")).rejects.toThrow("invalid pipe file");
+    await expect(tmux.pipeToFile("dp-s1", "relative.out")).rejects.toThrow("invalid pipe file");
+    await expect(tmux.pipeToFile("dp-s1", "/tmp/x\n; touch pwned")).rejects.toThrow(
+      "invalid pipe file",
+    );
   }, 30_000);
 
   test("output chunks are bounded in size", async () => {
+    // A slow poll, so one read finds far more than a chunk.
+    terminals = new Terminals({
+      node,
+      tmux,
+      sessions,
+      dir: join(root, "node", "run"),
+      pollMs: 1500,
+      input: { allowed: async () => true },
+    });
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
     cloud.send({ v: 1, type: "terminal.open", streamId: "st2", sessionId: "s1" });
     await cloud.waitFor("terminal.output", (m) => m.streamId === "st2");
-    const big = "x".repeat(3000);
-    for (let i = 0; i < 20; i++)
-      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: big });
-    await until(
-      () => cloud.messages("terminal.output").reduce((n, m) => n + m.data.length, 0) > 60_000,
-      20_000,
-    );
-    for (const m of cloud.messages("terminal.output"))
-      expect(Buffer.from(m.data, "base64").length).toBeLessThanOrEqual(16_384);
+    // The fake prints a pasted message back in one write: about 30 KB at once.
+    const lines = Array.from({ length: 30 }, (_, i) => `L${i}-${"x".repeat(990)}`);
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: lines.join("\n"),
+    });
+    const text = () =>
+      cloud
+        .messages("terminal.output")
+        .map((m) => Buffer.from(m.data, "base64").toString())
+        .join("");
+    await until(() => text().includes("L29-"), 20_000);
+    const sizes = cloud
+      .messages("terminal.output")
+      .map((m) => Buffer.from(m.data, "base64").length);
+    for (const size of sizes) expect(size).toBeLessThanOrEqual(TERMINAL_CHUNK_BYTES);
+    expect(sizes.filter((size) => size === TERMINAL_CHUNK_BYTES).length).toBeGreaterThan(0);
+    // Split, but nothing lost and in order.
+    const seqs = cloud.messages("terminal.output").map((m) => m.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => i));
+    for (const line of lines.slice(-3)) expect(text()).toContain(line);
   }, 40_000);
 });

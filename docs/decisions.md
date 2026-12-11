@@ -568,3 +568,14 @@ ADRs in `docs/adr/`. Newest last.
   live terminal: the node accepts it only for sessions it started, unsigned in
   the MVP (risk accepted, item 4 attack h6); signed approvals come with
   ADR-0003's device keys.
+- 2026-12-11 · Typing in the live terminal is off by default: unsigned
+  keystrokes reach the pane raw, past every guard `session.send` has, so the
+  operator turns it on with `devpit-node terminal input allow` (local file,
+  read on every keystroke, never synced). Supersedes the "risk accepted"
+  entry above; ADR-0003 amended.
+- 2026-12-11 · Terminal messages run in arrival order on one queue (the
+  node does not wait for a handler, so keystrokes reordered and a close could
+  overtake an open). A stream pipes the pane before its snapshot, so output in
+  between is sent twice rather than lost, and starts polling after the
+  snapshot. At startup the node unpipes its sessions' panes and removes stale
+  stream files, for a node that died with a stream open.

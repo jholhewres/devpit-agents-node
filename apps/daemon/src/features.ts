@@ -11,6 +11,7 @@ import {
   Memory,
   SecretStore,
   Sessions,
+  TerminalInputConsent,
   Terminals,
   Tmux,
   Turns,
@@ -113,9 +114,17 @@ export async function features(
     logger,
     env: ctx.env,
   });
-  const terminals = new Terminals({ node, tmux, sessions, dir: ctx.paths.run, logger });
+  const terminals = new Terminals({
+    node,
+    tmux,
+    sessions,
+    dir: ctx.paths.run,
+    input: new TerminalInputConsent(ctx.paths.terminal),
+    logger,
+  });
   // Sessions outlive the node: running ones are taken back, vanished ones reported ended.
   await sessions.restore();
+  await terminals.reset();
 
   return async () => {
     await terminals.closeAll();

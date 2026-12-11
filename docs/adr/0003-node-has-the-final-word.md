@@ -27,3 +27,13 @@ keys. A device is enrolled on a node by a later flow the node verifies itself
 addition signed by an already enrolled device). Until a device is enrolled,
 the node refuses every signed allow-list and approval and keeps its local
 allow-list (`devpit-node folders`).
+
+## Amendment (2026-12-11): typing in the live terminal
+`terminal.input` carries raw keystrokes into a session's pane, CR and ESC
+included, so it can do what `session.send` may not (a `!` shell line, a slash
+command, an answer to a permission prompt). Until device keys exist it cannot
+be signed, so the node keeps it off: the web may watch a session's terminal,
+and types into it only after the operator runs `devpit-node terminal input
+allow` on the node (`deny` turns it off again, at once). With it on, the node
+still accepts input only for streams it opened on sessions it started, in
+arrival order, and logs the first keystroke and the bytes typed per stream.

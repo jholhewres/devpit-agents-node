@@ -1,4 +1,4 @@
-import { open, rm, stat } from "node:fs/promises";
+import { open, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { PROTOCOL_MAJOR, type TerminalOpen } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
@@ -7,6 +7,20 @@ import type { DevpitNode } from "../node.ts";
 import type { Sessions } from "./sessions.ts";
 import type { Tmux } from "./tmux.ts";
 
+/** Largest pane chunk sent in one terminal.output, in bytes (the wire allows more). */
+export const TERMINAL_CHUNK_BYTES = 16_384;
+/** Past this much pane output a stream closes; the web opens a new one from a fresh snapshot. */
+const MAX_STREAM_BYTES = 64 * 1024 * 1024;
+/** Most of the pane file read in one poll. */
+const READ_BYTES = 1024 * 1024;
+/** Lines of scrollback in a new stream's snapshot. */
+const SNAPSHOT_LINES = 200;
+const POLL_MS = 50;
+/** Terminal messages waiting their turn; past it, input is refused. */
+const MAX_QUEUED = 256;
+
+type CloseReason = "closed" | "session_ended" | "error";
+
 type Stream = {
   streamId: string;
   sessionId: string;
@@ -14,9 +28,14 @@ type Stream = {
   file: string;
   offset: number;
   seq: number;
-  timer: ReturnType<typeof setInterval>;
+  /** Set once the snapshot is out, so no piped byte goes before it. */
+  timer?: ReturnType<typeof setInterval>;
   reading: boolean;
   closed: boolean;
+  /** Bytes typed from the web, logged when the stream closes. */
+  typed: number;
+  /** The first refused keystroke is logged; the rest would only repeat it. */
+  refusedLogged: boolean;
 };
 
 export type TerminalsOptions = {
@@ -25,68 +44,122 @@ export type TerminalsOptions = {
   sessions: Sessions;
   dir: string;
   logger?: Logger;
-  /** Largest pane chunk sent in one terminal.output, in bytes. */
-  chunkBytes?: number;
-  /** Past this many bytes of pane output a stream closes; the web opens a new one (default 64 MiB). */
-  maxStreamBytes?: number;
   pollMs?: number;
+  /** Past this many bytes of pane output a stream closes (default 64 MiB). */
+  maxStreamBytes?: number;
+  /** The operator's consent to typing from the web; without it, streams are watch-only. */
+  input?: { allowed(): Promise<boolean> };
 };
 
 /** Live pane streams for the web (N3.6): only for sessions this node started. */
 export class Terminals {
   private streams = new Map<string, Stream>();
   private readonly log: Logger;
+  /**
+   * Every terminal message runs after the one before it, in the order it
+   * arrived: the node does not wait for a handler, so two keystrokes, or an
+   * open and a close, would otherwise race to tmux.
+   */
+  private queue: Promise<void> = Promise.resolve();
+  private queued = 0;
+  private stopped = false;
 
   constructor(private readonly options: TerminalsOptions) {
     this.log = options.logger ?? silentLogger;
     const { node } = options;
-    node.on("terminal.open", (m) => this.open(m));
-    node.on("terminal.input", async (m) => {
-      const stream = this.streams.get(m.streamId);
-      if (!stream) {
+    node.on("terminal.open", (m) => this.inOrder(() => this.open(m)));
+    node.on("terminal.input", (m) => {
+      if (this.queued >= MAX_QUEUED) {
         node.sendError(
-          { code: "unknown_stream", message: "No open terminal stream with that id." },
+          { code: "input_backlog", message: "The terminal is not keeping up; input dropped." },
           m.id,
           m.streamId,
         );
         return;
       }
-      const bytes = Buffer.from(m.data, "base64");
-      await options.tmux.bytes(stream.name, bytes.subarray(0, 12_288));
+      return this.inOrder(() => this.input(m.streamId, Buffer.from(m.data, "base64"), m.id));
     });
-    node.on("terminal.resize", async (m) => {
-      const stream = this.streams.get(m.streamId);
-      if (stream) await options.tmux.resize(stream.name, m.cols, m.rows);
+    node.on("terminal.resize", (m) =>
+      this.inOrder(async () => {
+        const stream = this.streams.get(m.streamId);
+        if (stream) await options.tmux.resize(stream.name, m.cols, m.rows);
+      }),
+    );
+    node.on("terminal.close", (m) => this.inOrder(() => this.close(m.streamId, "closed")));
+    options.sessions.onEnded((sessionId) => {
+      this.inOrder(() => this.closeSession(sessionId, "session_ended")).catch(() => {});
     });
-    node.on("terminal.close", (m) => this.close(m.streamId, "closed"));
-    const previous = options.sessions.onEnded;
-    options.sessions.onEnded = (sessionId) => {
-      previous?.(sessionId);
-      for (const stream of [...this.streams.values()]) {
-        if (stream.sessionId === sessionId)
-          this.close(stream.streamId, "session_ended").catch(() => {});
-      }
-    };
+  }
+
+  private inOrder(run: () => Promise<void>): Promise<void> {
+    this.queued++;
+    const next = this.queue.then(run).finally(() => {
+      this.queued--;
+    });
+    this.queue = next.catch((error) => {
+      this.log.error("terminal message failed", { error: (error as Error).message });
+    });
+    return next;
+  }
+
+  private async input(streamId: string, bytes: Uint8Array, re?: string): Promise<void> {
+    const { node, tmux, input } = this.options;
+    const stream = this.streams.get(streamId);
+    if (!stream) {
+      this.log.warn("terminal input refused: no such stream", { streamId });
+      node.sendError(
+        { code: "unknown_stream", message: "No open terminal stream with that id." },
+        re,
+        streamId,
+      );
+      return;
+    }
+    if (!(await input?.allowed())) {
+      if (!stream.refusedLogged)
+        this.log.warn("terminal input refused: typing from the web is off on this node", {
+          streamId,
+          sessionId: stream.sessionId,
+        });
+      stream.refusedLogged = true;
+      node.sendError(
+        {
+          code: "terminal_input_off",
+          message:
+            "Typing in the live terminal is off on this node. If you want it, run on the node: devpit-node terminal input allow",
+        },
+        re,
+        streamId,
+      );
+      return;
+    }
+    if (!stream.typed)
+      this.log.info("the web is typing in a live terminal", {
+        streamId,
+        sessionId: stream.sessionId,
+      });
+    stream.typed += bytes.length;
+    await tmux.bytes(stream.name, bytes);
   }
 
   private output(stream: Stream, bytes: Uint8Array): void {
-    const size = this.options.chunkBytes ?? 16_384;
-    for (let i = 0; i < bytes.length; i += size) {
+    for (let i = 0; i < bytes.length; i += TERMINAL_CHUNK_BYTES) {
       if (stream.closed) return;
       this.options.node.send({
         v: PROTOCOL_MAJOR,
         type: "terminal.output",
         streamId: stream.streamId,
         seq: stream.seq++,
-        data: Buffer.from(bytes.subarray(i, i + size)).toString("base64"),
+        data: Buffer.from(bytes.subarray(i, i + TERMINAL_CHUNK_BYTES)).toString("base64"),
       });
     }
   }
 
-  async open(message: TerminalOpen): Promise<void> {
+  private async open(message: TerminalOpen): Promise<void> {
     const { node, tmux, sessions } = this.options;
+    if (this.stopped) return;
     const name = sessions.tmuxName(message.sessionId);
     if (!name) {
+      this.log.warn("terminal open refused: no such session", { sessionId: message.sessionId });
       node.sendError(
         { code: "unknown_session", message: "No such session on this node." },
         message.id,
@@ -95,10 +168,8 @@ export class Terminals {
       return;
     }
     if (this.streams.has(message.streamId)) return;
-    for (const other of [...this.streams.values()]) {
-      if (other.sessionId === message.sessionId) await this.close(other.streamId, "closed");
-    }
-    if (message.cols && message.rows) await tmux.resize(name, message.cols, message.rows);
+    // One stream per session: the pane has one pipe.
+    await this.closeSession(message.sessionId, "closed");
     const file = join(this.options.dir, `term-${message.streamId}.out`);
     await writePrivateFile(file, "");
     const stream: Stream = {
@@ -110,12 +181,35 @@ export class Terminals {
       seq: 0,
       reading: false,
       closed: false,
-      timer: setInterval(() => this.read(stream), this.options.pollMs ?? 50),
+      typed: 0,
+      refusedLogged: false,
     };
     this.streams.set(message.streamId, stream);
-    const snapshot = (await tmux.capture(name, 200, true)).join("\r\n");
-    this.output(stream, new TextEncoder().encode(`\x1b[2J\x1b[H${snapshot}`));
-    await tmux.pipeToFile(name, file);
+    try {
+      if (message.cols && message.rows) await tmux.resize(name, message.cols, message.rows);
+      // Pipe first, then capture: what the pane prints in between is sent twice, never lost.
+      await tmux.pipeToFile(name, file);
+      const snapshot = (await tmux.capture(name, SNAPSHOT_LINES, true)).join("\r\n");
+      this.output(stream, new TextEncoder().encode(`\x1b[2J\x1b[H${snapshot}`));
+    } catch (error) {
+      this.log.error("terminal stream could not pipe the pane; closed", {
+        streamId: stream.streamId,
+        error: (error as Error).message,
+      });
+      await this.close(stream.streamId, "error");
+      return;
+    }
+    // Closed while the pipe was being set (session end, size limit, shutdown): undo it.
+    if (stream.closed) {
+      await tmux.unpipe(name).catch(() => {});
+      await rm(file, { force: true }).catch(() => {});
+      return;
+    }
+    stream.timer = setInterval(() => this.read(stream), this.options.pollMs ?? POLL_MS);
+    this.log.info("terminal stream opened", {
+      streamId: stream.streamId,
+      sessionId: stream.sessionId,
+    });
   }
 
   private async read(stream: Stream): Promise<void> {
@@ -125,7 +219,7 @@ export class Terminals {
       const size = (await stat(stream.file)).size;
       if (size <= stream.offset) return;
       // The pane's output file only grows while the stream is open: it is bounded.
-      if (size > (this.options.maxStreamBytes ?? 64 * 1024 * 1024)) {
+      if (size > (this.options.maxStreamBytes ?? MAX_STREAM_BYTES)) {
         this.log.warn("terminal stream reached its size limit; closed", {
           streamId: stream.streamId,
         });
@@ -134,7 +228,7 @@ export class Terminals {
       }
       const handle = await open(stream.file, "r");
       try {
-        const length = Math.min(size - stream.offset, 1024 * 1024);
+        const length = Math.min(size - stream.offset, READ_BYTES);
         const buffer = new Uint8Array(length);
         const { bytesRead } = await handle.read(buffer, 0, length, stream.offset);
         stream.offset += bytesRead;
@@ -149,18 +243,44 @@ export class Terminals {
     }
   }
 
-  async close(streamId: string, reason: "closed" | "session_ended" | "error"): Promise<void> {
+  private async closeSession(sessionId: string, reason: CloseReason): Promise<void> {
+    for (const stream of [...this.streams.values()]) {
+      if (stream.sessionId === sessionId) await this.close(stream.streamId, reason);
+    }
+  }
+
+  async close(streamId: string, reason: CloseReason): Promise<void> {
     const stream = this.streams.get(streamId);
     if (!stream) return;
     stream.closed = true;
     clearInterval(stream.timer);
     this.streams.delete(streamId);
+    this.log.info("terminal stream closed", {
+      streamId,
+      sessionId: stream.sessionId,
+      reason,
+      typedBytes: stream.typed,
+    });
     if (reason !== "session_ended") await this.options.tmux.unpipe(stream.name).catch(() => {});
     await rm(stream.file, { force: true }).catch(() => {});
     this.options.node.send({ v: PROTOCOL_MAJOR, type: "terminal.closed", streamId, reason });
   }
 
+  /**
+   * At startup, after sessions are restored: a node that stopped without
+   * closing its streams left their panes piped to files nobody reads.
+   */
+  async reset(): Promise<void> {
+    for (const name of await this.options.tmux.list().catch(() => [] as string[]))
+      await this.options.tmux.unpipe(name).catch(() => {});
+    const files = await readdir(this.options.dir).catch(() => [] as string[]);
+    for (const file of files.filter((f) => /^term-.+\.out$/.test(f)))
+      await rm(join(this.options.dir, file), { force: true }).catch(() => {});
+  }
+
+  /** At shutdown: closes every stream, and opens still queued do nothing. */
   async closeAll(): Promise<void> {
+    this.stopped = true;
     for (const id of [...this.streams.keys()]) await this.close(id, "closed");
   }
 }

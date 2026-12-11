@@ -43,7 +43,7 @@ Cloud → node
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1). |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. |
 | `session.read` | Read the screen; answered with `session.screen`. |
-| `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. |
+| `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. The node handles them in arrival order. One stream per session: opening one closes the session's other stream (`closed`). Input is refused (`terminal_input_off`) until the operator runs `devpit-node terminal input allow` on the node, and past a backlog (`input_backlog`). |
 
 Node → cloud
 
@@ -58,7 +58,7 @@ Node → cloud
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`. |
 | `session.screen` | The screen asked for by `session.read`. |
 | `session.ended` | Exit reason and code and the screen tail (feeds automatic reports). |
-| `terminal.output` / `terminal.closed` | Pane bytes for an open terminal, in order, the first chunk a snapshot; the stream's end. |
+| `terminal.output` / `terminal.closed` | Pane bytes for an open terminal, in order, the first chunk a snapshot (at most 16 KiB a chunk); the stream's end (`closed`, `session_ended`, or `error` when the pane could not be piped or passed 64 MiB of output: open a new stream). |
 | `error` | A request the node refused or failed (`re`, `code`, `message`, `subject`). |
 
 Signed approvals (`approval.request` / `approval.signed`) and `turn.steer`

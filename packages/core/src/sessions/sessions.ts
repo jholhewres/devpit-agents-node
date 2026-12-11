@@ -817,7 +817,7 @@ export class Sessions {
     await this.options.tmux.kill(s.name);
     this.options.mcp.revoke(s.token);
     this.live.delete(s.start.sessionId);
-    this.onEnded?.(s.start.sessionId);
+    for (const listener of this.endedListeners) listener(s.start.sessionId);
     this.options.node.send({
       v: PROTOCOL_MAJOR,
       type: "session.ended",
@@ -833,8 +833,13 @@ export class Sessions {
     this.log.info("session ended", { sessionId: s.start.sessionId, reason });
   }
 
-  /** Called when a session ends, for features tied to it (terminal streams). */
-  onEnded: ((sessionId: string) => void) | undefined;
+  private readonly endedListeners = new Set<(sessionId: string) => void>();
+
+  /** Calls `listener` when a session ends, for features tied to it (terminal streams). */
+  onEnded(listener: (sessionId: string) => void): () => void {
+    this.endedListeners.add(listener);
+    return () => this.endedListeners.delete(listener);
+  }
 
   /** The tmux name of a session this node started, if it is running. */
   tmuxName(sessionId: string): string | undefined {
