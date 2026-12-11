@@ -62,6 +62,11 @@ export class Terminals {
    */
   private queue: Promise<void> = Promise.resolve();
   private queued = 0;
+  /** Streams with an open or a close waiting in the queue: a close is queued once, and only for them. */
+  private opening = new Set<string>();
+  private closing = new Set<string>();
+  /** A backlog's refusals are logged once, until the queue drains. */
+  private backlogLogged = false;
   private stopped = false;
   private readonly unsubscribe: () => void;
 
@@ -70,6 +75,7 @@ export class Terminals {
     const { node } = options;
     node.on("terminal.open", (m) => {
       if (this.queued >= MAX_QUEUED) {
+        this.backlog("terminal.open");
         node.sendError(
           { code: "busy", message: "The node has too many terminal requests waiting." },
           m.id,
@@ -77,10 +83,12 @@ export class Terminals {
         );
         return;
       }
-      return this.inOrder(() => this.open(m));
+      this.opening.add(m.streamId);
+      return this.inOrder(() => this.open(m)).finally(() => this.opening.delete(m.streamId));
     });
     node.on("terminal.input", (m) => {
       if (this.queued >= MAX_QUEUED) {
+        this.backlog("terminal.input");
         node.sendError(
           { code: "input_backlog", message: "The terminal is not keeping up; input dropped." },
           m.id,
@@ -98,7 +106,15 @@ export class Terminals {
         if (stream) await options.tmux.resize(stream.name, m.cols, m.rows);
       });
     });
-    node.on("terminal.close", (m) => this.inOrder(() => this.close(m.streamId, "closed")));
+    node.on("terminal.close", (m) => {
+      // Nothing to close, or a close already waiting: not queued, so closes cannot pile up.
+      const known = this.streams.has(m.streamId) || this.opening.has(m.streamId);
+      if (!known || this.closing.has(m.streamId)) return;
+      this.closing.add(m.streamId);
+      return this.inOrder(() => this.close(m.streamId, "closed")).finally(() =>
+        this.closing.delete(m.streamId),
+      );
+    });
     this.unsubscribe = options.sessions.onEnded((sessionId) => {
       this.inOrder(() => this.closeSession(sessionId, "session_ended")).catch(() => {});
     });
@@ -108,11 +124,18 @@ export class Terminals {
     this.queued++;
     const next = this.queue.then(run).finally(() => {
       this.queued--;
+      if (!this.queued) this.backlogLogged = false;
     });
     this.queue = next.catch((error) => {
       this.log.error("terminal message failed", { error: (error as Error).message });
     });
     return next;
+  }
+
+  private backlog(type: string): void {
+    if (this.backlogLogged) return;
+    this.backlogLogged = true;
+    this.log.warn("terminal requests refused: too many waiting", { type, queued: this.queued });
   }
 
   private async input(streamId: string, bytes: Uint8Array, re?: string): Promise<void> {
@@ -245,6 +268,13 @@ export class Terminals {
 
   private async read(stream: Stream): Promise<void> {
     if (stream.reading || stream.closed) return;
+    // Pane output sent while offline would wait in the node's send queue and push out the
+    // reports it owes the cloud: the stream ends, and the web opens a new one once back.
+    if (this.options.node.connection?.online === false) {
+      this.log.info("terminal stream closed: the node is offline", { streamId: stream.streamId });
+      await this.close(stream.streamId, "error");
+      return;
+    }
     stream.reading = true;
     try {
       const size = (await stat(stream.file)).size;

@@ -579,3 +579,9 @@ ADRs in `docs/adr/`. Newest last.
   between is sent twice rather than lost, and starts polling after the
   snapshot. At startup the node unpipes its sessions' panes and removes stale
   stream files, for a node that died with a stream open.
+- 2026-12-11 · A terminal stream ends (`error`) when the node goes offline:
+  pane output queued while offline would push the reports the node owes the
+  cloud out of its bounded send queue; the web opens a new stream once the
+  node is back. A close is queued only for a stream that is open or opening,
+  once, and backlog refusals are logged on the node (item 16 attack h1, h4,
+  h5).

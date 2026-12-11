@@ -43,7 +43,7 @@ Cloud → node
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1). |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. |
 | `session.read` | Read the screen; answered with `session.screen`. |
-| `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. The node handles them in arrival order. One stream per session: opening one closes the session's other stream (`closed`). Input is refused (`terminal_input_off`) until the operator runs `devpit-node terminal input allow` on the node, and past a backlog (`input_backlog`). |
+| `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. The node handles them in arrival order. One stream per session: opening one closes the session's other stream (`closed`). Input is refused (`terminal_input_off`) until the operator runs `devpit-node terminal input allow` on the node, and past a backlog (`input_backlog`); an open past the backlog gets `busy`, a resize is dropped. A stream ends with `error` when the node goes offline. |
 
 Node → cloud
 
