@@ -1,4 +1,4 @@
-import { CLI_MODE, PermissionError, PermissionPolicy } from "@devpit/node-core";
+import { above, CLI_MODE, PermissionError, PermissionPolicy } from "@devpit/node-core";
 import { permissionLevel } from "@devpit/protocol";
 import type { Command } from "../context.ts";
 
@@ -20,8 +20,14 @@ export const permissionsCommand: Command = async (args, ctx) => {
     ctx.err(USAGE);
     return 2;
   }
+  // Pulling the ceiling below the default pulls the default down with it: a revoke is never refused.
+  const lowersDefault = action === "ceiling" && above(current.default, level.data);
+  const next =
+    action === "ceiling"
+      ? { default: lowersDefault ? level.data : current.default, ceiling: level.data }
+      : { ...current, default: level.data };
   try {
-    await policy.set({ ...current, [action]: level.data });
+    await policy.set(next);
   } catch (error) {
     if (!(error instanceof PermissionError)) throw error;
     ctx.err(error.message);
@@ -32,5 +38,6 @@ export const permissionsCommand: Command = async (args, ctx) => {
       ? `Default: ${level.data}, for sessions started from now on.`
       : `Ceiling: ${level.data}. Running sessions above it end; new ones past it are refused.`,
   );
+  if (lowersDefault) ctx.out(`Default: ${level.data} too, since it cannot go past the ceiling.`);
   return 0;
 };

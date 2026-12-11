@@ -148,6 +148,8 @@ export class Sessions {
   private unwatchFolders: (() => void) | undefined;
   private detached = false;
   private modes?: { bin: string; modes: Promise<string[]> };
+  /** The ceiling last read, so a change made while the node runs is logged. */
+  private ceilingSeen?: PermissionLevel;
   /** The devpit MCP and hooks for sessions, on a private socket. */
   readonly channel: SessionChannel;
 
@@ -311,6 +313,7 @@ export class Sessions {
     }
     const running = new Set(await this.options.tmux.list());
     const { ceiling } = await this.options.permissions.get();
+    this.noteCeiling(ceiling);
     for (const id of ids) {
       if (!ID.test(id)) continue;
       const dir = join(this.options.sessionsDir, id);
@@ -511,6 +514,7 @@ export class Sessions {
     };
     try {
       // The level comes first: one the node refuses starts nothing.
+      this.noteCeiling((await this.options.permissions.get()).ceiling);
       const level = await this.options.permissions.resolve(
         start.permission,
         await this.permissionModes(bin),
@@ -764,6 +768,15 @@ export class Sessions {
     }
   }
 
+  private noteCeiling(ceiling: PermissionLevel): void {
+    if (this.ceilingSeen !== undefined && this.ceilingSeen !== ceiling)
+      this.log.warn("the node's permission ceiling changed", {
+        from: this.ceilingSeen,
+        to: ceiling,
+      });
+    this.ceilingSeen = ceiling;
+  }
+
   /** The permission modes the installed CLI lists, read once per binary. */
   private async permissionModes(bin: string): Promise<string[]> {
     if (this.modes?.bin !== bin) {
@@ -848,9 +861,8 @@ export class Sessions {
 
   private async pollOnce(): Promise<void> {
     // The operator's ceiling is the final word for running sessions too.
-    const { ceiling } = this.live.size
-      ? await this.options.permissions.get()
-      : { ceiling: "full" as const };
+    const ceiling = this.live.size ? (await this.options.permissions.get()).ceiling : "full";
+    if (this.live.size) this.noteCeiling(ceiling);
     for (const s of [...this.live.values()]) {
       if (s.ending || !s.ready) continue;
       if (s.level && above(s.level, ceiling)) {
