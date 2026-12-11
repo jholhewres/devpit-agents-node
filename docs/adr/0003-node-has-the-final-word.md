@@ -63,7 +63,7 @@ Anything else is critical by the node's policy: a push, a pull request, a
 deploy, production, a deletion or other destructive command, root, a write
 over the network, anything outside the scope, or a prompt the node cannot
 read plainly. Such an answer is refused (`needs_operator`) and goes to the
-operator, until approvals signed by an enrolled device exist. A `no` is always
-taken. The agent's level and the node's ceiling still hold, since an answer
+operator, until approvals signed by an enrolled device exist. A `no` is taken
+whatever the action. The agent's level and the node's ceiling still hold, since an answer
 never changes them. The node logs every answer with who gave it, on whose
 behalf, its basis and ref, the choice and the action.

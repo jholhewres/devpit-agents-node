@@ -932,7 +932,7 @@ export class Sessions {
    * Why the node leaves an agent's answer to the operator, if it does: the
    * operator has not allowed it here, the session is not of an Assistant chain,
    * it would switch the mode, or a `yes` would allow more than a read, test,
-   * edit or local commit in scope. A `no` is always taken.
+   * edit or local commit in scope. A `no` is taken whatever the action.
    */
   private async agentRefusal(
     s: Live,
