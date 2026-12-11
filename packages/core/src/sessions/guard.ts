@@ -51,6 +51,15 @@ const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-fil
 /** Flags that make a read-only command write, run a command or read a file it names. */
 const WRITING_FLAGS =
   /^(-exec|-execdir|-ok|-okdir|-delete|-fprint|-fprint0|-fprintf|-fls|--pre|--pre-glob|--output)(=|$)/;
+/**
+ * Per command, flags that write a file or run a program, short ones also inside
+ * a flag group (`tree -ao x` is `tree -a -o x`).
+ */
+const COMMAND_WRITES: Record<string, RegExp> = {
+  rg: /^--(?:hostname-bin|pre|pre-glob)(?:=|$)/,
+  tree: /^-[^-]*[oR]|^--output(?:=|$)/,
+  file: /^-[^-]*C|^--compile$/,
+};
 /** Anything that chains, substitutes, redirects or expands: such a command is never read-only here. */
 const SHELL = /[;&|`$<>(){}\\~\n\r*?[\]!#]/;
 
@@ -94,8 +103,8 @@ export function readsInside(command: string, cwd: string, folder: string): boole
   const [name, ...args] = argv ?? [];
   if (!name || !READ_ONLY.has(name)) return false;
   if (name === "git" && !GIT_READS.has(args.shift() ?? "")) return false;
-  // tree -o writes its listing to a file.
-  if (name === "tree" && args.some((a) => /^-o|^--output/.test(a))) return false;
+  const writes = COMMAND_WRITES[name];
+  if (writes && args.some((a) => writes.test(a))) return false;
   for (const arg of args) {
     if (arg.startsWith("-")) {
       if (WRITING_FLAGS.test(arg)) return false;

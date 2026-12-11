@@ -793,3 +793,16 @@ ADRs in `docs/adr/`. Newest last.
   already presses Enter only after re-reading the dialog with the selection
   on the chosen option. A blank `session.send` is refused (`empty_text`),
   and the node never presses Enter after typing nothing.
+- 2026-12-11 · Item 30's attack confirmed three holes in what an agent may
+  approve, each now a regression test in `packages/core/test/security/`:
+  `rg --hostname-bin=<program>` and `tree -ao <file>` passed as reads (the
+  read-only list now names, per command, the flags that write or run, also
+  inside a flag group), and a file `CLAUDE.md` imports with `@path` passed
+  as a plain edit. For imports, the safest reading was taken: the node
+  follows the `@path` imports of every instruction file an agent there may
+  load (the folder's, at any depth, the folders above it, and
+  `~/.claude/CLAUDE.md`), five deep as Claude Code does; when the folder is
+  too big to look through (4,000 folders, `node_modules` and dot folders
+  skipped) or the imports too many, no edit is cleared. Not covered: the
+  instruction file of a `CLAUDE_CONFIG_DIR` other than `~/.claude`, which
+  the node's core does not read from the environment.

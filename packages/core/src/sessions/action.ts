@@ -1,6 +1,8 @@
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
-import { tryCanonical } from "../allowlist.ts";
+import { tryCanonical, within } from "../allowlist.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, readsInside, words } from "./guard.ts";
 
@@ -98,16 +100,111 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
   });
 }
 
-/** Whether a path in the folder configures a tool or steers an agent: a dot path, or CLAUDE.md / AGENTS.md. */
+/** How deep Claude Code follows imports, and how much the node reads to follow them. */
+const IMPORT_DEPTH = 5;
+const IMPORT_FILES = 256;
+const IMPORT_BYTES = 256 * 1024;
+/** Folders the node looks through for instruction files; past this it clears no edit. */
+const WALK_DIRS = 4000;
+
+/**
+ * Every instruction file an agent working in the folder may load: those in
+ * the folder at any depth (Claude Code loads a nested one when it works
+ * there), in each folder above it, and the user's own. Undefined when the
+ * folder is too big to look through.
+ */
+function instructionFiles(folder: string): string[] | undefined {
+  const found = [join(homedir(), ".claude", "CLAUDE.md")];
+  for (let dir = dirname(folder); ; dir = dirname(dir)) {
+    for (const name of ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]) found.push(join(dir, name));
+    if (dirname(dir) === dir) break;
+  }
+  const queue = [folder];
+  for (let seen = 0; queue.length; seen++) {
+    if (seen >= WALK_DIRS) return undefined;
+    const dir = queue.shift() ?? "";
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      // Links are not followed: the walk stays in the folder.
+      if (entry.isDirectory()) {
+        if (entry.name === ".claude") found.push(join(path, "CLAUDE.md"));
+        else if (!entry.name.startsWith(".") && entry.name !== "node_modules") queue.push(path);
+      } else if (STEERING_FILES.test(entry.name)) found.push(path);
+    }
+  }
+  return found;
+}
+
+/** The `@path` imports of an instruction file, resolved; code blocks and spans import nothing. */
+function importsOf(file: string): string[] {
+  let text: string;
+  try {
+    if (statSync(file).size > IMPORT_BYTES) return [];
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  const prose = text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ");
+  const out: string[] = [];
+  for (const m of prose.matchAll(/(?:^|\s)@([^\s`'"()<>]+)/g)) {
+    const target = m[1] ?? "";
+    if (target.startsWith("~/")) out.push(join(homedir(), target.slice(2)));
+    else out.push(isAbsolute(target) ? target : join(dirname(file), target));
+  }
+  return out;
+}
+
+/**
+ * The files the instruction files pull in with `@path`, resolved and followed
+ * as deep as Claude Code does: they steer agents as much as the instruction
+ * files themselves. Undefined when the node could not look through them all.
+ */
+function imported(folder: string): Set<string> | undefined {
+  const roots = instructionFiles(folder);
+  if (!roots) return undefined;
+  const found = new Set<string>();
+  let level = roots;
+  let read = 0;
+  for (let depth = 0; depth <= IMPORT_DEPTH && level.length; depth++) {
+    const next: string[] = [];
+    for (const file of level) {
+      if (read++ >= IMPORT_FILES) return undefined;
+      for (const target of importsOf(file)) {
+        const real = tryCanonical(target);
+        if (!real || found.has(real)) continue;
+        found.add(real);
+        next.push(real);
+      }
+    }
+    level = next;
+  }
+  return found;
+}
+
+/**
+ * Whether a path in the folder configures a tool or steers an agent: a dot
+ * path, CLAUDE.md / AGENTS.md, or a file an instruction file imports. Not
+ * cleared when the node cannot tell.
+ */
 function steering(path: string, folder: string): boolean {
   // Both as named and as resolved: a link in the folder could lead to `.git/config`.
   const real = tryCanonical(path);
-  return [path, ...(real ? [real] : [])].some(
+  const named = [path, ...(real ? [real] : [])].some(
     (p) =>
       relative(folder, p)
         .split(sep)
         .some((part) => part.startsWith(".")) || STEERING_FILES.test(basename(p)),
   );
+  // A path the node cannot resolve is not cleared.
+  if (named || !real) return true;
+  if (!within(real, folder)) return false;
+  return imported(folder)?.has(real) ?? true;
 }
 
 /**

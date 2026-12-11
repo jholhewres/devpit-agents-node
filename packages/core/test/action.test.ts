@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   classifyRequest,
@@ -127,6 +127,32 @@ describe("what a permission request would let happen", () => {
       approvable: false,
     });
     expect(read(write("src/readme.md"))).toMatchObject({ approvable: false });
+  });
+
+  test("abuse case: files the agents' instructions import, however deep, go to the operator; code is no import", async () => {
+    await mkdir(join(folder, "pkg", "docs"), { recursive: true });
+    await writeFile(
+      join(folder, "pkg", "CLAUDE.md"),
+      "Rules: @docs/rules.md\n```\n@docs/example.md\n```\nand `@docs/inline.md`",
+    );
+    await writeFile(join(folder, "pkg", "docs", "rules.md"), "More: @../../src/deep.md");
+    await writeFile(join(folder, "src", "deep.md"), "");
+    await writeFile(join(folder, "pkg", "docs", "example.md"), "");
+    await writeFile(join(folder, "pkg", "docs", "inline.md"), "");
+    expect(read(write("pkg/docs/rules.md")).approvable).toBe(false);
+    expect(read(write("src/deep.md")).approvable).toBe(false);
+    expect(read(write("pkg/docs/example.md")).approvable).toBe(true);
+    expect(read(write("pkg/docs/inline.md")).approvable).toBe(true);
+  });
+
+  test("abuse case: in a folder too big to look through for instruction files, no edit is cleared", async () => {
+    const big = join(folder, "vendor");
+    await Promise.all(
+      Array.from({ length: 4000 }, (_, i) => mkdir(join(big, `d${i}`), { recursive: true })),
+    );
+    expect(read(write("src/a.ts"))).toMatchObject({ action: { inScope: true }, approvable: false });
+    await rm(big, { recursive: true, force: true });
+    expect(read(write("src/a.ts")).approvable).toBe(true);
   });
 
   test("abuse case: a read that writes a file is not a read", () => {
