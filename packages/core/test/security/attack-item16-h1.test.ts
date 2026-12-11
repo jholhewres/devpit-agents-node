@@ -20,6 +20,7 @@ test("devflow h1: a flood of terminal.close behind a stuck tmux call stays withi
       handlers.set(type, handler);
     },
     send: () => true,
+    noteTerminalInput: () => {},
     sendError: () => {},
   } as unknown as DevpitNode;
   let release: () => void = () => {};

@@ -10,7 +10,9 @@ import { join } from "node:path";
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
  * starting on "No, exit"; choosing No exits with 1. With FAKE_MENU=1 it then
  * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved);
- * FAKE_MENU=after-start shows it right after firing SessionStart. `--help`
+ * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
+ * draws a permission dialog (FAKE_PERMISSION=edit for the edit one) whose
+ * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed. `--help`
  * lists the permission modes, $FAKE_MODES (comma separated) when set.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
@@ -87,12 +89,54 @@ async function menu() {
   process.stdout.write("\\x1b[2J\\x1b[H");
 }
 if (process.env.FAKE_MENU === "1") await menu();
+let dialog = false;
+let prompts = 0;
+/** A permission dialog as Claude Code 2.1 draws it; FAKE_PERMISSION=edit draws the edit one. */
+async function permission() {
+  const edit = process.env.FAKE_PERMISSION === "edit";
+  const question = edit ? "Do you want to create a.txt?" : "Do you want to proceed?";
+  const options = edit
+    ? ["Yes", "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)", "No"]
+    : ["Yes", "Yes, and always allow access to /srv/zz from this project", "Yes, and switch to auto mode \\u00b7 auto mode handles these prompts for you", "No"];
+  let at = 0;
+  const step = ++prompts;
+  const render = () =>
+    process.stdout.write(
+      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file" : "Bash command") + "\\n echo step-" + step + "\\n " + question + "\\n" +
+        options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o).join("\\n") +
+        "\\n\\n tab to amend \\u00b7 esc to cancel\\n",
+    );
+  dialog = true;
+  render();
+  process.stdin.setRawMode(true);
+  let typed = "";
+  const chose = await new Promise((resolve) => {
+    const on = (data) => {
+      const keys = String(data);
+      if (keys.includes("\\x1b[B") || keys.includes("\\x1bOB")) { at = Math.min(at + 1, options.length - 1); render(); }
+      else if (keys.includes("\\x1b[A") || keys.includes("\\x1bOA")) { at = Math.max(at - 1, 0); render(); }
+      else if (keys.includes("\\r")) { process.stdin.off("data", on); resolve(at + 1); }
+      else typed += keys;
+    };
+    process.stdin.on("data", on);
+    hook("Notification", { message: "Claude needs your permission to use Bash" });
+  });
+  process.stdin.setRawMode(false);
+  dialog = false;
+  if (process.env.FAKE_CLAUDE_LOG) {
+    await Bun.write(process.env.FAKE_CLAUDE_LOG + ".chose", String(chose));
+    if (typed) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".typed", typed);
+  }
+  process.stdout.write("\\x1b[2J\\x1b[H");
+  console.log("CHOSE<<" + chose + ">>");
+}
 let paste = null;
 async function handle(text) {
   console.log("GOT<<" + text + ">>");
   // process.exit drops writes still queued: a long answer would lose its end.
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
+  if (text.includes("please-permission")) { await permission(); await hook("Stop"); return; }
   await hook("Stop");
 }
 async function onLine(line) {
@@ -112,6 +156,8 @@ async function onLine(line) {
 let buffer = "";
 let lines = Promise.resolve();
 process.stdin.on("data", (data) => {
+  // A dialog reads its own keys.
+  if (dialog) return;
   buffer += String(data);
   for (let i = buffer.indexOf("\\n"); i >= 0; i = buffer.indexOf("\\n")) {
     const line = buffer.slice(0, i);

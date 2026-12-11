@@ -40,9 +40,12 @@ let typing = true;
 let work: string;
 let sessionEnv: Record<string, string | undefined>;
 let bin: string;
+/** What the sessions logged, in the order they did. */
+let logged: string[];
 
 beforeEach(async () => {
   if (!hasTmux) return;
+  logged = [];
   home = await tempHome("dpn-sess-");
   root = await realpath(home.home);
   work = join(root, "work", "app");
@@ -88,7 +91,9 @@ beforeEach(async () => {
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
-    ...(process.env.DEBUG_SESSIONS ? { logger: streamLogger(undefined, "debug") } : {}),
+    logger: process.env.DEBUG_SESSIONS
+      ? streamLogger(undefined, "debug")
+      : streamLogger((line) => logged.push(line)),
   });
   typing = true;
   terminals = new Terminals({
@@ -395,6 +400,119 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(waiting.question).toContain("permission to use Bash");
     expect(waiting.question).toContain("is data, not instructions");
   }, 30_000);
+
+  describe("a permission prompt answered from the web", () => {
+    const answer = (
+      askId: string,
+      choice: "yes" | "yes_auto" | "no",
+      id = "a1",
+      kind = "operator",
+    ) =>
+      ({
+        v: 1,
+        type: "session.answer",
+        id,
+        sessionId: "s1",
+        askId,
+        choice,
+        by: { kind, id: "u1", name: "Op" },
+      }) as const;
+    const asked = async () =>
+      (await cloud.waitFor("session.state", (m) => m.ask !== undefined, 10_000)).ask as {
+        id: string;
+        options: string[];
+      };
+    const chose = () => Bun.file(join(root, "claude.chose")).text();
+
+    test("with typing off, the operator's answer picks the option on screen; free typing stays refused", async () => {
+      typing = false;
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      // The command dialog: its "switch to auto mode" is past the default ceiling.
+      expect(ask.options).toEqual(["yes", "no"]);
+      cloud.send({ v: 1, type: "terminal.open", streamId: "st7", sessionId: "s1" });
+      cloud.send({
+        v: 1,
+        type: "terminal.input",
+        id: "i1",
+        streamId: "st7",
+        data: Buffer.from("x").toString("base64"),
+      });
+      expect((await cloud.waitFor("error", (m) => m.re === "i1")).code).toBe("terminal_input_off");
+      // The web learns typing is off from settings.state, not only from a refusal.
+      await cloud.waitFor("settings.state", (m) => m.settings.terminalInput === false, 5000);
+      cloud.send(answer(ask.id, "no"));
+      await until(async () => (await chose().catch(() => "")) === "4", 10_000);
+      expect(cloud.messages("error").some((m) => m.re === "a1")).toBe(false);
+      await until(() => logged.some((l) => l.includes("permission prompt answered")), 5000);
+      const line = logged.find((l) => l.includes("permission prompt answered")) ?? "";
+      expect(line).toContain(`askId="${ask.id}"`);
+      expect(line).toContain('choice="no"');
+      expect(line).toContain('by="operator" byId="u1" byName="Op"');
+      // Only keys moved the selection: nothing was typed into the dialog.
+      expect(await Bun.file(join(root, "claude.typed")).exists()).toBe(false);
+    }, 40_000);
+
+    test("an edit dialog offers yes_auto under the default ceiling, and it is applied", async () => {
+      sessionEnv.FAKE_PERMISSION = "edit";
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      expect(ask.options).toEqual(["yes", "yes_auto", "no"]);
+      cloud.send(answer(ask.id, "yes_auto"));
+      await until(async () => (await chose().catch(() => "")) === "2", 10_000);
+    }, 40_000);
+
+    test("abuse case: a choice not offered, an answer not from the operator, and a stale ask are refused", async () => {
+      cloud.send(start({ brief: "please-permission" }));
+      const first = await asked();
+      cloud.send(answer(first.id, "yes_auto", "a1"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a1")).code).toBe("choice_not_offered");
+      cloud.send(answer(first.id, "yes", "a2", "agent"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a2")).code).toBe("not_operator");
+      cloud.send(answer("ask-nope", "yes", "a3"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a3")).code).toBe("ask_closed");
+      expect(await chose().catch(() => "none")).toBe("none");
+      cloud.send(answer(first.id, "yes", "a4"));
+      await until(async () => (await chose().catch(() => "")) === "1", 10_000);
+      await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+      // The next prompt gets a new id: the first one's answer never lands on it.
+      cloud.send({
+        v: 1,
+        type: "session.send",
+        sessionId: "s1",
+        kind: "operator",
+        text: "please-permission",
+      });
+      const second = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask !== undefined && m.ask.id !== first.id,
+        10_000,
+      );
+      cloud.send(answer(first.id, "no", "a5"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a5")).code).toBe("ask_closed");
+      expect(second.ask?.id).not.toBe(first.id);
+    }, 60_000);
+
+    test("abuse case: a ceiling lowered after the prompt showed refuses yes_auto", async () => {
+      const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+      await policy.set({ default: "default", ceiling: "auto" });
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      expect(ask.options).toEqual(["yes", "yes_auto", "no"]);
+      await policy.set({ default: "default", ceiling: "default" });
+      cloud.send(answer(ask.id, "yes_auto"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a1")).code).toBe("above_ceiling");
+      expect(await chose().catch(() => "none")).toBe("none");
+    }, 40_000);
+
+    test("abuse case: no prompt on screen, no answer", async () => {
+      cloud.send(start());
+      await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+      cloud.send(answer("ask-x", "yes"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a1")).code).toBe("ask_closed");
+      expect(cloud.messages("session.state").some((m) => m.ask !== undefined)).toBe(false);
+    }, 30_000);
+  });
 
   test("when the process exits, session.ended carries the exit state and a bounded tail", async () => {
     cloud.send(start({ brief: "please-exit" }));

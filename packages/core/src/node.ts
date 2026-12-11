@@ -41,6 +41,7 @@ export class DevpitNode {
   readonly connection: Connection;
   readonly log: Logger;
   private detected: Detected = { clis: [], tmux: { installed: false } };
+  private terminalInput: boolean | undefined;
   private handlers = new Map<string, MessageHandler>();
   private counters = { sessions: () => 0, turns: () => 0 };
   private healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -194,7 +195,19 @@ export class DevpitNode {
       nodeVersion: this.options.version,
       detected: this.detected,
       folders: this.allowList.list(),
+      terminalInput: this.terminalInput,
     });
+  }
+
+  /**
+   * Notes whether the web may type into live terminals, as last read from the
+   * operator's setting; a change goes out in settings.state, so the web shows
+   * the terminal read-only before anything is refused.
+   */
+  noteTerminalInput(allowed: boolean): void {
+    if (this.terminalInput === allowed) return;
+    this.terminalInput = allowed;
+    if (this.connection.online) this.sendSettings();
   }
 
   sendSettings(re?: string): void {

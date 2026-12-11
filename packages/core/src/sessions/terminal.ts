@@ -156,7 +156,9 @@ export class Terminals {
       );
       return;
     }
-    if (!(await input?.allowed())) {
+    const allowed = (await input?.allowed()) ?? false;
+    node.noteTerminalInput(allowed);
+    if (!allowed) {
       if (!stream.refusedLogged)
         this.log.warn("terminal input refused: typing from the web is off on this node", {
           streamId,
@@ -210,6 +212,7 @@ export class Terminals {
       return;
     }
     if (this.streams.has(message.streamId)) return;
+    if (this.options.input) node.noteTerminalInput(await this.options.input.allowed());
     // One stream per session: the pane has one pipe.
     await this.closeSession(message.sessionId, "closed");
     // closeAll ran during the await: it could not see this stream.

@@ -679,3 +679,15 @@ ADRs in `docs/adr/`. Newest last.
   caller never gives an agent more than its own scope. These tools are
   refused on a host that sets no guard for them.
 
+- 2026-12-11 · The operator answers a session's permission prompt from the
+  web even with typing off (protocol 1.2, agreed with the cloud):
+  `session.state.ask` carries the prompt the node reads off the screen, and
+  `session.answer` picks one of its options. The node never types an answer.
+  It re-reads the screen, moves the CLI's own selection and presses Enter,
+  so free typing stays refused. `yes_auto` is offered only for a "switch to
+  accept edits / auto mode" option within the ceiling, and is checked again
+  at answer time. The "always allow … from this project" option is never
+  offered, because it writes a standing rule into the project. Each prompt
+  gets a new id, and its body is part of what tells two prompts apart, so a
+  stale answer never lands on the next one. Only `by.kind: operator` may
+  answer for now; an answer from an agent is refused (`not_operator`).

@@ -27,6 +27,7 @@ test("devflow h4: keystrokes refused past the backlog leave a record on the node
       handlers.set(type, handler);
     },
     send: () => true,
+    noteTerminalInput: () => {},
     sendError: (error: { code: string }) => {
       errors.push(error.code);
     },

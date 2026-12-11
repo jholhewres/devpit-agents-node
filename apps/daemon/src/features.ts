@@ -149,12 +149,15 @@ export async function features(
     logger,
     env: ctx.env,
   });
+  const consent = new TerminalInputConsent(ctx.paths.terminal);
+  // Known from the start, so the web opens a terminal read-only when typing is off.
+  node.noteTerminalInput(await consent.allowed());
   const terminals = new Terminals({
     node,
     tmux,
     sessions,
     dir: ctx.paths.run,
-    input: new TerminalInputConsent(ctx.paths.terminal),
+    input: consent,
     logger,
   });
   // Sessions outlive the node: running ones are taken back, vanished ones reported ended.

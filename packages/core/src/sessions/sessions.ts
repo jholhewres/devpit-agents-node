@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -6,6 +7,7 @@ import {
   type PermissionLevel,
   PROTOCOL_MAJOR,
   permissionLevel,
+  type SessionAnswer,
   type SessionSend,
   type SessionStart,
   type SessionStateKind,
@@ -32,6 +34,7 @@ import type { DevpitNode } from "../node.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { childEnv } from "../turns.ts";
+import { type AskOption, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
 import {
@@ -99,6 +102,12 @@ type Live = {
   saving: Promise<void>;
   /** States reported since this node tracked it. */
   reported?: number;
+  /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
+  ask?: { id: string; fingerprint: string; options: AskOption[] };
+  /** The prompt last answered, so the moment it takes to close is not read as a new one. */
+  answered?: { fingerprint: string; at: number };
+  /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
+  askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
   menuSince?: number;
 };
@@ -166,6 +175,16 @@ export class Sessions {
     node.on("session.start", (m) => this.start(m));
     node.on("session.stop", (m) => this.stop(m.sessionId));
     node.on("session.send", (m) => this.send(m));
+    node.on("session.answer", (m) => {
+      this.answer(m).catch((error: Error) => {
+        this.log.error("permission answer failed", { error: error.message });
+        node.sendError(
+          { code: "ask_closed", message: "The node could not answer that prompt." },
+          m.id,
+          m.sessionId,
+        );
+      });
+    });
     node.on("session.read", async (m) => {
       const s = this.live.get(m.sessionId);
       if (!s?.ready)
@@ -268,6 +287,15 @@ export class Sessions {
         : {}),
       ...(error ? { error } : {}),
       ...(s.level ? { permission: s.level } : {}),
+      ...(s.ask
+        ? {
+            ask: {
+              id: s.ask.id,
+              kind: "permission" as const,
+              options: s.ask.options.map((o) => o.choice),
+            },
+          }
+        : {}),
     });
   }
 
@@ -753,6 +781,7 @@ export class Sessions {
         }
         return;
       case "UserPromptSubmit":
+        s.ask = undefined;
         if (s.state !== "busy") this.state(s, "busy");
         return;
       case "Notification": {
@@ -760,10 +789,12 @@ export class Sessions {
           typeof body.message === "string" ? body.message : "The session is waiting for input.";
         // Claude Code also notifies when it is merely idle; that is not a question.
         if (/waiting for your input/i.test(text) && s.state === "idle") return;
+        await this.readAsk(s, true);
         this.state(s, "waiting", text);
         return;
       }
       case "Stop": {
+        s.ask = undefined;
         const next = s.queue.shift();
         if (next !== undefined) {
           await this.type(s, next);
@@ -773,6 +804,96 @@ export class Sessions {
         return;
       }
     }
+  }
+
+  /**
+   * Reads the permission dialog on a session's screen into `ask`: a new one gets
+   * a new id; one gone clears it. Unless `quiet`, a change is reported at once.
+   */
+  private async readAsk(s: Live, quiet = false): Promise<void> {
+    const parsed = parseAsk(await this.options.tmux.screen(s.name));
+    const recent =
+      parsed !== undefined &&
+      s.answered?.fingerprint === parsed.fingerprint &&
+      Date.now() - s.answered.at < 3000;
+    if (!parsed || recent) {
+      if (!s.ask || (s.askMissed = (s.askMissed ?? 0) + 1) < 2) return;
+      s.ask = undefined;
+      // Answered at the terminal: the CLI has moved on.
+      if (!quiet) this.state(s, s.state === "waiting" ? "busy" : s.state);
+      return;
+    }
+    s.askMissed = 0;
+    if (s.ask?.fingerprint === parsed.fingerprint) return;
+    const { ceiling } = await this.options.permissions.get();
+    // A switch to a mode past the ceiling is never offered.
+    const options = parsed.options.filter((o) => !o.grants || !above(o.grants, ceiling));
+    s.ask = {
+      id: `ask-${randomBytes(9).toString("base64url")}`,
+      fingerprint: parsed.fingerprint,
+      options,
+    };
+    if (!quiet) this.state(s, "waiting", parsed.question);
+  }
+
+  /**
+   * The operator's answer to an open permission prompt, whatever the web-typing
+   * setting: it only moves the CLI's own selection and presses Enter, never types.
+   */
+  async answer(m: SessionAnswer): Promise<void> {
+    const refuse = (code: string, message: string) =>
+      this.options.node.sendError({ code, message }, m.id, m.sessionId);
+    if (m.by.kind !== "operator")
+      return refuse("not_operator", "Only the operator answers a session's permission prompt.");
+    const s = this.live.get(m.sessionId);
+    const ask = s?.ask;
+    if (!s || s.ending || !ask || ask.id !== m.askId)
+      return refuse("ask_closed", "That permission prompt is no longer open.");
+    const option = ask.options.find((o) => o.choice === m.choice);
+    if (!option) return refuse("choice_not_offered", "That prompt does not offer this answer.");
+    if (option.grants && above(option.grants, (await this.options.permissions.get()).ceiling))
+      return refuse("above_ceiling", `The node's ceiling does not allow "${option.text}".`);
+    // Taken before any key goes out: a second answer to the same prompt finds it closed.
+    if (s.ask !== ask) return refuse("ask_closed", "That permission prompt is no longer open.");
+    s.ask = undefined;
+    s.answered = { fingerprint: ask.fingerprint, at: Date.now() };
+    // One answer at a time, after any typing in progress.
+    const chosen = this.choose(s, ask.fingerprint, option.index);
+    s.typing = chosen.then(
+      () => undefined,
+      () => undefined,
+    );
+    if (!(await chosen)) {
+      // Still on screen, it is read again as a new prompt.
+      s.answered = undefined;
+      return refuse("ask_closed", "That permission prompt is no longer open.");
+    }
+    this.log.info("permission prompt answered", {
+      sessionId: m.sessionId,
+      askId: m.askId,
+      choice: m.choice,
+      option: option.text.slice(0, 200),
+      by: m.by.kind,
+      ...(m.by.id ? { byId: m.by.id } : {}),
+      ...(m.by.name ? { byName: m.by.name } : {}),
+    });
+    this.state(s, "busy");
+  }
+
+  /** Moves the dialog's selection to option `index` and confirms it, while it is still that dialog. */
+  private async choose(s: Live, fingerprint: string, index: number): Promise<boolean> {
+    await s.typing;
+    for (let step = 0; step < 8; step++) {
+      const shown = parseAsk(await this.options.tmux.screen(s.name));
+      if (!shown || shown.fingerprint !== fingerprint || shown.selected === undefined) return false;
+      if (shown.selected === index) {
+        await this.options.tmux.keys(s.name, "Enter");
+        return true;
+      }
+      await this.options.tmux.keys(s.name, shown.selected < index ? "Down" : "Up");
+      await Bun.sleep(60);
+    }
+    return false;
   }
 
   private noteCeiling(ceiling: PermissionLevel): void {
@@ -897,6 +1018,7 @@ export class Sessions {
         await this.end(s, "exited", Number.isFinite(recorded) ? recorded : pane.status);
         continue;
       }
+      if (s.state === "busy" || s.state === "waiting") await this.readAsk(s);
       if (s.state === "starting" && Date.now() - s.startedAt < 60_000) {
         const screen = await this.options.tmux.screen(s.name);
         if (TRUST_PROMPT.test(screen.join("\n"))) {

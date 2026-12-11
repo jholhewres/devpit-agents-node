@@ -83,6 +83,7 @@ export class SettingsStore {
     nodeVersion: string;
     detected: Detected;
     folders: string[];
+    terminalInput?: boolean | undefined;
   }): NodeSettings {
     return {
       name: this.value.name ?? base.defaultName,
@@ -94,6 +95,7 @@ export class SettingsStore {
       tmux: base.detected.tmux,
       allowList: { folders: base.folders, signed: false },
       limits: this.limits,
+      ...(base.terminalInput !== undefined ? { terminalInput: base.terminalInput } : {}),
     };
   }
 }

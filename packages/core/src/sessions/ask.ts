@@ -1,0 +1,89 @@
+import type { PermissionLevel, SessionAsk } from "@devpit/protocol";
+
+type AskChoice = SessionAsk["options"][number];
+
+/** One option of a permission dialog the operator may pick from the web. */
+export type AskOption = {
+  choice: AskChoice;
+  /** Its number on screen. */
+  index: number;
+  text: string;
+  /** The level a "switch to … mode" option puts the session at. */
+  grants?: PermissionLevel;
+};
+
+/** A permission dialog as read from a session's screen. */
+export type ParsedAsk = {
+  /** Its question and option texts, to tell one dialog from the next. */
+  fingerprint: string;
+  question: string;
+  options: AskOption[];
+  /** The option number the CLI's selection is on. */
+  selected: number | undefined;
+};
+
+const QUESTION = /^\s*(Do you want to .{1,300}\?)\s*$/;
+const OPTION = /^\s*(\u276f)?\s*(\d)\.\s+(.+?)\s*$/;
+/** The rule the CLI draws above a dialog. */
+const BORDER = /^\s*\u2500{8,}\s*$/;
+
+/** The dialog's body (the command or the edit it asks about), up to the rule above it; none without one. */
+function bodyOf(lines: string[], question: number): string[] {
+  for (let i = question - 1; i >= Math.max(0, question - 40); i--)
+    if (BORDER.test(lines[i] ?? "")) return lines.slice(i + 1, question).map((l) => l.trim());
+  return [];
+}
+
+/** The mode a "Yes, and switch to … mode" option turns on, as a level. */
+function grantOf(text: string): PermissionLevel | undefined {
+  const mode = /^Yes, and switch to (.+)$/i.exec(text)?.[1];
+  if (!mode) return undefined;
+  if (/^accept edits\b/i.test(mode)) return "default";
+  if (/^auto mode\b/i.test(mode)) return "auto";
+  return undefined;
+}
+
+/**
+ * The permission dialog Claude Code shows at the bottom of a screen, if any:
+ * "Do you want to …?" with numbered options. Only Yes, No and a "switch to
+ * accept edits / auto mode" option are offered; one that saves a standing rule
+ * ("always allow … from this project") never is. Screen text is data: it only
+ * picks among options the CLI itself draws.
+ */
+export function parseAsk(lines: string[]): ParsedAsk | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const question = QUESTION.exec(lines[i] ?? "")?.[1];
+    if (!question) continue;
+    const drawn: { index: number; text: string }[] = [];
+    let selected: number | undefined;
+    for (const line of lines.slice(i + 1)) {
+      const option = OPTION.exec(line);
+      if (!option) break;
+      const index = Number(option[2]);
+      if (option[1]) selected = index;
+      drawn.push({ index, text: option[3] ?? "" });
+    }
+    const options: AskOption[] = [];
+    const yes = drawn.find((o) => /^yes$/i.test(o.text));
+    if (yes) options.push({ choice: "yes", ...yes });
+    const switching = drawn.find((o) => grantOf(o.text));
+    if (switching)
+      options.push({ choice: "yes_auto", ...switching, grants: grantOf(switching.text) });
+    const no = drawn.find((o) => /^no\b/i.test(o.text));
+    if (no) options.push({ choice: "no", ...no });
+    // Not a permission dialog the node knows unless it offers both Yes and No.
+    if (!yes || !no) return undefined;
+    return {
+      // The body tells two prompts with the same question apart.
+      fingerprint: [
+        ...bodyOf(lines, i),
+        question,
+        ...drawn.map((o) => `${o.index}.${o.text}`),
+      ].join("\n"),
+      question,
+      options,
+      selected,
+    };
+  }
+  return undefined;
+}
