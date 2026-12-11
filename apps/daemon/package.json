@@ -1,0 +1,14 @@
+{
+  "name": "devpit-node",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "devpit-node": "./src/main.ts"
+  },
+  "dependencies": {
+    "@devpit/node-core": "workspace:*",
+    "@devpit/protocol": "workspace:*"
+  }
+}

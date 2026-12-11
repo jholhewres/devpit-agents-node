@@ -1,0 +1,28 @@
+// Compiles the devpit-node binary: `bun run build [--target bun-linux-x64] [--outfile path]`.
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: {
+    target: { type: "string" },
+    outfile: { type: "string" },
+  },
+});
+
+const root = new URL("../../../", import.meta.url).pathname;
+const suffix = values.target ? `-${values.target.replace(/^bun-/, "")}` : "";
+const outfile = values.outfile ?? `${root}dist/devpit-node${suffix}`;
+
+const args = [
+  "bun",
+  "build",
+  "--compile",
+  "--minify",
+  "--sourcemap",
+  `${root}apps/daemon/src/main.ts`,
+];
+if (values.target) args.push(`--target=${values.target}`);
+args.push("--outfile", outfile);
+
+const proc = Bun.spawnSync(args, { stdout: "inherit", stderr: "inherit" });
+process.exitCode = proc.exitCode ?? 1;
