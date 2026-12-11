@@ -45,7 +45,7 @@ export function learnBrief(start: SessionStart): string {
 }
 
 /** What the `brief` tool answers a session: its task and how to report. */
-export function briefText(start: SessionStart, brief: string): string {
+export function briefText(start: SessionStart, brief: string, withProfile = true): string {
   return [
     `Session ${start.sessionId} of task ${start.taskId}, in ${start.folder}.`,
     start.project ? `Project: ${start.project.name} (${start.project.id}).` : "",
@@ -53,7 +53,7 @@ export function briefText(start: SessionStart, brief: string): string {
     "",
     brief,
     "",
-    start.projectProfile ? profileBlock(start.projectProfile) : "",
+    withProfile && start.projectProfile ? profileBlock(start.projectProfile) : "",
     "",
     "Report with the devpit `report` tool (done, blocked or question) when your part is finished.",
   ]

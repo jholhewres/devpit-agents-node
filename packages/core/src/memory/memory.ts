@@ -433,11 +433,15 @@ export class Memory {
         `Session report (task ${identity.taskId ?? "?"}): ${summary}`,
         "summary",
       ).then(
-        () =>
+        (outcome) => {
+          // A refusal is an outcome, not a throw: it is already logged as one.
+          if (!outcome.ok) return;
           this.log.info("saved a session report in its project's memory", {
             sessionId: identity.sessionId,
             projectId: identity.projectId,
-          }),
+            id: /memory (\S+) in/.exec(outcome.content[0]?.text ?? "")?.[1],
+          });
+        },
         (error: Error) =>
           this.log.warn("could not save the report summary", { error: error.message }),
       );

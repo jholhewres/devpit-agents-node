@@ -601,3 +601,10 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · A learn session's project and company come from its learn
   target (falling back to session.start's own), so its memory_save in the
   project and company scopes and its report summary land where it learns.
+- 2026-12-11 · A project's profile follows the node's project binding, like
+  project memory: a session gets it in its `brief` answer only when the node
+  bound it to the project (its folder inside the project's), a turn only when
+  it is a technical turn of a project, and `project_profile_save` is
+  forwarded only from a learn session bound to the project it learns
+  (item 17 attack h1, h2). A report summary is logged as saved, with its
+  memory id, only when the save succeeded (h4).

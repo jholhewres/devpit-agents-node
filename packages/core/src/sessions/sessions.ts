@@ -155,14 +155,18 @@ export class Sessions {
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
     mcp.guard("project_profile_save", (_args, identity) => {
       const s = this.sessionOf(identity);
-      return s?.start.purpose === "learn"
+      // Only for the project the node bound the session to: its folder is inside that project's.
+      const learning = s?.start.purpose === "learn" ? s.start.learn?.project?.id : undefined;
+      return learning !== undefined && identity.projectId === learning
         ? undefined
         : "Only a learn session saves a project profile, for the project it is learning.";
     });
     mcp.register("brief", async (_args, identity) => {
       const s = this.sessionOf(identity);
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
-      return textOutcome(briefText(s.start, s.brief), true);
+      // The profile goes with project memory: only to a session bound to its project.
+      const bound = identity.projectId !== undefined && identity.projectId === s.start.project?.id;
+      return textOutcome(briefText(s.start, s.brief, bound), true);
     });
     mcp.register("session_screen", async (args, identity) => {
       const s = this.owned(identity, String(args.sessionId));

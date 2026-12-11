@@ -348,8 +348,8 @@ export class Turns {
               type: "text",
               text: [
                 turnInput(message.input),
-                // Project knowledge, read like project memory: by technical turns only.
-                message.projectProfile && message.agent.type === "technical"
+                // Project knowledge, read like project memory: by technical turns of the project only.
+                message.projectProfile && message.project && message.agent.type === "technical"
                   ? profileBlock(message.projectProfile)
                   : "",
                 memory ? markData(memory, "devpit:memory") : "",
