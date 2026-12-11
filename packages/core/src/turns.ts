@@ -13,6 +13,7 @@ import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
+import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
@@ -73,7 +74,7 @@ export type TurnsOptions = {
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
-  /** Memory text for the system prompt (ADR-0008); absent when memory is off. */
+  /** Memory text for the turn's input, fenced there as data (ADR-0008); absent when memory is off. */
   memory?: (identity: ProcessIdentity, query: string) => Promise<string | undefined>;
   logger?: Logger;
   timeoutMs?: number;
@@ -295,7 +296,7 @@ export class Turns {
         nodeId: this.options.nodeId,
         dir: filesDir,
         root: this.options.runDir,
-        systemPrompt: turnSystemPrompt(message, memory),
+        systemPrompt: turnSystemPrompt(message),
         logger: this.log,
         ...(this.options.commands ? { commands: this.options.commands } : {}),
       });
@@ -337,7 +338,18 @@ export class Turns {
 
       const user = {
         type: "user",
-        message: { role: "user", content: [{ type: "text", text: turnInput(message.input) }] },
+        // Memory others wrote reaches the turn as data in its input, never in the system prompt.
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: memory
+                ? `${turnInput(message.input)}\n\n${markData(memory, "devpit:memory")}`
+                : turnInput(message.input),
+            },
+          ],
+        },
       };
       proc.stdin.write(`${JSON.stringify(user)}\n`);
       await proc.stdin.end();

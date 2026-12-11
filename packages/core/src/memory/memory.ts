@@ -29,19 +29,26 @@ export function scopesFor(identity: ProcessIdentity): { read: Scope[]; write: Sc
   add("operator", identity.accountId, identity.category === "assistant");
   if (inTurn) add("agent", identity.agentId, true);
   add("task", identity.taskId, true);
-  const inProject = technical && identity.projectId !== undefined && ID.test(identity.projectId);
+  const ofProject = identity.projectId !== undefined && ID.test(identity.projectId);
+  const inProject = technical && ofProject;
   if (inProject) add("project", identity.projectId, true);
-  add("company", identity.companyId, inProject);
+  // Company memory is read by processes of one of its projects, written by technical ones.
+  if (ofProject) add("company", identity.companyId, inProject);
   return { read, write };
 }
 
 const index = z.record(z.string(), z.string());
+/** Memories the node keeps in all; a looping process cannot fill the disk past it. */
+const MAX_MEMORIES = 20_000;
+/** Hits asked of the backend per scope, before the node keeps only its own. */
+const FETCH_LIMIT = 50;
+const DENIED = "No memory with that id in a scope this process can write.";
 
 export type MemoryOptions = {
   backend: MemoryBackend;
   dir: string;
   logger?: Logger;
-  /** Characters of memory put in a turn's system prompt. */
+  /** Characters of memory put in a turn's input. */
   contextBudget?: number;
 };
 
@@ -49,6 +56,7 @@ export type MemoryOptions = {
 export class Memory {
   private ids: Record<string, string> | undefined;
   private readonly log: Logger;
+  private refusalLogged = new Map<string, number>();
 
   constructor(private readonly options: MemoryOptions) {
     this.log = options.logger ?? silentLogger;
@@ -63,13 +71,46 @@ export class Memory {
     return dir;
   }
 
+  /**
+   * The id index, the scope boundary. A file that cannot be read or parsed
+   * fails closed: rewriting it would drop every memory's owner.
+   */
   private async loadIds(): Promise<Record<string, string>> {
     if (!this.ids) {
-      const data = await readJson(join(this.options.dir, "index.json")).catch(() => undefined);
+      const path = join(this.options.dir, "index.json");
+      let data: unknown;
+      try {
+        data = await readJson(path);
+      } catch (error) {
+        this.log.error("memory index unreadable; memory is off until it is fixed", {
+          error: (error as Error).message,
+        });
+        throw error;
+      }
       const parsed = index.safeParse(data ?? {});
-      this.ids = parsed.success ? parsed.data : {};
+      if (!parsed.success) {
+        this.log.error("memory index invalid; memory is off until it is fixed", { path });
+        throw new Error(`Invalid memory index at ${path}`);
+      }
+      this.ids = parsed.data;
     }
     return this.ids;
+  }
+
+  /** A refusal, logged at most once a minute per process and scope (never the content). */
+  private denied(identity: ProcessIdentity, what: string, message: string) {
+    const who = `${identity.category}:${identity.agentId ?? identity.sessionId ?? "?"}:${what}`;
+    const now = Date.now();
+    if (now - (this.refusalLogged.get(who) ?? 0) > 60_000) {
+      this.refusalLogged.set(who, now);
+      this.log.warn("memory refused", {
+        category: identity.category,
+        agentId: identity.agentId,
+        sessionId: identity.sessionId,
+        what,
+      });
+    }
+    return errorOutcome(message, "scope_denied");
   }
 
   private async saveIds(): Promise<void> {
@@ -84,13 +125,26 @@ export class Memory {
   ) {
     const scope = scopesFor(identity).write.find((s) => s.kind === scopeKind);
     if (!scope)
-      return errorOutcome(`This process cannot write the ${scopeKind} scope.`, "scope_denied");
+      return this.denied(identity, scopeKind, `This process cannot write the ${scopeKind} scope.`);
+    const ids = await this.loadIds();
+    if (Object.keys(ids).length >= MAX_MEMORIES)
+      return errorOutcome("The node's memory is full; forget some memories first.", "limit");
     const dir = this.scopeDir(scope);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const id = await this.options.backend.save(dir, content, category);
-    const ids = await this.loadIds();
+    // Anchored may merge a save into a memory it already has: one another scope
+    // owns stays that scope's.
+    const owner = ids[id];
+    if (owner !== undefined && owner !== key(scope)) {
+      this.log.warn("memory save resolved to a memory of another scope; ownership kept", {
+        scope: scopeKind,
+      });
+      return this.denied(identity, scopeKind, "That memory already belongs to another scope.");
+    }
     ids[id] = key(scope);
     await this.saveIds();
+    if (scope.kind === "operator")
+      this.log.info("operator memory saved", { category: identity.category, id });
     return textOutcome(`Saved ${category} memory ${id} in the ${scopeKind} scope.`);
   }
 
@@ -104,23 +158,13 @@ export class Memory {
     id: string,
     change: { content?: string; category?: MemoryCategory },
   ) {
-    if (!(await this.writableId(identity, id))) {
-      return errorOutcome(
-        "No memory with that id in a scope this process can write.",
-        "scope_denied",
-      );
-    }
+    if (!(await this.writableId(identity, id))) return this.denied(identity, "update", DENIED);
     await this.options.backend.update(id, change);
     return textOutcome(`Updated memory ${id}.`);
   }
 
   async forget(identity: ProcessIdentity, id: string) {
-    if (!(await this.writableId(identity, id))) {
-      return errorOutcome(
-        "No memory with that id in a scope this process can write.",
-        "scope_denied",
-      );
-    }
+    if (!(await this.writableId(identity, id))) return this.denied(identity, "forget", DENIED);
     await this.options.backend.forget(id);
     const ids = await this.loadIds();
     delete ids[id];
@@ -141,10 +185,12 @@ export class Memory {
     const limit = options.limit ?? 10;
     const found: (MemoryHit & { scope: MemoryScopeKind })[] = [];
     for (const scope of readable) {
+      // Anchored may file a memory outside its folder's project: ask for more than
+      // needed, so other scopes' hits cannot crowd this scope's out before the filter.
       const hits = await this.options.backend.search(
         this.scopeDir(scope),
         query,
-        limit,
+        Math.max(limit, FETCH_LIMIT),
         options.category,
       );
       for (const hit of hits)

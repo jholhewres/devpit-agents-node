@@ -12,6 +12,18 @@ type Pending = {
   timer: ReturnType<typeof setTimeout>;
 };
 
+/** What the sidecar inherits: enough to run, nothing that could point it at another store. */
+const SIDECAR_ENV = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR"];
+
+export type AnchoredOptions = {
+  /** The environment to take the sidecar's few variables from. */
+  env?: Record<string, string | undefined>;
+  /** The home of an Anchored already on the computer, whose model files are linked. */
+  personalHome?: string;
+  /** How long one call may take. */
+  timeoutMs?: number;
+};
+
 const decode = (s: string) =>
   s
     .replace(/&lt;/g, "<")
@@ -37,7 +49,7 @@ export class AnchoredBackend implements MemoryBackend {
     private readonly bin: string,
     private readonly home: string,
     logger?: Logger,
-    private readonly timeoutMs = 60_000,
+    private readonly options: AnchoredOptions = {},
   ) {
     this.log = logger ?? silentLogger;
   }
@@ -45,7 +57,7 @@ export class AnchoredBackend implements MemoryBackend {
   private shareModels(): void {
     const own = join(this.home, ".anchored", "data");
     mkdirSync(own, { recursive: true, mode: 0o700 });
-    const personal = join(homedir(), ".anchored", "data");
+    const personal = join(this.options.personalHome ?? homedir(), ".anchored", "data");
     for (const dir of ["onnx", "lib"]) {
       try {
         symlinkSync(join(personal, dir), join(own, dir));
@@ -55,13 +67,23 @@ export class AnchoredBackend implements MemoryBackend {
     }
   }
 
+  private sidecarEnv(): Record<string, string> {
+    const from = this.options.env ?? process.env;
+    const out: Record<string, string> = {};
+    for (const name of SIDECAR_ENV) {
+      const value = from[name];
+      if (value !== undefined) out[name] = value;
+    }
+    return out;
+  }
+
   private start(): Promise<void> {
     if (this.ready) return this.ready;
     this.ready = (async () => {
       this.shareModels();
       const proc = Bun.spawn([this.bin, "serve"], {
         cwd: this.home,
-        env: { ...process.env, HOME: this.home, ANCHORED_NO_AUTOUPDATE: "1" },
+        env: { ...this.sidecarEnv(), HOME: this.home, ANCHORED_NO_AUTOUPDATE: "1" },
         stdin: "pipe",
         stdout: "pipe",
         stderr: "ignore",
@@ -121,7 +143,7 @@ export class AnchoredBackend implements MemoryBackend {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error("anchored did not answer in time"));
-      }, this.timeoutMs);
+      }, this.options.timeoutMs ?? 60_000);
       this.pending.set(id, { resolve, reject, timer });
       try {
         this.write({ jsonrpc: "2.0", id, method, params });

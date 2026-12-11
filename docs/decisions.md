@@ -392,3 +392,20 @@ ADRs in `docs/adr/`. Newest last.
   unscoped (its own `scope: user`), whatever project it was saved under.
   The node's id index (memory id to scope) is the scope boundary: a hit
   counts only in the scope the node saved it to.
+- 2026-12-11 · Item 13 review:
+  - Memory reaches a turn as a fenced data block in its user input, not in
+    the system prompt: sessions and agents write it, so it never gets
+    system-prompt authority.
+  - Company memory is read only by processes of one of its projects, as
+    docs/mcp-tools.md says; technical ones write it.
+  - A save that Anchored resolves to a memory another scope owns is
+    refused and logged; ownership never moves.
+  - Searches ask Anchored for at least 50 hits per scope before the node's
+    own filter, so other scopes' look-alikes cannot crowd a scope out.
+  - An index.json that cannot be read or parsed turns memory off (logged)
+    instead of being rewritten empty.
+  - Refusals are logged once a minute per process and scope, never the
+    content; operator-scope saves are logged. At most 20 000 memories.
+  - The Anchored sidecar gets PATH, locale, TZ, TMPDIR and its own HOME
+    only, from the environment the embedder passes in.
+

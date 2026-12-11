@@ -11,7 +11,7 @@ const ROLE: Record<TurnStart["agent"]["type"], string> = {
 };
 
 /** The text appended to the CLI's system prompt for an agent turn. */
-export function turnSystemPrompt(start: TurnStart, memory?: string): string {
+export function turnSystemPrompt(start: TurnStart): string {
   const parts = [
     ROLE[start.agent.type],
     `Your name is ${JSON.stringify(start.agent.name)}.`,
@@ -26,7 +26,6 @@ export function turnSystemPrompt(start: TurnStart, memory?: string): string {
     parts.push(
       `This turn is about the company ${JSON.stringify(start.company.name)} (${start.company.id}).`,
     );
-  if (memory) parts.push(markData(memory, "devpit:memory"));
   return parts.join("\n\n");
 }
 

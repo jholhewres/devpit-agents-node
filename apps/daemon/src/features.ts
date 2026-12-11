@@ -33,13 +33,10 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
 
 function anchoredBin(ctx: CommandContext): string | undefined {
   if (ctx.config.anchored) return ctx.config.anchored;
-  return (
-    Bun.which("anchored", { PATH: ctx.env.PATH ?? "" }) ??
-    (() => {
-      const fallback = join(ctx.env.HOME || homedir(), ".anchored", "bin", "anchored");
-      return Bun.file(fallback).size > 0 ? fallback : undefined;
-    })()
-  );
+  const onPath = Bun.which("anchored", { PATH: ctx.env.PATH ?? "" });
+  if (onPath) return onPath;
+  const fallback = join(ctx.env.HOME || homedir(), ".anchored", "bin", "anchored");
+  return Bun.file(fallback).size > 0 ? fallback : undefined;
 }
 
 /** Starts the devpit MCP, memory and agent turns; returns how to stop them. */
@@ -59,7 +56,10 @@ export async function features(
   if (!bin) logger.warn("Anchored not found: memory lasts only while the node runs");
   const memory = new Memory({
     backend: bin
-      ? new AnchoredBackend(bin, join(ctx.paths.memory, "anchored-home"), logger)
+      ? new AnchoredBackend(bin, join(ctx.paths.memory, "anchored-home"), logger, {
+          env: ctx.env,
+          personalHome: ctx.env.HOME || homedir(),
+        })
       : new InMemoryBackend(),
     dir: ctx.paths.memory,
     logger,
@@ -80,7 +80,7 @@ export async function features(
     claudeBin: () =>
       ctx.config.claude ??
       node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path,
-    // The turn's system prompt fences it as data itself.
+    // The turn fences it as data in its input itself.
     memory: (identity, query) => memory.context(identity, query, undefined, false),
     logger,
     env: ctx.env,

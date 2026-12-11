@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AnchoredBackend,
@@ -9,6 +9,8 @@ import {
   type ProcessIdentity,
   scopesFor,
 } from "@devpit/node-core";
+import type { MemoryCategory } from "@devpit/protocol";
+import { fakeBin } from "./fake-bin.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -113,10 +115,64 @@ describe("memory scopes", () => {
     expect(scopesFor({ ...normal, companyId: "acme" }).write.map((s) => s.kind)).not.toContain(
       "company",
     );
+    // Company memory is read only by processes of one of its projects.
+    expect(scopesFor({ ...normal, companyId: "acme" }).read.map((s) => s.kind)).not.toContain(
+      "company",
+    );
+    expect(
+      scopesFor({ ...normal, companyId: "acme", projectId: "projF" }).read.map((s) => s.kind),
+    ).toContain("company");
   });
 });
 
+/** A backend that answers every save with one id, as a store that merges saves would. */
+class MergingBackend extends InMemoryBackend {
+  fixed: string | undefined;
+  override async save(scopeDir: string, content: string, category: MemoryCategory) {
+    const id = await super.save(scopeDir, content, category);
+    return this.fixed ?? id;
+  }
+}
+
 describe("abuse cases", () => {
+  test("a save that lands on another scope's memory does not take it over", async () => {
+    const backend = new MergingBackend();
+    const merged = new Memory({ backend, dir: join(home.home, "merged") });
+    const saved = await merged.save(assistant, "operator", "Never deploy on Friday", "decision");
+    backend.fixed = /memory (\S+)/.exec(saved.content[0]?.text ?? "")?.[1];
+    const takeover = await merged.save(normal, "agent", "Never deploy on Friday", "decision");
+    expect(takeover.error?.code).toBe("scope_denied");
+    expect((await merged.forget(normal, backend.fixed ?? "")).error?.code).toBe("scope_denied");
+    expect(await merged.context(normal, "deploy")).toContain("Never deploy on Friday");
+  });
+
+  test("other scopes' hits cannot crowd a scope's own out of a search", async () => {
+    await memory.save(assistant, "operator", "Standing rule: answer in English", "preference");
+    // Many look-alike memories in the agent's own scope; a shared backend ranks them first.
+    for (let i = 0; i < 30; i++)
+      await memory.save(
+        normal,
+        "agent",
+        `operator preferences and standing rules ${i}`,
+        "preference",
+      );
+    const hits = await memory.search(normal, "operator preferences and standing rules", {
+      scopes: ["operator"],
+      category: "preference",
+      limit: 10,
+    });
+    expect(hits.map((h) => h.content)).toContain("Standing rule: answer in English");
+  });
+
+  test("an index that cannot be read turns memory off instead of being rewritten", async () => {
+    const dir = join(home.home, "broken");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await Bun.write(join(dir, "index.json"), "{not json");
+    const broken = new Memory({ backend: new InMemoryBackend(), dir });
+    await expect(broken.save(assistant, "operator", "x", "fact")).rejects.toThrow();
+    expect(await Bun.file(join(dir, "index.json")).text()).toBe("{not json");
+  });
+
   test("updating or forgetting a memory of a scope the process cannot write is refused", async () => {
     const saved = await memory.save(
       assistant,
@@ -205,3 +261,64 @@ test.if(realAnchored)(
   },
   120_000,
 );
+
+describe("the Anchored sidecar, against a fake `anchored serve`", () => {
+  // Speaks MCP over stdio as Anchored does: ids in prose, hits as <hit> blocks, entities escaped.
+  const FAKE = `
+const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+require("node:fs").writeFileSync(process.env.HOME + "/env.json", JSON.stringify(Object.keys(process.env)));
+let buf = "";
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    const m = JSON.parse(line);
+    if (m.id === undefined) continue;
+    if (m.method === "initialize") { out({ jsonrpc: "2.0", id: m.id, result: {} }); continue; }
+    const { name, arguments: a } = m.params;
+    if (name === "anchored_save" && a.content === "CRASH") process.exit(3);
+    const text = name === "anchored_save"
+      ? "Saved memory 0123456789abcdef0123456789abcdef (fact)."
+      : '<hit id="h1" category="fact" score="0.9">a &amp; b &lt;c&gt; &quot;d&quot;</hit>';
+    out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text }] } });
+  }
+});`;
+
+  test("saves and searches parse Anchored's replies; the sidecar gets a minimal environment", async () => {
+    const script = join(home.home, "fake-anchored.js");
+    await Bun.write(script, FAKE);
+    const bin = await fakeBin(
+      join(home.home, "bin"),
+      "anchored",
+      `exec "${process.execPath}" "${script}"`,
+    );
+    const own = join(home.home, "anchored-home");
+    const backend = new AnchoredBackend(bin, own, undefined, {
+      env: {
+        PATH: process.env.PATH,
+        LANG: "C.UTF-8",
+        ANCHORED_REMOTE: "https://elsewhere",
+        SECRET_TOKEN: "x",
+      },
+      personalHome: join(home.home, "personal"),
+    });
+    try {
+      expect(await backend.save(join(home.home, "scope"), "hello", "fact")).toBe(
+        "0123456789abcdef0123456789abcdef",
+      );
+      const hits = await backend.search(join(home.home, "scope"), "q", 5);
+      expect(hits).toEqual([{ id: "h1", category: "fact", content: 'a & b <c> "d"', score: 0.9 }]);
+      const env: string[] = await Bun.file(join(own, "env.json")).json();
+      expect(env).not.toContain("ANCHORED_REMOTE");
+      expect(env).not.toContain("SECRET_TOKEN");
+      expect(env).toContain("HOME");
+      // A sidecar that dies fails the call in flight instead of hanging it.
+      await expect(backend.save(join(home.home, "scope"), "CRASH", "fact")).rejects.toThrow(
+        "anchored exited",
+      );
+    } finally {
+      backend.close();
+    }
+  });
+});
