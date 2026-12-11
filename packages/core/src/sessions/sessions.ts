@@ -34,6 +34,7 @@ import { childEnv } from "../turns.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
 import {
+  above,
   CLI_MODE,
   PermissionError,
   type PermissionPolicy,
@@ -309,6 +310,7 @@ export class Sessions {
       return;
     }
     const running = new Set(await this.options.tmux.list());
+    const { ceiling } = await this.options.permissions.get();
     for (const id of ids) {
       if (!ID.test(id)) continue;
       const dir = join(this.options.sessionsDir, id);
@@ -323,12 +325,16 @@ export class Sessions {
       const allowed = this.options.node.allowList.check(start.data.folder).ok;
       // Its MCP proxy and hooks reach only the socket it was started with.
       const reachable = data.data.channel === this.channel.path;
-      if (!running.has(name) || !allowed || !reachable) {
+      // One started before levels ran at default.
+      const permitted = !above(data.data.level ?? "default", ceiling);
+      if (!running.has(name) || !allowed || !reachable || !permitted) {
         if (running.has(name)) {
           this.log.warn(
-            allowed
-              ? "session's devpit MCP channel moved; ended"
-              : "session folder no longer allowed; ended",
+            !allowed
+              ? "session folder no longer allowed; ended"
+              : !permitted
+                ? "session's permission level is above the node's ceiling; ended"
+                : "session's devpit MCP channel moved; ended",
             { sessionId: id },
           );
           await this.options.tmux.kill(name);
@@ -622,6 +628,7 @@ export class Sessions {
         sessionId: start.sessionId,
         agentId: start.agentId,
         folder: folder.path,
+        permission: level,
       });
       this.watch();
       setTimeout(
@@ -839,8 +846,20 @@ export class Sessions {
   }
 
   private async pollOnce(): Promise<void> {
+    // The operator's ceiling is the final word for running sessions too.
+    const { ceiling } = this.live.size
+      ? await this.options.permissions.get()
+      : { ceiling: "full" as const };
     for (const s of [...this.live.values()]) {
       if (s.ending || !s.ready) continue;
+      if (s.level && above(s.level, ceiling)) {
+        this.log.warn("session's permission level is above the node's ceiling; ending it", {
+          sessionId: s.start.sessionId,
+          permission: s.level,
+        });
+        await this.end(s, "stopped");
+        continue;
+      }
       const pane = await this.options.tmux.pane(s.name);
       if (!pane) {
         await this.end(s, "lost");

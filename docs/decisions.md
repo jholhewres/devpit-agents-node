@@ -649,4 +649,15 @@ ADRs in `docs/adr/`. Newest last.
   CLI does not list in `--help`, is refused, never lowered: the cloud learns
   why. An unreadable file reads as default/default. Turns stay MCP-only in
   dontAsk; `--setting-sources ""` still keeps a repository's settings from
-  changing a session's mode.
+  changing a session's mode. Like the allow-list, the ceiling is the final
+  word for running sessions too: one above a lowered ceiling ends, and a
+  restart never takes it back. Each start logs its level locally.
+- 2026-12-11 · Known limits of the levels, accepted for the MVP: one ceiling
+  covers the whole node, not one per agent or folder; a session at `auto` or
+  `full` runs as the operator's account and could rewrite the node's own
+  files (permissions.json included), as it could any file, so raising the
+  ceiling is the operator's trust in every agent that may use it; the signed
+  approvals of ADR-0003 for critical actions are not wired into sessions yet.
+  The cloud is asked to confirm with the person any `agent_update` /
+  `agent_create` that raises a level, since the Assistant's input may carry
+  text from repositories.

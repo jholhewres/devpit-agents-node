@@ -28,7 +28,9 @@ export const permissionsCommand: Command = async (args, ctx) => {
     return 1;
   }
   ctx.out(
-    `${action === "default" ? "Default" : "Ceiling"}: ${level.data}. Sessions started from now on use it.`,
+    action === "default"
+      ? `Default: ${level.data}, for sessions started from now on.`
+      : `Ceiling: ${level.data}. Running sessions above it end; new ones past it are refused.`,
   );
   return 0;
 };

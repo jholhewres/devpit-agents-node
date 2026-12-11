@@ -262,6 +262,32 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).toEqual([]);
   });
 
+  test("abuse case: lowering the ceiling ends the sessions above it, restored or running", async () => {
+    const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+    await policy.set({ default: "default", ceiling: "full" });
+    cloud.send(start({ permission: "full" }));
+    cloud.send(start({ id: "req2", sessionId: "s2", permission: "auto" }));
+    await until(
+      () => cloud.messages("session.state").filter((m) => m.state === "idle").length >= 2,
+      15_000,
+    );
+    await sessions.detach();
+    await policy.set({ default: "default", ceiling: "auto" });
+    const again = restarted();
+    await again.restore();
+    // Never taken back, not even until the next poll.
+    expect(again.tmuxName("s1")).toBeUndefined();
+    expect((await cloud.waitFor("session.ended", (m) => m.sessionId === "s1")).reason).toBe(
+      "stopped",
+    );
+    expect(again.tmuxName("s2")).toBe("dp-s2");
+    await policy.set({ default: "default", ceiling: "default" });
+    expect((await cloud.waitFor("session.ended", (m) => m.sessionId === "s2")).reason).toBe(
+      "stopped",
+    );
+    await eventually(async () => !(await tmux.list()).length, 5000);
+  }, 40_000);
+
   test("the brief reaches the pane verbatim through a paste buffer", async () => {
     const brief = "Line one with 'quotes' and \"double\"\n\tLine two: $HOME `id` $(whoami)";
     cloud.send(start({ brief }));
