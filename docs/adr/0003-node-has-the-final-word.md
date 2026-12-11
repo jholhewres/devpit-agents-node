@@ -59,12 +59,17 @@ agent's answer only when all of these hold:
 - for `yes`, the node's own reading of the prompt is a read or an edit
   inside the session's folder. An edit does not count when it is to a file
   that configures a tool or steers an agent: a dot path (`.git/`, `.claude/`,
-  `.mcp.json`, `.husky/`), `CLAUDE.md` / `AGENTS.md`, or a file an
-  instruction file imports with `@path`; checked as named and as resolved,
+  `.mcp.json`, `.husky/`), `CLAUDE.md` / `AGENTS.md`, a file an
+  instruction file imports with `@path`, a file a dot entry links to, or a
+  file with a second name (a hard link); checked as named and as resolved,
   and not cleared when the node cannot tell (a folder too big to look
-  through). A read through git does not count either, since the
-  repository's config can name programs git runs, nor a read whose flags
-  write a file or run a program (`tree -o`, `rg --pre`, `rg --hostname-bin`).
+  through). No edit counts while the folder's own Claude settings set hooks
+  or turn on plugins: their commands run unasked after it. A read through
+  git does not count either, since the repository's config can name
+  programs git runs, nor a read whose flags write a file or run a program
+  (`tree -o`, `rg --pre`, `rg --hostname-bin`), nor a command on more than
+  one line. The node reads a command's words as the shell joins them
+  (`'-'exec` is `-exec`).
 
 The node reads a prompt from Claude Code's PermissionRequest hook, which
 reports the exact call: the tool, its input and its folder. The screen only

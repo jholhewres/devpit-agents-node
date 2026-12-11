@@ -83,16 +83,32 @@ function globBase(pattern: string): string {
   return base || (pattern.startsWith("/") ? "/" : ".");
 }
 
-/** The words of a plain command line: quotes kept as words, anything shell-like refused. */
+/**
+ * The words of a plain command line, as the shell joins them: quoted and bare
+ * pieces with no space between are one word (`'-'exec` is `-exec`). Anything
+ * shell-like is refused, and so is a line break or any other control
+ * character: a second line is a second command.
+ */
 export function words(command: string): string[] | undefined {
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(command.replaceAll("\t", " "))) return undefined;
   const out: string[] = [];
-  const re = /'([^']*)'|"([^"]*)"|(\S+)/g;
-  for (let m = re.exec(command); m; m = re.exec(command)) {
-    const word = m[1] ?? m[2] ?? m[3] ?? "";
-    if (m[3] !== undefined && (SHELL.test(word) || /['"]/.test(word))) return undefined;
-    if (m[2] !== undefined && /[$`\\]/.test(word)) return undefined;
-    out.push(word);
+  const piece = /([ \t]+)|'([^']*)'|"([^"]*)"|([^ \t'"]+)/y;
+  let word: string | undefined;
+  for (let at = 0; at < command.length; at = piece.lastIndex) {
+    piece.lastIndex = at;
+    const m = piece.exec(command);
+    // An unclosed quote.
+    if (!m) return undefined;
+    if (m[1] !== undefined) {
+      if (word !== undefined) out.push(word);
+      word = undefined;
+      continue;
+    }
+    if (m[3] !== undefined && /[$`\\]/.test(m[3])) return undefined;
+    if (m[4] !== undefined && SHELL.test(m[4])) return undefined;
+    word = (word ?? "") + (m[2] ?? m[3] ?? m[4] ?? "");
   }
+  if (word !== undefined) out.push(word);
   return out.length ? out : undefined;
 }
 

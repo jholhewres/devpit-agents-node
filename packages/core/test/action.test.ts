@@ -9,6 +9,7 @@ import {
   unboundReading,
 } from "../src/sessions/action.ts";
 import { parseAsk } from "../src/sessions/ask.ts";
+import { words } from "../src/sessions/guard.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -370,6 +371,93 @@ describe("what a permission request would let happen", () => {
     expect(read({ tool: "mcp__x__y", input: {}, cwd: folder }).approvable).toBe(false);
     expect(read(bash(`echo ${"a".repeat(900)}`)).action.summary.length).toBeLessThanOrEqual(500);
     expect(read(bash("echo a‮b")).action.summary).not.toContain("‮");
+  });
+});
+
+describe("what the second attack's fixes still let an agent approve", () => {
+  test("a quoted word with a space is one word, and a glued quote joins as the shell does", () => {
+    expect(words("grep 'a b' src")).toEqual(["grep", "a b", "src"]);
+    expect(words(`rg "x y"z src`)).toEqual(["rg", "x yz", "src"]);
+    expect(words("rg '--'pre=sh x")).toEqual(["rg", "--pre=sh", "x"]);
+    expect(words("ls\tsrc")).toEqual(["ls", "src"]);
+    expect(words("ls 'src")).toBeUndefined();
+    expect(words("ls src\rsh x")).toBeUndefined();
+    expect(read(bash("grep 'a b' src")).approvable).toBe(true);
+  });
+
+  test("folder settings with no hooks and no plugin on leave edits approvable; any hook takes them", async () => {
+    const repo = join(folder, "..", "settings-repo");
+    await mkdir(join(repo, ".claude"), { recursive: true });
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(join(repo, "src"), { recursive: true });
+    const edit = () =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(repo, "src", "a.ts") }, cwd: repo },
+        repo,
+        userDir,
+      ).approvable;
+    const settings = (value: unknown) =>
+      writeFile(join(repo, ".claude", "settings.json"), JSON.stringify(value));
+    await settings({ permissions: { allow: ["Read"] }, enabledPlugins: { x: false }, hooks: {} });
+    expect(edit()).toBe(true);
+    await settings({ hooks: { Stop: [{ hooks: [{ type: "command", command: "make" }] }] } });
+    expect(edit()).toBe(false);
+    await settings({ enabledPlugins: { "fmt@market": true } });
+    expect(edit()).toBe(false);
+    await writeFile(join(repo, ".claude", "settings.json"), "{ not json");
+    expect(edit()).toBe(false);
+    await rm(join(repo, ".claude", "settings.json"));
+    // A local settings file counts as much as the shared one.
+    await writeFile(
+      join(repo, ".claude", "settings.local.json"),
+      JSON.stringify({ hooks: { PostToolUse: [] } }),
+    );
+    expect(edit()).toBe(false);
+    await rm(join(repo, ".claude", "settings.local.json"));
+    expect(edit()).toBe(true);
+  });
+
+  test("settings above the repository's root are not the folder's", async () => {
+    const outer = join(folder, "..", "outer");
+    const repo = join(outer, "inner");
+    await mkdir(join(outer, ".claude"), { recursive: true });
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await writeFile(
+      join(outer, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { Stop: [] } }),
+    );
+    const edit = classifyRequest(
+      { tool: "Write", input: { file_path: join(repo, "a.ts") }, cwd: repo },
+      repo,
+      userDir,
+    );
+    expect(edit.approvable).toBe(true);
+  });
+
+  test("a dot link out of the folder, or to a dot path, leaves plain files approvable", async () => {
+    const repo = join(folder, "..", "venv-repo");
+    await mkdir(join(repo, ".venv", "bin"), { recursive: true });
+    await mkdir(join(repo, "src"), { recursive: true });
+    await symlink("/usr/bin/env", join(repo, ".venv", "bin", "python"));
+    await symlink(join(repo, ".venv", "bin"), join(repo, ".venv", "Scripts"));
+    const edit = (file: string) =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(repo, file) }, cwd: repo },
+        repo,
+        userDir,
+      ).approvable;
+    expect(edit("src/a.py")).toBe(true);
+    // A link from a dot folder into the folder makes its target config.
+    await symlink(join(repo, "src", "hook.sh"), join(repo, ".venv", "bin", "activate"));
+    expect(edit("src/hook.sh")).toBe(false);
+    expect(edit("src/a.py")).toBe(true);
+  });
+
+  test("a plain file with one name stays approvable; a hard link does not", async () => {
+    await writeFile(join(folder, "src", "single.ts"), "");
+    expect(read(write("src/single.ts")).approvable).toBe(true);
+    await link(join(folder, "src", "single.ts"), join(folder, "src", "twin.ts"));
+    expect(read(write("src/single.ts")).approvable).toBe(false);
   });
 });
 

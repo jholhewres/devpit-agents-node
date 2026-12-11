@@ -3,9 +3,12 @@ import {
   constants,
   type Dirent,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
+  readlinkSync,
   readSync,
+  type Stats,
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -131,10 +134,11 @@ function identity(path: string): string | undefined {
 
 /**
  * A path folded as a case-insensitive file system may see it: compatibility
- * Unicode form, then upper and lower case (`ß` and `SS` alike). Folding more
- * than the file system does only makes more names match.
+ * Unicode form, then lower, upper and lower case again (`ß`, `ẞ` and `SS`
+ * alike). Folding more than the file system does only makes more names match.
  */
-const folded = (path: string) => path.normalize("NFKC").toUpperCase().toLowerCase();
+const folded = (path: string) =>
+  path.normalize("NFKC").toLowerCase().toUpperCase().toLowerCase().normalize("NFKC");
 
 const isDirectory = (path: string) => {
   try {
@@ -203,15 +207,82 @@ function claudeFolder(dir: string, budget: { dirs: number }): string[] | undefin
   return done ? found : undefined;
 }
 
+/** How deep the node looks inside a dot folder for links out of it. */
+const DOT_DEPTH = 4;
+
+/**
+ * Where the dot entry at `path` (`.claude`, `.git`, `.husky`...) leads: its own
+ * target when it is a link, and the targets of the links inside it, down to
+ * DOT_DEPTH (git's object store, which holds no links, not walked). A tool
+ * reads its config through them, so a plain name there is the config too.
+ * False when the node could not look through it.
+ */
+function dotTargets(path: string, budget: { dirs: number }, out: string[]): boolean {
+  const target = (link: string) => {
+    const real = tryCanonical(link);
+    if (real) {
+      out.push(real);
+      return true;
+    }
+    // A dangling link: the file it names would be the config once written.
+    try {
+      const to = readlinkSync(link);
+      out.push(isAbsolute(to) ? to : join(dirname(link), to));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let stat: Stats;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    return ABSENT.has((error as NodeJS.ErrnoException).code ?? "");
+  }
+  if (stat.isSymbolicLink()) return target(path);
+  if (!stat.isDirectory()) return true;
+  const queue = [{ dir: path, depth: 0 }];
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    if (budget.dirs-- <= 0) return false;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(next.dir, { withFileTypes: true });
+    } catch (error) {
+      if (ABSENT.has((error as NodeJS.ErrnoException).code ?? "")) continue;
+      return false;
+    }
+    const git = basename(next.dir) === ".git";
+    for (const entry of entries) {
+      const child = join(next.dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        if (!target(child)) return false;
+      } else if (
+        entry.isDirectory() &&
+        next.depth + 1 < DOT_DEPTH &&
+        entry.name !== "node_modules" &&
+        !(git && (entry.name === "objects" || entry.name === "lfs"))
+      )
+        queue.push({ dir: child, depth: next.depth + 1 });
+    }
+  }
+  return true;
+}
+
 /**
  * Every instruction file an agent working in the folder may load: those in
  * the folder at any depth (Claude Code loads a nested one when it works
  * there), in each folder above it, and the user's own, with the rules under
- * each `.claude/rules`. Undefined when there are too many folders to look through.
+ * each `.claude/rules`; and where the folder's dot entries lead. Undefined
+ * when there are too many folders to look through.
  */
-function instructionFiles(folder: string, userDir: string): string[] | undefined {
+function instructionFiles(
+  folder: string,
+  userDir: string,
+): { files: string[]; dotTargets: string[] } | undefined {
   const budget = { dirs: WALK_DIRS };
+  const dotBudget = { dirs: WALK_DIRS };
   const found: string[] = [];
+  const targets: string[] = [];
   const claudeSeen = new Set<string>();
   /**
    * A `.claude` folder's files, each path once (the user's may also lie above
@@ -239,12 +310,49 @@ function instructionFiles(folder: string, userDir: string): string[] | undefined
     (name) => !name.startsWith(".") && name !== "node_modules",
     (path, entry, isFolder) => {
       // A `.claude` that is a link is still the one Claude Code loads.
+      if (entry.name.startsWith(".") && !dotTargets(path, dotBudget, targets)) complete = false;
       if (entry.name === ".claude" && (isFolder || isDirectory(path))) {
         if (!claude(path)) complete = false;
       } else if (!isFolder && STEERING_FILES.test(entry.name)) found.push(path);
     },
   );
-  return done && complete ? found : undefined;
+  return done && complete ? { files: found, dotTargets: targets } : undefined;
+}
+
+const TRAILING = new Set(")]}>'\"`*_.,;:!?|");
+
+/** A token without its trailing punctuation, in one pass from the end. */
+function withoutTrailing(token: string): string {
+  let end = token.length;
+  while (end > 0 && TRAILING.has(token.charAt(end - 1))) end--;
+  return token.slice(0, end);
+}
+
+/**
+ * A small file's text: undefined when absent, null when it is there but the
+ * node cannot read it whole. A FIFO or a device is never opened: reading one
+ * could block or never end.
+ */
+function readSmall(file: string): string | undefined | null {
+  let fd: number | undefined;
+  try {
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > IMPORT_BYTES) return null;
+    // Opened without blocking, and judged again on what was opened: it may have been swapped.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return null;
+    const buffer = Buffer.alloc(IMPORT_BYTES + 1);
+    let length = 0;
+    for (let n = 1; n > 0 && length < buffer.length; length += n)
+      n = readSync(fd, buffer, length, buffer.length - length, null);
+    if (length > IMPORT_BYTES) return null;
+    return buffer.toString("utf8", 0, length);
+  } catch (error) {
+    return ABSENT.has((error as NodeJS.ErrnoException).code ?? "") ? undefined : null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 /**
@@ -255,35 +363,17 @@ function instructionFiles(folder: string, userDir: string): string[] | undefined
  * node cannot read it whole.
  */
 function importsOf(file: string): string[] | undefined {
-  let text: string;
-  let fd: number | undefined;
-  try {
-    const stat = statSync(file);
-    if (stat.isDirectory()) return [];
-    // A FIFO or a device is never opened: reading one could block or never end.
-    if (!stat.isFile() || stat.size > IMPORT_BYTES) return undefined;
-    // Opened without blocking, and judged again on what was opened: it may have been swapped.
-    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return undefined;
-    const buffer = Buffer.alloc(IMPORT_BYTES + 1);
-    let length = 0;
-    for (let n = 1; n > 0 && length < buffer.length; length += n)
-      n = readSync(fd, buffer, length, buffer.length - length, null);
-    if (length > IMPORT_BYTES) return undefined;
-    text = buffer.toString("utf8", 0, length);
-  } catch (error) {
-    return ABSENT.has((error as NodeJS.ErrnoException).code ?? "") ? [] : undefined;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
+  if (isDirectory(file)) return [];
+  const text = readSmall(file);
+  if (text === null) return undefined;
+  if (text === undefined) return [];
   const out = new Set<string>();
   for (const m of text.matchAll(/(?:^|[\s([{<'"`*_>|,;:])@((?:\\ |[^\s])+)/g)) {
     const token = (m[1] ?? "").replace(/\\ /g, " ");
     for (const target of [
       token,
       token.replace(/#.*$/, ""),
-      token.replace(/[)\]}>'"`*_.,;:!?|]+$/, ""),
+      withoutTrailing(token),
       token.split(/[`'"()<>[\]{}#|*,;!?]/)[0] ?? "",
     ]) {
       if (!target) continue;
@@ -294,8 +384,11 @@ function importsOf(file: string): string[] | undefined {
   return [...out];
 }
 
-/** The files the instruction files import, by folded name and by identity. */
-type Imports = { names: Set<string>; ids: Set<string> };
+/**
+ * The files the instruction files import, by folded name and by identity, and
+ * where the folder's dot entries lead, by folded real path.
+ */
+type Imports = { names: Set<string>; ids: Set<string>; dotTargets: string[] };
 
 /**
  * The files the instruction files pull in with `@path`, resolved and followed
@@ -303,10 +396,14 @@ type Imports = { names: Set<string>; ids: Set<string> };
  * files themselves. Undefined when the node could not look through them all.
  */
 function imported(folder: string, userDir: string): Imports | undefined {
-  const roots = instructionFiles(folder, userDir);
-  if (!roots) return undefined;
-  const imports: Imports = { names: new Set(), ids: new Set() };
-  /** Protects a file under each of its names and its identity; false when it cannot be resolved. */
+  const found = instructionFiles(folder, userDir);
+  if (!found) return undefined;
+  const roots = found.files;
+  const imports: Imports = {
+    names: new Set(),
+    ids: new Set(),
+    dotTargets: found.dotTargets.map(folded),
+  };
   /** Protects a file under each of its names and its identity; its real path, or undefined. */
   const protect = (path: string) => {
     const real = tryCanonical(path);
@@ -356,9 +453,10 @@ function imported(folder: string, userDir: string): Imports | undefined {
 
 /**
  * Whether a path in the folder configures a tool or steers an agent: a dot
- * path, CLAUDE.md / AGENTS.md, or a file an instruction file imports, matched
- * by identity and by its name in any case or Unicode form. Not cleared when
- * the node cannot tell.
+ * path, CLAUDE.md / AGENTS.md, a file an instruction file imports (matched by
+ * identity and by its name in any case or Unicode form), a file a dot entry
+ * leads to, or a file with another name (a hard link). Not cleared when the
+ * node cannot tell.
  */
 function steering(path: string, folder: string, userDir: string): boolean {
   // Both as named and as resolved: a link in the folder could lead to `.git/config`.
@@ -372,10 +470,67 @@ function steering(path: string, folder: string, userDir: string): boolean {
   // A path the node cannot resolve is not cleared.
   if (named || !real) return true;
   if (!within(real, folder)) return false;
+  // A hard link is the same file under a name the node cannot list: `.git/config` maybe.
+  if (links(real) !== 1) return true;
   const imports = imported(folder, userDir);
   if (!imports) return true;
   const id = identity(real);
-  return imports.names.has(folded(real)) || (id !== undefined && imports.ids.has(id));
+  const name = folded(real);
+  return (
+    imports.names.has(name) ||
+    (id !== undefined && imports.ids.has(id)) ||
+    imports.dotTargets.some((t) => name === t || name.startsWith(t.endsWith(sep) ? t : t + sep))
+  );
+}
+
+const present = (path: string) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A file's link count: 1 for a plain file, 0 when it is not there yet, undefined when unknown. */
+function links(path: string): number | undefined {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() ? stat.nlink : 1;
+  } catch (error) {
+    return ABSENT.has((error as NodeJS.ErrnoException).code ?? "") ? 1 : undefined;
+  }
+}
+
+/**
+ * Whether the folder's own Claude settings set hooks or turn on plugins, at the
+ * folder and above it up to its repository's root (where Claude Code finds
+ * them), short of the operator's home: their commands run unasked after an
+ * edit and may run what it wrote. True when the node cannot tell.
+ */
+function folderHooks(folder: string): boolean {
+  const home = homedir();
+  for (let dir = folder; dir !== home; dir = dirname(dir)) {
+    for (const name of ["settings.json", "settings.local.json"]) {
+      const text = readSmall(join(dir, ".claude", name));
+      if (text === undefined) continue;
+      if (text === null) return true;
+      let settings: unknown;
+      try {
+        settings = JSON.parse(text);
+      } catch {
+        return true;
+      }
+      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return true;
+      const { hooks, enabledPlugins } = settings as Record<string, unknown>;
+      const set = (value: unknown, on: (v: unknown) => boolean) =>
+        value !== undefined &&
+        (typeof value !== "object" || value === null || Object.values(value).some(on));
+      if (set(hooks, () => true) || set(enabledPlugins, (v) => v !== false)) return true;
+    }
+    if (present(join(dir, ".git")) || dirname(dir) === dir) break;
+  }
+  return false;
 }
 
 /**
@@ -413,7 +568,10 @@ export function classifyRequest(
     const search = tool === "Glob" || tool === "Grep";
     return {
       action: { kind, inScope, summary: summaryOf(`${tool} ${path}`) },
-      approvable: inScope && !search && !(kind === "edit" && steering(resolved, folder, userDir)),
+      approvable:
+        inScope &&
+        !search &&
+        !(kind === "edit" && (steering(resolved, folder, userDir) || folderHooks(folder))),
     };
   }
   return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };

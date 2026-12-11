@@ -826,3 +826,29 @@ ADRs in `docs/adr/`. Newest last.
   NFKC and upper-then-lower case, so `ß` and `SS` match. Left as stated
   gaps: instruction files inside dot folders other than `.claude` and
   inside `node_modules` are not looked for.
+- 2026-12-11 · Item 30's second attack confirmed six holes, all fixed with
+  their exploits kept as regression tests:
+  - A second line rode an approvable read (`ls src` then `sh x.sh`).
+    Commands with a line break or any other control character are not
+    read.
+  - A quote glued to a flag (`'-'exec`, `'--'pre=sh`) hid it. Words are
+    now joined as the shell joins them.
+  - A hook from the folder's settings ran code after an approved edit to
+    `package.json`. While the folder's own `.claude/settings.json` or
+    `settings.local.json` (at the folder and above it, up to the
+    repository's root, short of the operator's home) sets hooks or turns
+    on a plugin, no edit is agent-approvable; settings the node cannot
+    read count as set.
+  - A tool's config under a plain name: a link from a dot entry
+    (`.claude/settings.json` to `config/x.json`, a linked `.claude`, a git
+    hook linked to a script) makes its target protected. Dot folders are
+    looked through four deep for links, with git's object store skipped,
+    and dangling links protect the path they name. A file with a second
+    name (a hard link, to `.git/config` maybe) is never cleared.
+  - The trailing-punctuation strip was quadratic. It is now one pass.
+  - `ẞ` folded apart from `ß`. Names now fold lower, upper and lower.
+  Accepted limit: hooks in the operator's own settings and plugins are the
+  operator's channel and do not take edits away (the operator's settings
+  here set hooks on every event, and counting them would end agent-approved
+  edits). An operator whose own hook runs the folder's code (a formatter
+  through `package.json`) should keep `assistant-answers` off.
