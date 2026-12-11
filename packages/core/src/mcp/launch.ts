@@ -1,11 +1,37 @@
-import { rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { McpProfile } from "@devpit/protocol";
+import { DEVPIT_MCP_NAME, type McpProfile } from "@devpit/protocol";
 import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
 import type { McpServer, ProcessIdentity } from "./server.ts";
+
+const CONFIG_NAME = /^mcp-[0-9a-f-]{36}\.json$/;
+
+/**
+ * Deletes the MCP configs in `dir` left by processes that are gone: their
+ * token is no longer granted (the node restarted, or a process died before
+ * dispose). A live process's config is kept. They hold resolved secrets.
+ */
+async function removeStaleConfigs(dir: string, mcp: McpServer): Promise<void> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!CONFIG_NAME.test(name)) continue;
+    const path = join(dir, name);
+    let token = "";
+    try {
+      const config = JSON.parse(await readFile(path, "utf8"));
+      token = String(config?.mcpServers?.[DEVPIT_MCP_NAME]?.headers?.Authorization ?? "").replace(
+        /^Bearer /,
+        "",
+      );
+    } catch {
+      // Unreadable: not a config a live process could be using.
+    }
+    if (!token || !mcp.identity(token)) await rm(path, { force: true }).catch(() => {});
+  }
+}
 
 export type PreparedMcp = {
   token: string;
@@ -60,6 +86,7 @@ export async function prepareMcp(input: {
     });
     // One file per process: two processes in one folder never share or delete each other's.
     const configPath = join(input.dir, `mcp-${crypto.randomUUID()}.json`);
+    await removeStaleConfigs(input.dir, input.mcp);
     await writeMcpConfig(configPath, config);
     return {
       token,

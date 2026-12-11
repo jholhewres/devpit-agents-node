@@ -309,5 +309,12 @@ ADRs in `docs/adr/`. Newest last.
   - Header names are checked for `${...}` as well as values (the protocol
     already refuses them; the node holds for a profile that skipped it).
   - Accepted (low): `\u` escapes decode exactly in a UTF-8 shell, the norm
-    on the supported platforms; the escaped set is a deny-list of the
-    characters terminals act on or hide, not every invisible character.
+    on the supported platforms.
+- 2026-12-11 · Item 11 second attack:
+  - Preparing a process deletes the MCP configs in its folder whose token is
+    no longer granted (a process that died before dispose, or a node
+    restart); a live sibling's config is kept, as its token is still granted.
+  - The node drops any profile server whose name starts with `devpit` (any
+    case), as the protocol does: the CLI names tools `mcp__<server>__<tool>`.
+  - Suggested `mcp allow` lines escape every control, format, separator and
+    default-ignorable character (Unicode properties), not a hand-made list.

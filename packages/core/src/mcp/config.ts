@@ -138,7 +138,8 @@ export async function buildMcpConfig(input: {
     },
   };
   for (const server of input.profile.servers) {
-    if (server.name.toLowerCase() === DEVPIT_MCP_NAME) continue;
+    // The protocol reserves every name starting with it: the CLI names tools mcp__<server>__<tool>.
+    if (server.name.toLowerCase().startsWith(DEVPIT_MCP_NAME)) continue;
     if (server.nodeId && server.nodeId !== input.nodeId) continue;
     if (Object.hasOwn(servers, server.name)) continue;
     if (server.transport === "stdio") {

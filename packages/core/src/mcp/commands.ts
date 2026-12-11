@@ -93,22 +93,15 @@ export class McpCommands {
   }
 }
 
-/** Ranges of characters a terminal acts on or hides: controls, bidi overrides, zero-width marks. */
-const UNSAFE: [number, number][] = [
-  [0x00, 0x1f],
-  [0x7f, 0x9f],
-  [0xad, 0xad],
-  [0x61c, 0x61c],
-  [0x180e, 0x180e],
-  [0x200b, 0x200f],
-  [0x2028, 0x202e],
-  [0x2060, 0x2069],
-  [0xfeff, 0xfeff],
-  [0xe0000, 0xe007f],
-];
+/**
+ * Characters a terminal acts on or hides: controls, format and bidi marks,
+ * line and paragraph separators, and every default-ignorable character
+ * (zero-width marks, variation selectors, fillers, tags).
+ */
+const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 function unsafe(code: number): boolean {
-  return UNSAFE.some(([from, to]) => code >= from && code <= to);
+  return UNSAFE.test(String.fromCodePoint(code));
 }
 
 /** Shell-quotes an argument; unsafe characters are shown escaped, never raw. */
