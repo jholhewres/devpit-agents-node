@@ -137,8 +137,9 @@ const isDirectory = (path: string) => {
 
 /**
  * The folders under `root` (itself included), breadth first; links to folders
- * are followed only when `follow`, each folder once. False once `budget`
- * folders have been read, or when a folder that is there cannot be listed.
+ * are followed only when `follow`, each path walked (two links to one
+ * folder are two paths), a link back into its own branch cut. False once
+ * `budget` folders have been read, or when a folder that is there cannot be listed.
  */
 function walk(
   root: string,
@@ -147,16 +148,16 @@ function walk(
   visit: (path: string, entry: Dirent, folder: boolean) => void,
   follow = false,
 ): boolean {
-  const queue = [root];
-  const seen = new Set<string>();
+  const queue: { dir: string; above: Set<string> }[] = [{ dir: root, above: new Set() }];
   while (queue.length) {
     if (budget.dirs-- <= 0) return false;
-    const dir = queue.shift() ?? "";
+    const { dir, above: parents } = queue.shift() ?? { dir: "", above: new Set<string>() };
+    let above = parents;
     if (follow) {
       const real = tryCanonical(dir);
       if (!real) return false;
-      if (seen.has(real)) continue;
-      seen.add(real);
+      if (above.has(real)) continue;
+      above = new Set([...above, real]);
     }
     let entries: Dirent[];
     try {
@@ -168,7 +169,7 @@ function walk(
     for (const entry of entries) {
       const path = join(dir, entry.name);
       const folder = entry.isDirectory() || (follow && entry.isSymbolicLink() && isDirectory(path));
-      if (folder && enter(entry.name)) queue.push(path);
+      if (folder && enter(entry.name)) queue.push({ dir: path, above });
       visit(path, entry, folder);
     }
   }
@@ -283,6 +284,19 @@ function imported(folder: string, userDir: string): Imports | undefined {
   const roots = instructionFiles(folder, userDir);
   if (!roots) return undefined;
   const imports: Imports = { names: new Set(), ids: new Set() };
+  /** Protects a file under each of its names and its identity; false when it cannot be resolved. */
+  const protect = (path: string) => {
+    const real = tryCanonical(path);
+    if (!real) return false;
+    imports.names.add(folded(path));
+    imports.names.add(folded(real));
+    const id = identity(real);
+    if (id) imports.ids.add(id);
+    return true;
+  };
+  // An instruction file reached through a link steers at its real path too.
+  for (const root of roots) if (!protect(root)) return undefined;
+  const followed = new Set<string>();
   let level = roots;
   let read = 0;
   for (let depth = 0; depth <= IMPORT_DEPTH && level.length; depth++) {
@@ -292,14 +306,11 @@ function imported(folder: string, userDir: string): Imports | undefined {
       const targets = importsOf(file);
       if (!targets) return undefined;
       for (const target of targets) {
-        const real = tryCanonical(target);
-        if (!real) return undefined;
-        const name = folded(real);
-        if (imports.names.has(name)) continue;
-        imports.names.add(name);
-        const id = identity(real);
-        if (id) imports.ids.add(id);
-        next.push(real);
+        if (!protect(target)) return undefined;
+        // Followed from the path it is imported by: its own relative imports resolve from there.
+        if (followed.has(target)) continue;
+        followed.add(target);
+        next.push(target);
       }
     }
     level = next;

@@ -213,6 +213,14 @@ describe("what a permission request would let happen", () => {
     await rm(join(folder, "read"), { recursive: true, force: true });
   });
 
+  test("abuse case: an instruction file reached through a link steers at its real path", async () => {
+    await mkdir(join(folder, "lk", "docs"), { recursive: true });
+    await writeFile(join(folder, "lk", "docs", "guide.md"), "");
+    await symlink(join(folder, "lk", "docs", "guide.md"), join(folder, "lk", "CLAUDE.md"));
+    expect(read(write("lk/docs/guide.md")).approvable).toBe(false);
+    await rm(join(folder, "lk"), { recursive: true, force: true });
+  });
+
   test("abuse case: a folder the node cannot list clears no edit", async () => {
     if (process.getuid?.() === 0) return;
     const shut = join(folder, "shut");
@@ -257,6 +265,17 @@ describe("what a permission request would let happen", () => {
     await symlink(outside, join(folder, "web", ".claude"));
     expect(read(write("app/src/rel.md")).approvable).toBe(false);
     expect(read(write("web/src/rel.md")).approvable).toBe(false);
+    // Two links under one rules folder to the same folder: each path's relative imports count.
+    const rules = join(folder, "svc", ".claude", "rules");
+    await mkdir(join(rules, "deeper"), { recursive: true });
+    await mkdir(join(folder, "shared-rules"), { recursive: true });
+    await writeFile(join(folder, "shared-rules", "pick.md"), "@../../../../x.md");
+    await symlink(join(folder, "shared-rules"), join(rules, "one"));
+    await symlink(join(folder, "shared-rules"), join(rules, "deeper", "two"));
+    expect(read(write("x.md")).approvable).toBe(false);
+    expect(read(write("svc/x.md")).approvable).toBe(false);
+    await rm(join(folder, "svc"), { recursive: true, force: true });
+    await rm(join(folder, "shared-rules"), { recursive: true, force: true });
     await rm(join(folder, "web"), { recursive: true, force: true });
     await rm(join(folder, "app"), { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
