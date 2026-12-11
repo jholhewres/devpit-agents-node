@@ -8,10 +8,12 @@ change breaks both builds together.
 
 - The node opens a WebSocket to `<cloud>/node` (relay mode) and keeps it:
   heartbeat, reconnect with backoff, a send queue while offline. The cloud URL
-  is configurable (`--cloud`, `DEVPIT_NODE_CLOUD`, config). In the MVP it
-  defaults to the local dev server `ws://127.0.0.1:8787/node`; production is
+  is configurable (`--cloud`, `DEVPIT_NODE_CLOUD`, config). Pairing needs it
+  named: with none, `devpit-node pair` refuses and prints the command for the
+  local dev server `ws://127.0.0.1:8787/node`, because any account on the
+  computer could listen on that port first. Production is
   `wss://agents.devpit.app/node`. Plain `ws://`/`http://` is accepted only for
-  loopback hosts.
+  loopback hosts. The node then talks only to the cloud it was paired with.
 - The node token travels in the upgrade request's `Authorization: Bearer`
   header, never inside a message.
 - JSON messages: `{ v: 1, type, id?, re?, ...payload }`. `id` on requests,

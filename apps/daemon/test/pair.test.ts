@@ -111,6 +111,7 @@ test("pair --force pairs again over a credentials file that no longer loads", as
   await Bun.write(join(home, "credentials.json"), "{not json");
   const refused = await pairCli(cloudFlag());
   expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain("Use --force to pair this node again.");
   const forced = await pairCli([...cloudFlag(), "--force"]);
   expect(forced.code).toBe(0);
   expect(forced.stdout).toContain("Paired as node n1");

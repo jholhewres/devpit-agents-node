@@ -8,7 +8,13 @@ import {
   pollResponse,
 } from "@devpit/protocol";
 import type { CloudEndpoint } from "./config.ts";
-import { type Credentials, generateNodeKey, saveCredentials, saveNodeKey } from "./credentials.ts";
+import {
+  type Credentials,
+  credentials,
+  generateNodeKey,
+  saveCredentials,
+  saveNodeKey,
+} from "./credentials.ts";
 import type { NodePaths } from "./paths.ts";
 
 export type PairingCode = Pick<
@@ -144,28 +150,16 @@ export async function pair(options: PairOptions): Promise<PairResult> {
       timeoutMs,
     );
     if (answer.status < 200 || answer.status >= 300) {
-      return {
-        ok: false,
-        reason: "refused",
-        message: `The cloud refused the grant: ${errorText(answer.data)}`,
-      };
+      return fail("refused", `The cloud refused the grant: ${errorText(answer.data)}`);
     }
     const parsed = parseWith(grantResponse, answer.data);
     if (!parsed.ok) {
-      return {
-        ok: false,
-        reason: "invalid_response",
-        message: "The cloud answered the grant in an unexpected shape.",
-      };
+      return fail("invalid_response", "The cloud answered the grant in an unexpected shape.");
     }
     grant = parsed.value;
   } catch (error) {
     if (options.signal?.aborted) return CANCELLED();
-    return {
-      ok: false,
-      reason: "refused",
-      message: `Could not reach the cloud: ${(error as Error).message}`,
-    };
+    return fail("refused", `Could not reach the cloud: ${(error as Error).message}`);
   }
 
   options.onCode({
@@ -199,19 +193,11 @@ export async function pair(options: PairOptions): Promise<PairResult> {
       continue;
     }
     if (answer.status < 200 || answer.status >= 300) {
-      return {
-        ok: false,
-        reason: "refused",
-        message: `The cloud refused the poll: ${errorText(answer.data)}`,
-      };
+      return fail("refused", `The cloud refused the poll: ${errorText(answer.data)}`);
     }
     const parsed = parseWith(pollResponse, answer.data);
     if (!parsed.ok) {
-      return {
-        ok: false,
-        reason: "invalid_response",
-        message: "The cloud answered the poll in an unexpected shape.",
-      };
+      return fail("invalid_response", "The cloud answered the poll in an unexpected shape.");
     }
     const poll = parsed.value;
     switch (poll.status) {
@@ -221,17 +207,18 @@ export async function pair(options: PairOptions): Promise<PairResult> {
         interval = Math.max(interval + 5, poll.interval);
         continue;
       case "denied":
-        return { ok: false, reason: "denied", message: "The pairing was denied on the web." };
+        return fail("denied", "The pairing was denied on the web.");
       case "expired":
         return EXPIRED();
       case "approved": {
-        const value: Credentials = {
+        // Checked before anything is written, so a refused value leaves no key behind.
+        const value: Credentials = credentials.parse({
           nodeId: poll.nodeId,
           accountId: poll.accountId,
           token: poll.token,
           cloud: options.endpoint.ws,
           pairedAt: new Date(now()).toISOString(),
-        };
+        });
         await saveNodeKey(options.paths, key);
         await saveCredentials(options.paths, value);
         return { ok: true, credentials: value };

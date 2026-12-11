@@ -4,10 +4,12 @@ import {
   cloudEndpoint,
   DEFAULT_CLOUD_URL,
   loadCredentials,
+  MAX_ANSWER_BYTES,
   nodePaths,
   type PairingCode,
   pair,
   resolveCloud,
+  saveCredentials,
 } from "@devpit/node-core";
 import { tempHome } from "./helpers.ts";
 
@@ -208,5 +210,77 @@ describe("cloud URL", () => {
       ws: "wss://agents.devpit.app/node",
       http: "https://agents.devpit.app",
     });
+  });
+});
+
+describe("bounds", () => {
+  test("a grant answer over the size ceiling is refused without being read whole", async () => {
+    const CHUNK = 16 * 1024;
+    let pulled = 0;
+    const flood = (async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (pulled >= 4 * 1024 * 1024) return controller.close();
+            pulled += CHUNK;
+            controller.enqueue(new Uint8Array(CHUNK).fill(0x20));
+          },
+        }),
+      )) as unknown as typeof fetch;
+    const endpoint = cloudEndpoint("ws://127.0.0.1:8787/node");
+    const result = await pair({ ...options(endpoint, []), fetch: flood });
+    expect(result).toMatchObject({ ok: false, reason: "invalid_response" });
+    expect(pulled).toBeLessThanOrEqual(MAX_ANSWER_BYTES + 2 * CHUNK);
+    expect(await loadCredentials(nodePaths(home.home))).toBeUndefined();
+  });
+
+  test("a request the cloud never answers gives up at its own deadline", async () => {
+    const silent = ((_url: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("timed out")));
+      })) as unknown as typeof fetch;
+    const endpoint = cloudEndpoint("ws://127.0.0.1:8787/node");
+    const started = Date.now();
+    const result = await pair({ ...options(endpoint, []), fetch: silent, requestTimeoutMs: 50 });
+    expect(result).toMatchObject({ ok: false, reason: "refused" });
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  test("Ctrl-C ends the wait between polls at once", async () => {
+    const { server, endpoint } = fakeCloud({ ...GRANT, interval: 60 }, []);
+    try {
+      const controller = new AbortController();
+      const started = Date.now();
+      const result = await pair({
+        ...options(endpoint, []),
+        sleep: undefined,
+        now: Date.now,
+        onCode: () => setTimeout(() => controller.abort(), 20),
+        signal: controller.signal,
+      });
+      expect(result).toMatchObject({ ok: false, reason: "cancelled" });
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      server.stop(true);
+    }
+  });
+});
+
+describe("stored credentials", () => {
+  test("a cloud with a base path round-trips and loads", async () => {
+    const cloud = "wss://agents.example.test/tenant/node";
+    expect(cloudEndpoint(cloud)).toEqual({
+      ws: cloud,
+      http: "https://agents.example.test/tenant",
+    });
+    const paths = nodePaths(home.home);
+    await saveCredentials(paths, {
+      nodeId: "n1",
+      accountId: "acc1",
+      token: TOKEN,
+      cloud,
+      pairedAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect((await loadCredentials(paths))?.cloud).toBe(cloud);
   });
 });

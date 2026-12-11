@@ -48,7 +48,7 @@ export function cloudEndpoint(raw: string): CloudEndpoint {
   if (url.username || url.password) throw new Error("A cloud URL must not carry credentials");
   const host = url.host;
   const path = url.pathname.replace(/\/+$/, "");
-  const base = path === NODE_WS_PATH ? "" : path;
+  const base = path.endsWith(NODE_WS_PATH) ? path.slice(0, -NODE_WS_PATH.length) : path;
   return {
     ws: `${secure ? "wss" : "ws"}://${host}${base}${NODE_WS_PATH}`,
     http: `${secure ? "https" : "http"}://${host}${base}`,

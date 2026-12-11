@@ -101,3 +101,11 @@ ADRs in `docs/adr/`. Newest last.
     between polls at once.
 - 2026-12-11 · `devpit-node pair --force` pairs again even over a credentials
   file that no longer loads.
+- 2026-12-11 · A cloud URL with a base path (`wss://host/base/node`) keeps
+  it: the node strips a trailing `/node` instead of requiring the bare path. A
+  paired value is validated before the node key is written, so a refused
+  value leaves nothing behind.
+- 2026-12-11 · Accepted risk: a cloud named on loopback (`ws://127.0.0.1:...`)
+  is trusted as named; that is the dev setup. Production uses `wss://`.
+  Refusing an implicit default covers the case where the operator never chose
+  it.

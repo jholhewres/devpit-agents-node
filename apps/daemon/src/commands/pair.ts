@@ -14,7 +14,15 @@ export const pairCommand: Command = async (args, ctx) => {
     },
   });
   // --force pairs again whatever is stored, even a credentials file that no longer loads.
-  const existing = values.force ? undefined : await loadCredentials(ctx.paths);
+  let existing: Awaited<ReturnType<typeof loadCredentials>>;
+  if (!values.force) {
+    try {
+      existing = await loadCredentials(ctx.paths);
+    } catch (error) {
+      ctx.err(`${(error as Error).message}. Use --force to pair this node again.`);
+      return 1;
+    }
+  }
   if (existing) {
     ctx.err(`This node is already paired (node ${existing.nodeId}). Use --force to pair it again.`);
     return 1;
