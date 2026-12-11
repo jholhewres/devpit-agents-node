@@ -107,21 +107,35 @@ const IMPORT_BYTES = 256 * 1024;
 /** Folders the node looks through for instruction files; past this it clears no edit. */
 const WALK_DIRS = 4000;
 
-/**
- * Every instruction file an agent working in the folder may load: those in
- * the folder at any depth (Claude Code loads a nested one when it works
- * there), in each folder above it, and the user's own. Undefined when the
- * folder is too big to look through.
- */
-function instructionFiles(folder: string): string[] | undefined {
-  const found = [join(homedir(), ".claude", "CLAUDE.md")];
-  for (let dir = dirname(folder); ; dir = dirname(dir)) {
-    for (const name of ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]) found.push(join(dir, name));
-    if (dirname(dir) === dir) break;
+/** Errors that mean a path holds nothing to read, as opposed to something the node cannot read. */
+const ABSENT = new Set(["ENOENT", "ENOTDIR"]);
+
+/** A file's identity, so another spelling of its name or a hard link to it is the same file. */
+function identity(path: string): string | undefined {
+  try {
+    const stat = statSync(path);
+    return `${stat.dev}:${stat.ino}`;
+  } catch {
+    return undefined;
   }
-  const queue = [folder];
-  for (let seen = 0; queue.length; seen++) {
-    if (seen >= WALK_DIRS) return undefined;
+}
+
+/** A path with case and Unicode form folded, as a case-insensitive file system sees it. */
+const folded = (path: string) => path.normalize("NFC").toLowerCase();
+
+/**
+ * The folders under `root` (itself included), breadth first, without following
+ * links; undefined once `budget` folders have been read.
+ */
+function walk(
+  root: string,
+  budget: { dirs: number },
+  enter: (name: string) => boolean,
+  visit: (path: string, entry: Dirent) => void,
+): boolean {
+  const queue = [root];
+  while (queue.length) {
+    if (budget.dirs-- <= 0) return false;
     const dir = queue.shift() ?? "";
     let entries: Dirent[];
     try {
@@ -131,68 +145,139 @@ function instructionFiles(folder: string): string[] | undefined {
     }
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      // Links are not followed: the walk stays in the folder.
-      if (entry.isDirectory()) {
-        if (entry.name === ".claude") found.push(join(path, "CLAUDE.md"));
-        else if (!entry.name.startsWith(".") && entry.name !== "node_modules") queue.push(path);
-      } else if (STEERING_FILES.test(entry.name)) found.push(path);
+      if (entry.isDirectory() && enter(entry.name)) queue.push(path);
+      visit(path, entry);
     }
   }
-  return found;
+  return true;
 }
 
-/** The `@path` imports of an instruction file, resolved; code blocks and spans import nothing. */
-function importsOf(file: string): string[] {
+/** A `.claude` folder's instruction files: its CLAUDE.md and every rule under `rules/`. */
+function claudeFolder(dir: string, budget: { dirs: number }): string[] | undefined {
+  const found = [join(dir, "CLAUDE.md")];
+  const done = walk(
+    join(dir, "rules"),
+    budget,
+    () => true,
+    (path, entry) => {
+      if (!entry.isDirectory() && /\.md$/i.test(entry.name)) found.push(path);
+    },
+  );
+  return done ? found : undefined;
+}
+
+/**
+ * Every instruction file an agent working in the folder may load: those in
+ * the folder at any depth (Claude Code loads a nested one when it works
+ * there), in each folder above it, and the user's own, with the rules under
+ * each `.claude/rules`. Undefined when there are too many folders to look through.
+ */
+function instructionFiles(folder: string, userDir: string): string[] | undefined {
+  const budget = { dirs: WALK_DIRS };
+  const found: string[] = [];
+  const add = (files: string[] | undefined) => {
+    if (!files) return false;
+    found.push(...files);
+    return true;
+  };
+  if (!add(claudeFolder(userDir, budget))) return undefined;
+  for (let dir = dirname(folder); ; dir = dirname(dir)) {
+    for (const name of ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]) found.push(join(dir, name));
+    if (!add(claudeFolder(join(dir, ".claude"), budget))) return undefined;
+    if (dirname(dir) === dir) break;
+  }
+  let complete = true;
+  const done = walk(
+    folder,
+    budget,
+    // Links are not followed: the walk stays in the folder.
+    (name) => !name.startsWith(".") && name !== "node_modules",
+    (path, entry) => {
+      if (entry.isDirectory()) {
+        if (entry.name === ".claude" && !add(claudeFolder(path, budget))) complete = false;
+      } else if (STEERING_FILES.test(entry.name)) found.push(path);
+    },
+  );
+  return done && complete ? found : undefined;
+}
+
+/**
+ * The `@path` imports of an instruction file, resolved: every reading of each
+ * `@` token (up to the next space, an escaped space kept, a `#fragment` or
+ * trailing punctuation dropped), code included, so the node errs toward more
+ * imports than Claude Code makes. Undefined when the file is there but the
+ * node cannot read it whole.
+ */
+function importsOf(file: string): string[] | undefined {
   let text: string;
   try {
-    if (statSync(file).size > IMPORT_BYTES) return [];
+    const stat = statSync(file);
+    if (stat.isDirectory()) return [];
+    if (stat.size > IMPORT_BYTES) return undefined;
     text = readFileSync(file, "utf8");
-  } catch {
-    return [];
+  } catch (error) {
+    return ABSENT.has((error as NodeJS.ErrnoException).code ?? "") ? [] : undefined;
   }
-  const prose = text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ");
-  const out: string[] = [];
-  for (const m of prose.matchAll(/(?:^|\s)@([^\s`'"()<>]+)/g)) {
-    const target = m[1] ?? "";
-    if (target.startsWith("~/")) out.push(join(homedir(), target.slice(2)));
-    else out.push(isAbsolute(target) ? target : join(dirname(file), target));
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?:^|[\s([{<'"`*_>|,;:])@((?:\\ |[^\s])+)/g)) {
+    const token = (m[1] ?? "").replace(/\\ /g, " ");
+    for (const target of [
+      token,
+      token.replace(/#.*$/, ""),
+      token.replace(/[)\]}>'"`*_.,;:!?|]+$/, ""),
+      token.split(/[`'"()<>[\]{}#|*,;!?]/)[0] ?? "",
+    ]) {
+      if (!target) continue;
+      if (target.startsWith("~/")) out.add(join(homedir(), target.slice(2)));
+      else out.add(isAbsolute(target) ? target : join(dirname(file), target));
+    }
   }
-  return out;
+  return [...out];
 }
+
+/** The files the instruction files import, by folded name and by identity. */
+type Imports = { names: Set<string>; ids: Set<string> };
 
 /**
  * The files the instruction files pull in with `@path`, resolved and followed
  * as deep as Claude Code does: they steer agents as much as the instruction
  * files themselves. Undefined when the node could not look through them all.
  */
-function imported(folder: string): Set<string> | undefined {
-  const roots = instructionFiles(folder);
+function imported(folder: string, userDir: string): Imports | undefined {
+  const roots = instructionFiles(folder, userDir);
   if (!roots) return undefined;
-  const found = new Set<string>();
+  const imports: Imports = { names: new Set(), ids: new Set() };
   let level = roots;
   let read = 0;
   for (let depth = 0; depth <= IMPORT_DEPTH && level.length; depth++) {
     const next: string[] = [];
     for (const file of level) {
       if (read++ >= IMPORT_FILES) return undefined;
-      for (const target of importsOf(file)) {
+      const targets = importsOf(file);
+      if (!targets) return undefined;
+      for (const target of targets) {
         const real = tryCanonical(target);
-        if (!real || found.has(real)) continue;
-        found.add(real);
+        if (!real) return undefined;
+        const name = folded(real);
+        if (imports.names.has(name)) continue;
+        imports.names.add(name);
+        const id = identity(real);
+        if (id) imports.ids.add(id);
         next.push(real);
       }
     }
     level = next;
   }
-  return found;
+  return imports;
 }
 
 /**
  * Whether a path in the folder configures a tool or steers an agent: a dot
- * path, CLAUDE.md / AGENTS.md, or a file an instruction file imports. Not
- * cleared when the node cannot tell.
+ * path, CLAUDE.md / AGENTS.md, or a file an instruction file imports, matched
+ * by identity and by its name in any case or Unicode form. Not cleared when
+ * the node cannot tell.
  */
-function steering(path: string, folder: string): boolean {
+function steering(path: string, folder: string, userDir: string): boolean {
   // Both as named and as resolved: a link in the folder could lead to `.git/config`.
   const real = tryCanonical(path);
   const named = [path, ...(real ? [real] : [])].some(
@@ -204,7 +289,10 @@ function steering(path: string, folder: string): boolean {
   // A path the node cannot resolve is not cleared.
   if (named || !real) return true;
   if (!within(real, folder)) return false;
-  return imported(folder)?.has(real) ?? true;
+  const imports = imported(folder, userDir);
+  if (!imports) return true;
+  const id = identity(real);
+  return imports.names.has(folded(real)) || (id !== undefined && imports.ids.has(id));
 }
 
 /**
@@ -216,7 +304,11 @@ function steering(path: string, folder: string): boolean {
  * steers an agent. Tests and commits run the session's own code and hooks, so
  * they go to the operator, like every critical action.
  */
-export function classifyRequest(request: ToolRequest, folder: string): AskReading {
+export function classifyRequest(
+  request: ToolRequest,
+  folder: string,
+  userDir = join(homedir(), ".claude"),
+): AskReading {
   const { tool, input, cwd } = request;
   if (tool === BASH) {
     const command = input.command ?? "";
@@ -234,9 +326,11 @@ export function classifyRequest(request: ToolRequest, folder: string): AskReadin
     const resolved = path && (isAbsolute(path) ? path : join(cwd, path));
     const inScope = resolved !== "" && inside(resolved, cwd, folder);
     const kind = EDITS.has(tool) ? "edit" : "read";
+    // A search reaches past its path through its pattern: never cleared here.
+    const search = tool === "Glob" || tool === "Grep";
     return {
       action: { kind, inScope, summary: summaryOf(`${tool} ${path}`) },
-      approvable: inScope && !(kind === "edit" && steering(resolved, folder)),
+      approvable: inScope && !search && !(kind === "edit" && steering(resolved, folder, userDir)),
     };
   }
   return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };

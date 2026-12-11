@@ -965,7 +965,11 @@ export class Sessions {
   private bind(s: Live, ask: NonNullable<Live["ask"]>): boolean {
     const request = s.requests.take(ask.parsed);
     if (!request) return false;
-    ask.reading = classifyRequest(request, tryCanonical(s.start.folder) ?? s.start.folder);
+    ask.reading = classifyRequest(
+      request,
+      tryCanonical(s.start.folder) ?? s.start.folder,
+      claudeConfigDir(childEnv(this.options.env)),
+    );
     ask.bound = true;
     return true;
   }
@@ -986,9 +990,9 @@ export class Sessions {
       ...(m.onBehalfOf ? { onBehalfOf: m.onBehalfOf.id ?? m.onBehalfOf.kind } : {}),
       ...(m.basis ? { basis: m.basis.kind, basisRef: m.basis.ref } : {}),
     };
-    const refuse = (code: string, message: string) => {
+    const refuse = (code: string, message: string, answered?: AskAction) => {
       const open = this.live.get(m.sessionId)?.ask;
-      const action = open?.id === m.askId ? open.reading.action : undefined;
+      const action = answered ?? (open?.id === m.askId ? open.reading.action : undefined);
       // Kept here too: the cloud is the party whose word is being checked.
       this.log[agent ? "warn" : "info"]("permission prompt answer refused", {
         ...who,
@@ -1007,15 +1011,18 @@ export class Sessions {
     if (!s || s.ending || !ask || ask.id !== m.askId)
       return refuse("ask_closed", "That permission prompt is no longer open.");
     const option = ask.options.find((o) => o.choice === m.choice);
-    if (!option) return refuse("choice_not_offered", "That prompt does not offer this answer.");
+    const action = ask.reading.action;
+    if (!option)
+      return refuse("choice_not_offered", "That prompt does not offer this answer.", action);
     if (agent) {
       const why = await this.agentRefusal(s, ask, m);
-      if (why) return refuse("needs_operator", why);
+      if (why) return refuse("needs_operator", why, action);
     }
     if (option.grants && above(option.grants, (await this.options.permissions.get()).ceiling))
-      return refuse("above_ceiling", `The node's ceiling does not allow "${option.text}".`);
+      return refuse("above_ceiling", `The node's ceiling does not allow "${option.text}".`, action);
     // Taken before any key goes out: a second answer to the same prompt finds it closed.
-    if (s.ask !== ask) return refuse("ask_closed", "That permission prompt is no longer open.");
+    if (s.ask !== ask)
+      return refuse("ask_closed", "That permission prompt is no longer open.", action);
     s.ask = undefined;
     s.answered = { fingerprint: ask.fingerprint, at: Date.now() };
     s.requests.closeBefore(Date.now());
@@ -1028,7 +1035,7 @@ export class Sessions {
     if (!(await chosen)) {
       // Still on screen, it is read again as a new prompt.
       s.answered = undefined;
-      return refuse("ask_closed", "That permission prompt is no longer open.");
+      return refuse("ask_closed", "That permission prompt is no longer open.", action);
     }
     this.log.info("permission prompt answered", {
       ...who,

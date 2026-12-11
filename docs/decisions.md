@@ -803,6 +803,19 @@ ADRs in `docs/adr/`. Newest last.
   load (the folder's, at any depth, the folders above it, and
   `~/.claude/CLAUDE.md`), five deep as Claude Code does; when the folder is
   too big to look through (4,000 folders, `node_modules` and dot folders
-  skipped) or the imports too many, no edit is cleared. Not covered: the
-  instruction file of a `CLAUDE_CONFIG_DIR` other than `~/.claude`, which
-  the node's core does not read from the environment.
+  skipped) or the imports too many, no edit is cleared.
+- 2026-12-11 · Item 30's second delta review: imported files are matched by
+  identity (`dev:ino`) and by their name with case and Unicode form folded,
+  so another spelling on a case-insensitive file system (macOS, `/mnt/c`)
+  or a hard link is the same file. Every `.md` under `.claude/rules` (in
+  the folder, above it and the user's own) is an instruction file too, and
+  the user's own is the session's `CLAUDE_CONFIG_DIR`. An instruction file
+  the node cannot read whole (unreadable, over 256 KiB) or an import it
+  cannot resolve clears no edit. Imports are read generously: code blocks
+  and spans count, and each `@` token is taken in every reading (up to the
+  space, with an escaped space, without a `#fragment` or trailing
+  punctuation), since the node errs toward more imports than Claude Code
+  makes. Glob and Grep reach past their path through their pattern, so an
+  agent never approves one. The walk stays synchronous and bounded (4,000
+  folders, 256 files); making it asynchronous is left for when a real
+  folder shows the cost.

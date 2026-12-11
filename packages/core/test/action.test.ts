@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   classifyRequest,
@@ -13,9 +13,12 @@ import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
 let folder: string;
+/** The user's own Claude folder, here a scratch one. */
+let userDir: string;
 beforeAll(async () => {
   home = await tempHome("dpn-action-");
   folder = join(await realpath(home.home), "repo");
+  userDir = join(await realpath(home.home), "claude-config");
   await mkdir(join(folder, "src"), { recursive: true });
   await mkdir(join(folder, ".git"), { recursive: true });
   await writeFile(join(folder, ".git", "config"), "");
@@ -64,7 +67,7 @@ const write = (path: string): ToolRequest => ({
   input: { file_path: path.startsWith("/") ? path : join(folder, path) },
   cwd: folder,
 });
-const read = (request: ToolRequest) => classifyRequest(request, folder);
+const read = (request: ToolRequest) => classifyRequest(request, folder, userDir);
 const kind = (command: string) => read(bash(command)).action.kind;
 
 describe("what a permission request would let happen", () => {
@@ -129,7 +132,7 @@ describe("what a permission request would let happen", () => {
     expect(read(write("src/readme.md"))).toMatchObject({ approvable: false });
   });
 
-  test("abuse case: files the agents' instructions import, however deep, go to the operator; code is no import", async () => {
+  test("abuse case: files the agents' instructions import, however deep, go to the operator, even named in code", async () => {
     await mkdir(join(folder, "pkg", "docs"), { recursive: true });
     await writeFile(
       join(folder, "pkg", "CLAUDE.md"),
@@ -141,8 +144,58 @@ describe("what a permission request would let happen", () => {
     await writeFile(join(folder, "pkg", "docs", "inline.md"), "");
     expect(read(write("pkg/docs/rules.md")).approvable).toBe(false);
     expect(read(write("src/deep.md")).approvable).toBe(false);
-    expect(read(write("pkg/docs/example.md")).approvable).toBe(true);
-    expect(read(write("pkg/docs/inline.md")).approvable).toBe(true);
+    // The node errs toward more imports than Claude Code makes.
+    expect(read(write("pkg/docs/example.md")).approvable).toBe(false);
+    expect(read(write("pkg/docs/inline.md")).approvable).toBe(false);
+  });
+
+  test("abuse case: an imported file under another spelling, or a hard link to it, is the same file", async () => {
+    await mkdir(join(folder, "spell"), { recursive: true });
+    await writeFile(join(folder, "spell", "CLAUDE.md"), "See @guide.md and @notes/caf\u00e9.md");
+    await writeFile(join(folder, "spell", "guide.md"), "");
+    await link(join(folder, "spell", "guide.md"), join(folder, "spell", "alias.md"));
+    // As a case-insensitive file system (macOS, /mnt/c) would open them.
+    expect(read(write("spell/GUIDE.md")).approvable).toBe(false);
+    expect(read(write("spell/notes/cafe\u0301.md")).approvable).toBe(false);
+    expect(read(write("spell/alias.md")).approvable).toBe(false);
+    expect(read(write("spell/other.md")).approvable).toBe(true);
+  });
+
+  test("abuse case: rules under .claude/rules, here, above or the user's, import like CLAUDE.md", async () => {
+    await mkdir(join(folder, ".claude", "rules", "team"), { recursive: true });
+    await writeFile(
+      join(folder, ".claude", "rules", "team", "style.md"),
+      "Follow @../../../docs/style-guide.md",
+    );
+    await mkdir(join(userDir, "rules"), { recursive: true });
+    await writeFile(join(userDir, "rules", "mine.md"), "And @" + join(folder, "src", "mine.md"));
+    expect(read(write("docs/style-guide.md")).approvable).toBe(false);
+    expect(read(write("src/mine.md")).approvable).toBe(false);
+    await rm(join(userDir, "rules"), { recursive: true, force: true });
+    expect(read(write("src/mine.md")).approvable).toBe(true);
+  });
+
+  test("abuse case: an instruction file the node cannot read whole clears no edit", async () => {
+    await mkdir(join(folder, "locked"), { recursive: true });
+    const file = join(folder, "locked", "AGENTS.md");
+    await writeFile(file, "@secret.md");
+    await chmod(file, 0o000);
+    try {
+      expect(read(write("src/a.ts")).approvable).toBe(false);
+    } finally {
+      await chmod(file, 0o600);
+    }
+    await writeFile(file, `${"x".repeat(300 * 1024)} @secret.md`);
+    expect(read(write("src/a.ts")).approvable).toBe(false);
+    await rm(join(folder, "locked"), { recursive: true, force: true });
+    expect(read(write("src/a.ts")).approvable).toBe(true);
+  });
+
+  test("abuse case: a search reaches past its path through its pattern, so an agent never approves one", () => {
+    for (const tool of ["Glob", "Grep"])
+      expect(
+        read({ tool, input: { path: folder, pattern: "../../**" }, cwd: folder }),
+      ).toMatchObject({ action: { kind: "read", inScope: true }, approvable: false });
   });
 
   test("abuse case: in a folder too big to look through for instruction files, no edit is cleared", async () => {
