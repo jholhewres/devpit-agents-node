@@ -267,6 +267,45 @@ describe("bounds", () => {
 });
 
 describe("stored credentials", () => {
+  test("pairing through a cloud with a base path stores that cloud", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/tenant/api/node/grants") return Response.json(GRANT);
+        if (path === "/tenant/api/node/grants/poll") return Response.json(APPROVED.body);
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const endpoint = cloudEndpoint(`ws://127.0.0.1:${server.port}/tenant/node`);
+      const result = await pair(options(endpoint, []));
+      expect(result.ok).toBe(true);
+      expect((await loadCredentials(nodePaths(home.home)))?.cloud).toBe(
+        `ws://127.0.0.1:${server.port}/tenant/node`,
+      );
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("an approved value the node cannot store is refused and leaves no key behind", async () => {
+    const { server, endpoint } = fakeCloud(GRANT, [
+      { status: 200, body: { ...APPROVED.body, nodeId: "n1" } },
+    ]);
+    try {
+      // The cloud is checked up front; a forged endpoint the stored form refuses never pairs.
+      const forged = { ...endpoint, ws: `${endpoint.ws}?x=1` };
+      const result = await pair(options(forged, []));
+      expect(result).toMatchObject({ ok: false, reason: "refused" });
+      expect(await Bun.file(nodePaths(home.home).privateKey).exists()).toBe(false);
+      expect(await loadCredentials(nodePaths(home.home))).toBeUndefined();
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("a cloud with a base path round-trips and loads", async () => {
     const cloud = "wss://agents.example.test/tenant/node";
     expect(cloudEndpoint(cloud)).toEqual({

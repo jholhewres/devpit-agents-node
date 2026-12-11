@@ -131,6 +131,10 @@ export async function pair(options: PairOptions): Promise<PairResult> {
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
   const timeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  // A cloud the node could not store is refused before the cloud issues anything.
+  if (!credentials.shape.cloud.safeParse(options.endpoint.ws).success) {
+    return fail("refused", `Not a cloud URL this node can pair with: ${options.endpoint.ws}`);
+  }
   const key = generateNodeKey();
 
   let grant: GrantResponse;
@@ -212,13 +216,20 @@ export async function pair(options: PairOptions): Promise<PairResult> {
         return EXPIRED();
       case "approved": {
         // Checked before anything is written, so a refused value leaves no key behind.
-        const value: Credentials = credentials.parse({
+        const checked = credentials.safeParse({
           nodeId: poll.nodeId,
           accountId: poll.accountId,
           token: poll.token,
           cloud: options.endpoint.ws,
           pairedAt: new Date(now()).toISOString(),
         });
+        if (!checked.success) {
+          return fail(
+            "invalid_response",
+            "The cloud approved the pairing with values the node cannot store.",
+          );
+        }
+        const value: Credentials = checked.data;
         await saveNodeKey(options.paths, key);
         await saveCredentials(options.paths, value);
         return { ok: true, credentials: value };
