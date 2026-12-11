@@ -207,3 +207,12 @@ ADRs in `docs/adr/`. Newest last.
   - Accepted: `canonical()` has its own walk instead of the one in
     files.ts. That walk enforces node-file ownership rules, which do not
     apply to project folders.
+- 2026-12-11 · Item 8 attack (h4, h6, h7, h8, h9 confirmed, kept as tests; h5,
+  case-insensitive filesystems, refuted on Linux):
+  - A folder that holds the home folder is refused.
+  - Folders granted or revoked are named in the node's local log.
+  - `folders add/remove` re-read the file before writing and retry if
+    another process wrote it in between (compare and retry, no lock file).
+  - A name that cannot be checked for any reason other than "not there"
+    (a folder the node cannot search) is refused.
+  - A failing change callback cannot stop later reloads.

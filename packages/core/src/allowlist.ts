@@ -13,6 +13,11 @@ const MAX_LINKS = 40;
 const stored = z.object({ folders: z.array(z.string()).max(MAX_FOLDERS) });
 
 export type FolderCheck = { ok: true; path: string } | { ok: false; reason: string };
+/** What a reload changed: folders granted, revoked, and hand-written entries refused. */
+export type AllowListChange = { added: string[]; removed: string[]; refused: string[] };
+
+/** The file changed between our read and our write (another `devpit-node folders`). */
+class Conflict extends Error {}
 
 function within(child: string, parent: string): boolean {
   if (child === parent) return true;
@@ -49,7 +54,10 @@ export function canonical(path: string): string {
     let link = false;
     try {
       link = lstatSync(next).isSymbolicLink();
-    } catch {
+    } catch (error) {
+      // Only a name that is not there is missing; a folder it cannot search hides links.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw new Error(`Cannot resolve ${next}.`);
       missing = true;
       real = next;
       continue;
@@ -82,6 +90,8 @@ function tryCanonical(path: string): string | undefined {
  */
 export class AllowList {
   private folders: string[] = [];
+  /** The stored entries as last read, to notice a write by another process. */
+  private base = "[]";
 
   constructor(
     private readonly path: string,
@@ -91,16 +101,19 @@ export class AllowList {
 
   /** Reads the file; returns the entries it refused (written by hand, not by `folders add`). */
   async load(): Promise<string[]> {
+    const entries = await this.readStored();
+    this.base = JSON.stringify(entries);
+    // An entry written by hand gets the same refusals as `folders add`, minus existence.
+    this.folders = entries.filter((f) => this.refusal(f) === undefined);
+    return entries.filter((f) => !this.folders.includes(f));
+  }
+
+  private async readStored(): Promise<string[]> {
     const data = await readJson(this.path);
-    if (data === undefined) {
-      this.folders = [];
-      return [];
-    }
+    if (data === undefined) return [];
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid allow-list at ${this.path}`);
-    // An entry written by hand gets the same refusals as `folders add`, minus existence.
-    this.folders = parsed.data.folders.filter((f) => this.refusal(f) === undefined);
-    return parsed.data.folders.filter((f) => !this.folders.includes(f));
+    return parsed.data.folders;
   }
 
   list(): string[] {
@@ -113,9 +126,11 @@ export class AllowList {
     if (!absolutePath.safeParse(real).success || resolve(real) !== real) {
       return `Not a plain absolute path: ${real}`;
     }
-    if (real === tryCanonical(this.home)) {
+    const home = tryCanonical(this.home) ?? this.home;
+    if (real === home) {
       return "The home folder itself cannot be allowed; allow a folder inside it.";
     }
+    if (within(home, real)) return "A folder holding the home folder cannot be allowed.";
     const nodeHome = tryCanonical(this.nodeHome) ?? this.nodeHome;
     if (within(nodeHome, real) || within(real, nodeHome)) {
       return "A folder holding the node's own state cannot be allowed.";
@@ -142,27 +157,45 @@ export class AllowList {
   async add(folder: string): Promise<FolderCheck> {
     const check = this.validate(folder);
     if (!check.ok) return check;
-    await this.load();
-    if (!this.folders.includes(check.path)) {
+    return this.retrying(async () => {
+      await this.load();
+      if (this.folders.includes(check.path)) return check;
       if (this.folders.length >= MAX_FOLDERS)
         return { ok: false, reason: `The allow-list is full (${MAX_FOLDERS} folders).` };
       await this.save([...this.folders, check.path]);
-    }
-    return check;
+      return check;
+    });
   }
 
   async remove(folder: string): Promise<boolean> {
-    await this.load();
     const target = tryCanonical(folder);
-    const next = this.folders.filter((f) => f !== target && f !== resolve(folder));
-    if (next.length === this.folders.length) return false;
-    await this.save(next);
-    return true;
+    return this.retrying(async () => {
+      await this.load();
+      const next = this.folders.filter((f) => f !== target && f !== resolve(folder));
+      if (next.length === this.folders.length) return false;
+      await this.save(next);
+      return true;
+    });
+  }
+
+  /** Runs a read-change-write again when another process wrote the file in between. */
+  private async retrying<T>(run: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await run();
+      } catch (error) {
+        if (!(error instanceof Conflict) || attempt >= 4) throw error;
+      }
+    }
   }
 
   private async save(folders: string[]): Promise<void> {
+    if (JSON.stringify(await this.readStored()) !== this.base) {
+      throw new Conflict("The allow-list changed while it was being edited.");
+    }
     await writePrivateFile(this.path, `${JSON.stringify({ folders }, null, 2)}\n`);
     this.folders = folders;
+    this.base = JSON.stringify(folders);
   }
 
   /** Accepts a path only when, symlinks resolved, it is an allowed folder or inside one. */
@@ -187,7 +220,7 @@ export class AllowList {
    * arrives. A file that can no longer be read empties the list: it fails closed.
    */
   watch(
-    onChange: (refused: string[]) => void,
+    onChange: (change: AllowListChange) => void,
     onError: (error: Error, emptied: boolean) => void = () => {},
     options: { events?: boolean; pollMs?: number } = {},
   ): () => void {
@@ -198,15 +231,29 @@ export class AllowList {
     let seen = this.fingerprint();
     // Reloads run one at a time, so an older read can never land after a newer one.
     let chain: Promise<void> = Promise.resolve();
-    const reload = () => {
-      chain = chain.then(() => {
-        seen = this.fingerprint();
-        return this.load().then(onChange, (error: Error) => {
-          this.folders = [];
-          onError(error, true);
-          onChange([]);
-        });
+    const report = (before: string[], refused: string[]) => {
+      const after = this.folders;
+      onChange({
+        added: after.filter((f) => !before.includes(f)),
+        removed: before.filter((f) => !after.includes(f)),
+        refused,
       });
+    };
+    const reload = () => {
+      chain = chain
+        .then(async () => {
+          seen = this.fingerprint();
+          const before = this.list();
+          try {
+            report(before, await this.load());
+          } catch (error) {
+            this.folders = [];
+            onError(error as Error, true);
+            report(before, []);
+          }
+        })
+        // A failing callback must not stop later reloads.
+        .catch(() => {});
     };
     const soon = () => {
       if (timer) clearTimeout(timer);

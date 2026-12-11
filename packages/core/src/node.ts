@@ -86,10 +86,13 @@ export class DevpitNode {
     if (refused.length) this.log.warn("ignored allow-list entries", { refused: refused.length });
     this.detected = await (this.options.detect ?? (() => defaultDetect()))();
     this.unwatch = this.allowList.watch(
-      (refused) => {
-        this.log.info("allow-list changed", { folders: this.allowList.list().length });
-        if (refused.length)
-          this.log.warn("ignored allow-list entries", { refused: refused.length });
+      (change) => {
+        // Local log only: which folders agents gained or lost.
+        for (const folder of change.added) this.log.info("folder allowed", { folder });
+        for (const folder of change.removed) this.log.info("folder no longer allowed", { folder });
+        if (change.refused.length) {
+          this.log.warn("ignored allow-list entries", { refused: change.refused.length });
+        }
         this.sendSettings();
       },
       (error, emptied) => {
