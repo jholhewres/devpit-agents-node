@@ -98,10 +98,11 @@ export class McpCommands {
  * line and paragraph separators, and every default-ignorable character
  * (zero-width marks, variation selectors, fillers, tags).
  */
-const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const UNSAFE = /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
+/** Unsafe, or a space other than the plain one (no-break, wide, ideographic...). */
 function unsafe(code: number): boolean {
-  return UNSAFE.test(String.fromCodePoint(code));
+  return code !== 0x20 && UNSAFE.test(String.fromCodePoint(code));
 }
 
 /** Shell-quotes an argument; unsafe characters are shown escaped, never raw. */

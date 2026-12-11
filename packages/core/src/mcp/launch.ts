@@ -1,4 +1,4 @@
-import { readdir, readFile, rm } from "node:fs/promises";
+import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DEVPIT_MCP_NAME, type McpProfile } from "@devpit/protocol";
 import type { Logger } from "../logger.ts";
@@ -21,6 +21,10 @@ async function removeStaleConfigs(dir: string, mcp: McpServer): Promise<void> {
     const path = join(dir, name);
     let token = "";
     try {
+      // A process in this folder could plant a FIFO, a link or a huge file under
+      // this name: only a small regular file is opened, anything else is removed.
+      const info = await lstat(path);
+      if (!info.isFile() || info.size > 64 * 1024) throw new Error("not a config");
       const config = JSON.parse(await readFile(path, "utf8"));
       token = String(config?.mcpServers?.[DEVPIT_MCP_NAME]?.headers?.Authorization ?? "").replace(
         /^Bearer /,

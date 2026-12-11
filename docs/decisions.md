@@ -312,9 +312,12 @@ ADRs in `docs/adr/`. Newest last.
     on the supported platforms.
 - 2026-12-11 · Item 11 second attack:
   - Preparing a process deletes the MCP configs in its folder whose token is
-    no longer granted (a process that died before dispose, or a node
-    restart); a live sibling's config is kept, as its token is still granted.
+    no longer granted, which is what a node restart leaves behind (a turn
+    disposes its own config even when it fails). A live sibling's config is
+    kept, as its token is still granted. Anything under that name that is not
+    a small regular file (a FIFO, a link) is removed without being opened.
   - The node drops any profile server whose name starts with `devpit` (any
     case), as the protocol does: the CLI names tools `mcp__<server>__<tool>`.
-  - Suggested `mcp allow` lines escape every control, format, separator and
-    default-ignorable character (Unicode properties), not a hand-made list.
+  - Suggested `mcp allow` lines escape every control, format, separator
+    (spaces other than U+0020 included) and default-ignorable character,
+    by Unicode property rather than a hand-made list.

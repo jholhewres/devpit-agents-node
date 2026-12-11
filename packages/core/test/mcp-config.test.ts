@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, stat, symlink } from "node:fs/promises";
+import { basename, join } from "node:path";
 import {
   McpCommands,
   McpConfigError,
@@ -625,5 +625,38 @@ describe("abuse cases: what the CLI would add to a config", () => {
     });
     await expect(attempt).rejects.toMatchObject({ code: "mcp_not_allowed" });
     expect(await old.remove({ argv: ["./old"], env: {} })).toBe(true);
+  });
+});
+
+describe("abuse cases: files a process could plant in its folder", () => {
+  test("a FIFO or a link under a config's name is removed without being opened", async () => {
+    const dir = join(home.home, "agents", "ag1");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const fifo = join(dir, `mcp-${crypto.randomUUID()}.json`);
+    const link = join(dir, `mcp-${crypto.randomUUID()}.json`);
+    Bun.spawnSync(["mkfifo", fifo]);
+    await symlink("/dev/zero", link);
+    const prepared = await Promise.race([
+      prepareMcp({ mcp, identity, secrets, commands, nodeId: "n1", dir, profile: profile([]) }),
+      Bun.sleep(3000).then(() => undefined),
+    ]);
+    if (!prepared) throw new Error("the launch hung on a planted file");
+    expect(await configsIn(dir)).toEqual([basename(prepared.configPath)]);
+    await prepared.dispose();
+  });
+
+  test("a no-break or ideographic space in a suggested allow line is escaped", async () => {
+    const error = await prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: profile([
+        { name: "x", transport: "stdio", command: "srv", args: ["a\u00a0b\u3000c d"] },
+      ]),
+    }).catch((e: Error) => e);
+    expect(String(error)).toContain("$'a\\u00a0b\\u3000c d'");
   });
 });
