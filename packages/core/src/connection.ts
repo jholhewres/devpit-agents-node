@@ -3,11 +3,13 @@ import {
   decodeCloudToNode,
   encodeNodeToCloud,
   type Hello,
+  MAX_MESSAGE_BYTES,
   type NodeToCloud,
   PROTOCOL_MAJOR,
   type RefusedReason,
   type Welcome,
 } from "@devpit/protocol";
+import { cloudEndpoint } from "./config.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 
 export type ConnectionState =
@@ -57,6 +59,10 @@ const defaultFactory: SocketFactory = (url, headers) =>
 const nextId = () => `n${crypto.randomUUID().replaceAll("-", "")}`;
 
 const QUEUE_BYTES = 8 * 1024 * 1024;
+/** Frames this far past the message limit close the socket instead of being dropped. */
+const FRAME_CEILING = 4 * MAX_MESSAGE_BYTES;
+const encoder = new TextEncoder();
+const utf8Length = (text: string) => encoder.encode(text).byteLength;
 
 /**
  * The node's outbound WebSocket to the cloud: hello on open, welcome or
@@ -78,6 +84,8 @@ export class Connection {
 
   constructor(private readonly options: ConnectionOptions) {
     this.log = options.logger ?? silentLogger;
+    // The token travels only over TLS, or in the clear to this computer.
+    cloudEndpoint(options.url);
   }
 
   get current(): ConnectionState {
@@ -109,11 +117,16 @@ export class Connection {
 
   /** Sends now when online, otherwise queues for the next welcome. */
   send(message: Outgoing): void {
-    if (this.online && this.socket?.readyState === WebSocket.OPEN) {
-      this.write(message);
+    const data = encodeNodeToCloud(message);
+    // Over the wire limit the cloud would drop it anyway: drop it here, alone.
+    if (data.length * 3 > MAX_MESSAGE_BYTES && utf8Length(data) > MAX_MESSAGE_BYTES) {
+      this.log.warn("dropped a message over the size limit", { type: message.type });
       return;
     }
-    const data = encodeNodeToCloud(message);
+    if (this.online && this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(data);
+      return;
+    }
     const limit = this.options.queueLimit ?? 1000;
     const byteLimit = this.options.queueBytes ?? QUEUE_BYTES;
     // One message larger than the whole ceiling is dropped alone, not the backlog with it.
@@ -184,7 +197,9 @@ export class Connection {
         authorization: `Bearer ${this.options.token}`,
       });
     } catch (error) {
-      this.log.warn("could not open the connection", { error: (error as Error).message });
+      // A runtime may quote the header it rejects: the token never reaches the log.
+      const text = String((error as Error).message).replaceAll(this.options.token, "[token]");
+      this.log.warn("could not open the connection", { error: text });
       this.scheduleReconnect();
       return;
     }
@@ -206,7 +221,15 @@ export class Connection {
 
     socket.onmessage = (event) => {
       if (socket !== this.socket) return;
-      const decoded = decodeCloudToNode(event.data as string | ArrayBuffer);
+      const data = event.data as string | ArrayBuffer;
+      const size = typeof data === "string" ? data.length : data.byteLength;
+      // A frame far past the limit means a broken or hostile cloud: drop the socket.
+      if (size > FRAME_CEILING) {
+        this.log.warn("closed the connection after a frame far over the size limit", { size });
+        socket.close(1009, "message too big");
+        return;
+      }
+      const decoded = decodeCloudToNode(data);
       if (!decoded.ok) {
         this.log.warn("dropped an invalid message from the cloud", {
           code: decoded.error.code,

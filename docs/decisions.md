@@ -147,3 +147,11 @@ ADRs in `docs/adr/`. Newest last.
     state.
   The token goes only to the cloud the node was paired with; `run` enforces
   that (item 9).
+- 2026-12-11 · Item 6 attack (4 exploits confirmed, kept as tests):
+  - `Connection` refuses a URL the token must not travel to: plain `ws://`
+    to a remote host, userinfo, or other schemes;
+  - an outbound message over the 1 MiB wire limit is dropped alone, never
+    evicting the backlog;
+  - an inbound frame over 4× the limit closes the socket with 1009;
+    smaller oversized messages are still only dropped;
+  - socket-open errors are logged with the token scrubbed.
