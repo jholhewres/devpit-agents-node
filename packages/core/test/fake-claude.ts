@@ -1,0 +1,45 @@
+import { fakeBin } from "./fake-bin.ts";
+
+/**
+ * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
+ * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, garbage, fail, nomcp or burst.
+ */
+export function fakeClaude(dir: string): Promise<string> {
+  return fakeBin(
+    dir,
+    "claude",
+    `log="\${FAKE_CLAUDE_LOG:-/dev/null}"
+printf '%s\\n' "$@" > "$log.argv"
+prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "$log.mcp.json" 2>/dev/null; prev="$a"; done
+mode="\${FAKE_CLAUDE_MODE:-ok}"
+if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
+if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
+cat > "$log.stdin"
+echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","model":"claude-test","mcp_servers":[{"name":"devpit","status":"connected"}]}'
+case "$mode" in
+  sleep) echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30;;
+  garbage)
+    echo 'not json at all'
+    echo '{"type":"assistant","message":"oops"}'
+    echo '[1,2,3]'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"survived"}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"survived","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
+  fail) echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"cli-sess-1"}'; exit 1;;
+  nomcp) echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","mcp_servers":[{"name":"devpit","status":"failed"}]}'; sleep 30;;
+  burst)
+    i=0
+    while [ $i -lt 500 ]; do
+      echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"ab"}}}'
+      i=$((i+1))
+    done
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
+  *)
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}}'
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__devpit__agents_list","input":{}}]}}'
+    echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"[]"}],"is_error":false}]}}'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","session_id":"cli-sess-1","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":2}}';;
+esac`,
+  );
+}

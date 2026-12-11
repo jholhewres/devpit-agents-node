@@ -1,4 +1,6 @@
 export * from "./allowlist.ts";
+export * from "./claude/prompts.ts";
+export * from "./claude/stream.ts";
 export * from "./config.ts";
 export * from "./connection.ts";
 export * from "./credentials.ts";
@@ -18,3 +20,4 @@ export * from "./paths.ts";
 export * from "./secrets.ts";
 export * from "./settings.ts";
 export * from "./state.ts";
+export * from "./turns.ts";

@@ -3,6 +3,8 @@ import {
   forwardThrough,
   type Logger,
   McpServer,
+  SecretStore,
+  Turns,
   textOutcome,
 } from "@devpit/node-core";
 import type { CommandContext } from "./context.ts";
@@ -23,12 +25,13 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
   });
 }
 
-/** Starts the devpit MCP; returns how to stop it. */
+/** Starts the devpit MCP and agent turns; returns how to stop them. */
 export async function features(
   node: DevpitNode,
   ctx: CommandContext,
   logger: Logger,
 ): Promise<() => Promise<void>> {
+  const credentials = node.credentials;
   const mcp = new McpServer({
     forward: forwardThrough(node.connection),
     version: VERSION,
@@ -37,7 +40,23 @@ export async function features(
   });
   registerNodeTools(mcp, node);
   mcp.start();
+
+  const turns = new Turns({
+    node,
+    mcp,
+    secrets: new SecretStore(ctx.paths.secrets),
+    agentsDir: ctx.paths.agents,
+    accountId: credentials.accountId,
+    nodeId: credentials.nodeId,
+    claudeBin: () =>
+      ctx.config.claude ??
+      node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path,
+    logger,
+    env: ctx.env,
+  });
+
   return async () => {
+    turns.stopAll();
     mcp.stop();
   };
 }

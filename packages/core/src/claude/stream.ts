@@ -1,0 +1,213 @@
+import type { TurnEvent } from "@devpit/protocol";
+
+const MAX_TEXT = 64_000;
+const clip = (text: string, max = MAX_TEXT) =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+export type StreamResult = {
+  ok: boolean;
+  result?: string;
+  cliSessionId?: string;
+  usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
+  errorMessage?: string;
+};
+
+export type StreamItem =
+  | { kind: "event"; event: TurnEvent }
+  | { kind: "result"; result: StreamResult }
+  | { kind: "mcp"; servers: { name: string; status: string }[] };
+
+function obj(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+const num = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => str(obj(part)?.text) ?? "")
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+/**
+ * Reads one line of Claude Code's stream-json output into turn events.
+ * Anything that is not a JSON object of a known shape is ignored.
+ */
+export function parseStreamLine(line: string): StreamItem[] {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return [];
+  let value: Record<string, unknown> | undefined;
+  try {
+    value = obj(JSON.parse(trimmed));
+  } catch {
+    return [];
+  }
+  if (!value) return [];
+  const type = str(value.type);
+  const items: StreamItem[] = [];
+
+  if (type === "system" && value.subtype === "init") {
+    const sessionId = str(value.session_id);
+    if (sessionId) {
+      const model = str(value.model);
+      items.push({
+        kind: "event",
+        event: {
+          kind: "init",
+          cliSessionId: sessionId.slice(0, 128),
+          ...(model ? { model: model.slice(0, 128) } : {}),
+        },
+      });
+    }
+    if (Array.isArray(value.mcp_servers)) {
+      const servers = value.mcp_servers
+        .map((s) => obj(s))
+        .filter((s): s is Record<string, unknown> => s !== undefined)
+        .map((s) => ({ name: str(s.name) ?? "", status: str(s.status) ?? "" }));
+      items.push({ kind: "mcp", servers });
+    }
+    return items;
+  }
+
+  if (type === "stream_event") {
+    const event = obj(value.event);
+    const delta = obj(event?.delta);
+    if (event?.type === "content_block_delta" && delta?.type === "text_delta") {
+      const text = str(delta.text);
+      if (text) items.push({ kind: "event", event: { kind: "text_delta", text: clip(text) } });
+    }
+    return items;
+  }
+
+  if (type === "assistant") {
+    const content = obj(value.message)?.content;
+    if (!Array.isArray(content)) return [];
+    for (const part of content.map(obj)) {
+      if (!part) continue;
+      if (part.type === "text" && str(part.text)) {
+        items.push({
+          kind: "event",
+          event: { kind: "text", text: clip(str(part.text) ?? "", 256_000) },
+        });
+      } else if (part.type === "tool_use") {
+        items.push({
+          kind: "event",
+          event: {
+            kind: "tool_use",
+            toolUseId: (str(part.id) ?? "").slice(0, 128),
+            name: (str(part.name) ?? "").slice(0, 256),
+            input: part.input ?? {},
+          },
+        });
+      }
+    }
+    return items;
+  }
+
+  if (type === "user") {
+    const content = obj(value.message)?.content;
+    if (!Array.isArray(content)) return [];
+    for (const part of content.map(obj)) {
+      if (part?.type !== "tool_result") continue;
+      items.push({
+        kind: "event",
+        event: {
+          kind: "tool_result",
+          toolUseId: (str(part.tool_use_id) ?? "").slice(0, 128),
+          isError: part.is_error === true,
+          text: clip(toolResultText(part.content)),
+        },
+      });
+    }
+    return items;
+  }
+
+  if (type === "result") {
+    const usage = obj(value.usage);
+    const input = num(usage?.input_tokens);
+    const output = num(usage?.output_tokens);
+    const cost = num(value.total_cost_usd);
+    const isError = value.is_error === true || (str(value.subtype) ?? "success") !== "success";
+    const result = str(value.result);
+    const sessionId = str(value.session_id);
+    items.push({
+      kind: "result",
+      result: {
+        ok: !isError,
+        ...(result !== undefined ? { result: clip(result, 256_000) } : {}),
+        ...(sessionId ? { cliSessionId: sessionId.slice(0, 128) } : {}),
+        ...(input !== undefined && output !== undefined
+          ? {
+              usage: {
+                inputTokens: Math.floor(input),
+                outputTokens: Math.floor(output),
+                ...(cost !== undefined ? { costUsd: cost } : {}),
+              },
+            }
+          : {}),
+        ...(isError
+          ? {
+              errorMessage: clip(
+                result ?? str(value.subtype) ?? "The CLI reported an error.",
+                2000,
+              ),
+            }
+          : {}),
+      },
+    });
+  }
+  return items;
+}
+
+/**
+ * Splits a byte stream into lines, holding at most `maxLine` characters of an
+ * unfinished line. Stops when `signal` aborts, even if a child still holds the pipe.
+ */
+export async function* lines(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+  maxLine = 4 * 1024 * 1024,
+): AsyncGenerator<string> {
+  const reader = stream.getReader();
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let dropping = false;
+  try {
+    for (;;) {
+      if (signal?.aborted) break;
+      const { value, done } = await reader
+        .read()
+        .catch(() => ({ value: undefined, done: true as const }));
+      if (done || !value) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index = buffer.indexOf("\n");
+      while (index >= 0) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (!dropping) yield line;
+        dropping = false;
+        index = buffer.indexOf("\n");
+      }
+      if (buffer.length > maxLine) {
+        buffer = "";
+        dropping = true;
+      }
+    }
+    if (buffer && !dropping && !signal?.aborted) yield buffer;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}

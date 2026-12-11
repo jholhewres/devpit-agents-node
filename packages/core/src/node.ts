@@ -47,6 +47,8 @@ export class DevpitNode {
   private unwatch: (() => void) | undefined;
   private readonly startedAt = Date.now();
   private stateWrite: Promise<void> = Promise.resolve();
+  private lastState: ConnectionState["kind"] = "idle";
+  private disconnectListeners: (() => void)[] = [];
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
@@ -67,7 +69,14 @@ export class DevpitNode {
         this.sendSettings();
         this.sendHealth();
       },
-      onState: (state) => this.persistState(state),
+      onState: (state) => {
+        const was = this.lastState;
+        this.lastState = state.kind;
+        if (was === "online" && state.kind !== "online") {
+          for (const listener of this.disconnectListeners) listener();
+        }
+        this.persistState(state);
+      },
       onMessage: (message) => this.dispatch(message),
     });
     this.on("settings.set", (m) => this.onSettingsSet(m));
@@ -116,6 +125,11 @@ export class DevpitNode {
     await this.stateWrite;
   }
 
+  /** Calls back each time a welcomed connection is lost. */
+  onDisconnect(listener: () => void): void {
+    this.disconnectListeners.push(listener);
+  }
+
   /** Registers the handler for one cloud message type. */
   on<T extends CloudToNode["type"]>(
     type: T,
@@ -141,6 +155,10 @@ export class DevpitNode {
       ...(re ? { re } : {}),
       ...(subject ? { subject } : {}),
     });
+  }
+
+  get credentials(): Credentials {
+    return this.options.credentials;
   }
 
   get detection(): Detected {

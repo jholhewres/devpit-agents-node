@@ -334,3 +334,20 @@ ADRs in `docs/adr/`. Newest last.
   - Suggested `mcp allow` lines escape every character outside printable
     ASCII (`$'\u0441'`): controls, bidi and invisible marks, and lookalike
     letters would otherwise read as another command than the one approved.
+- 2026-12-11 · Agent turns run `claude -p` with stream-json in the agent's
+  home, `--setting-sources project,local`, `--permission-mode dontAsk` and
+  `--allowedTools` limited to the process's MCP servers: a turn acts only
+  through MCP tools, never the shell or files. One turn per agent at a time
+  (`busy` otherwise), at most `maxTurns` in all.
+  - Text deltas are joined and sent at most once per 100 ms (64 KB at most
+    per event), so a long answer cannot flood the cloud's queue.
+  - A lost connection stops every running turn: the cloud fails them as
+    `node_lost`, so nothing more is sent about them.
+  - Each turn logs its start and its end (status, duration, error code).
+  - Input the cloud marks as delegated by another agent is framed as relayed
+    work in a nonce-fenced block; report, peer and schedule text is data.
+  - `turn.done` goes out only after the turn's MCP config is disposed (token
+    revoked, file with resolved secrets deleted) and the agent is free, so a
+    `turn.start` sent right after it is never refused as busy.
+  - A turn passes the agents' folder as the sweep root: a restart's dead
+    configs are cleared from every agent home.

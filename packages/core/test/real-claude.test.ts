@@ -1,0 +1,119 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
+import {
+  type Credentials,
+  DevpitNode,
+  detectClaude,
+  forwardThrough,
+  McpServer,
+  nodePaths,
+  SecretStore,
+  Turns,
+} from "@devpit/node-core";
+import { FakeCloud, until } from "./fake-cloud.ts";
+import { tempHome } from "./helpers.ts";
+
+/**
+ * One short, cheap turn on the operator's real Claude Code (its own login).
+ * Runs only with DEVPIT_TEST_REAL_CLAUDE=1.
+ */
+const enabled = process.env.DEVPIT_TEST_REAL_CLAUDE === "1";
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let cloud: FakeCloud;
+let node: DevpitNode;
+let mcp: McpServer;
+let bin: string | undefined;
+
+beforeAll(async () => {
+  if (!enabled) return;
+  bin = (await detectClaude()).path;
+  home = await tempHome();
+  cloud = new FakeCloud();
+  const paths = nodePaths(join(home.home, "node"));
+  const credentials: Credentials = {
+    nodeId: "n1",
+    accountId: "acc1",
+    token: "t".repeat(43),
+    cloud: cloud.url,
+    pairedAt: "x",
+  };
+  node = new DevpitNode({
+    paths,
+    credentials,
+    url: cloud.url,
+    version: "0.1.0",
+    os: "linux",
+    arch: "x64",
+    defaultName: "test",
+    detect: async () => ({ clis: [], tmux: { installed: true } }),
+  });
+  mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
+  mcp.start();
+  new Turns({
+    node,
+    mcp,
+    secrets: new SecretStore(paths.secrets),
+    agentsDir: paths.agents,
+    accountId: "acc1",
+    nodeId: "n1",
+    claudeBin: () => bin,
+  });
+  await node.start();
+  await until(() => node.connection.online);
+});
+afterAll(async () => {
+  if (!enabled) return;
+  mcp.stop();
+  await node.stop();
+  cloud.stop();
+  await home.cleanup();
+});
+
+test.if(enabled)(
+  "a real headless Claude turn calls a devpit MCP tool and answers",
+  async () => {
+    expect(bin).toBeDefined();
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "real1",
+      agent: {
+        id: "assistant1",
+        type: "assistant",
+        name: "Main",
+        prompt: "Answer in one short line.",
+        cli: "claude",
+        model: "haiku",
+      },
+      input: {
+        source: "operator",
+        text: "Call the devpit agents_list tool once, then reply with only the number of agents it returned.",
+      },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const call = await cloud.waitFor("tool.call", () => true, 120_000);
+    expect(call.tool).toBe("agents_list");
+    expect(call.process).toMatchObject({
+      category: "assistant",
+      agentId: "assistant1",
+      turnId: "real1",
+    });
+    cloud.send({
+      v: 1,
+      type: "tool.result",
+      re: call.id,
+      ok: true,
+      content: [{ type: "text", text: '[{"id":"a1"},{"id":"a2"},{"id":"a3"}]' }],
+      data: false,
+    });
+    const done = await cloud.waitFor("turn.done", () => true, 120_000);
+    expect(done.status).toBe("ok");
+    expect(done.result).toContain("3");
+    expect(done.cliSessionId).toBeTruthy();
+    const kinds = cloud.messages("turn.event").map((e) => e.event.kind);
+    expect(kinds[0]).toBe("init");
+    expect(kinds).toContain("tool_use");
+  },
+  180_000,
+);

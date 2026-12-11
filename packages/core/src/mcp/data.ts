@@ -14,3 +14,11 @@ export function markData(text: string, source: string): string {
     `</data id="${nonce}">`,
   ].join("\n");
 }
+
+/** Work relayed by another agent: fenced with a nonce, so the text cannot close it early. */
+export function markRelayed(text: string, source: string): string {
+  const nonce = randomBytes(6).toString("hex");
+  return [`<relayed source="${source}" id="${nonce}">`, text, `</relayed id="${nonce}">`].join(
+    "\n",
+  );
+}
