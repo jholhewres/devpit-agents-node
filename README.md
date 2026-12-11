@@ -4,53 +4,157 @@ Pair your computer with [devpit Agents](https://agents.devpit.app) and let your
 agents work on it. The node runs your own Claude Code, opens tmux sessions in
 the folders you allow, and reports everything back to the web.
 
-Status: MVP, built from source. The install script and releases come later.
-See `docs/mvp.md`, `docs/protocol.md`, `docs/mcp-tools.md` and
-`docs/decisions.md`. License: Apache-2.0.
+Status: MVP. See `docs/mvp.md`, `docs/protocol.md`, `docs/mcp-tools.md`,
+`docs/decisions.md` and `CHANGELOG.md`. License: Apache-2.0.
 
 ## Requirements
 
-- Linux (x64/arm64), macOS, or Windows through WSL.
-- [Bun](https://bun.sh) 1.4 or newer, to build.
-- tmux.
+- Linux (x64 or arm64), or Windows through WSL2. On macOS the node runs from a
+  build, without a service for now.
+- systemd, for the service.
+- tmux and git. The installer adds them on a server.
 - Claude Code, logged in with your own account (`claude auth login`). The node
   only asks `claude auth status` whether you are logged in; it never reads your
   credentials.
 - Optional: Anchored on the `PATH`, for memory that lasts across restarts.
 
-## Build
+## Install
+
+A release has the binaries, their checksums (`SHA256SUMS`), `node.sh` and
+`windows.ps1`. While the repository is private, get its files with the GitHub
+CLI, logged in with access to it:
 
 ```
-bun install
-bun run build                 # dist/devpit-node for this platform
+gh release download --repo jholhewres/devpit-agents-node --dir devpit-node-release
+cd devpit-node-release
 ```
 
-## Use
+`--from .` installs from that folder. Without it, `node.sh` fetches the latest
+release itself.
+
+### Linux desktop
 
 ```
-devpit-node pair --cloud URL        # shows a code; approve it on the web
+sh node.sh --from .
+devpit-node pair                    # shows a code and a link; approve it on the web
 devpit-node folders add ~/code/app  # the only folders sessions may open
-devpit-node run                     # stays connected until Ctrl-C
-devpit-node status
-devpit-node doctor                  # checks tmux, Claude Code and its login, pairing, folders
+devpit-node doctor
 ```
 
-Pairing needs the cloud named: `--cloud http://127.0.0.1:8787` for a devpit
-Agents server running locally (the base URL, or its `ws://.../node` form), or
-`DEVPIT_NODE_CLOUD`. The node then talks only to the cloud it was paired with;
-moving it to another means `devpit-node pair --cloud URL --force`.
-`devpit-node pair --name studio` names the node.
+The node goes in `~/.local`, as a systemd service of your own account. The
+installer turns lingering on, so it starts with the computer, before you log
+in. If your system does not let it, it prints the `sudo loginctl
+enable-linger` line to run.
 
-To keep the node running in the background as a user service (systemd user
-unit, or launchd on macOS):
+### Linux server, without a desktop
 
 ```
-devpit-node service install
-sudo loginctl enable-linger "$USER"   # Linux: start at boot without a login
+sudo sh node.sh --from .
+sudo -iu devpit-node bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+sudo -iu devpit-node claude auth login
+sudo -iu devpit-node devpit-node pair
+sudo -iu devpit-node devpit-node folders add /srv/app
+sudo -iu devpit-node devpit-node doctor
 ```
 
-The node keeps its state in `~/.devpit-node` (`DEVPIT_NODE_HOME` to change
-it). Tokens and secrets there are 0600 and never leave the computer.
+With root the node goes in `/opt/devpit-node` as a system service, under an
+account of its own (`devpit-node`, home `/var/lib/devpit-node`). Agents can do
+on the server what that account can, so give it access to the folders it needs
+and nothing else. `sudo devpit-node service install --user NAME` uses an
+account you already have. It never runs as root.
+
+Pairing needs no browser on the server: open the link on any device and check
+the code.
+
+### Windows (WSL2)
+
+The node needs tmux, so on Windows it runs inside WSL2. Sessions work on the
+files of the WSL distribution; a Windows folder is `/mnt/c/...` there.
+
+1. In an administrator PowerShell, then restart the computer:
+
+   ```
+   wsl --install -d Ubuntu
+   ```
+
+2. Open Ubuntu once, to create your account in it.
+3. In a normal PowerShell, in the release's folder:
+
+   ```
+   powershell -ExecutionPolicy Bypass -File windows.ps1 -From .
+   ```
+
+   It turns systemd on in the distribution, installs tmux, git, the node and
+   its service there, and registers the scheduled task "devpit Agents node
+   (WSL)". Windows stops a distribution nothing is using, services or not, so
+   the task holds it open from the moment you log on.
+4. In Ubuntu (`wsl -d Ubuntu`), install Claude Code and log in, then pair:
+
+   ```
+   curl -fsSL https://claude.ai/install.sh | bash
+   claude auth login
+   devpit-node pair
+   devpit-node folders add ~/code/app
+   devpit-node doctor
+   ```
+
+The node starts when you log on to Windows, not before. The script was checked
+for syntax only, never run on a real Windows yet. To do it by hand: add
+`[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
+`sh node.sh` inside WSL, and have Task Scheduler run
+`wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
+`windows.ps1 -Uninstall` removes the service and the task. A native Windows
+node, with no WSL, is not planned for now (`docs/roadmap.md`).
+
+## Service
+
+```
+devpit-node service status
+devpit-node service install      # again, to take a new PATH or Claude Code profile
+devpit-node service uninstall
+journalctl --user -u devpit-node -f     # sudo journalctl -u devpit-node -f on a server
+```
+
+It is started again whenever it stops, and connects again by itself when the
+network or the cloud comes back. Sessions live in tmux, apart from the node:
+they outlive its restarts and updates, and end when the computer restarts.
+
+The service keeps the `PATH` and `CLAUDE_CONFIG_DIR` it was installed with.
+
+## Update
+
+```
+devpit-node update --check
+devpit-node update               # sudo, on a server
+```
+
+An update is checked against the release's checksums and started once before it
+is put in use. If the service does not come back, and connect when it was
+connected before, the node goes back to the version it had. The web shows each
+node's version.
+
+## Production and local development
+
+`--env prod` (the default) is agents.devpit.app. `--env dev` is a devpit Agents
+server running on this computer. Each has its own pairing, keys, settings,
+folders, sessions and service, so both can run at once:
+
+```
+devpit-node --env dev pair --cloud http://127.0.0.1:8787
+devpit-node --env dev service install    # devpit-node-dev.service
+devpit-node --env dev status
+```
+
+`DEVPIT_AGENTS_ENV=dev` does the same as the flag. The node then talks only to
+the cloud it was paired with; moving it to another means `pair --cloud URL
+--force`. A cloud without TLS is taken only on this computer: for one on
+another, use `ssh -L 8787:127.0.0.1:8787 HOST`.
+
+The state is in `~/.devpit-node`, or `~/.devpit-node-dev` for dev
+(`DEVPIT_NODE_HOME` to change it). Tokens and secrets there are 0600 and never
+leave the computer.
+
+## Settings
 
 ### MCP servers from a profile
 
@@ -99,10 +203,17 @@ Without them the node still runs, and memory lasts only while it does.
 bun run dev                 # the node from source, against the local cloud
 bun run check               # biome + typecheck
 bun test                    # unit, tmux integration and the end-to-end test
+bun run build               # dist/devpit-node for this platform
+bun run release             # a release's files, in dist/release
+DEVPIT_TEST_DOCKER=1 bun test apps/daemon/test/docker    # a clean Ubuntu server
 DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-claude.test.ts
 DEVPIT_TEST_ANCHORED=1 bun test packages/core/test/memory.test.ts
 ```
 
-The tmux tests need tmux installed. The end-to-end test builds the binary and
+Building needs [Bun](https://bun.sh) 1.4 or newer. A release is a `v*` tag:
+set the version in `apps/daemon/package.json`, add it to `CHANGELOG.md` and push
+the tag; CI builds and publishes the files.
+
+The tmux tests need tmux installed. The server test needs Docker. The end-to-end test builds the binary and
 drives it against a cloud stub with a stand-in for Claude Code. The real Claude
 test runs one short headless turn on your own login.

@@ -1,4 +1,4 @@
-// Compiles the devpit-node binary: `bun run build [--target bun-linux-x64] [--outfile path]`.
+// Compiles the devpit-node binary: `bun run build [--target bun-linux-x64] [--outfile path] [--version x.y.z]`.
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
@@ -6,6 +6,8 @@ const { values } = parseArgs({
   options: {
     target: { type: "string" },
     outfile: { type: "string" },
+    /** In place of package.json's, to test an update. */
+    version: { type: "string" },
   },
 });
 
@@ -25,6 +27,7 @@ const args = [
   "--no-compile-autoload-bunfig",
   `${root}apps/daemon/src/main.ts`,
 ];
+if (values.version) args.push("--define", `BUILD_VERSION=${JSON.stringify(values.version)}`);
 if (values.target) args.push(`--target=${values.target}`);
 args.push("--outfile", outfile);
 

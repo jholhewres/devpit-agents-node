@@ -14,6 +14,8 @@ const POLL_SECRET = "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3";
 type Socket = ServerWebSocket<{ id: number; authorization: string | null }>;
 
 export type FakeCloudOptions = {
+  /** A fixed port, for a cloud that goes away and comes back; a free one without it. */
+  port?: number;
   token?: string;
   /** What to answer a hello with; default welcome. */
   onHello?: (hello: NodeToCloud, cloud: FakeCloud) => CloudToNode | undefined;
@@ -36,7 +38,7 @@ export class FakeCloud {
   constructor(private readonly options: FakeCloudOptions = {}) {
     let next = 0;
     this.server = Bun.serve<{ id: number; authorization: string | null }>({
-      port: 0,
+      port: options.port ?? 0,
       hostname: "127.0.0.1",
       fetch: async (req, server) => {
         const path = new URL(req.url).pathname;

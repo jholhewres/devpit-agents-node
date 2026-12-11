@@ -104,7 +104,8 @@ finds nothing critical or high.
 
 | Id | Item |
 |---|---|
-| N5.1 | Signed binaries, checksums, auto-update with rollback. |
+| N5.1 | Signed binaries. Checksums and `devpit-node update` with rollback are in since 0.2.0; until releases are signed, trusting one is trusting GitHub and TLS. |
+| N5.1b | A native Windows node (ConPTY in place of tmux, a Windows service). Until then Windows runs the Linux node inside WSL2. |
 | N5.2 | Direct mode over Tailscale for the terminal stream. |
 | N5.3 | Open the node repository (Apache-2.0): README, CONTRIBUTING, SECURITY. |
 | C5.1 | Onboarding polish, including the optional devpit MCP registration in the operator's own Claude Code / Codex. |

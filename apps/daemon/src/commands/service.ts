@@ -100,7 +100,7 @@ export function systemdUnit(
   return lines.join("\n");
 }
 
-function unitPath(ctx: CommandContext, scope: Scope, which: NodeEnv): string {
+export function unitPath(ctx: CommandContext, scope: Scope, which: NodeEnv): string {
   if (scope === "system") return join(SYSTEM_DIR, unitName(which));
   const config = ctx.env.XDG_CONFIG_HOME || join(ctx.env.HOME || homedir(), ".config");
   return join(config, "systemd", "user", unitName(which));

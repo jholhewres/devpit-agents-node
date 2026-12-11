@@ -1,0 +1,55 @@
+// Builds a release's files into dist/release: `bun run release [--targets linux-x64,linux-arm64] [--out DIR]`.
+// The binaries, VERSION, SHA256SUMS and the installers, as `devpit-node update` and install/node.sh read them.
+import { createHash } from "node:crypto";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import pkg from "../package.json" with { type: "json" };
+
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: {
+    targets: { type: "string", default: "linux-x64,linux-arm64" },
+    out: { type: "string" },
+    /** In place of package.json's, to test an update. */
+    version: { type: "string", default: pkg.version },
+  },
+});
+const root = new URL("../../../", import.meta.url).pathname;
+const out = resolve(values.out ?? join(root, "dist", "release"));
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+
+const files: string[] = [];
+for (const target of values.targets.split(",")) {
+  const file = `devpit-node-${target}`;
+  const build = Bun.spawnSync(
+    [
+      process.execPath,
+      join(root, "apps/daemon/scripts/build.ts"),
+      "--target",
+      `bun-${target}`,
+      "--outfile",
+      join(out, file),
+      "--version",
+      values.version,
+    ],
+    { stdout: "inherit", stderr: "inherit" },
+  );
+  if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);
+  files.push(file);
+}
+for (const file of ["node.sh", "windows.ps1"]) {
+  await copyFile(join(root, "install", file), join(out, file));
+  await chmod(join(out, file), 0o755);
+  files.push(file);
+}
+await writeFile(join(out, "VERSION"), `${values.version}\n`);
+files.push("VERSION");
+const sums: string[] = [];
+for (const file of files) {
+  const hash = createHash("sha256").update(await Bun.file(join(out, file)).bytes());
+  sums.push(`${hash.digest("hex")}  ${file}`);
+}
+await writeFile(join(out, "SHA256SUMS"), `${sums.join("\n")}\n`);
+console.log(`devpit-node ${values.version}: ${out}`);

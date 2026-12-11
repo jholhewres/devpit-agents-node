@@ -939,3 +939,21 @@ ADRs in `docs/adr/`. Newest last.
   - With root the service is the server's: its own account (`devpit-node`,
     or `--user NAME`), never root. Root's own `devpit-node pair` is refused
     with the command to run as that account.
+- 2026-12-11 · Installing and updating (board card #1). Decided without
+  asking, as the safest option:
+  - Each version has its own folder and `current` links to the one in use.
+    The service, hooks and MCP proxies of open sessions go through the link,
+    so an update or a rollback is one rename and breaks no session.
+  - An update is undone when the service does not stay up, or does not
+    connect within a minute while it was connected before. Only services that
+    run this installation are restarted.
+  - A release is checked by SHA-256 over https, from the project's GitHub
+    releases (through the operator's own `gh` login while the repository is
+    private) or a folder. The checksums come from the same place as the
+    binary: they catch a broken download, not a taken-over release. Signing
+    stays in N5.1.
+  - `update` runs only when the operator runs it. The cloud cannot start
+    one: that would let it replace the program that holds the final word.
+  - Windows is WSL2, with a scheduled task that holds the distribution open
+    from log on. Starting before log on is left out: WSL distributions belong
+    to a user, and running one without a session needs the stored password.

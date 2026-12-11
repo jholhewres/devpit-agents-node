@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.2.0
+
+- The node runs as a service: your own on a desktop (`systemd --user`, started
+  at boot), or a server's under its own account. It is started again whenever
+  it stops, and tmux sessions outlive its restarts.
+- `--env prod|dev`: production and a local devpit Agents side by side, with
+  nothing shared. Production is the default cloud.
+- `devpit-node update`, checked against the release's checksums, goes back to
+  the previous version by itself when the new one does not come up.
+- `devpit-node doctor` checks everything the node needs and prints how to fix
+  each thing.
+- Installers for Linux (`node.sh`) and for Windows through WSL2 (`windows.ps1`).
+- An agent may approve only plain reads for the operator; every edit asks the
+  operator.

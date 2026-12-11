@@ -11,6 +11,7 @@ import { commandFor, serviceCommand, systemServiceUser } from "./commands/servic
 import { settingsCommand } from "./commands/settings.ts";
 import { statusCommand } from "./commands/status.ts";
 import { terminalCommand } from "./commands/terminal.ts";
+import { updateCommand } from "./commands/update.ts";
 import { type Command, createContext, takeEnvFlag } from "./context.ts";
 import { VERSION } from "./version.ts";
 
@@ -21,13 +22,16 @@ Commands:
                                      Pair this computer with devpit Agents: shows a
                                      code and a link to approve from any device
   run [--debug]                      Run the node in the foreground
-  status                             Paired, running and connected
+  status [--json]                    Paired, running and connected
   doctor                             Check everything the node needs, with how to fix it
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
   service <install|uninstall|status> Run the node as a service: your own (systemd --user),
                                      or with sudo a server's, under its own account
                                      (--user NAME for an existing one)
+  update [--check] [--from DIR|URL] [--force]
+                                     Install the latest release and restart the service;
+                                     goes back by itself when the new one does not come up
   secrets [list|set NAME [--for ORIGIN]|allow NAME ORIGIN|remove NAME]
                                      Local secrets for MCP profiles (value on stdin),
                                      sent only to the origins allowed for them
@@ -70,6 +74,7 @@ const COMMANDS: Record<string, Command> = {
   terminal: terminalCommand,
   settings: settingsCommand,
   permissions: permissionsCommand,
+  update: updateCommand,
 };
 
 export async function main(args: string[]): Promise<number> {

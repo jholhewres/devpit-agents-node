@@ -1,9 +1,20 @@
+import { parseArgs } from "node:util";
 import { isAlive, readRuntimeState } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
 
-export const statusCommand: Command = async (_args, ctx) => {
+/** What `status --json` prints, for scripts and for `update`. */
+export type StatusReport = {
+  paired: boolean;
+  running: boolean;
+  connected: boolean;
+  version?: string;
+  sessions?: number;
+};
+
+export const statusCommand: Command = async (args, ctx) => {
+  const { values } = parseArgs({ args, options: { json: { type: "boolean", default: false } } });
   const local = await readLocalState(ctx);
   const credentials = local.credentials;
   const state = await readRuntimeState(ctx.paths.state);
@@ -15,6 +26,17 @@ export const statusCommand: Command = async (_args, ctx) => {
   const starting = answering === true && !stateLive;
   const running = (answering ?? true) && stateLive;
 
+  if (values.json) {
+    const report: StatusReport = {
+      paired: credentials !== undefined,
+      running,
+      connected: running && state?.connection === "online",
+      ...(running && state?.version ? { version: state.version } : {}),
+      ...(running && state ? { sessions: state.sessions } : {}),
+    };
+    ctx.out(JSON.stringify(report));
+    return credentials ? 0 : 1;
+  }
   ctx.out(`Env:        ${ctx.nodeEnv}`);
   ctx.out(`Home:       ${ctx.paths.home}`);
   ctx.out(
