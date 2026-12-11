@@ -92,6 +92,25 @@ afterEach(async () => {
   await home.cleanup();
 });
 
+/** A Sessions as a restarted node makes it, on `on` (the test's node unless given). */
+function restarted(on: { node?: DevpitNode; mcp?: McpServer } = {}): Sessions {
+  sessions = new Sessions({
+    node: on.node ?? node,
+    mcp: on.mcp ?? mcp,
+    tmux,
+    secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
+    sessionsDir: nodePaths(join(root, "node")).sessions,
+    accountId: "acc1",
+    nodeId: "n1",
+    claudeBin: () => bin,
+    hookCommand: [process.execPath, daemonMain, "hook"],
+    env: sessionEnv,
+    pollMs: 100,
+    briefFallbackMs: 5000,
+  });
+  return sessions;
+}
+
 function start(overrides: Partial<SessionStart> = {}): SessionStart {
   return {
     v: 1,
@@ -213,19 +232,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await sessions.detach();
     await tmux.kill("dp-s2");
     const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
-    const again = new Sessions({
-      node,
-      mcp,
-      tmux,
-      secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
-      sessionsDir: nodePaths(join(root, "node")).sessions,
-      accountId: "acc1",
-      nodeId: "n1",
-      claudeBin: () => bin,
-      hookCommand: [process.execPath, daemonMain, "hook"],
-      pollMs: 100,
-    });
-    sessions = again;
+    const again = restarted();
     await again.restore();
     expect(again.tmuxName("s1")).toBe("dp-s1");
     expect(again.tmuxName("s2")).toBeUndefined();
@@ -245,19 +252,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
     await sessions.detach();
-    const again = new Sessions({
-      node,
-      mcp,
-      tmux,
-      secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
-      sessionsDir: nodePaths(join(root, "node")).sessions,
-      accountId: "acc1",
-      nodeId: "n1",
-      claudeBin: () => bin,
-      hookCommand: [process.execPath, daemonMain, "hook"],
-      pollMs: 100,
-    });
-    sessions = again;
+    const again = restarted();
     await again.restore();
     cloud.send({
       v: 1,
@@ -276,8 +271,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     const dir = join(root, "node", "sessions", "s1");
     const meta = await Bun.file(join(dir, "meta.json")).json();
     const hooksUrl = mcp.hooksUrl;
-    mcp.stop();
-    // The CLI fires Notification while no node listens.
+    // The CLI fires Notification while no node serves the session.
     const { postHook } = await import("../src/sessions/hook-client.ts");
     await postHook(
       {
@@ -289,20 +283,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       "Notification",
       JSON.stringify({ message: "Allow Bash?" }),
     );
-    mcp.start();
-    const again = new Sessions({
-      node,
-      mcp,
-      tmux,
-      secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
-      sessionsDir: nodePaths(join(root, "node")).sessions,
-      accountId: "acc1",
-      nodeId: "n1",
-      claudeBin: () => bin,
-      hookCommand: [process.execPath, daemonMain, "hook"],
-      pollMs: 100,
-    });
-    sessions = again;
+    const again = restarted();
     await again.restore();
     const waiting = await cloud.waitFor(
       "session.state",
@@ -326,19 +307,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await sessions.detach();
     await node.allowList.remove(work);
     const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
-    const again = new Sessions({
-      node,
-      mcp,
-      tmux,
-      secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
-      sessionsDir: nodePaths(join(root, "node")).sessions,
-      accountId: "acc1",
-      nodeId: "n1",
-      claudeBin: () => bin,
-      hookCommand: [process.execPath, daemonMain, "hook"],
-      pollMs: 100,
-    });
-    sessions = again;
+    const again = restarted();
     await again.restore();
     expect(again.tmuxName("s1")).toBeUndefined();
     expect(await tmux.list()).toEqual([]);
@@ -365,6 +334,64 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     const error = await cloud.waitFor("error", (m) => m.re === "q32", 5000);
     expect(error.code).toBe("queue_full");
     expect(cloud.messages("error").filter((m) => m.code === "queue_full")).toHaveLength(1);
+  }, 30_000);
+
+  test("a restart restores sessions before the node has read its allow-list", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    await sessions.detach();
+    // A node as `run` makes it: features restore sessions before node.start().
+    const fresh = new DevpitNode({
+      paths: nodePaths(join(root, "node")),
+      credentials: node.credentials,
+      url: cloud.url,
+      version: "0.1.0",
+      os: "linux",
+      arch: "x64",
+      defaultName: "studio",
+      detect: async () => ({ clis: [], tmux: { installed: true } }),
+    });
+    const again = restarted({ node: fresh });
+    await again.restore();
+    expect(again.tmuxName("s1")).toBe("dp-s1");
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    await again.detach();
+  }, 40_000);
+
+  test("a restart whose devpit MCP moved to another port ends the session and grants nothing", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    await sessions.detach();
+    const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const moved = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
+    moved.start();
+    try {
+      const again = restarted({ mcp: moved });
+      await again.restore();
+      const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s1");
+      expect(ended.reason).toBe("stopped");
+      expect(await tmux.list()).toEqual([]);
+      const answer = await fetch(`${moved.hooksUrl}/s1/Stop`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(answer.status).toBe(401);
+    } finally {
+      moved.stop();
+    }
+  }, 40_000);
+
+  test("the brief waits while a startup menu shows, and the node never answers it", async () => {
+    sessionEnv.FAKE_MENU = "1";
+    cloud.send(start());
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    await eventually(async () => (await screen("dp-s1")).includes("Enter to confirm"), 10_000);
+    // Past the brief's fallback (5 s here).
+    await Bun.sleep(7000);
+    expect(await Bun.file(join(root, "claude.approved")).exists()).toBe(false);
+    expect(await screen("dp-s1")).toContain("New MCP server found");
+    expect(cloud.messages("session.state").at(-1)?.state).toBe("starting");
   }, 30_000);
 
   test("a hook call with another session's token is refused", async () => {

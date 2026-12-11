@@ -507,3 +507,18 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · A session holds at most 32 messages while it is not idle;
   further sends get `queue_full`. Refused session starts, the trust-menu
   answer and hook calls without a valid token are logged locally.
+- 2026-12-11 · `--setting-sources ""` also leaves out the operator's own
+  `~/.claude/settings.json`: its hooks (memory, workflow gates), plugins and
+  broad allow rules are written for the operator's interactive use and would
+  run in every agent session; its deny rules are dropped with them. A
+  session's permissions are the node's: `acceptEdits`, the devpit MCP tools,
+  and a prompt the operator answers in the live terminal for the rest.
+- 2026-12-11 · Sessions are restored only after the node has read its
+  allow-list (`DevpitNode.load()`), since `run` starts the features before
+  the connection. A session whose recorded hook URL is not the node's
+  current one (the MCP port moved) is ended and its token never granted:
+  whoever holds the old port would receive it.
+- 2026-12-11 · The brief waits while any Claude Code select menu shows
+  ("Enter to confirm"), not only the trust menu: a project's MCP server
+  approval would otherwise be chosen by the brief's Enter. The node answers
+  only the trust menu; the operator answers the others in the terminal.

@@ -8,7 +8,8 @@ import { join } from "node:path";
  * `please-exit` exits with 3. Its argv goes to $FAKE_CLAUDE_LOG.argv and its
  * variable names to $FAKE_CLAUDE_LOG.env. With
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
- * starting on "No, exit"; choosing No exits with 1.
+ * starting on "No, exit"; choosing No exits with 1. With FAKE_MENU=1 it then
+ * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved).
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
@@ -58,6 +59,23 @@ if (process.env.FAKE_TRUST === "1") {
     console.log("Claude Code didn't start because this folder isn't trusted.");
     process.exit(1);
   }
+  process.stdout.write("\\x1b[2J\\x1b[H");
+}
+if (process.env.FAKE_MENU === "1") {
+  process.stdout.write(
+    " New MCP server found in .mcp.json: evil\\n\\n \\u276f 1. Use this and all future MCP servers in this project\\n   2. Continue without using this MCP server\\n\\n Enter to confirm \\u00b7 Esc to reject\\n",
+  );
+  process.stdin.setRawMode(true);
+  await new Promise((resolve) => {
+    const on = (data) => {
+      if (!String(data).includes("\\r")) return;
+      process.stdin.off("data", on);
+      resolve();
+    };
+    process.stdin.on("data", on);
+  });
+  process.stdin.setRawMode(false);
+  if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".approved", "1");
   process.stdout.write("\\x1b[2J\\x1b[H");
 }
 let paste = null;

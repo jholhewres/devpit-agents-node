@@ -33,6 +33,8 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
 const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
+/** A Claude Code select menu: Enter would choose its highlighted option. */
+const MENU = /enter to confirm/i;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
 const savedState = z.object({
@@ -51,6 +53,8 @@ const meta = z.object({
   token: z.string(),
   brief: z.string(),
   transcript: z.string().optional(),
+  /** Where its hooks report; a node on another port cannot take the session back. */
+  hooksUrl: z.string().optional(),
 });
 
 type Live = {
@@ -69,6 +73,8 @@ type Live = {
   ready: boolean;
   /** Typing into the pane, one text at a time. */
   typing: Promise<void>;
+  /** Writes of its state file, one at a time. */
+  saving: Promise<void>;
 };
 
 export type SessionsOptions = {
@@ -181,10 +187,20 @@ export class Sessions {
   ): void {
     s.state = state;
     // Kept for a node restart: an idle session fires no hook to say so again.
-    writePrivateFile(
-      join(this.options.sessionsDir, s.start.sessionId, "state.json"),
-      JSON.stringify({ state, ...(question ? { question: question.slice(0, 4000) } : {}) }),
-    ).catch(() => {});
+    const saved = JSON.stringify({
+      state,
+      ...(question ? { question: question.slice(0, 4000) } : {}),
+    });
+    s.saving = s.saving
+      .then(() =>
+        s.ending
+          ? undefined
+          : writePrivateFile(
+              join(this.options.sessionsDir, s.start.sessionId, "state.json"),
+              saved,
+            ),
+      )
+      .catch(() => {});
     this.options.node.send({
       v: PROTOCOL_MAJOR,
       type: "session.state",
@@ -221,6 +237,8 @@ export class Sessions {
 
   /** Restores sessions that outlived a node restart; ends the ones whose tmux session is gone. */
   async restore(): Promise<void> {
+    // The allow-list decides which sessions come back: it must be read first.
+    await this.options.node.load();
     let ids: string[] = [];
     try {
       ids = await readdir(this.options.sessionsDir);
@@ -230,18 +248,26 @@ export class Sessions {
     const running = new Set(await this.options.tmux.list());
     for (const id of ids) {
       if (!ID.test(id)) continue;
-      const data = meta.safeParse(
-        await readJson(join(this.options.sessionsDir, id, "meta.json")).catch(() => undefined),
-      );
-      if (!data.success) continue;
-      const start = sessionStartSchema.safeParse(data.data.start);
-      if (!start.success) continue;
+      const dir = join(this.options.sessionsDir, id);
       const name = `dp-${id}`;
+      const data = meta.safeParse(await readJson(join(dir, "meta.json")).catch(() => undefined));
+      const start = data.success ? sessionStartSchema.safeParse(data.data.start) : undefined;
+      if (!data.success || !start?.success) {
+        // What a late hook or state write left behind after its session ended.
+        if (!running.has(name)) await rm(dir, { recursive: true, force: true }).catch(() => {});
+        continue;
+      }
       const allowed = this.options.node.allowList.check(start.data.folder).ok;
-      if (!running.has(name) || !allowed) {
-        // A folder the operator removed while the node was down gets no session back.
+      // Its MCP config and hooks name the old port: whoever holds that port now would get its token.
+      const reachable = data.data.hooksUrl === this.options.mcp.hooksUrl;
+      if (!running.has(name) || !allowed || !reachable) {
         if (running.has(name)) {
-          this.log.warn("session folder no longer allowed; ended", { sessionId: id });
+          this.log.warn(
+            allowed
+              ? "session's devpit MCP moved to another port; ended"
+              : "session folder no longer allowed; ended",
+            { sessionId: id },
+          );
           await this.options.tmux.kill(name);
         }
         this.options.node.send({
@@ -254,7 +280,6 @@ export class Sessions {
         await rm(join(this.options.sessionsDir, id), { recursive: true, force: true });
         continue;
       }
-      this.options.mcp.grant(this.identity(start.data), data.data.token);
       const last = await this.lastState(id);
       this.live.set(id, {
         start: start.data,
@@ -270,8 +295,13 @@ export class Sessions {
         startedAt: Date.now(),
         ready: true,
         typing: Promise.resolve(),
+        saving: Promise.resolve(),
       });
-      this.state(this.live.get(id) as Live, last.state, last.question);
+      // Granted once it is tracked, so no hook it sends is lost; one sent before is kept on disk.
+      this.options.mcp.grant(this.identity(start.data), data.data.token);
+      const late = await this.missedHook(id);
+      const now = late ?? last;
+      this.state(this.live.get(id) as Live, now.state, now.question);
     }
     this.watch();
   }
@@ -281,18 +311,9 @@ export class Sessions {
    * (the hook client keeps it), else the last state the node reported.
    */
   private async lastState(id: string): Promise<{ state: SessionStateKind; question?: string }> {
+    const missed = await this.missedHook(id);
+    if (missed) return missed;
     const dir = join(this.options.sessionsDir, id);
-    const missed = await readJson(join(dir, "hook-missed.json")).catch(() => undefined);
-    await rm(join(dir, "hook-missed.json"), { force: true }).catch(() => {});
-    const hook = z
-      .object({ event: z.string(), message: z.string().max(4000).optional() })
-      .safeParse(missed);
-    const fromHook = hook.success ? HOOK_STATE[hook.data.event] : undefined;
-    if (fromHook) {
-      return fromHook === "waiting" && hook.success && hook.data.message
-        ? { state: fromHook, question: hook.data.message }
-        : { state: fromHook };
-    }
     const saved = savedState.safeParse(
       await readJson(join(dir, "state.json")).catch(() => undefined),
     );
@@ -301,6 +322,24 @@ export class Sessions {
     return saved.data.question
       ? { state: saved.data.state, question: saved.data.question }
       : { state: saved.data.state };
+  }
+
+  /** The state the last hook no node took says, once: the file is removed. */
+  private async missedHook(
+    id: string,
+  ): Promise<{ state: SessionStateKind; question?: string } | undefined> {
+    const path = join(this.options.sessionsDir, id, "hook-missed.json");
+    const missed = await readJson(path).catch(() => undefined);
+    if (missed === undefined) return undefined;
+    await rm(path, { force: true }).catch(() => {});
+    const hook = z
+      .object({ event: z.string(), message: z.string().max(4000).optional() })
+      .safeParse(missed);
+    const state = hook.success ? HOOK_STATE[hook.data.event] : undefined;
+    if (!state || !hook.success) return undefined;
+    return state === "waiting" && hook.data.message
+      ? { state, question: hook.data.message }
+      : { state };
   }
 
   /** Ends the sessions whose folder the operator took off the allow-list. */
@@ -375,9 +414,18 @@ export class Sessions {
       startedAt: Date.now(),
       ready: false,
       typing: Promise.resolve(),
+      saving: Promise.resolve(),
     };
     this.live.set(start.sessionId, live);
     let token: string | undefined;
+    // An allow-list change can end it while it starts: what it made so far is undone.
+    const abandoned = async (tmuxMade: boolean): Promise<boolean> => {
+      if (!live.ending) return false;
+      if (tmuxMade) await this.options.tmux.kill(name);
+      if (token) this.options.mcp.revoke(token);
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      return true;
+    };
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const prepared = await prepareMcp({
@@ -392,6 +440,7 @@ export class Sessions {
       });
       token = prepared.token;
       live.token = token;
+      if (await abandoned(false)) return;
       const hook = this.options.hookCommand.map(shellQuote).join(" ");
       const hooks = Object.fromEntries(
         (["SessionStart", "Stop", "Notification", "UserPromptSubmit"] as const).map((event) => [
@@ -403,7 +452,12 @@ export class Sessions {
       await writePrivateFile(settingsPath, JSON.stringify({ hooks }, null, 2));
       await writePrivateFile(
         join(dir, "meta.json"),
-        JSON.stringify({ start, token, brief } satisfies z.infer<typeof meta>),
+        JSON.stringify({
+          start,
+          token,
+          brief,
+          hooksUrl: this.options.mcp.hooksUrl,
+        } satisfies z.infer<typeof meta>),
       );
       const command = [
         bin,
@@ -460,6 +514,7 @@ export class Sessions {
         env: {},
         command: [...wrapper, ...command],
       });
+      if (await abandoned(true)) return;
       live.ready = true;
       this.state(live, "starting");
       this.log.info("session started", {
@@ -468,16 +523,10 @@ export class Sessions {
         folder: folder.path,
       });
       this.watch();
-      const fallback = async (): Promise<void> => {
-        if (live.briefed || live.ending) return;
-        // Never into Claude Code's trust menu: the brief's Enter would choose its highlighted option.
-        if (TRUST_PROMPT.test((await this.options.tmux.screen(name)).join("\n"))) {
-          setTimeout(() => fallback().catch(() => {}), 1000).unref();
-          return;
-        }
-        await this.deliverBrief(live);
-      };
-      setTimeout(() => fallback().catch(() => {}), this.options.briefFallbackMs ?? 20_000).unref();
+      setTimeout(
+        () => this.briefWhenReady(live).catch(() => {}),
+        this.options.briefFallbackMs ?? 20_000,
+      ).unref();
     } catch (error) {
       this.live.delete(start.sessionId);
       if (token) this.options.mcp.revoke(token);
@@ -489,6 +538,21 @@ export class Sessions {
         this.log.error("session start failed", { error: (error as Error).message });
       this.refuse(start, code, message);
     }
+  }
+
+  /**
+   * Types the brief once no menu shows: its Enter would choose the highlighted
+   * option of the trust menu or any other startup menu (a project's MCP servers).
+   * The node answers only the trust menu; the operator answers the rest in the terminal.
+   */
+  private async briefWhenReady(s: Live): Promise<void> {
+    if (s.briefed || s.ending) return;
+    const screen = (await this.options.tmux.screen(s.name)).join("\n");
+    if (TRUST_PROMPT.test(screen) || MENU.test(screen)) {
+      setTimeout(() => this.briefWhenReady(s).catch(() => {}), 1000).unref();
+      return;
+    }
+    await this.deliverBrief(s);
   }
 
   private async deliverBrief(s: Live): Promise<void> {
@@ -545,14 +609,20 @@ export class Sessions {
       s.transcript = transcript;
       await writePrivateFile(
         join(this.options.sessionsDir, s.start.sessionId, "meta.json"),
-        JSON.stringify({ start: s.start, token: s.token, brief: s.brief, transcript }),
+        JSON.stringify({
+          start: s.start,
+          token: s.token,
+          brief: s.brief,
+          transcript,
+          hooksUrl: this.options.mcp.hooksUrl,
+        } satisfies z.infer<typeof meta>),
       ).catch(() => {});
     }
     switch (event) {
       case "SessionStart":
         if (!s.briefed) {
           await Bun.sleep(800);
-          await this.deliverBrief(s);
+          await this.briefWhenReady(s);
         }
         return;
       case "UserPromptSubmit":

@@ -90,10 +90,20 @@ export class DevpitNode {
     });
   }
 
+  private loading: Promise<void> | undefined;
+
+  /** Reads settings and the allow-list from disk, once; `start` does it too. */
+  load(): Promise<void> {
+    this.loading ??= (async () => {
+      await this.settings.load();
+      const refused = await this.allowList.load();
+      if (refused.length) this.log.warn("ignored allow-list entries", { refused: refused.length });
+    })();
+    return this.loading;
+  }
+
   async start(): Promise<void> {
-    await this.settings.load();
-    const refused = await this.allowList.load();
-    if (refused.length) this.log.warn("ignored allow-list entries", { refused: refused.length });
+    await this.load();
     this.detected = await (this.options.detect ?? (() => defaultDetect()))();
     this.unwatch = this.allowList.watch(
       (change) => {
@@ -132,13 +142,13 @@ export class DevpitNode {
     this.disconnectListeners.push(listener);
   }
 
-  /** Registers the handler for one cloud message type. */
   /** Calls `listener` on each change of the allow-list file; returns how to stop. */
   onAllowListChange(listener: (change: AllowListChange) => void): () => void {
     this.allowListListeners.add(listener);
     return () => this.allowListListeners.delete(listener);
   }
 
+  /** Registers the handler for one cloud message type. */
   on<T extends CloudToNode["type"]>(
     type: T,
     handler: (message: Extract<CloudToNode, { type: T }>) => void | Promise<void>,

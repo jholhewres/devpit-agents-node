@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { chmod, lstat, mkdir, open, readlink, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -105,7 +106,7 @@ async function privateDir(dir: string): Promise<string> {
  */
 export async function writePrivateFile(path: string, data: string): Promise<void> {
   const target = join(await privateDir(dirname(path)), basename(path));
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${target}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
   await chmod(tmp, 0o600);
   await rename(tmp, target);

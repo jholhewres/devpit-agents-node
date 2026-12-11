@@ -84,7 +84,8 @@ export async function features(
   registerNodeTools(mcp, node);
   mcp.start();
   if (mcp.port !== port) {
-    if (port !== undefined) logger.warn("sessions from before the restart lose the devpit MCP");
+    if (port !== undefined)
+      logger.warn("the devpit MCP moved: sessions from before the restart end");
     await writePrivateFile(portFile, String(mcp.port)).catch(() => {});
   }
 
