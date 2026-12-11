@@ -33,14 +33,17 @@ async function privateDir(dir: string): Promise<void> {
     }
     await chmod(dir, 0o700);
   }
-  // The real path: a symlinked or relative home is judged by the folders it really sits in.
-  for (let parent = dirname(await realpath(dir)); ; parent = dirname(parent)) {
-    if (openToOthers(await stat(parent), uid, gid)) {
-      throw new Error(
-        `${parent} can be changed by other accounts; refusing to keep private files under it.`,
-      );
+  // Both the path as given and the real one: a symlinked home is judged by the
+  // folders holding the link and by those it really sits in.
+  for (const start of new Set([dir, await realpath(dir)])) {
+    for (let parent = dirname(start); ; parent = dirname(parent)) {
+      if (openToOthers(await stat(parent), uid, gid)) {
+        throw new Error(
+          `${parent} can be changed by other accounts; refusing to keep private files under it.`,
+        );
+      }
+      if (dirname(parent) === parent) break;
     }
-    if (dirname(parent) === parent) break;
   }
 }
 
@@ -61,9 +64,14 @@ export async function readJson(path: string): Promise<unknown | undefined> {
   let text: string;
   try {
     // One open, no symlink: the file checked is the file read.
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Non-blocking, so a FIFO planted in the home cannot hang the open.
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     try {
       const info = await handle.stat();
+      if (!info.isFile()) throw new Error(`${path} is not a regular file; refusing to read it`);
       if (
         process.getuid &&
         process.getgid &&

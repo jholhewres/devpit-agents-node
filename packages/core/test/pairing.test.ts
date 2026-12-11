@@ -368,6 +368,30 @@ describe("private files", () => {
     await expect(loadConfig(paths.config)).rejects.toThrow(/symbolic link/);
   });
 
+  test("a node file that is a FIFO is refused without hanging", async () => {
+    const paths = nodePaths(home.home);
+    Bun.spawnSync(["mkfifo", paths.config]);
+    await expect(loadConfig(paths.config)).rejects.toThrow(/not a regular file/);
+  });
+
+  test("a symlinked home whose link sits in a folder others can change is refused", async () => {
+    const open = join(home.home, "open");
+    await mkdir(open);
+    await chmod(open, 0o777);
+    await mkdir(join(home.home, "real"));
+    const link = join(open, "node");
+    await symlink(join(home.home, "real"), link);
+    await expect(
+      saveCredentials(nodePaths(link), {
+        nodeId: "n1",
+        accountId: "acc1",
+        token: TOKEN,
+        cloud: "ws://127.0.0.1:8787/node",
+        pairedAt: "2026-12-11T00:00:00.000Z",
+      }),
+    ).rejects.toThrow(/other accounts/);
+  });
+
   test("a home reached through a symlink is judged by the folders it really sits in", async () => {
     const shared = join(home.home, "shared");
     await mkdir(shared);
