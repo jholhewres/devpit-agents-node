@@ -359,7 +359,8 @@ export class Sessions {
         briefed: last.briefed,
         queue: [],
         ...(data.data.transcript ? { transcript: data.data.transcript } : {}),
-        ...(data.data.level ? { level: data.data.level } : {}),
+        // One started before levels ran at default.
+        level: data.data.level ?? "default",
         ending: false,
         stopRequested: false,
         startedAt: Date.now(),

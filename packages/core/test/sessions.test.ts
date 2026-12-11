@@ -21,7 +21,7 @@ import {
 import type { SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
-import { eventually, FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
 const hasTmux = Bun.which("tmux") !== null;
@@ -280,6 +280,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect((await cloud.waitFor("session.ended", (m) => m.sessionId === "s1")).reason).toBe(
       "stopped",
     );
+    // A session at the ceiling, not above it, outlives the polls.
+    await sleep(400);
     expect(again.tmuxName("s2")).toBe("dp-s2");
     await policy.set({ default: "default", ceiling: "default" });
     expect((await cloud.waitFor("session.ended", (m) => m.sessionId === "s2")).reason).toBe(
