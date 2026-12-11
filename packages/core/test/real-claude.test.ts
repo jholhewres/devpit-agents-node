@@ -127,9 +127,9 @@ test.if(enabled)(
       type: "turn.start",
       turnId: "real2",
       agent: {
-        id: "assistant1",
-        type: "assistant",
-        name: "Main",
+        id: "tech1",
+        type: "technical",
+        name: "Builder",
         prompt: "Answer in one short line.",
         cli: "claude",
         model: "haiku",

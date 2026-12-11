@@ -428,8 +428,14 @@ export class Memory {
         "project",
         `Session report (task ${identity.taskId ?? "?"}): ${summary}`,
         "summary",
-      ).catch((error: Error) =>
-        this.log.warn("could not save the report summary", { error: error.message }),
+      ).then(
+        () =>
+          this.log.info("saved a session report in its project's memory", {
+            sessionId: identity.sessionId,
+            projectId: identity.projectId,
+          }),
+        (error: Error) =>
+          this.log.warn("could not save the report summary", { error: error.message }),
       );
     });
   }

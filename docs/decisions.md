@@ -590,6 +590,8 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · The node refuses `project_profile_save` from any session that
   is not a learn session, before it reaches the cloud.
 - 2026-12-11 · A project's learned profile (`projectProfile` on turn.start
-  and session.start, protocol 1.1) reaches a turn in its input and a session
-  in its `brief` tool answer, rendered as text and fenced as data; never in a
-  system prompt, and never typed into the pane.
+  and session.start, protocol 1.1) reaches a technical turn in its input and
+  a session in its `brief` tool answer, rendered as text and fenced as data;
+  never in a system prompt, and never typed into the pane. Assistant and
+  normal turns do not get it: the profile is project knowledge, read like
+  project memory, which only technical turns and sessions read.
