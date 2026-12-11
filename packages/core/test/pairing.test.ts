@@ -195,13 +195,13 @@ describe("abuse cases", () => {
 });
 
 describe("cloud URL", () => {
-  test("precedence is flag > DEVPIT_NODE_CLOUD > config > local default", () => {
+  test("precedence is flag > DEVPIT_NODE_CLOUD > config > the environment's own", () => {
     const env = { DEVPIT_NODE_CLOUD: "ws://127.0.0.1:9000/node" };
     const config = { cloud: "wss://agents.devpit.app/node" };
     expect(resolveCloud("ws://localhost:7000", env, config).ws).toBe("ws://localhost:7000/node");
     expect(resolveCloud(undefined, env, config).ws).toBe("ws://127.0.0.1:9000/node");
     expect(resolveCloud(undefined, {}, config).ws).toBe("wss://agents.devpit.app/node");
-    expect(resolveCloud(undefined, {}, {}).ws).toBe(DEFAULT_CLOUD_URL);
+    expect(resolveCloud(undefined, {}, {}, "dev").ws).toBe(DEFAULT_CLOUD_URL);
   });
 
   test("the HTTP base is derived from the WebSocket URL", () => {

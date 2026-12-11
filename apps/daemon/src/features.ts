@@ -27,8 +27,8 @@ import {
   textOutcome,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import { selfCommand } from "./commands/service.ts";
 import type { CommandContext } from "./context.ts";
+import { selfCommand } from "./install.ts";
 import { VERSION } from "./version.ts";
 
 /** A project or company named in a call, refused when outside the caller's scope. */

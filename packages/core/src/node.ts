@@ -276,6 +276,7 @@ export class DevpitNode {
       startedAt: new Date(this.startedAt).toISOString(),
       updatedAt: now,
       connection: state.kind,
+      version: this.options.version,
       ...(state.kind === "online"
         ? { nodeId: state.nodeId }
         : { nodeId: this.options.credentials.nodeId }),

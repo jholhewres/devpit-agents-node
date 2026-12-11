@@ -1,26 +1,94 @@
 import { parseArgs } from "node:util";
 import {
+  type Credentials,
   cloudEndpoint,
   DevpitNode,
   isAlive,
+  type Logger,
   loadCredentials,
   readRuntimeState,
   streamLogger,
 } from "@devpit/node-core";
-import type { Command } from "../context.ts";
+import type { Command, CommandContext } from "../context.ts";
 import { features } from "../features.ts";
 import { holdInstance } from "../instance.ts";
 import { defaultName, nodeArch, nodeOs } from "../platform.ts";
 import { VERSION } from "../version.ts";
+import { commandFor, EXIT_CONFIG } from "./service.ts";
+
+/** How often a service looks at whether the node was paired, paired again or unpaired. */
+const PAIRING_POLL_MS = 2000;
+
+/** The stored pairing; a file the node refuses counts as none, said once. */
+async function pairing(
+  ctx: CommandContext,
+  logger: Logger,
+  said: { error?: string },
+): Promise<Credentials | undefined> {
+  try {
+    const found = await loadCredentials(ctx.paths);
+    delete said.error;
+    return found;
+  } catch (error) {
+    const { message } = error as Error;
+    if (said.error !== message) logger.warn("cannot read the pairing", { error: message });
+    said.error = message;
+    return undefined;
+  }
+}
+
+/** Resolves once `until` holds for the stored pairing, or with undefined when aborted. */
+async function watchPairing(
+  ctx: CommandContext,
+  logger: Logger,
+  signal: AbortSignal,
+  until: (found: Credentials | undefined) => boolean,
+): Promise<{ found: Credentials | undefined } | undefined> {
+  const said = {};
+  while (!signal.aborted) {
+    const found = await pairing(ctx, logger, said);
+    if (until(found)) return { found };
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, PAIRING_POLL_MS);
+      signal.addEventListener("abort", done);
+    });
+  }
+  return undefined;
+}
 
 export const runCommand: Command = async (args, ctx) => {
   const { values } = parseArgs({
     args,
-    options: { debug: { type: "boolean", default: false } },
+    options: {
+      debug: { type: "boolean", default: false },
+      // Under systemd: waits to be paired, and ends when the pairing changes, to be started again.
+      service: { type: "boolean", default: false },
+    },
   });
-  const credentials = await loadCredentials(ctx.paths);
+  const logger = streamLogger(undefined, values.debug ? "debug" : "info");
+  const ending = new AbortController();
+  const end = () => ending.abort();
+  process.once("SIGINT", end);
+  process.once("SIGTERM", end);
+  let credentials: Credentials | undefined;
+  if (values.service) {
+    logger.info("devpit-node starting", { version: VERSION, env: ctx.nodeEnv });
+    const said = {};
+    credentials = await pairing(ctx, logger, said);
+    if (!credentials) {
+      logger.info(`not paired yet; run: ${commandFor(ctx.nodeEnv)} pair`);
+      const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined);
+      credentials = paired?.found;
+      if (!credentials) return 0;
+    }
+  } else credentials = await loadCredentials(ctx.paths);
   if (!credentials) {
-    ctx.err("This node is not paired yet. Run `devpit-node pair --cloud URL` first.");
+    ctx.err(`This node is not paired yet. Run \`${commandFor(ctx.nodeEnv)} pair\` first.`);
     return 1;
   }
   // The token goes only to the cloud it was paired with; another named cloud means pairing again.
@@ -29,7 +97,7 @@ export const runCommand: Command = async (args, ctx) => {
     ctx.err(
       `This node is paired with ${credentials.cloud}, not ${cloudEndpoint(named).ws}. To move it, run: devpit-node pair --cloud ${named} --force`,
     );
-    return 1;
+    return values.service ? EXIT_CONFIG : 1;
   }
   const instance = await holdInstance(ctx.paths.home);
   if (instance === "held") {
@@ -50,7 +118,6 @@ export const runCommand: Command = async (args, ctx) => {
     }
   }
   const endpoint = cloudEndpoint(credentials.cloud);
-  const logger = streamLogger(undefined, values.debug ? "debug" : "info");
   const node = new DevpitNode({
     paths: ctx.paths,
     credentials,
@@ -65,12 +132,14 @@ export const runCommand: Command = async (args, ctx) => {
   await node.start();
   logger.info("devpit-node running", { cloud: endpoint.ws, home: ctx.paths.home });
 
-  await new Promise<void>((resolve) => {
-    const done = () => resolve();
-    process.once("SIGINT", done);
-    process.once("SIGTERM", done);
-  });
-  logger.info("stopping");
+  const { token } = credentials;
+  const changed = values.service
+    ? await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token)
+    : await new Promise<undefined>((resolve) => {
+        if (ending.signal.aborted) resolve(undefined);
+        ending.signal.addEventListener("abort", () => resolve(undefined));
+      });
+  logger.info(changed ? "the pairing changed, starting again" : "stopping");
   await stopFeatures();
   await node.stop();
   if (instance !== "unsupported") await instance.release();

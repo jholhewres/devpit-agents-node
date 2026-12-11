@@ -110,9 +110,9 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(cloud.grants[0]).toMatchObject({ name: "e2e-box" });
   }, 30_000);
 
-  test("folders add and doctor pass with the fake Claude Code logged in and real tmux", () => {
+  test("folders add and doctor pass with the fake Claude Code logged in and real tmux", async () => {
     expect(cli(["folders", "add", work]).code).toBe(0);
-    const doctor = cli(["doctor"]);
+    const doctor = await cliAsync(["doctor"]);
     expect(doctor.out).toMatch(/ok\s+tmux/);
     expect(doctor.out).toMatch(/ok\s+claude login/);
     expect(doctor.code).toBe(0);

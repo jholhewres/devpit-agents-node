@@ -8,6 +8,8 @@ export const runtimeState = z.object({
   updatedAt: z.string(),
   connection: z.enum(["idle", "connecting", "online", "offline", "refused", "stopped"]),
   nodeId: z.string().optional(),
+  /** The version of the node that is running, which an update replaces. */
+  version: z.string().max(64).optional(),
   refusedReason: z.string().optional(),
   sessions: z.number().int().min(0),
   turns: z.number().int().min(0),

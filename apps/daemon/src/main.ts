@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { guardHook, postHook, runMcpProxy } from "@devpit/node-core";
+import { guardHook, NODE_ENVS, nodeEnv, postHook, runMcpProxy } from "@devpit/node-core";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
@@ -7,24 +7,27 @@ import { pairCommand } from "./commands/pair.ts";
 import { permissionsCommand } from "./commands/permissions.ts";
 import { runCommand } from "./commands/run.ts";
 import { secretsCommand } from "./commands/secrets.ts";
-import { serviceCommand } from "./commands/service.ts";
+import { commandFor, serviceCommand, systemServiceUser } from "./commands/service.ts";
 import { settingsCommand } from "./commands/settings.ts";
 import { statusCommand } from "./commands/status.ts";
 import { terminalCommand } from "./commands/terminal.ts";
-import { type Command, createContext } from "./context.ts";
+import { type Command, createContext, takeEnvFlag } from "./context.ts";
 import { VERSION } from "./version.ts";
 
-const USAGE = `Usage: devpit-node <command> [options]
+const USAGE = `Usage: devpit-node [--env prod|dev] <command> [options]
 
 Commands:
-  pair [--cloud URL] [--name NAME] [--force]
-                                     Pair this computer with devpit Agents
+  pair [--code] [--cloud URL] [--name NAME] [--force]
+                                     Pair this computer with devpit Agents: shows a
+                                     code and a link to approve from any device
   run [--debug]                      Run the node in the foreground
   status                             Paired, running and connected
-  doctor                             Check tmux, Claude Code and its login
+  doctor                             Check everything the node needs, with how to fix it
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
-  service <install|uninstall>        Run the node as a user service
+  service <install|uninstall|status> Run the node as a service: your own (systemd --user),
+                                     or with sudo a server's, under its own account
+                                     (--user NAME for an existing one)
   secrets [list|set NAME [--for ORIGIN]|allow NAME ORIGIN|remove NAME]
                                      Local secrets for MCP profiles (value on stdin),
                                      sent only to the origins allowed for them
@@ -42,12 +45,17 @@ Commands:
   version                            Print the version
   help                               Show this help
 
-Environment:
-  DEVPIT_NODE_HOME    Where the node keeps its state (default ~/.devpit-node)
+Environments (--env, before the command): prod, the default, is agents.devpit.app;
+dev is a devpit Agents server run locally. Each has its own pairing, keys,
+settings, sessions and service, so both can run at once.
+
+Environment variables:
+  DEVPIT_AGENTS_ENV   prod or dev, when --env is not given
+  DEVPIT_NODE_HOME    Where the node keeps its state (default ~/.devpit-node,
+                      or ~/.devpit-node-dev for dev)
   DEVPIT_NODE_CLOUD   Cloud URL, when --cloud is not given
 
-A cloud must be named (--cloud, DEVPIT_NODE_CLOUD or config): for a local
-devpit Agents server, --cloud ws://127.0.0.1:8787/node.
+For dev the cloud must be named when pairing: --cloud ws://127.0.0.1:8787/node.
 `;
 
 const COMMANDS: Record<string, Command> = {
@@ -64,7 +72,12 @@ const COMMANDS: Record<string, Command> = {
   permissions: permissionsCommand,
 };
 
-export async function main(argv: string[]): Promise<number> {
+export async function main(args: string[]): Promise<number> {
+  const { argv, env } = takeEnvFlag(args);
+  if (env !== undefined && !nodeEnv(env)) {
+    console.error(`Unknown environment: use --env ${NODE_ENVS.join(" or --env ")}`);
+    return 2;
+  }
   const [command, ...rest] = argv;
   switch (command) {
     case "hook":
@@ -109,7 +122,15 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   try {
-    return await run(rest, await createContext());
+    const ctx = await createContext(process.env, undefined, undefined, env);
+    // Root's own home holds no node where a system service runs as another account.
+    const owner = process.getuid?.() === 0 ? systemServiceUser(ctx.nodeEnv) : undefined;
+    if (owner && command !== "service" && command !== "update") {
+      const line = `${commandFor(ctx.nodeEnv)} ${argv.join(" ")}`;
+      ctx.err(`This computer's node runs as ${owner}. Run: sudo -iu ${owner} ${line}`);
+      return 1;
+    }
+    return await run(rest, ctx);
   } catch (error) {
     console.error((error as Error).message);
     return 1;

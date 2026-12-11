@@ -15,6 +15,7 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 test("devflow h5: service install keeps the node home it was run with, resolved", async () => {
   const bin = join(dir, "bin");
   await fakeBin(bin, "systemctl", "exit 0");
+  await fakeBin(bin, "loginctl", "exit 0");
   const config = join(dir, "config");
   // Run from dir with a relative home: this shell's node home is dir/node.
   const proc = Bun.spawnSync([process.execPath, main, "service", "install"], {

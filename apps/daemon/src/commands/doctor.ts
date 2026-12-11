@@ -1,34 +1,172 @@
-import { detect } from "@devpit/node-core";
-import type { Command } from "../context.ts";
+import { existsSync } from "node:fs";
+import { release } from "node:os";
+import { cloudEndpoint, detect, exec, isAlive, readRuntimeState } from "@devpit/node-core";
+import type { Command, CommandContext } from "../context.ts";
+import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
+import { VERSION } from "../version.ts";
+import { commandFor, serviceState } from "./service.ts";
 
-type Check = { name: string; ok: boolean; detail: string; required: boolean };
+type Check = {
+  name: string;
+  ok: boolean;
+  detail: string;
+  /** Without it the node does not work; a check not required only warns. */
+  required: boolean;
+  /** The command, or step, that fixes it. */
+  fix?: string;
+};
+
+/** Whether this Linux is Windows' WSL. */
+const isWsl = () => /microsoft/i.test(release());
+
+/** Whether systemd is this system's init, so a service can be installed at all. */
+const hasSystemd = () => existsSync("/run/systemd/system");
+
+/** The command that installs a package here, by the package manager found. */
+function installCommand(ctx: CommandContext, name: string): string {
+  for (const [manager, line] of [
+    ["apt-get", "sudo apt-get install -y"],
+    ["dnf", "sudo dnf install -y"],
+    ["pacman", "sudo pacman -S"],
+    ["apk", "sudo apk add"],
+    ["brew", "brew install"],
+  ] as const)
+    if (Bun.which(manager, { PATH: ctx.env.PATH ?? "" })) return `${line} ${name}`;
+  return `install ${name} with your package manager`;
+}
+
+async function checkGit(ctx: CommandContext): Promise<Check> {
+  const path = Bun.which("git", { PATH: ctx.env.PATH ?? "" });
+  const shown = path
+    ? await exec([path, "--version"], { env: ctx.env, timeoutMs: 5000 }).catch(() => undefined)
+    : undefined;
+  const ok = shown?.code === 0;
+  return {
+    name: "git",
+    ok,
+    detail: ok ? (shown.stdout.split("\n")[0] ?? "").slice(0, 80) : "not found on PATH",
+    required: true,
+    fix: installCommand(ctx, "git"),
+  };
+}
+
+async function checkService(ctx: CommandContext): Promise<Check[]> {
+  const self = commandFor(ctx.nodeEnv);
+  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
+  if (platform !== "linux")
+    return [
+      {
+        name: "service",
+        ok: false,
+        detail: "a service is installed on Linux only for now",
+        required: false,
+        fix: `${self} run`,
+      },
+    ];
+  const state = await serviceState(ctx);
+  if (!state) {
+    const systemd = hasSystemd();
+    return [
+      {
+        name: "service",
+        ok: false,
+        detail: systemd ? "not installed: the node runs only while `run` does" : "no systemd here",
+        required: false,
+        fix: systemd
+          ? `${self} service install`
+          : isWsl()
+            ? "add `[boot]` and `systemd=true` to /etc/wsl.conf, then run `wsl --shutdown` in Windows"
+            : `${self} run, kept up by your own supervisor`,
+      },
+    ];
+  }
+  const systemctl = state.scope === "user" ? "systemctl --user" : "sudo systemctl";
+  const journal = state.scope === "user" ? "journalctl --user" : "sudo journalctl";
+  return [
+    {
+      name: "service",
+      ok: state.active === "active",
+      detail: `${state.unit} ${state.active}, restarted ${state.restarts} times`,
+      required: true,
+      fix: `${systemctl} restart ${state.unit}; its log: ${journal} -u ${state.unit} -n 50`,
+    },
+    {
+      name: "start at boot",
+      ok: state.atBoot,
+      detail: state.atBoot ? "yes" : "no: it stops when you log out",
+      required: false,
+      fix:
+        state.scope === "user"
+          ? "sudo loginctl enable-linger $USER"
+          : `${systemctl} enable ${state.unit}`,
+    },
+  ];
+}
+
+/** Whether the cloud answers over HTTP at all; any answer counts, and none carries a token. */
+async function reachable(url: string): Promise<string | undefined> {
+  try {
+    const answer = await fetch(url, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+    });
+    await answer.body?.cancel();
+    return undefined;
+  } catch (error) {
+    return (error as Error).name === "TimeoutError" ? "no answer in 5 s" : "cannot connect";
+  }
+}
 
 export const doctorCommand: Command = async (_args, ctx) => {
-  const found = await detect({
-    env: ctx.env,
-    ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}),
-  });
+  const self = commandFor(ctx.nodeEnv);
+  const [found, local, git, service, state] = await Promise.all([
+    detect({ env: ctx.env, ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}) }),
+    readLocalState(ctx),
+    checkGit(ctx),
+    checkService(ctx),
+    readRuntimeState(ctx.paths.state),
+  ]);
   const claude = found.clis.find((c) => c.name === "claude");
-  const local = await readLocalState(ctx);
   const { credentials, folders } = local;
+  const socket = instanceSocket(ctx.paths.home);
+  const running =
+    state !== undefined &&
+    state.connection !== "stopped" &&
+    isAlive(state.pid) &&
+    (socket ? await instanceAlive(socket) : true);
 
   const checks: Check[] = [
+    {
+      name: "version",
+      // An update, or a new build, is in use only once the node starts again.
+      ok: !running || state.version === undefined || state.version === VERSION,
+      detail:
+        running && state.version && state.version !== VERSION
+          ? `${VERSION}, but ${state.version} is running`
+          : `${VERSION} (${ctx.nodeEnv}, ${ctx.paths.home})`,
+      required: false,
+      fix: "restart the node",
+    },
     {
       name: "tmux",
       ok: found.tmux.installed,
       detail: found.tmux.installed
         ? `tmux ${found.tmux.version ?? "(unknown version)"}`
-        : "not found on PATH; install tmux",
+        : "not found on PATH",
       required: true,
+      fix: installCommand(ctx, "tmux"),
     },
+    git,
     {
       name: "claude",
       ok: Boolean(claude?.installed),
       detail: claude?.installed
         ? `${claude.path} ${claude.version ?? ""}`.trim()
-        : "not found on PATH; install Claude Code",
+        : "not found on PATH",
       required: true,
+      fix: "curl -fsSL https://claude.ai/install.sh | bash",
     },
     {
       name: "claude login",
@@ -37,18 +175,20 @@ export const doctorCommand: Command = async (_args, ctx) => {
         claude?.loggedIn === true
           ? "logged in"
           : claude?.loggedIn === false
-            ? "not logged in; run `claude` and log in"
+            ? "not logged in"
             : "unknown",
       required: true,
+      fix: `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
     },
     {
       name: "paired",
       ok: credentials !== undefined,
       detail: credentials
         ? `node ${credentials.nodeId}`
-        : (local.credentialsError ?? "run `devpit-node pair`"),
+        : (local.credentialsError ?? "not paired yet"),
       // A refused file is a fault to fix, not a step still to take.
       required: local.credentialsError !== undefined,
+      fix: local.credentialsError ? `${self} pair --force` : `${self} pair`,
     },
     {
       name: "folders",
@@ -57,11 +197,40 @@ export const doctorCommand: Command = async (_args, ctx) => {
         ? local.foldersError
         : folders
           ? `${folders} allowed`
-          : "none yet; run `devpit-node folders add PATH`",
+          : "none yet: no session can open",
       required: local.foldersError !== undefined,
+      fix: `${self} folders add PATH`,
     },
+    ...service,
   ];
-  for (const c of checks)
+  if (credentials) {
+    const { http } = cloudEndpoint(credentials.cloud);
+    const online = running && state.connection === "online";
+    const refused = running && state.connection === "refused";
+    const problem = online ? undefined : await reachable(http);
+    checks.push({
+      name: "cloud",
+      ok: online,
+      detail: online
+        ? `connected to ${http}`
+        : refused
+          ? `${http} refused this node${state.refusedReason ? `: ${state.refusedReason}` : ""}`
+          : problem
+            ? `${http}: ${problem}`
+            : `${http} answers, but the node is ${running ? "not connected" : "not running"}`,
+      required: running || problem !== undefined,
+      fix: refused
+        ? `${self} pair --force`
+        : problem
+          ? "check the network; the node connects again by itself"
+          : running
+            ? "wait a minute; it connects again by itself"
+            : `${self} service install`,
+    });
+  }
+  for (const c of checks) {
     ctx.out(`${c.ok ? "ok  " : c.required ? "FAIL" : "warn"}  ${c.name.padEnd(13)} ${c.detail}`);
+    if (!c.ok && c.fix) ctx.out(`      ${"".padEnd(13)} fix: ${c.fix}`);
+  }
   return checks.some((c) => c.required && !c.ok) ? 1 : 0;
 };

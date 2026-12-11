@@ -1,20 +1,28 @@
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { exec } from "@devpit/node-core";
+import { homedir, userInfo } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { parseArgs } from "node:util";
+import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
+import { selfCommand } from "../install.ts";
 
-const UNIT = "devpit-node.service";
+/** `user`: the operator's own systemd, on a desktop. `system`: a dedicated account, on a server. */
+export type Scope = "user" | "system";
 
-/** How to run this binary with a command: the compiled binary itself, or bun with the entry file. */
-export function selfCommand(command: string): string[] {
-  const compiled = Bun.main.startsWith("/$bunfs/") || Bun.main.startsWith("B:\\~BUN");
-  return compiled ? [process.execPath, command] : [process.execPath, Bun.main, command];
+/** `run` exits with this when only the operator can fix it, so systemd does not try again. */
+export const EXIT_CONFIG = 78;
+const SYSTEM_DIR = "/etc/systemd/system";
+const SYSTEM_USER = "devpit-node";
+const SYSTEM_HOME = "/var/lib/devpit-node";
+
+export function unitName(which: NodeEnv): string {
+  return which === "prod" ? "devpit-node.service" : `devpit-node-${which}.service`;
 }
 
-/** The command line that starts the node service: this binary with `run`. */
-export function runCommandLine(): string[] {
-  return selfCommand("run");
+/** How the operator names this node's environment on the command line. */
+export function commandFor(which: NodeEnv): string {
+  return which === "prod" ? "devpit-node" : `devpit-node --env ${which}`;
 }
 
 /** A control character would end the line and start a directive of its own. */
@@ -35,10 +43,13 @@ function systemdQuote(value: string, exec = false): string {
 
 function serviceEnv(ctx: CommandContext): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of ["PATH", "DEVPIT_NODE_CLOUD"]) {
+  for (const key of ["PATH", "LANG", "DEVPIT_NODE_CLOUD"]) {
     const value = ctx.env[key];
     if (value) env[key] = value;
   }
+  // The Claude Code login the operator runs the node with: a folder's name, never what it holds.
+  const profile = ctx.env.CLAUDE_CONFIG_DIR;
+  if (profile && isAbsolute(profile)) env.CLAUDE_CONFIG_DIR = profile;
   // The home this command used, resolved: the service runs from another folder.
   if (ctx.env.DEVPIT_NODE_HOME) env.DEVPIT_NODE_HOME = ctx.paths.home;
   // The service runs from another folder: only absolute, plain PATH entries keep their meaning.
@@ -50,26 +61,57 @@ function serviceEnv(ctx: CommandContext): Record<string, string> {
   return env;
 }
 
-export function systemdUnit(command: string[], env: Record<string, string>): string {
+/**
+ * The unit. `KillMode=process`: a stop or a crash ends the node alone, never
+ * its tmux server, so sessions outlive a restart and the node takes them back.
+ * `OOMPolicy=continue`: a build a session runs out of memory ends that build,
+ * not the node. It is always started again, with no limit on how many times.
+ */
+export function systemdUnit(
+  command: string[],
+  env: Record<string, string>,
+  options: { which?: NodeEnv; user?: string } = {},
+): string {
+  const { which = "prod", user } = options;
+  if (user !== undefined && !/^[a-z_][a-z0-9_-]{0,31}$/.test(user))
+    throw new Error("Not an account name a service can run as.");
   const lines = [
     "[Unit]",
-    "Description=devpit Agents node",
+    `Description=devpit Agents node${which === "prod" ? "" : ` (${which})`}`,
     "After=network-online.target",
     "Wants=network-online.target",
+    "StartLimitIntervalSec=0",
     "",
     "[Service]",
     "Type=simple",
+    ...(user ? [`User=${user}`] : []),
     `ExecStart=${command.map((part) => systemdQuote(part, true)).join(" ")}`,
     ...Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`),
     "Restart=always",
     "RestartSec=5",
+    `RestartPreventExitStatus=${EXIT_CONFIG}`,
+    "KillMode=process",
+    "OOMPolicy=continue",
     "",
     "[Install]",
-    "WantedBy=default.target",
+    `WantedBy=${user ? "multi-user.target" : "default.target"}`,
     "",
   ];
   return lines.join("\n");
 }
+
+function unitPath(ctx: CommandContext, scope: Scope, which: NodeEnv): string {
+  if (scope === "system") return join(SYSTEM_DIR, unitName(which));
+  const config = ctx.env.XDG_CONFIG_HOME || join(ctx.env.HOME || homedir(), ".config");
+  return join(config, "systemd", "user", unitName(which));
+}
+
+/** `systemctl` on the scope's own manager. */
+const systemctl = (scope: Scope, ...args: string[]) => [
+  "systemctl",
+  ...(scope === "user" ? ["--user"] : []),
+  ...args,
+];
 
 async function step(ctx: CommandContext, cmd: string[]): Promise<boolean> {
   const result = await exec(cmd, { env: ctx.env, timeoutMs: 30_000 });
@@ -80,44 +122,221 @@ async function step(ctx: CommandContext, cmd: string[]): Promise<boolean> {
   return true;
 }
 
-export const serviceCommand: Command = async (args, ctx) => {
-  const [action] = args;
-  const home = ctx.env.HOME || homedir();
-  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
-  if (platform === "linux") {
-    const dir = join(ctx.env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user");
-    const unitPath = join(dir, UNIT);
-    if (action === "install") {
-      let unit: string;
-      try {
-        unit = systemdUnit(runCommandLine(), serviceEnv(ctx));
-      } catch (error) {
-        ctx.err(`Cannot write the service: ${(error as Error).message}`);
+const isRoot = () => process.getuid?.() === 0;
+/** Whether systemd keeps this account's services running with nobody logged in. */
+const lingers = (user: string) => existsSync(`/var/lib/systemd/linger/${user}`);
+
+export type ServiceState = {
+  scope: Scope;
+  unit: string;
+  /** systemd's own words: `active`, `activating`, `failed`... */
+  active: string;
+  /** Starts with the computer, with nobody logged in. */
+  atBoot: boolean;
+  restarts: number;
+  /** The account a system service runs as. */
+  user?: string;
+};
+
+/** The account a system unit runs as, when one is installed for this environment. */
+export function systemServiceUser(which: NodeEnv): string | undefined {
+  try {
+    return /^User=(\S+)$/m.exec(readFileSync(join(SYSTEM_DIR, unitName(which)), "utf8"))?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The installed service of an environment, its own account's first; undefined when there is none. */
+export async function serviceState(
+  ctx: CommandContext,
+  which: NodeEnv = ctx.nodeEnv,
+): Promise<ServiceState | undefined> {
+  for (const scope of ["user", "system"] as const) {
+    if (!existsSync(unitPath(ctx, scope, which))) continue;
+    const unit = unitName(which);
+    const shown = await exec(
+      systemctl(scope, "show", unit, "-p", "ActiveState", "-p", "UnitFileState", "-p", "NRestarts"),
+      { env: ctx.env, timeoutMs: 10_000 },
+    ).catch(() => undefined);
+    const value = (key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(shown?.stdout ?? "")?.[1];
+    const user = scope === "system" ? systemServiceUser(which) : undefined;
+    const enabled = value("UnitFileState") === "enabled";
+    return {
+      scope,
+      unit,
+      active: value("ActiveState") || "unknown",
+      atBoot: enabled && (scope === "system" || lingers(userInfo().username)),
+      restarts: Number(value("NRestarts")) || 0,
+      ...(user ? { user } : {}),
+    };
+  }
+  return undefined;
+}
+
+/** Restarts an installed service; false when systemd refused. */
+export function restartService(ctx: CommandContext, state: ServiceState): Promise<boolean> {
+  return step(ctx, systemctl(state.scope, "restart", state.unit));
+}
+
+async function writeUnit(ctx: CommandContext, scope: Scope, unit: string): Promise<boolean> {
+  const path = unitPath(ctx, scope, ctx.nodeEnv);
+  if (scope === "user") await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, unit, { mode: 0o644 });
+  const name = unitName(ctx.nodeEnv);
+  return (
+    (await step(ctx, systemctl(scope, "daemon-reload"))) &&
+    (await step(ctx, systemctl(scope, "enable", name))) &&
+    // Not `enable --now`: a service already running takes the new unit too.
+    (await step(ctx, systemctl(scope, "restart", name)))
+  );
+}
+
+async function installUser(ctx: CommandContext): Promise<number> {
+  const which = ctx.nodeEnv;
+  let unit: string;
+  try {
+    unit = systemdUnit(selfCommand("--env", which, "run", "--service"), serviceEnv(ctx), { which });
+  } catch (error) {
+    ctx.err(`Cannot write the service: ${(error as Error).message}`);
+    return 1;
+  }
+  if (!(await writeUnit(ctx, "user", unit))) {
+    ctx.err(
+      "Is systemd running for your account? On a server, install it system-wide: sudo devpit-node service install",
+    );
+    return 1;
+  }
+  const name = unitName(which);
+  ctx.out(`Installed and started ${unitPath(ctx, "user", which)}`);
+  ctx.out(`Logs: journalctl --user -u ${name} -f`);
+  const { username } = userInfo();
+  if (!lingers(username)) {
+    // Own account only, which systemd allows without root on most systems.
+    const done = await exec(["loginctl", "enable-linger"], { env: ctx.env, timeoutMs: 10_000 })
+      .then((r) => r.code === 0)
+      .catch(() => false);
+    ctx.out(
+      done
+        ? "It starts with the computer, before you log in."
+        : `To start it with the computer, before you log in: sudo loginctl enable-linger ${username}`,
+    );
+  }
+  return 0;
+}
+
+async function installSystem(ctx: CommandContext, named: string | undefined): Promise<number> {
+  const which = ctx.nodeEnv;
+  const user = named ?? SYSTEM_USER;
+  if (user === "root" || user === "0") {
+    ctx.err("The node never runs as root: name another account, or none for a dedicated one.");
+    return 2;
+  }
+  const account = async () => {
+    const found = await exec(["getent", "passwd", user], { env: ctx.env, timeoutMs: 10_000 });
+    const [, , uid, , , home] = found.stdout.trim().split(":");
+    return found.code === 0 && uid && uid !== "0" && home ? { home } : undefined;
+  };
+  let unit: string;
+  const command = selfCommand("--env", which, "run", "--service");
+  try {
+    let found = await account();
+    if (!found && named) {
+      ctx.err(`No account named ${user} on this computer (or it is root).`);
+      return 1;
+    }
+    if (!found) {
+      const create = ["useradd", "--system", "--user-group", "--create-home"];
+      if (!(await step(ctx, [...create, "--home-dir", SYSTEM_HOME, "--shell", "/bin/bash", user])))
         return 1;
-      }
-      await mkdir(dir, { recursive: true });
-      await writeFile(unitPath, unit, { mode: 0o644 });
-      if (!(await step(ctx, ["systemctl", "--user", "daemon-reload"]))) return 1;
-      if (!(await step(ctx, ["systemctl", "--user", "enable", "--now", UNIT]))) return 1;
-      ctx.out(`Installed and started ${unitPath}`);
-      ctx.out("Logs: journalctl --user -u devpit-node -f");
-      ctx.out("To keep it running after logout: sudo loginctl enable-linger $USER");
-      return 0;
+      found = await account();
     }
-    if (action === "uninstall") {
-      await step(ctx, ["systemctl", "--user", "disable", "--now", UNIT]);
-      await rm(unitPath, { force: true });
-      await step(ctx, ["systemctl", "--user", "daemon-reload"]);
-      ctx.out(`Removed ${unitPath}`);
-      return 0;
-    }
-  } else {
+    if (!found) throw new Error(`could not read the account ${user}`);
+    // The dedicated account's own tools (Claude Code installs in ~/.local/bin), then the system's.
+    const path = `${found.home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+    const env: Record<string, string> = { PATH: path, LANG: ctx.env.LANG || "C.UTF-8" };
+    if (ctx.env.DEVPIT_NODE_CLOUD) env.DEVPIT_NODE_CLOUD = ctx.env.DEVPIT_NODE_CLOUD;
+    unit = systemdUnit(command, env, { which, user });
+  } catch (error) {
+    ctx.err(`Cannot write the service: ${(error as Error).message}`);
+    return 1;
+  }
+  const [binary = ""] = command;
+  const reach = await exec(["runuser", "-u", user, "--", binary, "--version"], {
+    env: ctx.env,
+    cwd: "/",
+    timeoutMs: 10_000,
+  });
+  if (reach.code !== 0) {
+    ctx.err(
+      `The account ${user} cannot run ${binary}. Install the node system-wide first: sudo sh node.sh --system`,
+    );
+    return 1;
+  }
+  if (!(await writeUnit(ctx, "system", unit))) return 1;
+  const as = `sudo -iu ${user}`;
+  const self = commandFor(which);
+  ctx.out(`Installed and started ${unitPath(ctx, "system", which)}, running as ${user}`);
+  ctx.out(`Logs: journalctl -u ${unitName(which)} -f`);
+  ctx.out("Next, as that account:");
+  ctx.out(`  ${as} claude auth login         # Claude Code, with your own account`);
+  ctx.out(`  ${as} ${self} pair`);
+  ctx.out(`  ${as} ${self} folders add PATH`);
+  ctx.out(`  ${as} ${self} doctor`);
+  return 0;
+}
+
+const USAGE = "Usage: devpit-node service <install [--system] [--user NAME] | uninstall | status>";
+
+export const serviceCommand: Command = async (args, ctx) => {
+  const [action, ...rest] = args;
+  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
+  if (platform !== "linux") {
     // macOS packaging is outside the MVP: there, `devpit-node run` runs the node.
     ctx.err(
       `A service is installed on Linux only for now (not ${platform}); use \`devpit-node run\`.`,
     );
     return 1;
   }
-  ctx.err("Usage: devpit-node service <install | uninstall>");
+  const { values } = parseArgs({
+    args: rest,
+    options: { system: { type: "boolean", default: false }, user: { type: "string" } },
+  });
+  const which = ctx.nodeEnv;
+  if (action === "install") {
+    const system = values.system || values.user !== undefined || isRoot();
+    if (!system) return installUser(ctx);
+    if (!isRoot()) {
+      ctx.err("A system-wide service needs root: run it again with sudo.");
+      return 1;
+    }
+    return installSystem(ctx, values.user);
+  }
+  const state = await serviceState(ctx);
+  if (action === "status") {
+    if (!state) {
+      ctx.out(`Service:    not installed (${unitName(which)})`);
+      return 1;
+    }
+    ctx.out(`Service:    ${state.unit} (${state.user ? `system, as ${state.user}` : "user"})`);
+    ctx.out(`State:      ${state.active}, restarted ${state.restarts} times`);
+    ctx.out(`At boot:    ${state.atBoot ? "yes" : "no"}`);
+    return state.active === "active" ? 0 : 1;
+  }
+  if (action === "uninstall") {
+    const scope = state?.scope ?? (isRoot() ? "system" : "user");
+    if (scope === "system" && !isRoot()) {
+      ctx.err("This service is system-wide: run it again with sudo.");
+      return 1;
+    }
+    await step(ctx, systemctl(scope, "disable", "--now", unitName(which)));
+    const path = unitPath(ctx, scope, which);
+    await rm(path, { force: true });
+    await step(ctx, systemctl(scope, "daemon-reload"));
+    ctx.out(`Removed ${path}`);
+    ctx.out("Open sessions keep running, and the node's state stays where it is.");
+    return 0;
+  }
+  ctx.err(`${USAGE}\nEnvironments: ${NODE_ENVS.join(", ")} (--env)`);
   return 2;
 };

@@ -1,8 +1,9 @@
 import { NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson } from "./files.ts";
+import type { NodeEnv } from "./paths.ts";
 
-/** The local dev cloud of the MVP; production is wss://agents.devpit.app/node. */
+/** Where each environment's cloud is when nothing names one: `dev` is a cloud run on this computer. */
 export const DEFAULT_CLOUD_URL = "ws://127.0.0.1:8787/node";
 export const PRODUCTION_CLOUD_URL = "wss://agents.devpit.app/node";
 
@@ -55,12 +56,19 @@ export function cloudEndpoint(raw: string): CloudEndpoint {
   };
 }
 
-/** Flag, then DEVPIT_NODE_CLOUD, then config, then the local default (marked implicit). */
+/**
+ * Flag, then DEVPIT_NODE_CLOUD, then config, then the environment's own:
+ * production, or for `dev` the local default (marked implicit, since any
+ * account on this computer can listen there).
+ */
 export function resolveCloud(
   flag: string | undefined,
   env: Record<string, string | undefined>,
   config: NodeConfig,
+  which: NodeEnv = "prod",
 ): CloudEndpoint {
   const named = flag || env.DEVPIT_NODE_CLOUD || config.cloud;
-  return named ? cloudEndpoint(named) : { ...cloudEndpoint(DEFAULT_CLOUD_URL), implicit: true };
+  if (named) return cloudEndpoint(named);
+  if (which === "prod") return cloudEndpoint(PRODUCTION_CLOUD_URL);
+  return { ...cloudEndpoint(DEFAULT_CLOUD_URL), implicit: true };
 }

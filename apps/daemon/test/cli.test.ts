@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveCloud } from "@devpit/node-core";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { systemdUnit } from "../src/commands/service.ts";
+import { takeEnvFlag } from "../src/context.ts";
 import { holdInstance } from "../src/instance.ts";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
@@ -16,6 +18,8 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "devpit-cli-"));
   home = join(dir, "node");
   bin = join(dir, "bin");
+  // Never this computer's own: an install turns linger on.
+  await fakeBin(bin, "loginctl", "exit 0");
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
@@ -55,12 +59,93 @@ describe("service", () => {
       join(dir, "config", "systemd", "user", "devpit-node.service"),
       "utf8",
     );
-    expect(unit).toContain(`ExecStart="${process.execPath}" "${main}" "run"`);
+    expect(unit).toContain(
+      `ExecStart="${process.execPath}" "${main}" "--env" "prod" "run" "--service"`,
+    );
     expect(unit).toContain("Restart=always");
+    expect(unit).toContain("StartLimitIntervalSec=0");
+    // A restart ends the node alone, so its tmux sessions outlive it.
+    expect(unit).toContain("KillMode=process");
+    expect(unit).toContain("After=network-online.target");
+    expect(unit).not.toContain("User=");
     expect(unit).toContain(`Environment="DEVPIT_NODE_HOME=${home}"`);
     expect(await readFile(calls, "utf8")).toBe(
-      "--user daemon-reload\n--user enable --now devpit-node.service\n",
+      "--user daemon-reload\n--user enable devpit-node.service\n--user restart devpit-node.service\n",
     );
+  });
+
+  test("each environment has its own unit, and the unit keeps the Claude Code profile it was installed with", async () => {
+    await fakeBin(bin, "systemctl", "exit 0");
+    const config = join(dir, "config");
+    const profile = join(dir, ".claude-work");
+    const env = { XDG_CONFIG_HOME: config, DEVPIT_NODE_PLATFORM: "linux", DEVPIT_NODE_HOME: "" };
+    expect(
+      cli(["--env", "dev", "service", "install"], { ...env, CLAUDE_CONFIG_DIR: profile }).code,
+    ).toBe(0);
+    expect(cli(["service", "install"], env).code).toBe(0);
+    const unit = (name: string) => readFile(join(config, "systemd", "user", name), "utf8");
+    const dev = await unit("devpit-node-dev.service");
+    expect(dev).toContain('"--env" "dev" "run" "--service"');
+    expect(dev).toContain("Description=devpit Agents node (dev)");
+    expect(dev).toContain(`Environment="CLAUDE_CONFIG_DIR=${profile}"`);
+    const prod = await unit("devpit-node.service");
+    expect(prod).toContain('"--env" "prod" "run" "--service"');
+    expect(prod).not.toContain("CLAUDE_CONFIG_DIR");
+    // Removing one leaves the other.
+    expect(cli(["--env", "dev", "service", "uninstall"], env).code).toBe(0);
+    expect(
+      await Bun.file(join(config, "systemd", "user", "devpit-node-dev.service")).exists(),
+    ).toBe(false);
+    expect(await Bun.file(join(config, "systemd", "user", "devpit-node.service")).exists()).toBe(
+      true,
+    );
+  });
+
+  test("service status says whether it runs and starts at boot", async () => {
+    const env = { XDG_CONFIG_HOME: join(dir, "config"), DEVPIT_NODE_PLATFORM: "linux" };
+    const none = cli(["service", "status"], env);
+    expect(none.code).toBe(1);
+    expect(none.out).toContain("not installed");
+    await fakeBin(
+      bin,
+      "systemctl",
+      `[ "$2" = show ] && printf 'ActiveState=active\\nUnitFileState=disabled\\nNRestarts=3\\n'; exit 0`,
+    );
+    expect(cli(["service", "install"], env).code).toBe(0);
+    const up = cli(["service", "status"], env);
+    expect(up.code).toBe(0);
+    expect(up.out).toContain("devpit-node.service (user)");
+    expect(up.out).toContain("active, restarted 3 times");
+    expect(up.out).toContain("At boot:    no");
+    await fakeBin(
+      bin,
+      "systemctl",
+      `[ "$2" = show ] && printf 'ActiveState=failed\\nUnitFileState=enabled\\nNRestarts=0\\n'; exit 0`,
+    );
+    expect(cli(["service", "status"], env).code).toBe(1);
+  });
+
+  test("a server's unit runs as its own account, and never as a name systemd would read otherwise", () => {
+    const unit = systemdUnit(
+      ["/opt/devpit-node/current/devpit-node", "run"],
+      {},
+      { user: "devpit-node" },
+    );
+    expect(unit).toContain("\nUser=devpit-node\n");
+    expect(unit).toContain("WantedBy=multi-user.target");
+    for (const user of ["", "a b", "x\nExecStartPre=/bin/evil", "%u", "-x"])
+      expect(() => systemdUnit(["/x"], {}, { user })).toThrow();
+  });
+
+  test("a system-wide install without root is refused, and writes nothing", async () => {
+    const calls = join(dir, "calls.log");
+    for (const name of ["systemctl", "useradd"]) await fakeBin(bin, name, `echo "$@" >> ${calls}`);
+    for (const args of [["--system"], ["--user", "someone"]]) {
+      const r = cli(["service", "install", ...args], { DEVPIT_NODE_PLATFORM: "linux" });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("sudo");
+    }
+    expect(await Bun.file(calls).exists()).toBe(false);
   });
 
   test("abuse case: a service value cannot add directives to the unit", async () => {
@@ -222,6 +307,36 @@ describe("doctor", () => {
     expect(r.out).toMatch(/FAIL\s+claude login/);
   });
 
+  test("doctor gives the command that fixes each thing missing, and checks git, the service and the cloud", async () => {
+    await pairedHome();
+    const config = join(dir, "config");
+    await mkdir(join(config, "systemd", "user"), { recursive: true });
+    await writeFile(join(config, "systemd", "user", "devpit-node.service"), "[Unit]\n");
+    await fakeBin(
+      bin,
+      "systemctl",
+      "printf 'ActiveState=failed\\nUnitFileState=enabled\\nNRestarts=2\\n'",
+    );
+    const r = cli(["doctor"], {
+      PATH: bin,
+      XDG_CONFIG_HOME: config,
+      DEVPIT_NODE_PLATFORM: "linux",
+    });
+    expect(r.code).toBe(1);
+    for (const line of [
+      /FAIL\s+tmux .*\n\s+fix: .*tmux/,
+      /FAIL\s+git .*\n\s+fix: .*git/,
+      /FAIL\s+claude .*\n\s+fix: curl/,
+      /FAIL\s+claude login .*\n\s+fix: claude auth login/,
+      /warn\s+folders .*\n\s+fix: devpit-node folders add/,
+      /FAIL\s+service\s+devpit-node.service failed, restarted 2 times\n\s+fix: systemctl --user restart/,
+      /FAIL\s+cloud\s+http:\/\/127.0.0.1:9: cannot connect\n\s+fix: /,
+      /version\s+\d+\.\d+\.\d+ \(prod, /,
+    ])
+      expect(r.out).toMatch(line);
+    expect(r.out).not.toContain("t".repeat(43));
+  });
+
   test("doctor passes with tmux and a logged-in claude", async () => {
     await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
     await fakeBin(
@@ -233,6 +348,59 @@ describe("doctor", () => {
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/ok\s+claude login\s+logged in/);
     expect(r.out).not.toContain("a@b.c");
+  });
+});
+
+describe("environments", () => {
+  test("prod and dev keep their state apart, by flag or variable", async () => {
+    const own = { DEVPIT_NODE_HOME: "" };
+    const homeOf = (args: string[], env = {}) =>
+      /Home:\s+(.*)/.exec(cli([...args, "status"], { ...own, ...env }).out)?.[1];
+    expect(homeOf([])).toBe(join(dir, ".devpit-node"));
+    expect(homeOf(["--env", "dev"])).toBe(join(dir, ".devpit-node-dev"));
+    expect(homeOf(["--env=dev"])).toBe(join(dir, ".devpit-node-dev"));
+    expect(homeOf([], { DEVPIT_AGENTS_ENV: "dev" })).toBe(join(dir, ".devpit-node-dev"));
+    expect(homeOf(["--env", "prod"], { DEVPIT_AGENTS_ENV: "dev" })).toBe(join(dir, ".devpit-node"));
+    expect(cli(["status", "--env", "dev"], own).out).toContain("Env:        dev");
+    const work = join(dir, "work");
+    await Bun.write(join(work, "README"), "x");
+    expect(cli(["--env", "dev", "folders", "add", work], own).code).toBe(0);
+    expect(cli(["--env", "dev", "folders", "list"], own).out.trim()).toBe(work);
+    expect(cli(["folders", "list"], own).out).not.toContain(work);
+  });
+
+  test("an unknown environment is refused, wherever it is named", () => {
+    for (const r of [
+      cli(["--env", "staging", "status"]),
+      cli(["status", "--env", "staging"]),
+      cli(["status"], { DEVPIT_AGENTS_ENV: "staging" }),
+      cli(["--env"]),
+    ]) {
+      expect(r.code).not.toBe(0);
+      expect(r.out).not.toContain("Home:");
+    }
+  });
+
+  test("a server's own --env NAME=VALUE in `mcp allow` is not the environment", () => {
+    expect(takeEnvFlag(["mcp", "allow", "--env", "A=1", "--", "npx", "--env", "dev"])).toEqual({
+      argv: ["mcp", "allow", "--env", "A=1", "--", "npx", "--env", "dev"],
+    });
+    expect(takeEnvFlag(["--env", "dev", "mcp", "allow", "--env", "A=1"])).toEqual({
+      argv: ["mcp", "allow", "--env", "A=1"],
+      env: "dev",
+    });
+  });
+
+  test("production is the default cloud; dev's local one must be named", () => {
+    expect(resolveCloud(undefined, {}, {})).toEqual({
+      ws: "wss://agents.devpit.app/node",
+      http: "https://agents.devpit.app",
+    });
+    expect(resolveCloud(undefined, {}, {}, "dev")).toMatchObject({ implicit: true });
+    expect(resolveCloud("http://127.0.0.1:8787", {}, {}, "dev").ws).toBe(
+      "ws://127.0.0.1:8787/node",
+    );
+    expect(() => resolveCloud("ws://192.168.0.10:8787", {}, {}, "dev")).toThrow("unencrypted");
   });
 });
 
@@ -292,6 +460,43 @@ describe("run", () => {
     } finally {
       cloud.stop();
     }
+  });
+
+  test("as a service it waits to be paired, then connects, and ends when the pairing changes", async () => {
+    const cloud = new FakeCloud();
+    const proc = Bun.spawn([process.execPath, main, "run", "--service"], {
+      env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+      stderr: "pipe",
+    });
+    try {
+      await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
+      await Bun.sleep(1000);
+      expect(proc.exitCode).toBeNull();
+      await pairedHome(cloud.url);
+      await cloud.waitFor("settings.state", () => true, 10_000);
+      const file = join(home, "credentials.json");
+      const again = { ...JSON.parse(await readFile(file, "utf8")), token: "u".repeat(43) };
+      await writeFile(file, JSON.stringify(again), { mode: 0o600 });
+      // systemd starts it again, with the new pairing.
+      expect(await proc.exited).toBe(0);
+      const log = await new Response(proc.stderr).text();
+      expect(log).toContain("not paired yet");
+      expect(log).toContain("the pairing changed");
+      expect(log).not.toMatch(/t{43}|u{43}/);
+    } finally {
+      proc.kill("SIGKILL");
+      cloud.stop();
+    }
+  }, 20_000);
+
+  test("a service waiting to be paired stops on SIGTERM", async () => {
+    const proc = Bun.spawn([process.execPath, main, "run", "--service"], {
+      env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+      stderr: "pipe",
+    });
+    await Bun.sleep(1000);
+    proc.kill("SIGTERM");
+    expect(await proc.exited).toBe(0);
   });
 
   test("run refuses when not paired", () => {

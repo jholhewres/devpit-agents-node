@@ -102,9 +102,9 @@ test("an expired grant exits non-zero with a clear message and stores nothing", 
 });
 
 test("pair with no cloud named refuses the implicit local default and says how to name it", async () => {
-  const r = await pairCli([]);
+  const r = await pairCli(["--env", "dev"]);
   expect(r.code).toBe(1);
-  expect(r.stderr).toContain("devpit-node pair --cloud ws://127.0.0.1:8787/node");
+  expect(r.stderr).toContain("devpit-node --env dev pair --cloud ws://127.0.0.1:8787/node");
   expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(false);
 });
 

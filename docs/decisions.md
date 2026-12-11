@@ -919,3 +919,23 @@ ADRs in `docs/adr/`. Newest last.
   (`Agent`) still passes: hooks in a project's own agent files are the same
   channel as the folder's settings, which `devpit-node settings sources
   user` turns off.
+- 2026-12-11 · The node as a service, and `--env prod|dev` (board card #1).
+  Decided without asking, as the safest option:
+  - An environment is a home. `prod` (the default, `~/.devpit-node`) is
+    agents.devpit.app; `dev` (`~/.devpit-node-dev`) is a cloud run locally.
+    The pairing, keys, settings, node socket and tmux server all follow the
+    home, and the MCP port is a free one, so both run at once with nothing
+    shared. The service unit is per environment too.
+  - `dev` still refuses a plain `ws://` cloud that is not on loopback, also
+    on a private network: the node's token and every command it runs would
+    cross the network in the clear. A local cloud on another computer goes
+    through `ssh -L 8787:127.0.0.1:8787`.
+  - The unit has `KillMode=process`: systemd's default ends the whole
+    control group, which would take the tmux server, and every session, down
+    with each restart of the node. `OOMPolicy=continue` keeps a session's
+    build that runs out of memory from stopping the node.
+  - A service waits to be paired and takes a new pairing up by itself, so
+    installing and pairing go in either order and pairing never needs root.
+  - With root the service is the server's: its own account (`devpit-node`,
+    or `--user NAME`), never root. Root's own `devpit-node pair` is refused
+    with the command to run as that account.

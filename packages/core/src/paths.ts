@@ -28,9 +28,26 @@ export type NodePaths = {
   run: string;
 };
 
+/**
+ * Which devpit Agents a node belongs to: production, or a cloud run locally.
+ * Each has its own home, and with it its own pairing, keys, settings, node
+ * socket and tmux server, so both run side by side on one computer.
+ */
+export const NODE_ENVS = ["prod", "dev"] as const;
+export type NodeEnv = (typeof NODE_ENVS)[number];
+
+/** The environment a name gives; undefined when it is not one. */
+export function nodeEnv(name: string | undefined): NodeEnv | undefined {
+  return NODE_ENVS.find((e) => e === name);
+}
+
 /** The node home, absolute: a relative DEVPIT_NODE_HOME is resolved where it was given. */
-export function defaultHome(env: Record<string, string | undefined> = process.env): string {
-  return resolve(env.DEVPIT_NODE_HOME || join(homedir(), ".devpit-node"));
+export function defaultHome(
+  env: Record<string, string | undefined> = process.env,
+  which: NodeEnv = "prod",
+): string {
+  if (env.DEVPIT_NODE_HOME) return resolve(env.DEVPIT_NODE_HOME);
+  return join(env.HOME || homedir(), which === "prod" ? ".devpit-node" : `.devpit-node-${which}`);
 }
 
 export function nodePaths(home: string): NodePaths {

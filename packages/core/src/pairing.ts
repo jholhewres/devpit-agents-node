@@ -124,7 +124,7 @@ export async function pair(options: PairOptions): Promise<PairResult> {
   if (options.endpoint.implicit) {
     return fail(
       "refused",
-      `No cloud was named. To pair with a devpit Agents server on this computer, run: devpit-node pair --cloud ${options.endpoint.ws}`,
+      `No cloud was named. To pair with a devpit Agents server on this computer, run: devpit-node --env dev pair --cloud ${options.endpoint.ws}`,
     );
   }
   const doFetch = options.fetch ?? fetch;

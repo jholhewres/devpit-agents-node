@@ -15,6 +15,7 @@ export const statusCommand: Command = async (_args, ctx) => {
   const starting = answering === true && !stateLive;
   const running = (answering ?? true) && stateLive;
 
+  ctx.out(`Env:        ${ctx.nodeEnv}`);
   ctx.out(`Home:       ${ctx.paths.home}`);
   ctx.out(
     `Paired:     ${credentials ? `yes (node ${credentials.nodeId})` : local.credentialsError ? `unknown: ${local.credentialsError}` : "no"}`,
@@ -26,6 +27,7 @@ export const statusCommand: Command = async (_args, ctx) => {
     ctx.out("Running:    no");
   } else {
     ctx.out(`Running:    yes (pid ${state.pid}, since ${state.startedAt})`);
+    if (state.version) ctx.out(`Version:    ${state.version}`);
     const connected = state.connection === "online";
     const reason = state.refusedReason ? ` (${state.refusedReason})` : "";
     ctx.out(`Connected:  ${connected ? "yes" : `no, ${state.connection}${reason}`}`);

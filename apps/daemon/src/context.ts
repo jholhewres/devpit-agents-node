@@ -1,27 +1,55 @@
 import {
   defaultHome,
   loadConfig,
+  NODE_ENVS,
   type NodeConfig,
+  type NodeEnv,
   type NodePaths,
+  nodeEnv,
   nodePaths,
 } from "@devpit/node-core";
 
 /** What every command gets: where the node lives, its config and its output streams. */
 export type CommandContext = {
   env: Record<string, string | undefined>;
+  /** Which devpit Agents this node belongs to: `--env`, then DEVPIT_AGENTS_ENV, then prod. */
+  nodeEnv: NodeEnv;
   paths: NodePaths;
   config: NodeConfig;
   out: (line: string) => void;
   err: (line: string) => void;
 };
 
+/**
+ * Takes `--env prod|dev` out of a command line, before or after the command.
+ * Elsewhere than first, only those two values are taken: `mcp allow --env
+ * NAME=VALUE` names a server's variable, and nothing past `--` is read.
+ */
+export function takeEnvFlag(argv: string[]): { argv: string[]; env?: string } {
+  const end = argv.indexOf("--");
+  const last = end === -1 ? argv.length : end;
+  for (let i = 0; i < last; i++) {
+    const arg = argv[i] ?? "";
+    const joined = arg.startsWith("--env=");
+    if (arg !== "--env" && !joined) continue;
+    const value = joined ? arg.slice("--env=".length) : (argv[i + 1] ?? "");
+    if (i > 0 && (argv[0] === "mcp" || value.includes("=")) && !nodeEnv(value)) continue;
+    return { argv: [...argv.slice(0, i), ...argv.slice(i + (joined ? 1 : 2))], env: value };
+  }
+  return { argv };
+}
+
 export async function createContext(
   env: Record<string, string | undefined> = process.env,
   out: (line: string) => void = (line) => console.log(line),
   err: (line: string) => void = (line) => console.error(line),
+  flag?: string,
 ): Promise<CommandContext> {
-  const paths = nodePaths(defaultHome(env));
-  return { env, paths, config: await loadConfig(paths.config), out, err };
+  const named = flag ?? (env.DEVPIT_AGENTS_ENV || "prod");
+  const which = nodeEnv(named);
+  if (!which) throw new Error(`Unknown environment: use --env ${NODE_ENVS.join(" or --env ")}`);
+  const paths = nodePaths(defaultHome(env, which));
+  return { env, nodeEnv: which, paths, config: await loadConfig(paths.config), out, err };
 }
 
 export type Command = (args: string[], ctx: CommandContext) => Promise<number>;

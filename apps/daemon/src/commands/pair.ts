@@ -11,6 +11,8 @@ export const pairCommand: Command = async (args, ctx) => {
       cloud: { type: "string" },
       name: { type: "string" },
       force: { type: "boolean", default: false },
+      // Pairing already only prints the code and its link: the flag says so in a script.
+      code: { type: "boolean", default: false },
     },
   });
   // --force pairs again whatever is stored, even a credentials file that no longer loads.
@@ -27,7 +29,7 @@ export const pairCommand: Command = async (args, ctx) => {
     ctx.err(`This node is already paired (node ${existing.nodeId}). Use --force to pair it again.`);
     return 1;
   }
-  const endpoint = resolveCloud(values.cloud, ctx.env, ctx.config);
+  const endpoint = resolveCloud(values.cloud, ctx.env, ctx.config, ctx.nodeEnv);
   const controller = new AbortController();
   const onSignal = () => controller.abort();
   process.once("SIGINT", onSignal);
@@ -42,7 +44,9 @@ export const pairCommand: Command = async (args, ctx) => {
       signal: controller.signal,
       onCode: (code) => {
         ctx.out(`Your pairing code: ${code.userCode}`);
-        ctx.out(`Approve it at ${code.verificationUriComplete ?? code.verificationUri}`);
+        ctx.out(
+          `Approve it, from any device, at ${code.verificationUriComplete ?? code.verificationUri}`,
+        );
         ctx.out(`Waiting for approval (expires in ${Math.round(code.expiresIn / 60)} min)...`);
       },
     });
@@ -61,9 +65,8 @@ export const pairCommand: Command = async (args, ctx) => {
       }
     }
     ctx.out(`Paired as node ${result.credentials.nodeId}.`);
-    ctx.out(
-      "Start it with `devpit-node run`, or as a user service with `devpit-node service install`.",
-    );
+    const self = ctx.nodeEnv === "prod" ? "devpit-node" : `devpit-node --env ${ctx.nodeEnv}`;
+    ctx.out(`A running service takes it up by itself. Otherwise: ${self} service install`);
     return 0;
   } finally {
     process.off("SIGINT", onSignal);
