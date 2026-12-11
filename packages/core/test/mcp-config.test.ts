@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, readdir, stat, symlink } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   McpCommands,
   McpConfigError,
@@ -86,7 +86,7 @@ describe("MCP config per process", () => {
         "-c",
         'cd -- "$1" && shift && exec "$@"',
         "sh",
-        join(home.home, ".stdio-start"),
+        join(dirname(home.home), ".stdio-start"),
         "npx",
         "-y",
         "fs-server",
@@ -622,7 +622,7 @@ describe("abuse cases: what the CLI would add to a config", () => {
         "-c",
         'cd -- "$1" && shift && exec "$@"',
         "sh",
-        join(home.home, ".stdio-start"),
+        join(dirname(home.home), ".stdio-start"),
         "srv",
       ],
       env: { HOME_DIR: "${HOME}" },

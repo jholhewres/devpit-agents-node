@@ -1,5 +1,5 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { McpProfile } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
 import type { Logger } from "../logger.ts";
@@ -107,7 +107,8 @@ export async function prepareMcp(input: {
       );
     }
     // Empty and the node's own: where stdio servers start.
-    const stdioDir = join(input.root ?? input.dir, ".stdio-start");
+    // Beside the process folders, never inside one.
+    const stdioDir = join(input.root ?? dirname(input.dir), ".stdio-start");
     await mkdir(stdioDir, { recursive: true, mode: 0o700 });
     const config = await buildMcpConfig({
       stdioDir,
