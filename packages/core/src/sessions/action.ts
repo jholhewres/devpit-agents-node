@@ -120,48 +120,75 @@ function identity(path: string): string | undefined {
   }
 }
 
-/** A path with case and Unicode form folded, as a case-insensitive file system sees it. */
-const folded = (path: string) => path.normalize("NFC").toLowerCase();
+/**
+ * A path folded as a case-insensitive file system may see it: compatibility
+ * Unicode form, then upper and lower case (`ß` and `SS` alike). Folding more
+ * than the file system does only makes more names match.
+ */
+const folded = (path: string) => path.normalize("NFKC").toUpperCase().toLowerCase();
+
+const isDirectory = (path: string) => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 /**
- * The folders under `root` (itself included), breadth first, without following
- * links; undefined once `budget` folders have been read.
+ * The folders under `root` (itself included), breadth first; links to folders
+ * are followed only when `follow`, each folder once. False once `budget`
+ * folders have been read, or when a folder that is there cannot be listed.
  */
 function walk(
   root: string,
   budget: { dirs: number },
   enter: (name: string) => boolean,
-  visit: (path: string, entry: Dirent) => void,
+  visit: (path: string, entry: Dirent, folder: boolean) => void,
+  follow = false,
 ): boolean {
   const queue = [root];
+  const seen = new Set<string>();
   while (queue.length) {
     if (budget.dirs-- <= 0) return false;
     const dir = queue.shift() ?? "";
+    if (follow) {
+      const real = tryCanonical(dir);
+      if (!real) return false;
+      if (seen.has(real)) continue;
+      seen.add(real);
+    }
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
+    } catch (error) {
+      if (ABSENT.has((error as NodeJS.ErrnoException).code ?? "")) continue;
+      return false;
     }
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory() && enter(entry.name)) queue.push(path);
-      visit(path, entry);
+      const folder = entry.isDirectory() || (follow && entry.isSymbolicLink() && isDirectory(path));
+      if (folder && enter(entry.name)) queue.push(path);
+      visit(path, entry, folder);
     }
   }
   return true;
 }
 
-/** A `.claude` folder's instruction files: its CLAUDE.md and every rule under `rules/`. */
+/**
+ * A `.claude` folder's instruction files: its CLAUDE.md and every rule under
+ * `rules/`, links followed, as Claude Code loads them.
+ */
 function claudeFolder(dir: string, budget: { dirs: number }): string[] | undefined {
   const found = [join(dir, "CLAUDE.md")];
   const done = walk(
     join(dir, "rules"),
     budget,
     () => true,
-    (path, entry) => {
-      if (!entry.isDirectory() && /\.md$/i.test(entry.name)) found.push(path);
+    (path, entry, folder) => {
+      if (!folder && /\.md$/i.test(entry.name)) found.push(path);
     },
+    true,
   );
   return done ? found : undefined;
 }
@@ -175,27 +202,33 @@ function claudeFolder(dir: string, budget: { dirs: number }): string[] | undefin
 function instructionFiles(folder: string, userDir: string): string[] | undefined {
   const budget = { dirs: WALK_DIRS };
   const found: string[] = [];
-  const add = (files: string[] | undefined) => {
-    if (!files) return false;
-    found.push(...files);
-    return true;
+  const claudeSeen = new Set<string>();
+  /** A `.claude` folder's files, each folder once (the user's may also lie above the folder). */
+  const claude = (dir: string) => {
+    const key = tryCanonical(dir) ?? dir;
+    if (claudeSeen.has(key)) return true;
+    claudeSeen.add(key);
+    const files = claudeFolder(dir, budget);
+    if (files) found.push(...files);
+    return files !== undefined;
   };
-  if (!add(claudeFolder(userDir, budget))) return undefined;
+  if (!claude(userDir)) return undefined;
   for (let dir = dirname(folder); ; dir = dirname(dir)) {
     for (const name of ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]) found.push(join(dir, name));
-    if (!add(claudeFolder(join(dir, ".claude"), budget))) return undefined;
+    if (!claude(join(dir, ".claude"))) return undefined;
     if (dirname(dir) === dir) break;
   }
   let complete = true;
   const done = walk(
     folder,
     budget,
-    // Links are not followed: the walk stays in the folder.
+    // Links to folders are not followed: the walk stays in the folder.
     (name) => !name.startsWith(".") && name !== "node_modules",
-    (path, entry) => {
-      if (entry.isDirectory()) {
-        if (entry.name === ".claude" && !add(claudeFolder(path, budget))) complete = false;
-      } else if (STEERING_FILES.test(entry.name)) found.push(path);
+    (path, entry, isFolder) => {
+      // A `.claude` that is a link is still the one Claude Code loads.
+      if (entry.name === ".claude" && (isFolder || isDirectory(path))) {
+        if (!claude(path)) complete = false;
+      } else if (!isFolder && STEERING_FILES.test(entry.name)) found.push(path);
     },
   );
   return done && complete ? found : undefined;

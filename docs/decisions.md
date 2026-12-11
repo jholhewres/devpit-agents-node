@@ -819,3 +819,10 @@ ADRs in `docs/adr/`. Newest last.
   agent never approves one. The walk stays synchronous and bounded (4,000
   folders, 256 files); making it asynchronous is left for when a real
   folder shows the cost.
+- 2026-12-11 · Item 30's third delta review (approved), its medium fixed
+  too: a `.claude` folder that is a link, and linked folders under
+  `.claude/rules`, are searched (each once), since Claude Code loads them;
+  a folder the node cannot list clears no edit; names are folded with
+  NFKC and upper-then-lower case, so `ß` and `SS` match. Left as stated
+  gaps: instruction files inside dot folders other than `.claude` and
+  inside `node_modules` are not looked for.

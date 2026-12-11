@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, link, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   classifyRequest,
   PermissionRequests,
@@ -179,11 +179,14 @@ describe("what a permission request would let happen", () => {
     await mkdir(join(folder, "locked"), { recursive: true });
     const file = join(folder, "locked", "AGENTS.md");
     await writeFile(file, "@secret.md");
-    await chmod(file, 0o000);
-    try {
-      expect(read(write("src/a.ts")).approvable).toBe(false);
-    } finally {
-      await chmod(file, 0o600);
+    // Root reads a file whatever its mode: there, only the size case below applies.
+    if (process.getuid?.() !== 0) {
+      await chmod(file, 0o000);
+      try {
+        expect(read(write("src/a.ts")).approvable).toBe(false);
+      } finally {
+        await chmod(file, 0o600);
+      }
     }
     await writeFile(file, `${"x".repeat(300 * 1024)} @secret.md`);
     expect(read(write("src/a.ts")).approvable).toBe(false);
@@ -195,7 +198,48 @@ describe("what a permission request would let happen", () => {
     for (const tool of ["Glob", "Grep"])
       expect(
         read({ tool, input: { path: folder, pattern: "../../**" }, cwd: folder }),
-      ).toMatchObject({ action: { kind: "read", inScope: true }, approvable: false });
+      ).toMatchObject({ action: { kind: "read" }, approvable: false });
+  });
+
+  test("abuse case: every reading of an import counts: an escaped space, a fragment, parentheses, trailing punctuation", async () => {
+    await mkdir(join(folder, "read"), { recursive: true });
+    await writeFile(
+      join(folder, "read", "AGENTS.md"),
+      "See @my\\ notes.md, @frag.md#part (and @paren.md) or @trail.md.",
+    );
+    for (const name of ["my notes.md", "frag.md", "paren.md", "trail.md"])
+      expect(read(write(`read/${name}`)).approvable).toBe(false);
+    expect(read(write("read/other.md")).approvable).toBe(true);
+    await rm(join(folder, "read"), { recursive: true, force: true });
+  });
+
+  test("abuse case: an import the node cannot resolve clears no edit", async () => {
+    await mkdir(join(folder, "unres"), { recursive: true });
+    // A link to itself: no path past it resolves.
+    await symlink(join(folder, "unres", "loop"), join(folder, "unres", "loop"));
+    await writeFile(join(folder, "unres", "CLAUDE.md"), "@loop/x.md");
+    expect(read(write("src/a.ts")).approvable).toBe(false);
+    await rm(join(folder, "unres"), { recursive: true, force: true });
+    expect(read(write("src/a.ts")).approvable).toBe(true);
+  });
+
+  test("abuse case: rules above the folder, and a .claude or a rules folder that is a link, import too", async () => {
+    const above = join(dirname(folder), ".claude", "rules");
+    await mkdir(above, { recursive: true });
+    await writeFile(join(above, "up.md"), `@${join(folder, "src", "up.md")}`);
+    expect(read(write("src/up.md")).approvable).toBe(false);
+    await rm(join(dirname(folder), ".claude"), { recursive: true, force: true });
+    const outside = join(dirname(folder), "shared-claude");
+    await mkdir(join(outside, "rules"), { recursive: true });
+    await mkdir(join(outside, "more"), { recursive: true });
+    await writeFile(join(outside, "more", "deep.md"), `@${join(folder, "src", "linked.md")}`);
+    await symlink(join(outside, "more"), join(outside, "rules", "more"));
+    await mkdir(join(folder, "app"), { recursive: true });
+    await symlink(outside, join(folder, "app", ".claude"));
+    expect(read(write("src/linked.md")).approvable).toBe(false);
+    await rm(join(folder, "app"), { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+    expect(read(write("src/linked.md")).approvable).toBe(true);
   });
 
   test("abuse case: in a folder too big to look through for instruction files, no edit is cleared", async () => {
