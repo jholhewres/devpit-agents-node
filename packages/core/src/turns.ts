@@ -17,6 +17,7 @@ import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
+import { profileBlock } from "./profile.ts";
 import type { SecretStore } from "./secrets.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -338,15 +339,20 @@ export class Turns {
 
       const user = {
         type: "user",
-        // Memory others wrote reaches the turn as data in its input, never in the system prompt.
+        // The project's profile and memory others wrote reach the turn as data in its input,
+        // never in the system prompt.
         message: {
           role: "user",
           content: [
             {
               type: "text",
-              text: memory
-                ? `${turnInput(message.input)}\n\n${markData(memory, "devpit:memory")}`
-                : turnInput(message.input),
+              text: [
+                turnInput(message.input),
+                message.projectProfile ? profileBlock(message.projectProfile) : "",
+                memory ? markData(memory, "devpit:memory") : "",
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
             },
           ],
         },

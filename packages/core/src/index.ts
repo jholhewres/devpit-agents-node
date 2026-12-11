@@ -20,6 +20,7 @@ export * from "./memory/memory.ts";
 export * from "./node.ts";
 export * from "./pairing.ts";
 export * from "./paths.ts";
+export * from "./profile.ts";
 export * from "./secrets.ts";
 export * from "./sessions/briefs.ts";
 export * from "./sessions/channel.ts";
