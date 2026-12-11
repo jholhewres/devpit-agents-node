@@ -52,7 +52,7 @@ describe("connection", () => {
     await until(() => conn?.online === true);
     expect(hello).toMatchObject({
       v: 1,
-      protocol: "1.0",
+      protocol: PROTOCOL_VERSION,
       node: { version: "0.1.0", os: "linux", arch: "x64" },
       capabilities: ["claude", "tmux"],
     });

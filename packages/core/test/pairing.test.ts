@@ -13,6 +13,7 @@ import {
   resolveCloud,
   saveCredentials,
 } from "@devpit/node-core";
+import { PROTOCOL_VERSION } from "@devpit/protocol";
 import { tempHome } from "./helpers.ts";
 
 type PollAnswer = { status: number; body: unknown };
@@ -113,7 +114,7 @@ describe("pair", () => {
       cloud: cloud.endpoint.ws,
     });
     expect(cloud.seen.grants[0]).toMatchObject({
-      protocol: "1.0",
+      protocol: PROTOCOL_VERSION,
       name: "studio",
       os: "linux",
       arch: "x64",

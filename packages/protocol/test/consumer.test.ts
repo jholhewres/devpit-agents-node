@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROTOCOL_VERSION } from "@devpit/protocol";
 
 const pkgDir = new URL("..", import.meta.url).pathname;
 const dir = await mkdtemp(join(tmpdir(), "devpit-protocol-consumer-"));
@@ -27,5 +28,5 @@ console.log(PROTOCOL_VERSION, r.ok && r.message.type);`,
   const install = Bun.spawnSync(["bun", "install"], { cwd: dir, stderr: "pipe" });
   expect(install.exitCode).toBe(0);
   const run = Bun.spawnSync(["bun", "main.ts"], { cwd: dir });
-  expect(run.stdout.toString().trim()).toBe("1.0 ping");
+  expect(run.stdout.toString().trim()).toBe(`${PROTOCOL_VERSION} ping`);
 }, 60_000);

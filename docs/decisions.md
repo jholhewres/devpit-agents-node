@@ -438,4 +438,11 @@ ADRs in `docs/adr/`. Newest last.
     memories and the scope 50 000: one looping process cannot lock the
     others out. The index records `scope|writer` for new memories; the
     agent and operator scopes keep their 5 000 cap.
+- 2026-12-11 · Protocol 1.1: `turn.start` and `session.start` may carry the
+  project's learned `projectProfile` (the `project_profile_save` schema),
+  beside `project` so `projectRef` stays small. On the wire it is at most
+  64 000 characters of JSON, so a turn.start stays under the 1 MiB frame;
+  the cloud trims a larger saved profile to fit. A session wrote it: the
+  node gives it to the process as fenced data, never in the system prompt
+  (rendered with item 17). Older nodes drop the unknown field.
 

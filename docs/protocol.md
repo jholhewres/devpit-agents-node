@@ -38,9 +38,9 @@ Cloud → node
 | `ping` | Keepalive; the node answers `pong` with `re`. |
 | `settings.set` | A settings change made in the web (name, limits), with its version. Never the allow-list. |
 | `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
-| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`), project and company, resolved MCP profile. |
+| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. |
-| `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. |
+| `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1). |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. |
 | `session.read` | Read the screen; answered with `session.screen`. |
 | `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. |

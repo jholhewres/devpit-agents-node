@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Major version: the `v` of every message. A change that breaks either side bumps it. */
 export const PROTOCOL_MAJOR = 1 as const;
 /** Minor version: additions both sides can ignore. */
-export const PROTOCOL_MINOR = 0;
+export const PROTOCOL_MINOR = 1;
 export const PROTOCOL_VERSION = `${PROTOCOL_MAJOR}.${PROTOCOL_MINOR}`;
 
 /** Largest WebSocket message either side accepts, in bytes. */

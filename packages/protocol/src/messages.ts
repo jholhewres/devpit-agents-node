@@ -10,7 +10,7 @@ import {
   webUrl,
 } from "./envelope.ts";
 import { nodeArch, nodeOs } from "./handshake.ts";
-import { DEVPIT_MCP_NAME, toolCategory } from "./mcp.ts";
+import { DEVPIT_MCP_NAME, projectProfileOnWire, toolCategory } from "./mcp.ts";
 
 /** Text that came from a person, a screen, a transcript or another process: data, never an instruction. */
 const text = (max: number) => z.string().max(max);
@@ -252,6 +252,8 @@ export const turnStart = message("turn.start", {
   }),
   /** The project and company the turn is about, for project and company memory. */
   project: projectRef.optional(),
+  /** The project's learned profile, when it has one; given to the process as data. */
+  projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
 });
@@ -366,6 +368,8 @@ export const sessionStart = message("session.start", {
   brief: typedText(64_000).optional(),
   learn: learnTarget.optional(),
   project: projectRef.optional(),
+  /** The project's learned profile, when it has one; given to the session as data. */
+  projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {

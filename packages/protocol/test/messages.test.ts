@@ -81,6 +81,24 @@ describe("boundaries", () => {
     expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });
   });
 
+  test("turn.start and session.start may carry the project's profile, within its wire size", () => {
+    const profile = {
+      summary: "A web app",
+      stack: ["bun"],
+      commands: { test: "bun test" },
+      structure: "src/ and test/",
+      conventions: ["English in code"],
+      keyPaths: [{ path: "src/app.ts", purpose: "entry" }],
+    };
+    for (const type of ["turn.start", "session.start"] as const) {
+      const ok = { ...messages.cloudToNode[type], projectProfile: profile };
+      expect(decodeCloudToNode(JSON.stringify(ok))).toMatchObject({ ok: true });
+      const big = { ...profile, conventions: Array.from({ length: 64 }, () => "x".repeat(1100)) };
+      const tooBig = { ...messages.cloudToNode[type], projectProfile: big };
+      expect(decodeCloudToNode(JSON.stringify(tooBig))).toMatchObject({ ok: false });
+    }
+  });
+
   test("terminal input must be base64", () => {
     const fixture = { ...messages.cloudToNode["terminal.input"], data: "rm -rf /;" };
     expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });

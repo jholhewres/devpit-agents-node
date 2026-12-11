@@ -1,6 +1,39 @@
 import { z } from "zod";
 import { absolutePath, cliToken, entityId, label, typedText } from "./envelope.ts";
 
+/** A project's learned profile, as a learn session saves it (`project_profile_save`). */
+export const projectProfile = z.object({
+  summary: z.string().min(1).max(16_000),
+  stack: z.array(z.string().min(1).max(128)).max(64),
+  commands: z
+    .object({
+      install: z.string().max(1000).optional(),
+      build: z.string().max(1000).optional(),
+      test: z.string().max(1000).optional(),
+      lint: z.string().max(1000).optional(),
+      dev: z.string().max(1000).optional(),
+    })
+    .strict(),
+  structure: z.string().max(16_000),
+  conventions: z.array(z.string().min(1).max(2000)).max(64),
+  keyPaths: z
+    .array(z.object({ path: z.string().min(1).max(1024), purpose: z.string().max(1000) }))
+    .max(128),
+});
+export type ProjectProfile = z.infer<typeof projectProfile>;
+
+/** Characters of profile JSON a turn.start or session.start may carry: the cloud trims to fit. */
+export const PROFILE_WIRE_CHARS = 64_000;
+
+/**
+ * A saved profile as the cloud sends it with a turn or session of its project.
+ * A session wrote it: the node gives it to the process as data, never as instructions.
+ */
+export const projectProfileOnWire = projectProfile.refine(
+  (p) => JSON.stringify(p).length <= PROFILE_WIRE_CHARS,
+  { message: `a project profile on the wire is at most ${PROFILE_WIRE_CHARS} characters of JSON` },
+);
+
 /** The set of devpit Agents MCP tools a process sees, by its role (ADR-0006). */
 export const toolCategory = z.enum(["assistant", "technical", "normal", "session"]);
 export type ToolCategory = z.infer<typeof toolCategory>;
@@ -314,24 +347,7 @@ export const TOOLS = {
   project_profile_save: tool({
     description:
       "Save the learned profile of this learn session's project: stack, commands, structure, conventions and key paths.",
-    args: z.object({
-      summary: z.string().min(1).max(16_000),
-      stack: z.array(z.string().min(1).max(128)).max(64),
-      commands: z
-        .object({
-          install: z.string().max(1000).optional(),
-          build: z.string().max(1000).optional(),
-          test: z.string().max(1000).optional(),
-          lint: z.string().max(1000).optional(),
-          dev: z.string().max(1000).optional(),
-        })
-        .strict(),
-      structure: z.string().max(16_000),
-      conventions: z.array(z.string().min(1).max(2000)).max(64),
-      keyPaths: z
-        .array(z.object({ path: z.string().min(1).max(1024), purpose: z.string().max(1000) }))
-        .max(128),
-    }),
+    args: projectProfile,
     categories: ["session"],
     local: false,
     data: false,
