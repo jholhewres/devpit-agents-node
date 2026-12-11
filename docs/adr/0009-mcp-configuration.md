@@ -24,3 +24,19 @@ Status: Accepted (2026-12-11).
   switch "also load my CLI's own MCP servers" turns that off when wanted.
 - The web shows, for each agent and session, the resolved list of servers and
   where each came from.
+
+## Amendment (2026-12-11): what a profile may do on the node
+A profile comes from the cloud, and the cloud alone never decides what runs
+on the machine or where its secrets go (ADR-0003). So:
+- A **stdio** server runs only when the operator allowed its exact command,
+  arguments and environment on the node (`devpit-node mcp allow`, secret
+  references unresolved). Otherwise the launch is refused with
+  `mcp_not_allowed` and the command to allow. Code-loading and proxy
+  variables (`LD_*`, `NODE_OPTIONS`, `PYTHONPATH`, `HTTPS_PROXY`, ...) are
+  refused in a profile's env.
+- An **http** server's URL is https, or plain http only to a loopback host.
+  A secret is resolved into an http server only for an origin the operator
+  allowed it for (`devpit-node secrets set NAME --for ORIGIN`, or
+  `secrets allow NAME ORIGIN`); otherwise `secret_not_allowed`.
+- Server names are unique, and none may be the devpit Agents MCP's.
+

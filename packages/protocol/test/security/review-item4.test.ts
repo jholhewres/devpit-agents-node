@@ -133,4 +133,40 @@ describe("review findings on run 20261211T045912Z", () => {
       }).success,
     ).toBe(true);
   });
+
+  test("a learn target names its project or company, and session_start args follow the task/learn rule", () => {
+    const learn = (target: unknown) =>
+      sessionStart.safeParse({ ...start, purpose: "learn", brief: undefined, learn: target })
+        .success;
+    expect(learn({ kind: "project" })).toBe(false);
+    expect(learn({ kind: "company", project: { id: "p1", name: "App" } })).toBe(false);
+    expect(learn({ kind: "company", company: { id: "c1", name: "Acme" } })).toBe(true);
+    const args = TOOLS.session_start.args;
+    expect(args.safeParse({ folder: "/w/app" }).success).toBe(false);
+    expect(args.safeParse({ folder: "/w/app", purpose: "learn" }).success).toBe(false);
+    expect(
+      args.safeParse({ folder: "/w/app", purpose: "learn", projectId: "p1", companyId: "c1" })
+        .success,
+    ).toBe(false);
+    expect(args.safeParse({ folder: "/w/app", purpose: "learn", companyId: "c1" }).success).toBe(
+      true,
+    );
+    expect(args.safeParse({ folder: "/w/app", brief: "Fix it" }).success).toBe(true);
+  });
+
+  test("code-loading and proxy variables are refused in a stdio env, in any case", () => {
+    for (const key of [
+      "JAVA_TOOL_OPTIONS",
+      "GIT_SSH_COMMAND",
+      "https_proxy",
+      "HTTPS_PROXY",
+      "NPM_CONFIG_PREFIX",
+      "NODE_EXTRA_CA_CERTS",
+    ]) {
+      const parsed = mcpProfile.safeParse({
+        servers: [{ name: "x", transport: "stdio", command: "npx", env: { [key]: "x" } }],
+      });
+      expect(parsed.success, key).toBe(false);
+    }
+  });
 });

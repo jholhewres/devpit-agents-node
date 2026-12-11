@@ -205,14 +205,24 @@ export const TOOLS = {
   session_start: tool({
     description:
       "Open a session in an allowed folder: a task with a brief, or purpose learn for a project or company.",
-    args: z.object({
-      folder: absolutePath,
-      purpose: z.enum(["task", "learn"]).optional(),
-      brief: typedText(64_000).optional(),
-      projectId: entityId.optional(),
-      companyId: entityId.optional(),
-      model: cliToken.optional(),
-    }),
+    args: z
+      .object({
+        folder: absolutePath,
+        purpose: z.enum(["task", "learn"]).optional(),
+        brief: typedText(64_000).optional(),
+        projectId: entityId.optional(),
+        companyId: entityId.optional(),
+        model: cliToken.optional(),
+      })
+      .refine(
+        (a) =>
+          a.purpose === "learn"
+            ? (a.projectId === undefined) !== (a.companyId === undefined)
+            : a.brief !== undefined,
+        {
+          message: "a task needs a brief; learn names one project or company",
+        },
+      ),
     categories: ["technical"],
     local: false,
     data: false,

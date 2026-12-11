@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { absolutePath, cliToken, entityId, label, message, typedText, webUrl } from "./envelope.ts";
 import { nodeArch, nodeOs } from "./handshake.ts";
-import { DEVPIT_MCP_NAME, memoryScopeKind, toolCategory } from "./mcp.ts";
+import { DEVPIT_MCP_NAME, toolCategory } from "./mcp.ts";
 
 /** Text that came from a person, a screen, a transcript or another process: data, never an instruction. */
 const text = (max: number) => z.string().max(max);
@@ -96,7 +96,7 @@ const serverName = z
 
 /** Variables that change how a program loads code: never set by a profile. */
 const LOADER_ENV =
-  /^(?:LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5LIB|PERL5OPT|PERLLIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV|PATH|HOME|SHELL|IFS)$/;
+  /^(?:LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONUSERBASE|PERL5LIB|PERL5OPT|PERLLIB|RUBYOPT|RUBYLIB|GEM_PATH|GEM_HOME|BUNDLE_GEMFILE|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|CLASSPATH|GOFLAGS|NPM_CONFIG_.*|BASH_ENV|ENV|ZDOTDIR|PROMPT_COMMAND|PATH|HOME|SHELL|IFS|GIT_.*|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|(?:HTTPS?|ALL|NO)_PROXY)$/i;
 
 /**
  * One MCP server from the cloud's resolved profiles (ADR-0009). Secrets only
@@ -277,13 +277,17 @@ export const toolResult = message("tool.result", {
 
 /* ----------------------------------------------------------------- sessions */
 
-export const learnTarget = z.object({
-  kind: z.enum(["project", "company"]),
-  project: projectRef.optional(),
-  company: companyRef.optional(),
-  /** For a company: the projects to learn, each with its folder on this node. */
-  projects: z.array(projectRef).max(64).optional(),
-});
+export const learnTarget = z
+  .object({
+    kind: z.enum(["project", "company"]),
+    project: projectRef.optional(),
+    company: companyRef.optional(),
+    /** For a company: the projects to learn, each with its folder on this node. */
+    projects: z.array(projectRef).max(64).optional(),
+  })
+  .refine((t) => (t.kind === "project" ? t.project !== undefined : t.company !== undefined), {
+    message: "a learn target names its project or company",
+  });
 
 /** Cloud → node: open a tmux session for a technical agent. */
 export const sessionStart = message("session.start", {

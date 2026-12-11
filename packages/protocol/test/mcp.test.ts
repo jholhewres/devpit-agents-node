@@ -82,7 +82,7 @@ describe("arguments", () => {
     memory_save: { content: "x", category: "preference", scope: "operator" },
     agent_create: { type: "technical", name: "dev", prompt: "You fix bugs." },
     delegate: { agentId: "a1", request: "Fix it" },
-    session_start: { folder: "/w/app" },
+    session_start: { folder: "/w/app", brief: "Fix it" },
     report: { status: "done", summary: "Fixed." },
     session_send: { sessionId: "s2", text: "hi" },
     agent_send: { agentId: "a2", text: "hi" },
