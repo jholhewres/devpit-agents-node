@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
   DEVPIT_MCP_NAME,
@@ -35,8 +35,14 @@ import type { DevpitNode } from "../node.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { childEnv } from "../turns.ts";
-import { AGENT_APPROVABLE, classifyAsk } from "./action.ts";
-import { type AskOption, parseAsk } from "./ask.ts";
+import {
+  type AskReading,
+  classifyRequest,
+  PermissionRequests,
+  type ToolRequest,
+  unboundReading,
+} from "./action.ts";
+import { type AskOption, type ParsedAsk, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
 import { GUARDED } from "./guard.ts";
@@ -59,6 +65,17 @@ const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/
 const MENU = /enter to confirm/i;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
+
+/** A PermissionRequest hook's body as the hook client sent it, if whole. */
+function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
+  const { tool_name: tool, cwd, tool_input: input } = body;
+  if (typeof tool !== "string" || typeof cwd !== "string" || !isAbsolute(cwd)) return undefined;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const fields = Object.entries(input).filter(
+    (e): e is [string, string] => typeof e[1] === "string",
+  );
+  return { tool, cwd, input: Object.fromEntries(fields) };
+}
 const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
@@ -107,7 +124,19 @@ type Live = {
   /** States reported since this node tracked it. */
   reported?: number;
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
-  ask?: { id: string; fingerprint: string; options: AskOption[]; action: AskAction };
+  ask?: {
+    id: string;
+    fingerprint: string;
+    options: AskOption[];
+    parsed: ParsedAsk;
+    /** Bound to the request the dialog shows; until then it reads as `other`. */
+    reading: AskReading;
+    bound: boolean;
+  };
+  /** Permission requests the CLI reported, and which dialog each may be. */
+  requests: PermissionRequests;
+  /** When the open dialog was last seen on screen. */
+  askSeenAt?: number;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { fingerprint: string; at: number };
   /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
@@ -301,7 +330,7 @@ export class Sessions {
               id: s.ask.id,
               kind: "permission" as const,
               options: s.ask.options.map((o) => o.choice),
-              action: s.ask.action,
+              action: s.ask.reading.action,
             },
           }
         : {}),
@@ -399,6 +428,7 @@ export class Sessions {
         state: last.state,
         briefed: last.briefed,
         queue: [],
+        requests: new PermissionRequests(),
         ...(data.data.transcript ? { transcript: data.data.transcript } : {}),
         // One started before levels ran at default.
         level: data.data.level ?? "default",
@@ -538,6 +568,7 @@ export class Sessions {
       state: "starting",
       briefed: false,
       queue: [],
+      requests: new PermissionRequests(),
       ending: false,
       stopRequested: false,
       startedAt: Date.now(),
@@ -603,6 +634,15 @@ export class Sessions {
           [{ hooks: [{ type: "command", command: `${hook} ${event}`, timeout: 10 }] }],
         ]),
       );
+      // The exact call behind each permission prompt: the screen only shows it, and a command can draw on it.
+      Object.assign(hooks, {
+        PermissionRequest: [
+          {
+            matcher: "*",
+            hooks: [{ type: "command", command: `${hook} PermissionRequest`, timeout: 10 }],
+          },
+        ],
+      });
       // Below `auto` the operator's own allow rules, or the folder's, would run unasked
       // what the level asks about: the guard holds the level, ahead of every rule.
       if (GUARDED.includes(level))
@@ -815,8 +855,18 @@ export class Sessions {
         return;
       case "UserPromptSubmit":
         s.ask = undefined;
+        s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy");
         return;
+      case "PermissionRequest": {
+        const request = requestOf(body);
+        if (!request) return;
+        s.requests.add(request);
+        // Its dialog may already be on screen, read before the hook reached the node.
+        if (s.ask && !s.ask.bound && this.bind(s, s.ask))
+          this.state(s, s.state, s.ask.parsed.question);
+        return;
+      }
       case "Notification": {
         const text =
           typeof body.message === "string" ? body.message : "The session is waiting for input.";
@@ -828,6 +878,7 @@ export class Sessions {
       }
       case "Stop": {
         s.ask = undefined;
+        s.requests.clear();
         const next = s.queue.shift();
         if (next !== undefined) {
           await this.type(s, next);
@@ -854,12 +905,20 @@ export class Sessions {
       s.askMissed = (s.askMissed ?? 0) + 1;
       if (s.askMissed < 2) return;
       s.ask = undefined;
+      s.requests.closeBefore(s.askSeenAt ?? Date.now());
       // Answered at the terminal: the CLI has moved on.
       if (!quiet) this.state(s, s.state === "waiting" ? "busy" : s.state);
       return;
     }
     s.askMissed = 0;
-    if (s.ask?.fingerprint === parsed.fingerprint) return;
+    const now = Date.now();
+    if (s.ask?.fingerprint === parsed.fingerprint) {
+      s.askSeenAt = now;
+      return;
+    }
+    // Another dialog in its place: the one before was on screen until it was last seen.
+    if (s.ask) s.requests.closeBefore(s.askSeenAt ?? now);
+    s.askSeenAt = now;
     const { ceiling } = await this.options.permissions.get();
     // A switch to a mode past the ceiling is never offered.
     const options = parsed.options.filter((o) => !o.grants || !above(o.grants, ceiling));
@@ -867,9 +926,24 @@ export class Sessions {
       id: `ask-${randomBytes(9).toString("base64url")}`,
       fingerprint: parsed.fingerprint,
       options,
-      action: classifyAsk(parsed, tryCanonical(s.start.folder) ?? s.start.folder),
+      parsed,
+      reading: unboundReading(parsed),
+      bound: false,
     };
+    this.bind(s, s.ask);
     if (!quiet) this.state(s, "waiting", parsed.question);
+  }
+
+  /**
+   * Binds a dialog to the newest request it shows, and reads it from that
+   * request; true once bound. A dialog no request matches stays `other`.
+   */
+  private bind(s: Live, ask: NonNullable<Live["ask"]>): boolean {
+    const request = s.requests.take(ask.parsed);
+    if (!request) return false;
+    ask.reading = classifyRequest(request, tryCanonical(s.start.folder) ?? s.start.folder);
+    ask.bound = true;
+    return true;
   }
 
   /**
@@ -877,9 +951,27 @@ export class Sessions {
    * setting: it only moves the CLI's own selection and presses Enter, never types.
    */
   async answer(m: SessionAnswer): Promise<void> {
-    const refuse = (code: string, message: string) =>
-      this.options.node.sendError({ code, message }, m.id, m.sessionId);
     const agent = m.by.kind === "agent";
+    const who = {
+      sessionId: m.sessionId,
+      askId: m.askId,
+      choice: m.choice,
+      by: m.by.kind,
+      ...(m.by.id ? { byId: m.by.id } : {}),
+      ...(m.by.name ? { byName: m.by.name } : {}),
+      ...(m.onBehalfOf ? { onBehalfOf: m.onBehalfOf.id ?? m.onBehalfOf.kind } : {}),
+      ...(m.basis ? { basis: m.basis.kind, basisRef: m.basis.ref } : {}),
+    };
+    const refuse = (code: string, message: string) => {
+      const action = this.live.get(m.sessionId)?.ask?.reading.action;
+      // Kept here too: the cloud is the party whose word is being checked.
+      this.log[agent ? "warn" : "info"]("permission prompt answer refused", {
+        ...who,
+        code,
+        ...(action ? { action: action.kind, inScope: action.inScope } : {}),
+      });
+      this.options.node.sendError({ code, message }, m.id, m.sessionId);
+    };
     if (m.by.kind !== "operator" && !(agent && m.onBehalfOf?.kind === "operator" && m.basis))
       return refuse(
         "not_operator",
@@ -901,6 +993,7 @@ export class Sessions {
     if (s.ask !== ask) return refuse("ask_closed", "That permission prompt is no longer open.");
     s.ask = undefined;
     s.answered = { fingerprint: ask.fingerprint, at: Date.now() };
+    s.requests.closeBefore(Date.now());
     // One answer at a time, after any typing in progress.
     const chosen = this.choose(s, ask.fingerprint, option.index);
     s.typing = chosen.then(
@@ -913,17 +1006,10 @@ export class Sessions {
       return refuse("ask_closed", "That permission prompt is no longer open.");
     }
     this.log.info("permission prompt answered", {
-      sessionId: m.sessionId,
-      askId: m.askId,
-      choice: m.choice,
+      ...who,
       option: option.text.slice(0, 200),
-      by: m.by.kind,
-      ...(m.by.id ? { byId: m.by.id } : {}),
-      ...(m.by.name ? { byName: m.by.name } : {}),
-      ...(agent ? { onBehalfOf: m.onBehalfOf?.id ?? "operator" } : {}),
-      ...(m.basis ? { basis: m.basis.kind, basisRef: m.basis.ref } : {}),
-      action: ask.action.kind,
-      inScope: ask.action.inScope,
+      action: ask.reading.action.kind,
+      inScope: ask.reading.action.inScope,
     });
     this.state(s, "busy");
   }
@@ -931,8 +1017,8 @@ export class Sessions {
   /**
    * Why the node leaves an agent's answer to the operator, if it does: the
    * operator has not allowed it here, the session is not of an Assistant chain,
-   * it would switch the mode, or a `yes` would allow more than a read, test,
-   * edit or local commit in scope. A `no` is taken whatever the action.
+   * it would switch the mode, or a `yes` would allow more than the node lets an
+   * agent approve (`classifyRequest`). A `no` is taken whatever the action.
    */
   private async agentRefusal(
     s: Live,
@@ -945,10 +1031,9 @@ export class Sessions {
       return "This session is not in a chain the Assistant started: the operator answers it.";
     if (m.choice === "yes_auto") return "Only the operator switches a session's mode.";
     if (m.choice === "no") return undefined;
-    const { kind, inScope, summary } = ask.action;
-    if (!AGENT_APPROVABLE.includes(kind) || !inScope)
-      return `The node leaves this to the operator: ${kind}${inScope ? "" : ", outside the session's folder"} (${summary.slice(0, 200)}).`;
-    return undefined;
+    if (ask.reading.approvable) return undefined;
+    const { kind, inScope, summary } = ask.reading.action;
+    return `The node leaves this to the operator: ${kind}${inScope ? "" : ", outside the session's folder"} (${summary.slice(0, 200)}).`;
   }
 
   /** Moves the dialog's selection to option `index` and confirms it, while it is still that dialog. */

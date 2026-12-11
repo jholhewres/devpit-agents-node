@@ -1,9 +1,25 @@
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, readsInside, words } from "./guard.ts";
 
-/** The kinds the Assistant may approve for the operator, in scope; every other falls to the operator. */
-export const AGENT_APPROVABLE: readonly AskAction["kind"][] = ["read", "test", "edit", "commit"];
+/**
+ * A tool call Claude Code asked permission for, as its PermissionRequest hook
+ * reported it: the tool, the fields of its input the node reads, and the
+ * folder it runs in. Exact, unlike the screen, which a command can draw on.
+ */
+export type ToolRequest = {
+  tool: string;
+  input: Record<string, string>;
+  cwd: string;
+};
+
+/** What a prompt would let happen, and whether an agent may approve it for the operator. */
+export type AskReading = { action: AskAction; approvable: boolean };
+
+const BASH = "Bash";
+const EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+const READS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
 
 /** The separator Claude Code draws around a command or a diff. */
 const SEPARATOR = /^╌{8,}$/;
@@ -16,7 +32,7 @@ const PRODUCTION_NAMES = /^(?:ssh|scp|sftp|rsync|mosh|telnet|ftp)$/;
 const DESTRUCTIVE_NAMES = /^(?:rm|rmdir|shred|truncate|dd|mkfs\S*|chown|sudo|su|doas|pkexec)$/;
 const DESTRUCTIVE_GIT =
   /^git (?:reset --hard|clean|checkout --|restore|branch -D|stash (?:drop|clear)|filter-branch|update-ref -d)/;
-/** In a command that is not plain, the worst thing named anywhere in it. */
+/** Named anywhere in a command, the worst of these is what it is. */
 const ANYWHERE: [RegExp, AskAction["kind"]][] = [
   [/\bgit\s+push\b/, "push"],
   [/\bgh\s+pr\b/, "pr"],
@@ -30,8 +46,10 @@ const ANYWHERE: [RegExp, AskAction["kind"]][] = [
     "destructive",
   ],
 ];
+/** Files in the folder that configure tools or steer agents: an edit there runs or says more than it shows. */
+const STEERING_FILES = /^(?:CLAUDE|AGENTS)(?:\.local)?\.md$/i;
 
-/** Text the wire carries as a label: no control, format or separator character, at most 500. */
+/** Text the wire carries as a label: no control, format or separator character, bounded. */
 function summaryOf(text: string): string {
   return text
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
@@ -40,11 +58,12 @@ function summaryOf(text: string): string {
     .slice(0, 480);
 }
 
-/** The kind of a command; in a plain one, by its name, never by its quoted text. */
-function commandKind(command: string): AskAction["kind"] {
+/** The kind of a command: a plain one by its name, raised by anything critical it names. */
+export function commandKind(command: string): AskAction["kind"] {
   const plain = command.trim();
+  const worst = ANYWHERE.find(([re]) => re.test(plain))?.[1];
   const argv = words(plain);
-  if (!argv) return ANYWHERE.find(([re]) => re.test(plain))?.[1] ?? "other";
+  if (!argv) return worst ?? "other";
   const [name = "", sub = ""] = argv;
   const head = argv.slice(0, 3).join(" ");
   if (name === "git" && sub === "push") return "push";
@@ -61,59 +80,149 @@ function commandKind(command: string): AskAction["kind"] {
     (name === "chmod" && sub === "-R")
   )
     return "destructive";
+  if (worst) return worst;
   if (name === "git" && sub === "commit") return "commit";
   if (TEST.test(argv.join(" "))) return "test";
   return "other";
 }
 
+/** Whether every word of a plain command that names a path lies in the folder. */
+function argsInside(command: string, cwd: string, folder: string): boolean {
+  const argv = words(command.trim());
+  if (!argv || !inside(".", cwd, folder)) return false;
+  return argv.slice(1).every((a) => {
+    if (!a.startsWith("-")) return inside(a, cwd, folder);
+    // A flag's value is a path too; one attached without `=` is not read apart.
+    return a.includes("=") ? inside(a.slice(a.indexOf("=") + 1), cwd, folder) : !a.includes("/");
+  });
+}
+
+/** Whether a path in the folder configures a tool or steers an agent: a dot path, or CLAUDE.md / AGENTS.md. */
+function steering(path: string, folder: string): boolean {
+  const inFolder = relative(folder, path);
+  return (
+    inFolder.split(sep).some((part) => part.startsWith(".")) || STEERING_FILES.test(basename(path))
+  );
+}
+
 /**
- * What a permission prompt would let happen, read from the dialog Claude Code
- * draws: its header, and the command between its separators or the file it
- * names. Conservative: what it cannot read plainly is `other`, out of scope.
- * Screen text is data; the reading only narrows what an agent may answer.
+ * What a permission request would let happen, from Claude Code's own report of
+ * the call, and whether an agent may approve it for the operator. An agent may
+ * approve only what runs nothing the session could have written: a read-only
+ * command other than git (whose repository config can run programs), a read,
+ * or an edit, in the folder, of a file that neither configures a tool nor
+ * steers an agent. Tests and commits run the session's own code and hooks, so
+ * they go to the operator, like every critical action.
  */
-export function classifyAsk(ask: ParsedAsk, folder: string): AskAction {
-  const [header = "", ...rest] = ask.body.filter((l) => l && !/^[│|]/.test(l));
-  const seps = ask.body.flatMap((l, i) => (SEPARATOR.test(l) ? [i] : []));
-  if (/^Bash command$/i.test(header)) {
-    const [from, to] = seps;
-    // Exactly one command line between exactly two separators, or it is not read.
-    const lines =
-      seps.length === 2 && from !== undefined && to !== undefined
-        ? ask.body.slice(from + 1, to)
-        : [];
-    const command = lines.length === 1 ? (lines[0] ?? "") : "";
-    if (!command || command.includes("…"))
-      return { kind: "other", inScope: false, summary: summaryOf(lines.join(" ") || header) };
+export function classifyRequest(request: ToolRequest, folder: string): AskReading {
+  const { tool, input, cwd } = request;
+  if (tool === BASH) {
+    const command = input.command ?? "";
     let kind = commandKind(command);
-    if (kind === "other" && readsInside(command, folder, folder)) kind = "read";
-    const argv = words(command);
-    const inScope =
-      argv !== undefined &&
-      argv.slice(1).every((a) => {
-        if (!a.startsWith("-")) return inside(a, folder, folder);
-        // A flag's value is a path too; one attached without `=` is not read apart.
-        return a.includes("=")
-          ? inside(a.slice(a.indexOf("=") + 1), folder, folder)
-          : !a.includes("/");
-      });
-    return { kind, inScope, summary: summaryOf(command) };
-  }
-  const file = /^(Create|Edit|Overwrite|Write|Read) file$/i.exec(header)?.[1];
-  if (file) {
-    const path = rest[0] ?? "";
-    // The question names the same file, or the dialog is not read.
-    const named = path !== "" && ask.question.endsWith(`${path}?`);
-    const kind = /^read$/i.test(file) ? "read" : "edit";
+    if (kind === "other" && readsInside(command, cwd, folder)) kind = "read";
+    const inScope = argsInside(command, cwd, folder);
+    const program = words(command.trim())?.[0];
     return {
-      kind: named ? kind : "other",
-      inScope: named && inside(path, folder, folder),
-      summary: summaryOf(`${file} ${path}`),
+      action: { kind, inScope, summary: summaryOf(command) },
+      approvable: kind === "read" && inScope && program !== "git",
     };
   }
+  const path = input.file_path ?? input.notebook_path ?? input.path ?? "";
+  if (EDITS.has(tool) || READS.has(tool)) {
+    const resolved = path && (isAbsolute(path) ? path : join(cwd, path));
+    const inScope = resolved !== "" && inside(resolved, cwd, folder);
+    const kind = EDITS.has(tool) ? "edit" : "read";
+    return {
+      action: { kind, inScope, summary: summaryOf(`${tool} ${path}`) },
+      approvable: inScope && !(kind === "edit" && steering(resolved, folder)),
+    };
+  }
+  return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };
+}
+
+/** The lines of a dialog's body between its two separators, or none unless there are exactly two. */
+function between(body: string[]): string[] | undefined {
+  const seps = body.flatMap((l, i) => (SEPARATOR.test(l) ? [i] : []));
+  if (seps.length !== 2) return undefined;
+  const [from = 0, to = 0] = seps;
+  return body.slice(from + 1, to);
+}
+
+const lines = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join("\n");
+
+/**
+ * Whether the dialog on screen shows this request: for a command, exactly its
+ * lines between the separators under a "Bash command" header; for a file, its
+ * path under the file header. Anything else does not bind, so the prompt reads
+ * as `other` and goes to the operator.
+ */
+export function renders(ask: ParsedAsk, request: ToolRequest): boolean {
+  const [header = "", ...rest] = ask.body.filter(Boolean);
+  if (request.tool === BASH) {
+    const shown = /^Bash command$/i.test(header) ? between(ask.body) : undefined;
+    return shown !== undefined && lines(shown.join("\n")) === lines(request.input.command ?? "");
+  }
+  if (EDITS.has(request.tool)) {
+    const path = request.input.file_path ?? request.input.notebook_path ?? "";
+    const shown = rest[0] ?? "";
+    return (
+      /^(?:Create|Edit|Overwrite|Write) file$/i.test(header) &&
+      path !== "" &&
+      shown !== "" &&
+      (isAbsolute(shown) ? shown : join(request.cwd, shown)) === path
+    );
+  }
+  return false;
+}
+
+/** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
+export function unboundReading(ask: ParsedAsk): AskReading {
   return {
-    kind: "other",
-    inScope: false,
-    summary: summaryOf([header, ...rest.slice(0, 1)].join(": ")),
+    action: { kind: "other", inScope: false, summary: summaryOf(ask.question) },
+    approvable: false,
   };
+}
+
+/** At most this many requests are kept; older ones cannot be the dialog on screen. */
+const MAX_REQUESTS = 16;
+
+/**
+ * The permission requests a session's CLI reported, and which dialog each may
+ * be. Claude Code reports a request just before it shows its dialog, one at a
+ * time, so a dialog is read from the newest request only, once, and only from
+ * one that came after the previous dialog left the screen: an older request
+ * can never lend its reading to a dialog that happens to show its text.
+ */
+export class PermissionRequests {
+  private items: { request: ToolRequest; at: number; taken: boolean }[] = [];
+  private after = 0;
+
+  add(request: ToolRequest, at = Date.now()): void {
+    this.items = [...this.items.slice(-(MAX_REQUESTS - 1)), { request, at, taken: false }];
+  }
+
+  /** A dialog was on screen until `at`: no request from before then is a later dialog's. */
+  closeBefore(at: number): void {
+    this.after = Math.max(this.after, at);
+  }
+
+  /** The turn is over: every request is resolved. */
+  clear(at = Date.now()): void {
+    this.items = [];
+    this.closeBefore(at);
+  }
+
+  /** The newest request, if it is new since the last dialog and this dialog shows it; taken once. */
+  take(ask: ParsedAsk): ToolRequest | undefined {
+    const newest = this.items.at(-1);
+    if (!newest || newest.taken || newest.at <= this.after || !renders(ask, newest.request))
+      return undefined;
+    newest.taken = true;
+    return newest.request;
+  }
 }

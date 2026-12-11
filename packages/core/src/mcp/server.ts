@@ -47,12 +47,18 @@ export type Forward = (
 ) => Promise<ToolOutcome>;
 
 /** A Claude Code hook a session's process reported to the node. */
-export type HookEvent = "SessionStart" | "Stop" | "Notification" | "UserPromptSubmit";
+export type HookEvent =
+  | "SessionStart"
+  | "Stop"
+  | "Notification"
+  | "UserPromptSubmit"
+  | "PermissionRequest";
 export const HOOK_EVENTS: readonly HookEvent[] = [
   "SessionStart",
   "Stop",
   "Notification",
   "UserPromptSubmit",
+  "PermissionRequest",
 ];
 export type HookHandler = (
   identity: ProcessIdentity,

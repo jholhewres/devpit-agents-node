@@ -757,3 +757,22 @@ ADRs in `docs/adr/`. Newest last.
   (`rm`, `git reset --hard`) also go to the operator, even though only
   deletion outside the folder was named. Their loss is just as
   irreversible.
+- 2026-12-11 · Assistant answers, after the item 30 review. Three high
+  findings changed the design.
+  (1) A multi-line command could draw a fake dialog header, so a decoy
+  line was classified instead of the real command. The node now reads each
+  prompt from Claude Code's PermissionRequest hook (verified on 2.1.346:
+  tool_name, tool_input, cwd) and uses the screen only to bind. Only the
+  newest report binds, once, after the previous dialog left, and only when
+  the dialog shows exactly its command or file.
+  (2) Test-runner flags can run any program, e.g. `go test -exec`.
+  (3) Tests, commits and git reads run code the session can write unasked
+  at `default`, so an approved test could push.
+  On the safest reading of the operator's rule (no agent ever approves a
+  push), an agent may approve only reads (not git) and edits in the folder,
+  outside tool and agent config. Tests and commits go to the operator until
+  a sandbox without network or credentials exists. `delegate.preapprove`
+  narrows to read and edit. Refused answers are logged on the node too.
+  Left for later, as found by the same review: at `default`, an edit to
+  `.git/config` or `.git/hooks` passes the level guard unasked. That holds
+  for the operator's own approvals as much as for the agent's.

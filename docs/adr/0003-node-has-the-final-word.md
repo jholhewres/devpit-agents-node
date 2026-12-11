@@ -56,14 +56,31 @@ agent's answer only when all of these hold:
 - the session belongs to a chain the Assistant started (`chain: assistant`
   at its start), never one the operator opened;
 - the answer is `yes` or `no`, never `yes_auto`;
-- for `yes`, the node's own reading of the prompt is a read, a test, an edit
-  or a local commit, inside the session's folder and scope.
+- for `yes`, the node's own reading of the prompt is a read or an edit
+  inside the session's folder. An edit does not count when it is to a file
+  that configures a tool or steers an agent: a dot path (`.git/`, `.claude/`,
+  `.mcp.json`, `.husky/`) or `CLAUDE.md` / `AGENTS.md`. A read through git
+  does not count either, since the repository's config can name programs
+  git runs.
+
+The node reads a prompt from Claude Code's PermissionRequest hook, which
+reports the exact call: the tool, its input and its folder. The screen only
+binds that report to the dialog. The dialog must show the same command or
+file, and only the newest report counts, once, and only if it came after the
+previous dialog left. A command can draw on the screen, so a dialog no report
+binds to reads as `other`.
+
+Tests and commits are not agent-approvable. They run code the session can
+write without asking (test files, scripts, git hooks), so approving one is
+approving whatever that code does, a push included. They go to the operator
+until the node can run them where they reach neither the network nor the
+operator's credentials.
 
 Anything else is critical by the node's policy: a push, a pull request, a
 deploy, production, a deletion or other destructive command, root, a write
-over the network, anything outside the scope, or a prompt the node cannot
-read plainly. Such an answer is refused (`needs_operator`) and goes to the
+over the network, anything outside the scope, a test or a commit, or a
+prompt the node cannot bind to its report. Such an answer is refused (`needs_operator`) and goes to the
 operator, until approvals signed by an enrolled device exist. A `no` is taken
 whatever the action. The agent's level and the node's ceiling still hold, since an answer
-never changes them. The node logs every answer with who gave it, on whose
+never changes them. The node logs every answer, applied or refused, with who gave it, on whose
 behalf, its basis and ref, the choice and the action.

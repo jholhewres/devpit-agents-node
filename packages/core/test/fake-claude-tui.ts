@@ -100,9 +100,15 @@ async function permission() {
     : ["Yes", "Yes, and always allow access to /srv/zz from this project", "Yes, and switch to auto mode \\u00b7 auto mode handles these prompts for you", "No"];
   let at = 0;
   const step = ++prompts;
+  const command = process.env.FAKE_COMMAND || "echo step-" + step;
+  // Claude Code reports the exact call just before it shows the dialog.
+  if (process.env.FAKE_NO_REQUEST !== "1")
+    await hook("PermissionRequest", edit
+      ? { tool_name: "Write", tool_input: { file_path: process.cwd() + "/a.txt", content: "hi" }, cwd: process.cwd() }
+      : { tool_name: "Bash", tool_input: { command, description: "Run step " + step }, cwd: process.cwd() });
   const render = () =>
     process.stdout.write(
-      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : (process.env.FAKE_COMMAND || "echo step-" + step)) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +
+      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : command) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +
         options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o).join("\\n") +
         "\\n\\n tab to amend \\u00b7 esc to cancel\\n",
     );
