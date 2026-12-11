@@ -103,10 +103,12 @@ async function permission() {
   const step = ++prompts;
   const command = process.env.FAKE_COMMAND || "echo step-" + step;
   // Claude Code reports the exact call just before it shows the dialog.
-  if (process.env.FAKE_NO_REQUEST !== "1")
-    await hook("PermissionRequest", edit
+  const report = () => hook("PermissionRequest", edit
       ? { tool_name: "Write", tool_input: { file_path: process.cwd() + "/a.txt", content: "hi" }, cwd: process.cwd() }
       : { tool_name: "Bash", tool_input: { command, description: "Run step " + step }, cwd: process.cwd() });
+  // Claude Code reports the call just before the dialog; FAKE_LATE_REQUEST makes the report reach the node after it.
+  if (process.env.FAKE_NO_REQUEST !== "1" && process.env.FAKE_LATE_REQUEST !== "1") await report();
+  if (process.env.FAKE_LATE_REQUEST === "1") setTimeout(() => report(), 1500);
   const render = () =>
     process.stdout.write(
       "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : command) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +

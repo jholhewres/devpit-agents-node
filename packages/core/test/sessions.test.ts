@@ -619,6 +619,23 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         expect(await chose().catch(() => "none")).toBe("none");
       }, 40_000);
 
+      test("a dialog read before its report binds when the report comes, under the same prompt id", async () => {
+        sessionEnv.FAKE_LATE_REQUEST = "1";
+        cloud.send(chained());
+        const early = await asked();
+        expect(early.action).toMatchObject({ kind: "other", inScope: false });
+        const bound = await cloud.waitFor(
+          "session.state",
+          (m) => m.ask?.id === early.id && m.ask.action?.kind === "read",
+          10_000,
+        );
+        expect(bound.ask?.action).toMatchObject({
+          kind: "read",
+          inScope: true,
+          summary: "echo step-1",
+        });
+      }, 40_000);
+
       test("with no request reported, the prompt reads as other", async () => {
         sessionEnv.FAKE_NO_REQUEST = "1";
         cloud.send(chained());

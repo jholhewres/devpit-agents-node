@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   classifyRequest,
@@ -17,6 +17,11 @@ beforeAll(async () => {
   home = await tempHome("dpn-action-");
   folder = join(await realpath(home.home), "repo");
   await mkdir(join(folder, "src"), { recursive: true });
+  await mkdir(join(folder, ".git"), { recursive: true });
+  await writeFile(join(folder, ".git", "config"), "");
+  await writeFile(join(folder, "AGENTS.md"), "");
+  await symlink(join(folder, ".git", "config"), join(folder, "notes.txt"));
+  await symlink(join(folder, "AGENTS.md"), join(folder, "src", "readme.md"));
 });
 afterAll(() => home.cleanup());
 
@@ -114,6 +119,20 @@ describe("what a permission request would let happen", () => {
         action: { kind: "edit", inScope: true },
         approvable: false,
       });
+  });
+
+  test("abuse case: a link in the folder does not hide a tool's config or an agent's instructions", () => {
+    expect(read(write("notes.txt"))).toMatchObject({
+      action: { kind: "edit", inScope: true },
+      approvable: false,
+    });
+    expect(read(write("src/readme.md"))).toMatchObject({ approvable: false });
+  });
+
+  test("abuse case: a read that writes a file is not a read", () => {
+    expect(read(bash("tree -o CLAUDE.md"))).toMatchObject({ approvable: false });
+    expect(read(bash("tree --output=x.txt"))).toMatchObject({ approvable: false });
+    expect(read(bash("tree src"))).toMatchObject({ action: { kind: "read" }, approvable: true });
   });
 
   test("abuse case: critical commands are named for what they are, wherever they say it", () => {
@@ -223,6 +242,14 @@ describe("which request a dialog is", () => {
     expect(requests.take(shown)).toBeUndefined();
     requests.clear(50);
     requests.add(ls, 40);
+    expect(requests.take(shown)).toBeUndefined();
+  });
+
+  test("abuse case: a report the node could not read still replaces the one before it", () => {
+    const requests = new PermissionRequests();
+    requests.add(ls, 10);
+    // The forged command was too long to send: its report came without the call.
+    requests.add(undefined, 11);
     expect(requests.take(shown)).toBeUndefined();
   });
 });

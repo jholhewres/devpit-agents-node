@@ -1,5 +1,6 @@
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
+import { tryCanonical } from "../allowlist.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, readsInside, words } from "./guard.ts";
 
@@ -99,9 +100,13 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
 
 /** Whether a path in the folder configures a tool or steers an agent: a dot path, or CLAUDE.md / AGENTS.md. */
 function steering(path: string, folder: string): boolean {
-  const inFolder = relative(folder, path);
-  return (
-    inFolder.split(sep).some((part) => part.startsWith(".")) || STEERING_FILES.test(basename(path))
+  // Both as named and as resolved: a link in the folder could lead to `.git/config`.
+  const real = tryCanonical(path);
+  return [path, ...(real ? [real] : [])].some(
+    (p) =>
+      relative(folder, p)
+        .split(sep)
+        .some((part) => part.startsWith(".")) || STEERING_FILES.test(basename(p)),
   );
 }
 
@@ -188,9 +193,6 @@ export function unboundReading(ask: ParsedAsk): AskReading {
   };
 }
 
-/** At most this many requests are kept; older ones cannot be the dialog on screen. */
-const MAX_REQUESTS = 16;
-
 /**
  * The permission requests a session's CLI reported, and which dialog each may
  * be. Claude Code reports a request just before it shows its dialog, one at a
@@ -199,11 +201,13 @@ const MAX_REQUESTS = 16;
  * can never lend its reading to a dialog that happens to show its text.
  */
 export class PermissionRequests {
-  private items: { request: ToolRequest; at: number; taken: boolean }[] = [];
+  /** Only the newest counts; `request` is missing when the CLI's report could not be read. */
+  private newest?: { request?: ToolRequest; at: number; taken: boolean };
   private after = 0;
 
-  add(request: ToolRequest, at = Date.now()): void {
-    this.items = [...this.items.slice(-(MAX_REQUESTS - 1)), { request, at, taken: false }];
+  /** A report; one that could not be read still replaces the one before, and binds nothing. */
+  add(request: ToolRequest | undefined, at = Date.now()): void {
+    this.newest = { ...(request ? { request } : {}), at, taken: false };
   }
 
   /** A dialog was on screen until `at`: no request from before then is a later dialog's. */
@@ -213,15 +217,15 @@ export class PermissionRequests {
 
   /** The turn is over: every request is resolved. */
   clear(at = Date.now()): void {
-    this.items = [];
+    this.newest = undefined;
     this.closeBefore(at);
   }
 
   /** The newest request, if it is new since the last dialog and this dialog shows it; taken once. */
   take(ask: ParsedAsk): ToolRequest | undefined {
-    const newest = this.items.at(-1);
-    if (!newest || newest.taken || newest.at <= this.after || !renders(ask, newest.request))
-      return undefined;
+    const newest = this.newest;
+    if (!newest?.request || newest.taken || newest.at <= this.after) return undefined;
+    if (!renders(ask, newest.request)) return undefined;
     newest.taken = true;
     return newest.request;
   }

@@ -94,6 +94,8 @@ export function readsInside(command: string, cwd: string, folder: string): boole
   const [name, ...args] = argv ?? [];
   if (!name || !READ_ONLY.has(name)) return false;
   if (name === "git" && !GIT_READS.has(args.shift() ?? "")) return false;
+  // tree -o writes its listing to a file.
+  if (name === "tree" && args.some((a) => /^-o|^--output/.test(a))) return false;
   for (const arg of args) {
     if (arg.startsWith("-")) {
       if (WRITING_FLAGS.test(arg)) return false;

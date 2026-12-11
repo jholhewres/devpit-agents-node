@@ -882,9 +882,10 @@ export class Sessions {
         if (s.state !== "busy") this.state(s, "busy");
         return;
       case "PermissionRequest": {
+        // An unreadable report still counts as the newest: the one before it binds nothing now.
         const request = requestOf(body);
-        if (!request) return;
         s.requests.add(request);
+        if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
         if (s.ask && !s.ask.bound && this.bind(s, s.ask))
           this.state(s, s.state, s.ask.parsed.question);
@@ -986,7 +987,8 @@ export class Sessions {
       ...(m.basis ? { basis: m.basis.kind, basisRef: m.basis.ref } : {}),
     };
     const refuse = (code: string, message: string) => {
-      const action = this.live.get(m.sessionId)?.ask?.reading.action;
+      const open = this.live.get(m.sessionId)?.ask;
+      const action = open?.id === m.askId ? open.reading.action : undefined;
       // Kept here too: the cloud is the party whose word is being checked.
       this.log[agent ? "warn" : "info"]("permission prompt answer refused", {
         ...who,
