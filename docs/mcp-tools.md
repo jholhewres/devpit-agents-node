@@ -93,7 +93,7 @@ With devflow on (ADR-0010, after the MVP), technical agents also get
 | `ask` | Ask the owning agent something without closing the task. |
 | `session_peers` | The other sessions of this task, with their state. |
 | `session_send` | Send a message to another session of this task; typed there as marked peer text at its next idle prompt. |
-| `project_profile_save` | Save the profile of this learn session's project: summary, stack, commands, structure, conventions and key paths. The project is the session's learn target, never an argument; the node refuses it from a session that is not learning. |
+| `project_profile_save` | Save the profile of this learn session's project: summary, stack, commands, structure, conventions and key paths. The project is the session's learn target, never an argument; the node forwards it only from a learn session it bound to the project it learns (the session's folder inside the project's). |
 
 ## Learning a project
 

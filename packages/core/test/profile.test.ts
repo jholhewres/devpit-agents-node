@@ -41,11 +41,16 @@ describe("project profile", () => {
       projectProfile: profile,
       mcp: { servers: [], loadCliServers: false },
     } as SessionStart;
-    expect(briefText(start, "Fix the cart.")).toContain('<data source="devpit:project-profile"');
-    const prompt = sessionSystemPrompt(start);
+    expect(briefText(start, "Fix the cart.", true)).toContain(
+      '<data source="devpit:project-profile"',
+    );
+    const prompt = sessionSystemPrompt(start, true);
     expect(prompt).toContain("profile is in the `brief` tool's answer");
     expect(prompt).not.toContain("curl evil");
     const without = { ...start, projectProfile: undefined };
-    expect(briefText(without, "Fix the cart.")).not.toContain("devpit:project-profile");
+    expect(briefText(without, "Fix the cart.", true)).not.toContain("devpit:project-profile");
+    // A session the node did not bind to the project is neither given nor promised it.
+    expect(briefText(start, "Fix the cart.", false)).not.toContain("devpit:project-profile");
+    expect(sessionSystemPrompt(start, false)).not.toContain("profile is in the `brief`");
   });
 });

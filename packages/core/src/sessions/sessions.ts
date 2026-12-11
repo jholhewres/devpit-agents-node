@@ -110,6 +110,11 @@ function shellQuote(arg: string): string {
 }
 
 /** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
+/** The profile goes with project memory: only to a session the node bound to its project. */
+function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean {
+  return identity.projectId !== undefined && identity.projectId === start.project?.id;
+}
+
 export class Sessions {
   private live = new Map<string, Live>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -164,9 +169,7 @@ export class Sessions {
     mcp.register("brief", async (_args, identity) => {
       const s = this.sessionOf(identity);
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
-      // The profile goes with project memory: only to a session bound to its project.
-      const bound = identity.projectId !== undefined && identity.projectId === s.start.project?.id;
-      return textOutcome(briefText(s.start, s.brief, bound), true);
+      return textOutcome(briefText(s.start, s.brief, boundToProject(s.start, identity)), true);
     });
     mcp.register("session_screen", async (args, identity) => {
       const s = this.owned(identity, String(args.sessionId));
@@ -475,9 +478,10 @@ export class Sessions {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await this.channel.open();
       const proxy = this.options.proxyCommand;
+      const identity = this.identity(start);
       const prepared = await prepareMcp({
         mcp: this.options.mcp,
-        identity: this.identity(start),
+        identity,
         profile: start.mcp,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
@@ -533,7 +537,7 @@ export class Sessions {
         "--allowedTools",
         prepared.servers.map((s) => `mcp__${s}`).join(","),
         "--append-system-prompt",
-        sessionSystemPrompt(start),
+        sessionSystemPrompt(start, boundToProject(start, identity)),
         ...(start.model ? ["--model", start.model] : []),
       ];
       // The CLI gets exactly the node's child environment plus the session's own variables.

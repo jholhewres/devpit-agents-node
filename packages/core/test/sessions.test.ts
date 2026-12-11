@@ -721,6 +721,42 @@ describe.if(hasTmux)("abuse cases", () => {
     await pending;
   }, 30_000);
 
+  test("a session bound to its project gets the project's profile in its brief answer", async () => {
+    cloud.send(
+      start({
+        project: { id: "p1", name: "App", folder: work },
+        projectProfile: {
+          summary: "A shop called zebra-77.",
+          stack: [],
+          commands: {},
+          structure: "",
+          conventions: [],
+          keyPaths: [],
+        },
+      }),
+    );
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const response = await fetch("http://localhost/mcp", {
+      unix: sessions.channel.path,
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${meta.token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "brief", arguments: {} },
+      }),
+    });
+    const answer = (await response.json()) as { result: { content: Array<{ text: string }> } };
+    expect(answer.result.content[0]?.text).toContain("zebra-77");
+    expect(answer.result.content[0]?.text).toContain('source="devpit:project-profile"');
+  }, 30_000);
+
   test("a learn session writes the project and company memory its learn target names", async () => {
     const memory = new Memory({ backend: new InMemoryBackend(), dir: join(root, "memory") });
     memory.register(mcp);
