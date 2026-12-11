@@ -1,15 +1,26 @@
 #!/usr/bin/env bun
+import { pairCommand } from "./commands/pair.ts";
+import { type Command, createContext } from "./context.ts";
 import { VERSION } from "./version.ts";
 
 const USAGE = `Usage: devpit-node <command> [options]
 
 Commands:
-  --version   Print the version
-  help        Show this help
+  pair [--cloud URL] [--name NAME]   Pair this computer with devpit Agents
+  version                            Print the version
+  help                               Show this help
+
+Environment:
+  DEVPIT_NODE_HOME    Where the node keeps its state (default ~/.devpit-node)
+  DEVPIT_NODE_CLOUD   Cloud URL (default ws://127.0.0.1:8787/node)
 `;
 
+const COMMANDS: Record<string, Command> = {
+  pair: pairCommand,
+};
+
 export async function main(argv: string[]): Promise<number> {
-  const [command] = argv;
+  const [command, ...rest] = argv;
   switch (command) {
     case "--version":
     case "-v":
@@ -22,9 +33,17 @@ export async function main(argv: string[]): Promise<number> {
     case "-h":
       console.log(USAGE);
       return 0;
-    default:
-      console.error(`Unknown command: ${command}\n\n${USAGE}`);
-      return 2;
+  }
+  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  if (!run) {
+    console.error(`Unknown command: ${command}\n\n${USAGE}`);
+    return 2;
+  }
+  try {
+    return await run(rest, await createContext());
+  } catch (error) {
+    console.error((error as Error).message);
+    return 1;
   }
 }
 

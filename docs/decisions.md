@@ -79,3 +79,7 @@ ADRs in `docs/adr/`. Newest last.
   wire refuses control, format and separator characters; an MCP server name
   never starts with `devpit` and its `-`/`_` separators never lead, trail or
   double, so no tool reads as `mcp__devpit__...`.
+- 2026-12-11 · `devpit-node pair` polls the grant at the cloud's interval,
+  adds 5 s on `slow_down` and backs off on network errors (at most 60 s).
+  Credentials are saved 0600 in `credentials.json` in the node home
+  (`~/.devpit-node`, or `DEVPIT_NODE_HOME`).
