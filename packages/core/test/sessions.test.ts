@@ -18,7 +18,7 @@ import {
   Tmux,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import type { SessionStart } from "@devpit/protocol";
+import type { SessionAnswer, SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
@@ -404,19 +404,18 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
   describe("a permission prompt answered from the web", () => {
     const answer = (
       askId: string,
-      choice: "yes" | "yes_auto" | "no",
+      choice: SessionAnswer["choice"],
       id = "a1",
-      kind = "operator",
-    ) =>
-      ({
-        v: 1,
-        type: "session.answer",
-        id,
-        sessionId: "s1",
-        askId,
-        choice,
-        by: { kind, id: "u1", name: "Op" },
-      }) as const;
+      kind: SessionAnswer["by"]["kind"] = "operator",
+    ): SessionAnswer => ({
+      v: 1,
+      type: "session.answer",
+      id,
+      sessionId: "s1",
+      askId,
+      choice,
+      by: { kind, id: "u1", name: "Op" },
+    });
     const asked = async () =>
       (await cloud.waitFor("session.state", (m) => m.ask !== undefined, 10_000)).ask as {
         id: string;
@@ -442,7 +441,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       // The web learns typing is off from settings.state, not only from a refusal.
       await cloud.waitFor("settings.state", (m) => m.settings.terminalInput === false, 5000);
       cloud.send(answer(ask.id, "no"));
-      await until(async () => (await chose().catch(() => "")) === "4", 10_000);
+      await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
       expect(cloud.messages("error").some((m) => m.re === "a1")).toBe(false);
       await until(() => logged.some((l) => l.includes("permission prompt answered")), 5000);
       const line = logged.find((l) => l.includes("permission prompt answered")) ?? "";
@@ -459,7 +458,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       const ask = await asked();
       expect(ask.options).toEqual(["yes", "yes_auto", "no"]);
       cloud.send(answer(ask.id, "yes_auto"));
-      await until(async () => (await chose().catch(() => "")) === "2", 10_000);
+      await eventually(async () => (await chose().catch(() => "")) === "2", 10_000);
     }, 40_000);
 
     test("abuse case: a choice not offered, an answer not from the operator, and a stale ask are refused", async () => {
@@ -473,7 +472,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       expect((await cloud.waitFor("error", (m) => m.re === "a3")).code).toBe("ask_closed");
       expect(await chose().catch(() => "none")).toBe("none");
       cloud.send(answer(first.id, "yes", "a4"));
-      await until(async () => (await chose().catch(() => "")) === "1", 10_000);
+      await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
       await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
       // The next prompt gets a new id: the first one's answer never lands on it.
       cloud.send({
