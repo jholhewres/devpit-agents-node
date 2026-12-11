@@ -1,0 +1,309 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { tmuxSocketFor } from "@devpit/node-core";
+import { eventually, FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
+import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
+
+/**
+ * The node's MVP path against a local cloud stub, through the compiled
+ * binary: pair, allow a folder, run, an assistant turn that calls the devpit
+ * MCP, a technical session in tmux that reports, a live terminal, peer
+ * messages, stop and shutdown. Only Claude Code is faked; tmux is real.
+ */
+const hasTmux = Bun.which("tmux") !== null;
+const TOKEN = "e2e-node-token-0123456789abcdefghijklmnopq";
+const root = new URL("../../../", import.meta.url).pathname;
+
+let dir: string;
+let binary: string;
+let cloud: FakeCloud;
+let env: Record<string, string>;
+let work: string;
+let run: ReturnType<typeof Bun.spawn> | undefined;
+let runLog = "";
+
+function cli(args: string[]) {
+  const proc = Bun.spawnSync([binary, ...args], { env });
+  return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+}
+
+/** Runs the binary without blocking this process, which also serves the cloud stub. */
+async function cliAsync(args: string[]) {
+  const proc = Bun.spawn([binary, ...args], { env, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, out, err };
+}
+
+function tmux(args: string[]) {
+  const proc = Bun.spawnSync([
+    "tmux",
+    "-L",
+    tmuxSocketFor(env.DEVPIT_NODE_HOME as string),
+    ...args,
+  ]);
+  return proc.stdout.toString();
+}
+
+beforeAll(async () => {
+  if (!hasTmux) return;
+  dir = await realpath(await mkdtemp(join(tmpdir(), "devpit-node-e2e-")));
+  binary = join(dir, "devpit-node");
+  const build = Bun.spawnSync(
+    [process.execPath, join(root, "apps/daemon/scripts/build.ts"), "--outfile", binary],
+    {
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  if (build.exitCode !== 0) throw new Error(`build failed: ${build.stderr.toString()}`);
+  const bin = join(dir, "bin");
+  await fakeClaudeE2e(bin);
+  work = join(dir, "work", "app");
+  await mkdir(work, { recursive: true });
+  await mkdir(join(dir, "home"), { recursive: true });
+  cloud = new FakeCloud({ pairing: { token: TOKEN, nodeId: "n1", accountId: "acc1" } });
+  env = {
+    HOME: join(dir, "home"),
+    DEVPIT_NODE_HOME: join(dir, "node"),
+    PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
+  };
+}, 120_000);
+
+afterAll(async () => {
+  if (!hasTmux) return;
+  run?.kill("SIGKILL");
+  tmux(["kill-server"]);
+  cloud.stop();
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function answerTool(tool: string, text: string) {
+  const call = await cloud.waitFor("tool.call", (m) => m.tool === tool, 20_000);
+  cloud.send({
+    v: 1,
+    type: "tool.result",
+    re: call.id as string,
+    ok: true,
+    content: [{ type: "text", text }],
+    data: false,
+  });
+  return call;
+}
+
+describe.if(hasTmux)("end to end against a local cloud stub", () => {
+  test("the compiled binary pairs through a device grant and stores 0600 credentials", async () => {
+    const r = await cliAsync(["pair", "--cloud", cloud.url, "--name", "e2e-box"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("WDJB-MJHT");
+    expect(r.out).toContain("Paired as node n1");
+    expect(r.out + r.err).not.toContain(TOKEN);
+    expect((await stat(join(dir, "node", "credentials.json"))).mode & 0o777).toBe(0o600);
+    expect(cloud.grants).toHaveLength(1);
+  }, 30_000);
+
+  test("folders add and doctor pass with the fake Claude Code logged in and real tmux", () => {
+    expect(cli(["folders", "add", work]).code).toBe(0);
+    const doctor = cli(["doctor"]);
+    expect(doctor.out).toMatch(/ok\s+tmux/);
+    expect(doctor.out).toMatch(/ok\s+claude login/);
+    expect(doctor.code).toBe(0);
+  });
+
+  test("run connects with the token in the upgrade header and sends settings and health", async () => {
+    run = Bun.spawn([binary, "run"], { env, stdout: "pipe", stderr: "pipe" });
+    (async () => {
+      for await (const chunk of run.stderr as ReadableStream<Uint8Array>)
+        runLog += new TextDecoder().decode(chunk);
+    })();
+    const hello = await cloud.waitFor("hello", () => true, 20_000);
+    expect(cloud.authorizations).toContain(`Bearer ${TOKEN}`);
+    expect(JSON.stringify(hello)).not.toContain(TOKEN);
+    const settings = await cloud.waitFor("settings.state", () => true, 10_000);
+    expect(settings.settings.name).toBe("e2e-box");
+    expect(settings.settings.allowList.folders).toEqual([work]);
+    expect(settings.settings.clis.find((c) => c.name === "claude")?.loggedIn).toBe(true);
+    expect(JSON.stringify(cloud.raw)).not.toContain("never-read@example.com");
+    await cloud.waitFor("node.health", () => true, 10_000);
+    await eventually(async () => cli(["status"]).out.includes("Connected:  yes"), 10_000);
+  }, 40_000);
+
+  test("an assistant turn streams through headless Claude Code, whose devpit MCP call the cloud answers", async () => {
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "t1",
+      agent: {
+        id: "assistant1",
+        type: "assistant",
+        name: "Main",
+        prompt: "Be brief.",
+        cli: "claude",
+      },
+      input: { source: "operator", text: "hello node" },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const call = await answerTool("agents_list", "dev-agent (technical)");
+    expect(call.process).toMatchObject({
+      category: "assistant",
+      agentId: "assistant1",
+      turnId: "t1",
+    });
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "t1", 20_000);
+    expect(done.status).toBe("ok");
+    expect(done.result).toContain("You said: hello node");
+    // agents_list returns names others wrote: the node hands it to the CLI wrapped as data.
+    expect(done.result).toContain('agents: <data source="devpit:agents_list"');
+    expect(done.result).toContain("dev-agent (technical)\n</data");
+    const kinds = cloud.messages("turn.event").map((e) => e.event.kind);
+    expect(kinds[0]).toBe("init");
+    expect(kinds).toContain("tool_use");
+    expect(kinds).toContain("tool_result");
+  }, 40_000);
+
+  test("a session outside the allowed folders is refused", async () => {
+    cloud.send({
+      v: 1,
+      type: "session.start",
+      id: "bad1",
+      sessionId: "s-bad",
+      agentId: "dev1",
+      taskId: "task1",
+      folder: dir,
+      cli: "claude",
+      purpose: "task",
+      brief: "x",
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const error = await cloud.waitFor("error", (m) => m.re === "bad1", 10_000);
+    expect(error.code).toBe("folder_not_allowed");
+  });
+
+  test("a technical session runs in tmux, gets its brief, reports through the cloud and goes idle", async () => {
+    cloud.send({
+      v: 1,
+      type: "session.start",
+      sessionId: "s1",
+      agentId: "dev1",
+      taskId: "task1",
+      folder: work,
+      cli: "claude",
+      purpose: "task",
+      brief: "Fix the failing test, then please-report",
+      project: { id: "p1", name: "App", folder: work },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const call = await answerTool("report", "Report received.");
+    expect(call.process).toMatchObject({
+      category: "session",
+      sessionId: "s1",
+      agentId: "dev1",
+      taskId: "task1",
+    });
+    expect(call.args).toEqual({ status: "done", summary: "Fixed the failing test" });
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle", 20_000);
+    expect(tmux(["list-sessions", "-F", "#{session_name}"])).toContain("dp-s1");
+    await eventually(
+      async () =>
+        tmux(["capture-pane", "-p", "-t", "=dp-s1:"]).includes("REPORTED<<Report received.>>"),
+      10_000,
+    );
+    // The node saved the finished report in the project's memory: the session finds it there.
+    await eventually(async () => runLog.includes("saved a session report"), 10_000);
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-recall",
+    });
+    await eventually(
+      async () =>
+        tmux(["capture-pane", "-p", "-J", "-S", "-40", "-t", "=dp-s1:"]).includes(
+          "Session report (task task1): Fixed the failing test",
+        ),
+      15_000,
+    );
+  }, 60_000);
+
+  test("the web watches the pane live and types into it", async () => {
+    cloud.send({
+      v: 1,
+      type: "terminal.open",
+      streamId: "w1",
+      sessionId: "s1",
+      cols: 120,
+      rows: 30,
+    });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "w1", 10_000);
+    // Typing is off until the operator turns it on at the node.
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      id: "k0",
+      streamId: "w1",
+      data: Buffer.from("refused\r").toString("base64"),
+    });
+    expect((await cloud.waitFor("error", (m) => m.re === "k0", 10_000)).code).toBe(
+      "terminal_input_off",
+    );
+    expect(cli(["terminal", "input", "allow"]).code).toBe(0);
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      streamId: "w1",
+      data: Buffer.from("typed from the web\r").toString("base64"),
+    });
+    const seen = () =>
+      cloud
+        .messages("terminal.output")
+        .map((m) => Buffer.from(m.data, "base64").toString())
+        .join("");
+    await until(() => seen().includes("GOT<<typed from the web>>"), 15_000);
+    cloud.send({ v: 1, type: "terminal.close", streamId: "w1" });
+    await cloud.waitFor("terminal.closed", (m) => m.streamId === "w1", 10_000);
+  }, 40_000);
+
+  test("a peer message reaches the session marked as data, and session.read returns the screen", async () => {
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "peer",
+      text: "The API now returns 201",
+      from: { kind: "session", id: "s2", name: "Backend" },
+    });
+    await eventually(
+      async () =>
+        tmux(["capture-pane", "-p", "-J", "-S", "-200", "-t", "=dp-s1:"]).includes(
+          "The API now returns 201",
+        ),
+      15_000,
+    );
+    cloud.send({ v: 1, type: "session.read", id: "r1", sessionId: "s1", lines: 200 });
+    const screen = await cloud.waitFor("session.screen", (m) => m.re === "r1", 10_000);
+    const text = screen.lines.join("\n");
+    expect(text).toContain("Peer message from session Backend (s2)");
+    expect(text).toContain("The API now returns 201");
+  }, 40_000);
+
+  test("session.stop ends the session and its tmux session", async () => {
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 15_000);
+    expect(ended.reason).toBe("stopped");
+    expect(tmux(["list-sessions", "-F", "#{session_name}"])).not.toContain("dp-s1");
+  }, 30_000);
+
+  test("SIGTERM stops the node cleanly and status shows it stopped", async () => {
+    run?.kill("SIGTERM");
+    const code = await Promise.race([run?.exited, Bun.sleep(10_000).then(() => "timeout")]);
+    expect(code).toBe(0);
+    expect(cli(["status"]).out).toContain("Running:    no");
+    expect(runLog).not.toContain(TOKEN);
+  }, 20_000);
+});

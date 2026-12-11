@@ -13,6 +13,8 @@ export type FakeCloudOptions = {
   /** What to answer a hello with; default welcome. */
   onHello?: (hello: NodeToCloud, cloud: FakeCloud) => CloudToNode | undefined;
   heartbeatSec?: number;
+  /** Serve the device-grant pairing endpoints; the grant is approved on the second poll. */
+  pairing?: { token: string; nodeId: string; accountId: string };
 };
 
 /** An in-process cloud for tests: the node WebSocket plus recorded traffic. */
@@ -31,9 +33,10 @@ export class FakeCloud {
     this.server = Bun.serve<{ id: number; authorization: string | null }>({
       port: 0,
       hostname: "127.0.0.1",
-      fetch: (req, server) => {
-        if (new URL(req.url).pathname !== "/node")
-          return new Response("not found", { status: 404 });
+      fetch: async (req, server) => {
+        const path = new URL(req.url).pathname;
+        if (path.startsWith("/api/node/grants")) return this.pairingAnswer(req, path);
+        if (path !== "/node") return new Response("not found", { status: 404 });
         const authorization = req.headers.get("authorization");
         if (server.upgrade(req, { data: { id: ++next, authorization } })) return undefined;
         return new Response("upgrade failed", { status: 400 });
@@ -80,6 +83,34 @@ export class FakeCloud {
 
   get url(): string {
     return `ws://127.0.0.1:${this.server.port}/node`;
+  }
+
+  readonly grants: unknown[] = [];
+  private polls = 0;
+
+  private async pairingAnswer(req: Request, path: string): Promise<Response> {
+    const pairing = this.options.pairing;
+    if (!pairing || req.method !== "POST") return new Response("not found", { status: 404 });
+    const body = await req.json().catch(() => ({}));
+    if (path === "/api/node/grants") {
+      this.grants.push(body);
+      return Response.json({
+        grantId: "g1",
+        userCode: "WDJB-MJHT",
+        verificationUri: `http://127.0.0.1:${this.server.port}/pair`,
+        pollSecret: "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3",
+        interval: 1,
+        expiresIn: 60,
+      });
+    }
+    this.polls += 1;
+    if (this.polls < 2) return Response.json({ status: "pending" });
+    return Response.json({
+      status: "approved",
+      nodeId: pairing.nodeId,
+      accountId: pairing.accountId,
+      token: pairing.token,
+    });
   }
 
   get open(): number {
