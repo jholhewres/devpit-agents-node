@@ -28,6 +28,7 @@ if (argv[0] === "--help") {
 }
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".argv", argv.join("\\n"));
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".env", Object.keys(process.env).join("\\n"));
+if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".suggestion", String(process.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION));
 const settingsPath = argv[argv.indexOf("--settings") + 1];
 const settings = settingsPath ? await Bun.file(settingsPath).json() : { hooks: {} };
 const transcript = process.env.FAKE_TRANSCRIPT ?? "";

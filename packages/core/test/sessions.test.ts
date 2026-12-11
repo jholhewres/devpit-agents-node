@@ -109,6 +109,7 @@ beforeEach(async () => {
     dir: paths.run,
     pollMs: 20,
     input: { allowed: async () => typing },
+    logger: streamLogger((line) => logged.push(line)),
   });
   await node.start();
   await until(() => node.connection.online);
@@ -1048,6 +1049,9 @@ describe.if(hasTmux)("abuse cases", () => {
       // The folder's settings cannot turn the node's hooks off: command-line settings outrank them.
       expect(written.disableAllHooks).toBe(false);
       expect(Object.keys(written.hooks)).toContain("Stop");
+      // Prompt suggestions off, by the setting and by the variable that outranks it.
+      expect(written.promptSuggestionEnabled).toBe(false);
+      expect(written.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
       const guard = written.hooks.PreToolUse[0].hooks[0].command as string;
       expect(guard).toContain("'hook' PreToolUse 'default' ");
       expect(guard).toContain(`'${work}'`);
@@ -1093,6 +1097,29 @@ describe.if(hasTmux)("abuse cases", () => {
     const names = (await Bun.file(join(root, "claude.env")).text()).split("\n");
     expect(names).toContain("DEVPIT_SESSION_TOKEN");
     expect(names).not.toContain("DEVPIT_STRAY_KEY");
+  }, 30_000);
+
+  test("abuse case: a session never offers a suggested prompt, even when the node's own environment turns them on", async () => {
+    sessionEnv.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "true";
+    cloud.send(start());
+    await eventually(async () => Bun.file(join(root, "claude.suggestion")).exists(), 10_000);
+    expect(await Bun.file(join(root, "claude.suggestion")).text()).toBe("false");
+  }, 30_000);
+
+  test("abuse case: a blank message is refused, never an Enter alone at the prompt", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      id: "b1",
+      sessionId: "s1",
+      kind: "operator",
+      text: "  \n ",
+    });
+    expect((await cloud.waitFor("error", (m) => m.re === "b1")).code).toBe("empty_text");
+    await Bun.sleep(300);
+    expect(cloud.messages("session.state").at(-1)?.state).toBe("idle");
   }, 30_000);
 
   test("project_profile_save from a session that is not learning is refused on the node; a learn session's is forwarded", async () => {
@@ -1463,6 +1490,40 @@ describe.if(hasTmux)("abuse cases", () => {
       data: Buffer.from("allowed-now\r").toString("base64"),
     });
     await eventually(async () => (await screen("dp-s1")).includes("GOT<<allowed-now>>"), 10_000);
+  }, 30_000);
+
+  test("abuse case: keystrokes from anyone but the operator are refused, a lone Enter included", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "st8", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "st8");
+    for (const [id, data] of [
+      ["a1", "\r"],
+      ["a2", "git push\r"],
+    ] as const) {
+      cloud.send({
+        v: 1,
+        type: "terminal.input",
+        id,
+        streamId: "st8",
+        data: Buffer.from(data).toString("base64"),
+        by: { kind: "agent", id: "assistant1" },
+      });
+      expect((await cloud.waitFor("error", (m) => m.re === id)).code).toBe("not_operator");
+    }
+    await Bun.sleep(300);
+    expect(await screen("dp-s1")).not.toContain("git push");
+    expect(cloud.messages("session.state").at(-1)?.state).toBe("idle");
+    expect(logged.some((l) => l.includes("only the operator types in a live terminal"))).toBe(true);
+    // The operator, named or not, still types.
+    cloud.send({
+      v: 1,
+      type: "terminal.input",
+      streamId: "st8",
+      data: Buffer.from("by-operator\r").toString("base64"),
+      by: { kind: "operator", id: "u1" },
+    });
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<by-operator>>"), 10_000);
   }, 30_000);
 
   test("a close sent right after open stops the stream", async () => {

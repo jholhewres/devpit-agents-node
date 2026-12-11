@@ -97,6 +97,23 @@ export class Terminals {
         );
         return;
       }
+      // Keystrokes reach past every check a permission prompt gets: only the operator types.
+      if (m.by && m.by.kind !== "operator") {
+        this.log.warn("terminal input refused: only the operator types in a live terminal", {
+          streamId: m.streamId,
+          by: m.by.kind,
+          ...(m.by.id ? { byId: m.by.id } : {}),
+        });
+        node.sendError(
+          {
+            code: "not_operator",
+            message: "Only the operator types in a session's live terminal.",
+          },
+          m.id,
+          m.streamId,
+        );
+        return;
+      }
       return this.inOrder(() => this.input(m.streamId, Buffer.from(m.data, "base64"), m.id));
     });
     node.on("terminal.resize", (m) => {

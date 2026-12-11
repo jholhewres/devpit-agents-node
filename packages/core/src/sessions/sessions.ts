@@ -65,6 +65,14 @@ const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/
 const MENU = /enter to confirm/i;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
+/**
+ * Claude Code suggests a next prompt as grey text in an empty input, and an
+ * Enter there sends it: in a session anyone drives from afar, a suggestion such
+ * as "push the branch" is one stray Enter from running. Off in every session the
+ * node launches: the variable outranks the setting (code.claude.com/docs/en/env-vars),
+ * and the node's settings, which outrank the operator's, set both.
+ */
+const NO_SUGGESTION = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } as const;
 
 /** A PermissionRequest hook's body as the hook client sent it, if whole. */
 function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
@@ -665,7 +673,11 @@ export class Sessions {
       // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
       await writePrivateFile(
         settingsPath,
-        JSON.stringify({ disableAllHooks: false, hooks }, null, 2),
+        JSON.stringify(
+          { disableAllHooks: false, promptSuggestionEnabled: false, env: NO_SUGGESTION, hooks },
+          null,
+          2,
+        ),
       );
       await writePrivateFile(
         join(dir, "meta.json"),
@@ -701,6 +713,7 @@ export class Sessions {
       // The CLI gets exactly the node's child environment plus the session's own variables.
       const env = {
         ...childEnv(this.options.env),
+        ...NO_SUGGESTION,
         DEVPIT_NODE_SOCKET: this.channel.path,
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
@@ -792,7 +805,8 @@ export class Sessions {
   private type(s: Live, text: string): Promise<void> {
     if (s.state !== "busy") this.state(s, "busy");
     s.typing = s.typing.then(async () => {
-      if (s.ending) return;
+      // Never an Enter alone: at an empty prompt it would send whatever the CLI suggests.
+      if (s.ending || !text.trim()) return;
       await this.options.tmux.paste(s.name, text);
       await Bun.sleep(150);
       await this.options.tmux.keys(s.name, "Enter");
@@ -807,6 +821,15 @@ export class Sessions {
     if (!s) {
       this.options.node.sendError(
         { code: "unknown_session", message: "No such session on this node." },
+        message.id,
+        message.sessionId,
+      );
+      return;
+    }
+    // A blank message would be an Enter alone at the prompt.
+    if (!message.text.trim()) {
+      this.options.node.sendError(
+        { code: "empty_text", message: "A message to a session needs text." },
         message.id,
         message.sessionId,
       );
