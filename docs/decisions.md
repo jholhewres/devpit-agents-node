@@ -388,3 +388,7 @@ ADRs in `docs/adr/`. Newest last.
   the node home. Its embedding model and runtime libraries are linked from the
   operator's `~/.anchored/data` when present, to avoid a second download.
   Without Anchored the node keeps memory in process only, and warns.
+- 2026-12-11 · Item 13 real check: Anchored may store a preference
+  unscoped (its own `scope: user`), whatever project it was saved under.
+  The node's id index (memory id to scope) is the scope boundary: a hit
+  counts only in the scope the node saved it to.
