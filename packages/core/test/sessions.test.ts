@@ -387,11 +387,56 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start());
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);
     await eventually(async () => (await screen("dp-s1")).includes("Enter to confirm"), 10_000);
-    // Past the brief's fallback (5 s here).
-    await Bun.sleep(7000);
+    // Past the brief's fallback (5 s here), the cloud learns the session waits on the operator.
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    expect(waiting.question).toContain("shows a menu in the session's terminal");
     expect(await Bun.file(join(root, "claude.approved")).exists()).toBe(false);
     expect(await screen("dp-s1")).toContain("New MCP server found");
-    expect(cloud.messages("session.state").at(-1)?.state).toBe("starting");
+  }, 30_000);
+
+  test("after SessionStart the brief still waits for a menu to go", async () => {
+    sessionEnv.FAKE_MENU = "after-start";
+    cloud.send(start());
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    await eventually(async () => (await screen("dp-s1")).includes("Enter to confirm"), 10_000);
+    await Bun.sleep(3000);
+    expect(await Bun.file(join(root, "claude.approved")).exists()).toBe(false);
+  }, 30_000);
+
+  test("a start the allow-list ends midway leaves no tmux session, grant or folder", async () => {
+    const original = tmux.newSession.bind(tmux);
+    let token = "";
+    let made: Promise<void> = Promise.resolve();
+    tmux.newSession = (input) => {
+      made = (async () => {
+        token = (await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json()).token;
+        await node.allowList.remove(work);
+        await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);
+        await original(input);
+      })();
+      return made;
+    };
+    try {
+      cloud.send(start());
+      await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 15_000);
+      await made;
+      // Whatever start() does after the tmux session exists has had time to run.
+      await Bun.sleep(1000);
+      expect(await tmux.list()).toEqual([]);
+      expect(sessions.tmuxName("s1")).toBeUndefined();
+      expect(await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).exists()).toBe(
+        false,
+      );
+      const answer = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(answer.status).toBe(401);
+      expect(cloud.messages("session.state").filter((m) => m.sessionId === "s1")).toEqual([]);
+    } finally {
+      tmux.newSession = original;
+    }
   }, 30_000);
 
   test("a hook call with another session's token is refused", async () => {

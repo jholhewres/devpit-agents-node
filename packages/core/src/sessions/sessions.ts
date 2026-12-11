@@ -75,6 +75,10 @@ type Live = {
   typing: Promise<void>;
   /** Writes of its state file, one at a time. */
   saving: Promise<void>;
+  /** A hook arrived since this node tracked it. */
+  hooked?: boolean;
+  /** When a startup menu other than the trust menu was first seen. */
+  menuSince?: number;
 };
 
 export type SessionsOptions = {
@@ -301,7 +305,9 @@ export class Sessions {
       this.options.mcp.grant(this.identity(start.data), data.data.token);
       const late = await this.missedHook(id);
       const now = late ?? last;
-      this.state(this.live.get(id) as Live, now.state, now.question);
+      const live = this.live.get(id) as Live;
+      // A hook that came in meanwhile is newer than anything on disk.
+      if (!live.hooked) this.state(live, now.state, now.question);
     }
     this.watch();
   }
@@ -549,6 +555,12 @@ export class Sessions {
     if (s.briefed || s.ending) return;
     const screen = (await this.options.tmux.screen(s.name)).join("\n");
     if (TRUST_PROMPT.test(screen) || MENU.test(screen)) {
+      if (!TRUST_PROMPT.test(screen)) {
+        s.menuSince ??= Date.now();
+        // The cloud shows why the session does not start: the operator answers in the terminal.
+        if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
+          this.state(s, "waiting", "Claude Code shows a menu in the session's terminal.");
+      }
       setTimeout(() => this.briefWhenReady(s).catch(() => {}), 1000).unref();
       return;
     }
@@ -604,6 +616,7 @@ export class Sessions {
   ): Promise<void> {
     const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
     if (!s || s.ending) return;
+    s.hooked = true;
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
     if (transcript && transcript !== s.transcript && this.transcriptAllowed(transcript)) {
       s.transcript = transcript;

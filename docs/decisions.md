@@ -522,3 +522,14 @@ ADRs in `docs/adr/`. Newest last.
   ("Enter to confirm"), not only the trust menu: a project's MCP server
   approval would otherwise be chosen by the brief's Enter. The node answers
   only the trust menu; the operator answers the others in the terminal.
+- 2026-12-11 · Known limit: sessions and turns reach the devpit MCP and the
+  hook endpoint over loopback TCP with a bearer token. While the node is
+  down, another local account could bind its port and collect the tokens a
+  running session sends, then free the port before the node comes back on
+  it. The node takes the session back only on the same port, and a token
+  grants only that session's own scopes. Closing this fully needs a channel
+  other accounts cannot bind (a Unix socket in the 0700 run folder with a
+  stdio proxy for Claude Code); it is left for after the MVP.
+- 2026-12-11 · A session held behind a startup menu other than the trust menu
+  reports `waiting` after 3 s with a fixed question, so the web shows that
+  the operator must answer it in the terminal.

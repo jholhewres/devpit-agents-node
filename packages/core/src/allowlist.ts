@@ -109,6 +109,8 @@ export class AllowList {
 
   /** Reads the file; returns the entries it refused (written by hand, not by `folders add`). */
   async load(): Promise<string[]> {
+    // Taken before the read: a write after it is a change `watch` picks up.
+    this.loaded = this.fingerprint();
     const entries = await this.readStored();
     this.base = JSON.stringify(entries);
     // An entry written by hand gets the same refusals as `folders add`, minus existence.
@@ -237,7 +239,7 @@ export class AllowList {
     const name = basename(this.path);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let watcher: ReturnType<typeof watch> | undefined;
-    let seen = this.fingerprint();
+    let seen = this.loaded ?? this.fingerprint();
     // Reloads run one at a time, so an older read can never land after a newer one.
     let chain: Promise<void> = Promise.resolve();
     const report = (before: string[], refused: string[]) => {
@@ -293,6 +295,9 @@ export class AllowList {
       watcher?.close();
     };
   }
+
+  /** The file as the last `load` found it. */
+  private loaded: string | undefined;
 
   private fingerprint(): string {
     try {

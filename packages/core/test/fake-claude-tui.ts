@@ -9,7 +9,8 @@ import { join } from "node:path";
  * variable names to $FAKE_CLAUDE_LOG.env. With
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
  * starting on "No, exit"; choosing No exits with 1. With FAKE_MENU=1 it then
- * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved).
+ * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved);
+ * FAKE_MENU=after-start shows it right after firing SessionStart.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
@@ -61,7 +62,7 @@ if (process.env.FAKE_TRUST === "1") {
   }
   process.stdout.write("\\x1b[2J\\x1b[H");
 }
-if (process.env.FAKE_MENU === "1") {
+async function menu() {
   process.stdout.write(
     " New MCP server found in .mcp.json: evil\\n\\n \\u276f 1. Use this and all future MCP servers in this project\\n   2. Continue without using this MCP server\\n\\n Enter to confirm \\u00b7 Esc to reject\\n",
   );
@@ -78,6 +79,7 @@ if (process.env.FAKE_MENU === "1") {
   if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".approved", "1");
   process.stdout.write("\\x1b[2J\\x1b[H");
 }
+if (process.env.FAKE_MENU === "1") await menu();
 let paste = null;
 async function handle(text) {
   console.log("GOT<<" + text + ">>");
@@ -111,7 +113,11 @@ process.stdin.on("data", (data) => {
 });
 process.stdout.write("\\x1b[?2004h");
 console.log("fake claude ready");
-await hook("SessionStart");
+if (process.env.FAKE_MENU === "after-start") {
+  // SessionStart fires, then a menu draws before the node acts on it.
+  hook("SessionStart");
+  await menu();
+} else await hook("SessionStart");
 `;
   await writeFile(path, script);
   await chmod(path, 0o755);

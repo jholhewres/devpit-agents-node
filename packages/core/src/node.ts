@@ -134,6 +134,8 @@ export class DevpitNode {
     if (this.healthTimer) clearInterval(this.healthTimer);
     this.unwatch?.();
     this.connection.stop();
+    // A start after this reads the files again.
+    this.loading = undefined;
     await this.stateWrite;
   }
 
