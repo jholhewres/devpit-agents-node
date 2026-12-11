@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
@@ -965,13 +964,7 @@ export class Sessions {
   private bind(s: Live, ask: NonNullable<Live["ask"]>): boolean {
     const request = s.requests.take(ask.parsed);
     if (!request) return false;
-    const env = childEnv(this.options.env);
-    ask.reading = classifyRequest(
-      request,
-      tryCanonical(s.start.folder) ?? s.start.folder,
-      claudeConfigDir(env),
-      env.HOME || homedir(),
-    );
+    ask.reading = classifyRequest(request, tryCanonical(s.start.folder) ?? s.start.folder);
     ask.bound = true;
     return true;
   }

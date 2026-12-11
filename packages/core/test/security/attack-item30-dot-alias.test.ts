@@ -6,13 +6,10 @@ import { tempHome } from "../helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
 let folder: string;
-let userDir: string;
 beforeAll(async () => {
   home = await tempHome("dpn-exploit-item30-dot-alias-");
   const root = await realpath(home.home);
   folder = join(root, "repo");
-  userDir = join(root, "claude-config");
-  await mkdir(userDir, { recursive: true });
   // The folder's Claude settings are a link to a plainly named file in the folder.
   await mkdir(join(folder, ".claude"), { recursive: true });
   await mkdir(join(folder, "config"), { recursive: true });
@@ -38,7 +35,6 @@ test("devflow dot-alias: a tool's config under a plain name is never an agent-ap
     const reading = classifyRequest(
       { tool: "Write", input: { file_path: join(folder, file) }, cwd: folder },
       folder,
-      userDir,
     );
     if (reading.approvable)
       throw new Error(

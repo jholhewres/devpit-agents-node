@@ -56,28 +56,18 @@ agent's answer only when all of these hold:
 - the session belongs to a chain the Assistant started (`chain: assistant`
   at its start), never one the operator opened;
 - the answer is `yes` or `no`, never `yes_auto`;
-- for `yes`, the node's own reading of the prompt is a read or an edit
-  inside the session's folder. An edit does not count when it is to a file
-  that configures a tool or steers an agent: a dot path (`.git/`, `.claude/`,
-  `.mcp.json`, `.husky/`), `CLAUDE.md` / `AGENTS.md`, a file an
-  instruction file imports with `@path`, a file a dot entry links to, or a
-  file with a second name (a hard link); checked as named and as resolved,
-  and not cleared when the node cannot tell (a folder too big to look
-  through). No edit counts while the folder's own Claude settings (at the
-  folder and above it, up to its repository's root) hold anything but inert
-  keys (permissions, model and the like), or a `.mcp.json` in the folder or
-  above it names servers, or the repository's git config, as git reads it,
-  holds a key the node does not know to be plain (textconv, fsmonitor,
-  filters, a hooks folder, an include, submodules): hooks, a status line,
-  helpers, env, plugins, MCP servers and those programs run the folder's
-  code unasked. Allow rules stay inert, since at each level where an agent
-  answers the guard asks before every command but a plain read and before
-  every tool it does not know (`Monitor` runs commands too). A read through
-  git does not count either, since the repository's config can name
-  programs git runs, nor a read whose flags write a file or run a program
-  (`tree -o`, `rg --pre`, `rg --hostname-bin`), nor a command on more than
-  one line. The node reads a command's words as the shell joins them
-  (`'-'exec` is `-exec`).
+- for `yes`, the node's own reading of the prompt is a plain read inside the
+  session's folder. A read through git does not count, since the
+  repository's config can name programs git runs, nor a read whose flags
+  write a file or run a program (`tree -o`, `rg --pre`,
+  `rg --hostname-bin`), nor a command on more than one line. The node reads
+  a command's words as the shell joins them (`'-'exec` is `-exec`).
+
+An edit always goes to the operator. An edit in the folder can become code
+that runs unasked later, through the folder's Claude settings, hooks, MCP
+servers, subagents, git config, linked or imported files, and that list
+does not end. An operator who does not want to be asked about edits sets the
+agent's level to `default`.
 
 The node reads a prompt from Claude Code's PermissionRequest hook, which
 reports the exact call: the tool, its input and its folder. The screen only

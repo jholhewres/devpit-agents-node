@@ -6,14 +6,11 @@ import { tempHome } from "../helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
 let folder: string;
-let userDir: string;
 beforeAll(async () => {
   home = await tempHome("dpn-exploit-item30-redos-");
   const root = await realpath(home.home);
   folder = join(root, "repo");
-  userDir = join(root, "claude-config");
   await mkdir(join(folder, "src"), { recursive: true });
-  await mkdir(userDir, { recursive: true });
 });
 afterAll(() => home.cleanup());
 
@@ -26,7 +23,6 @@ async function timeWith(n: number): Promise<number> {
     classifyRequest(
       { tool: "Write", input: { file_path: join(folder, "src", "a.ts") }, cwd: folder },
       folder,
-      userDir,
     );
     times.push(performance.now() - start);
   }
@@ -38,9 +34,11 @@ test("devflow redos: an import token's trailing punctuation is stripped in linea
   await timeWith(1000);
   const small = await timeWith(8000);
   const large = await timeWith(32000);
-  if (large > 8 * small)
+  // Below this, both are noise: the file is no longer even read.
+  const floor = 50;
+  if (large > Math.max(8 * small, floor))
     throw new Error(
       `devflow-hole redos: the import token strip grows faster than its input ${small.toFixed(1)} ms vs ${large.toFixed(1)} ms`,
     );
-  expect(large).toBeLessThanOrEqual(8 * small);
+  expect(large).toBeLessThanOrEqual(Math.max(8 * small, floor));
 }, 120_000);

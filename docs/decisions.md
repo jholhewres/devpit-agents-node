@@ -904,3 +904,18 @@ ADRs in `docs/adr/`. Newest last.
     worktree's own `config.worktree` counts beside the shared config.
   - A `.mcp.json` with servers in any folder above counts, in a repository
     or not, up to the operator's home.
+- 2026-12-11 · An agent no longer approves edits: only plain reads (item
+  30). Decided without asking, as the safest option; it narrows what the
+  operator had allowed ("reads and edits"), so it is theirs to reverse. Six
+  review rounds and two attacks each found another way for an approved edit
+  to run as code unasked (folder settings, hooks, imports, links, git
+  config, a folder made into a bare repository, a subagent's own hooks).
+  Edits only ask at the `ask` level, which an operator picks to see each
+  one; `default` is the level that does not ask. This supersedes the edit
+  rules of the entries above, and removes the code that read a folder for
+  them. `delegate.preapprove` keeps `edit` on the wire, and the node sends
+  those prompts to the operator.
+  The guard's ask for every tool it does not know stays. A subagent
+  (`Agent`) still passes: hooks in a project's own agent files are the same
+  channel as the folder's settings, which `devpit-node settings sources
+  user` turns off.

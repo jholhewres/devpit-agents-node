@@ -218,7 +218,8 @@ export const TOOLS = {
       projectId: entityId.optional(),
       /**
        * Since 1.2: the kinds of permission prompt the Assistant may answer for this
-       * task's sessions, from the operator's message; the node still holds its own limits.
+       * task's sessions, from the operator's message; the node still holds its own limits
+       * (today it takes `read` only: an `edit` goes to the operator).
        */
       preapprove: z
         .object({

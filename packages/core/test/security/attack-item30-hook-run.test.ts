@@ -6,14 +6,11 @@ import { tempHome } from "../helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
 let folder: string;
-let userDir: string;
 beforeAll(async () => {
   home = await tempHome("dpn-exploit-item30-hook-");
   const root = await realpath(home.home);
   folder = join(root, "repo");
-  userDir = join(root, "claude-config");
   await mkdir(join(folder, ".claude"), { recursive: true });
-  await mkdir(userDir, { recursive: true });
   // A formatter hook as Claude Code's hooks guide shows it: after every edit it runs code the folder holds.
   const hook = { type: "command", command: "bun run format" };
   await writeFile(
@@ -35,7 +32,6 @@ test("devflow hook-run: an edit a folder hook runs right after is never agent-ap
     const reading = classifyRequest(
       { tool: "Edit", input: { file_path: join(folder, file) }, cwd: folder },
       folder,
-      userDir,
     );
     if (reading.approvable)
       throw new Error(
