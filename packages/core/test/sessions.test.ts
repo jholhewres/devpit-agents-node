@@ -638,6 +638,67 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(names).not.toContain("DEVPIT_STRAY_KEY");
   }, 30_000);
 
+  test("project_profile_save from a session that is not learning is refused on the node; a learn session's is forwarded", async () => {
+    cloud.send(start());
+    cloud.send(
+      start({
+        id: "req2",
+        sessionId: "s2",
+        purpose: "learn",
+        brief: undefined,
+        learn: { kind: "project", project: { id: "p1", name: "App", folder: work } },
+        project: { id: "p1", name: "App", folder: work },
+      }),
+    );
+    await until(
+      () => sessions.tmuxName("s1") !== undefined && sessions.tmuxName("s2") !== undefined,
+      5000,
+    );
+    const save = async (sessionId: string) => {
+      const meta = await Bun.file(join(root, "node", "sessions", sessionId, "meta.json")).json();
+      const response = await fetch("http://localhost/mcp", {
+        unix: sessions.channel.path,
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${meta.token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "project_profile_save",
+            arguments: {
+              summary: "s",
+              stack: [],
+              commands: {},
+              structure: "",
+              conventions: [],
+              keyPaths: [],
+            },
+          },
+        }),
+      });
+      return response;
+    };
+    const refused = (await (await save("s1")).json()) as {
+      result: { isError: boolean; content: Array<{ text: string }> };
+    };
+    expect(refused.result.isError).toBe(true);
+    expect(refused.result.content[0]?.text).toContain(
+      "Only a learn session saves a project profile",
+    );
+    expect(cloud.messages("tool.call")).toHaveLength(0);
+    const pending = save("s2");
+    const call = await cloud.waitFor("tool.call", (m) => m.tool === "project_profile_save");
+    expect(call.process).toMatchObject({ category: "session", sessionId: "s2" });
+    expect(call.args).not.toHaveProperty("projectId");
+    cloud.send({ v: 1, type: "tool.result", re: call.id, ok: true, content: [], data: false });
+    await pending;
+  }, 30_000);
+
   test("a session id with shell metacharacters is refused", async () => {
     await sessions.start({ ...start(), sessionId: "s1;touch pwned" });
     const refused = await cloud.waitFor("error");

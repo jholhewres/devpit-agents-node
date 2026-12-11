@@ -153,6 +153,12 @@ export class Sessions {
     });
     node.count("sessions", () => this.live.size);
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
+    mcp.guard("project_profile_save", (_args, identity) => {
+      const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+      return s?.start.purpose === "learn"
+        ? undefined
+        : "Only a learn session saves a project profile, for the project it is learning.";
+    });
     mcp.register("brief", async (_args, identity) => {
       const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");

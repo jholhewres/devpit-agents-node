@@ -411,6 +411,29 @@ export class Memory {
     );
   }
 
+  /** A session's finished report becomes a summary in its project's memory. */
+  rememberReports(mcp: McpServer): void {
+    mcp.observe(({ identity, tool, args }) => {
+      if (
+        tool !== "report" ||
+        args.status !== "done" ||
+        identity.category !== "session" ||
+        !identity.projectId
+      )
+        return;
+      const summary = String(args.summary ?? "").slice(0, 7000);
+      if (!summary) return;
+      this.save(
+        identity,
+        "project",
+        `Session report (task ${identity.taskId ?? "?"}): ${summary}`,
+        "summary",
+      ).catch((error: Error) =>
+        this.log.warn("could not save the report summary", { error: error.message }),
+      );
+    });
+  }
+
   close(): void {
     this.options.backend.close();
   }

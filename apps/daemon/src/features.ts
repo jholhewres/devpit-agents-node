@@ -77,6 +77,7 @@ export async function features(
     gitScopes: bin !== undefined,
   });
   memory.register(mcp);
+  memory.rememberReports(mcp);
   registerNodeTools(mcp, node);
   mcp.start();
 
