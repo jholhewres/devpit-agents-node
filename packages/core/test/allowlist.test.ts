@@ -151,6 +151,47 @@ describe("resolution and reload", () => {
     expect(refused.length).toBe(4);
   });
 
+  test("a failing change callback does not empty the list", async () => {
+    await list.add(join(root, "work", "app"));
+    await list.add(join(root, "work", "app-evil"));
+    const errors: string[] = [];
+    const stop = list.watch(
+      () => {
+        throw new Error("callback failed");
+      },
+      (error) => errors.push(error.message),
+      { events: false, pollMs: 50 },
+    );
+    try {
+      const other = new AllowList(
+        join(nodeHome, "allowlist.json"),
+        nodeHome,
+        join(root, "user-home"),
+      );
+      await other.remove(join(root, "work", "app-evil"));
+      await until(() => list.list().length === 1, 3000);
+      await Bun.sleep(100);
+      expect(list.list()).toEqual([join(root, "work", "app")]);
+      expect(errors).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  test("a folder that cannot be resolved says why", async () => {
+    await symlink(join(root, "work", "loop-b"), join(root, "work", "loop-a"));
+    await symlink(join(root, "work", "loop-a"), join(root, "work", "loop-b"));
+    const added = await list.add(`${root}/work/missing/../app`);
+    expect(added).toEqual({
+      ok: false,
+      reason: "A `..` after a missing folder cannot be resolved.",
+    });
+    expect(await list.add(join(root, "work", "loop-a"))).toEqual({
+      ok: false,
+      reason: "Too many symbolic links.",
+    });
+  });
+
   test("without change events, the poll alone delivers a removal", async () => {
     await list.add(join(root, "work", "app"));
     await list.add(join(root, "work", "app-evil"));

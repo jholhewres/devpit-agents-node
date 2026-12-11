@@ -74,13 +74,19 @@ export function canonical(path: string): string {
   return real;
 }
 
-/** A canonical path, or undefined when it cannot be resolved (a link loop). */
-function tryCanonical(path: string): string | undefined {
+/** A canonical path, or why it cannot be resolved. */
+function resolveOrWhy(path: string): { real: string } | { why: string } {
   try {
-    return canonical(path);
-  } catch {
-    return undefined;
+    return { real: canonical(path) };
+  } catch (error) {
+    return { why: (error as Error).message };
   }
+}
+
+/** A canonical path, or undefined when it cannot be resolved. */
+function tryCanonical(path: string): string | undefined {
+  const result = resolveOrWhy(path);
+  return "real" in result ? result.real : undefined;
 }
 
 /**
@@ -141,8 +147,9 @@ export class AllowList {
   /** Why a folder cannot be allowed, or its canonical path. */
   validate(folder: string): FolderCheck {
     if (!folder) return { ok: false, reason: "No folder given." };
-    const real = tryCanonical(folder);
-    if (!real) return { ok: false, reason: "Too many symbolic links." };
+    const resolved = resolveOrWhy(folder);
+    if ("why" in resolved) return { ok: false, reason: resolved.why };
+    const real = resolved.real;
     let stat: ReturnType<typeof statSync>;
     try {
       stat = statSync(real);
@@ -244,13 +251,15 @@ export class AllowList {
         .then(async () => {
           seen = this.fingerprint();
           const before = this.list();
+          let refused: string[] = [];
           try {
-            report(before, await this.load());
+            refused = await this.load();
           } catch (error) {
+            // Only a failed read empties the list; a failing callback below does not.
             this.folders = [];
             onError(error as Error, true);
-            report(before, []);
           }
+          report(before, refused);
         })
         // A failing callback must not stop later reloads.
         .catch(() => {});
