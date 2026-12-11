@@ -280,6 +280,83 @@ describe("queue and timers", () => {
     expect(delivered()).toEqual([0]);
   });
 
+  test("traffic after welcome keeps the connection alive past its deadline", async () => {
+    cloud = new FakeCloud();
+    connect(cloud, () => {}, { deadAfterMs: 150 });
+    await until(() => conn?.online === true);
+    for (let i = 0; i < 10; i++) {
+      cloud.send({ v: 1, type: "ping", id: `k${i}` });
+      await sleep(50);
+    }
+    expect(cloud.connections).toBe(1);
+  });
+
+  test("a message over the wire limit is dropped while online, and such a request fails at once", async () => {
+    cloud = new FakeCloud();
+    connect(cloud);
+    await until(() => conn?.online === true);
+    // 600 k characters, 1.2 MB in UTF-8: over the limit only when counted in bytes.
+    const big = {
+      ...event(1),
+      event: {
+        kind: "tool_use" as const,
+        toolUseId: "tu1",
+        name: "Write",
+        input: { content: "é".repeat(600_000) },
+      },
+    };
+    expect(conn?.send(big)).toBe(false);
+    expect(conn?.send(event(2))).toBe(true);
+    await until(() => delivered().length === 1);
+    expect(delivered()).toEqual([2]);
+    const started = Date.now();
+    await expect(
+      conn?.request(
+        {
+          v: 1,
+          type: "tool.call",
+          process: { category: "assistant", agentId: "a1" },
+          tool: "agents_list",
+          args: { pad: "x".repeat(1_100_000) },
+        },
+        5000,
+      ),
+    ).rejects.toThrow("too_large");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  test("stop() rejects pending requests, and they are not sent after the next start()", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h, c) => {
+        if (c.connections === 1) {
+          hello = h.id;
+          return undefined;
+        }
+        return welcome(h.id);
+      },
+    });
+    connect(cloud);
+    await until(() => hello !== undefined);
+    const answer = conn?.request(
+      {
+        v: 1,
+        type: "tool.call",
+        process: { category: "assistant", agentId: "a1" },
+        tool: "agents_list",
+        args: {},
+      },
+      5000,
+    );
+    conn?.stop();
+    await expect(answer).rejects.toThrow("connection stopped");
+    conn?.start();
+    await until(() => conn?.online === true);
+    conn?.send(event(0));
+    await until(() => delivered().length === 1);
+    expect(cloud.received.some((r) => r.message.type === "tool.call")).toBe(false);
+  });
+
   test("a ping before the welcome does not stretch the welcome deadline", async () => {
     cloud = new FakeCloud({
       onHello: (_h, c) => {

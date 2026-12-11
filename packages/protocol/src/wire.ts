@@ -81,7 +81,8 @@ export type DecodeResult<M> = { ok: true; message: M } | { ok: false; error: Dec
 
 const encoder = new TextEncoder();
 
-function byteLength(raw: string | ArrayBuffer | Uint8Array): number {
+/** Size of a raw message on the wire in UTF-8 bytes; past the limit, a cheap upper bound. */
+export function wireBytes(raw: string | ArrayBuffer | Uint8Array): number {
   if (typeof raw !== "string") return raw.byteLength;
   if (raw.length > MAX_MESSAGE_BYTES) return raw.length;
   return raw.length * 3 <= MAX_MESSAGE_BYTES ? raw.length : encoder.encode(raw).byteLength;
@@ -95,7 +96,7 @@ function decoderFor<S extends z.ZodDiscriminatedUnion>(union: S) {
   const known = typesOf(union);
   const decoder = new TextDecoder("utf-8", { fatal: true });
   return (raw: string | ArrayBuffer | Uint8Array): DecodeResult<z.output<S>> => {
-    if (byteLength(raw) > MAX_MESSAGE_BYTES) return { ok: false, error: { code: "too_large" } };
+    if (wireBytes(raw) > MAX_MESSAGE_BYTES) return { ok: false, error: { code: "too_large" } };
     let data: unknown;
     try {
       data = JSON.parse(typeof raw === "string" ? raw : decoder.decode(raw));

@@ -8,6 +8,7 @@ import {
   PROTOCOL_MAJOR,
   type RefusedReason,
   type Welcome,
+  wireBytes,
 } from "@devpit/protocol";
 import { cloudEndpoint } from "./config.ts";
 import { type Logger, silentLogger } from "./logger.ts";
@@ -61,8 +62,6 @@ const nextId = () => `n${crypto.randomUUID().replaceAll("-", "")}`;
 const QUEUE_BYTES = 8 * 1024 * 1024;
 /** Frames this far past the message limit close the socket instead of being dropped. */
 const FRAME_CEILING = 4 * MAX_MESSAGE_BYTES;
-const encoder = new TextEncoder();
-const utf8Length = (text: string) => encoder.encode(text).byteLength;
 
 /**
  * The node's outbound WebSocket to the cloud: hello on open, welcome or
@@ -116,23 +115,24 @@ export class Connection {
   }
 
   /** Sends now when online, otherwise queues for the next welcome. */
-  send(message: Outgoing): void {
+  /** Sends now or queues; false when the message was dropped for its size. */
+  send(message: Outgoing): boolean {
     const data = encodeNodeToCloud(message);
     // Over the wire limit the cloud would drop it anyway: drop it here, alone.
-    if (data.length * 3 > MAX_MESSAGE_BYTES && utf8Length(data) > MAX_MESSAGE_BYTES) {
+    if (wireBytes(data) > MAX_MESSAGE_BYTES) {
       this.log.warn("dropped a message over the size limit", { type: message.type });
-      return;
+      return false;
     }
     if (this.online && this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(data);
-      return;
+      return true;
     }
     const limit = this.options.queueLimit ?? 1000;
     const byteLimit = this.options.queueBytes ?? QUEUE_BYTES;
     // One message larger than the whole ceiling is dropped alone, not the backlog with it.
     if (data.length > byteLimit) {
       this.log.warn("dropped a message larger than the send queue", { type: message.type });
-      return;
+      return false;
     }
     this.queue.push({ ...(message.id ? { id: message.id } : {}), data });
     this.queuedBytes += data.length;
@@ -144,6 +144,7 @@ export class Connection {
       dropped++;
     }
     if (dropped) this.log.warn("send queue full, dropped oldest messages", { dropped });
+    return true;
   }
 
   /** Sends a request and resolves with the cloud message whose `re` is its id. */
@@ -157,7 +158,11 @@ export class Connection {
         reject(new Error("timeout"));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      this.send({ ...message, id } as Outgoing);
+      if (!this.send({ ...message, id } as Outgoing)) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error("too_large"));
+      }
     });
   }
 
@@ -226,7 +231,7 @@ export class Connection {
       // A frame far past the limit means a broken or hostile cloud: drop the socket.
       if (size > FRAME_CEILING) {
         this.log.warn("closed the connection after a frame far over the size limit", { size });
-        socket.close(1009, "message too big");
+        socket.close(4009, "message too big");
         return;
       }
       const decoded = decodeCloudToNode(data);
