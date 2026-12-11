@@ -86,9 +86,10 @@ export const exec: Exec = async (cmd, options = {}) => {
     setTimeout(release, DRAIN_MS);
   }, options.timeoutMs ?? 10_000);
   // Once the process ends, a child still holding its pipes gets only the drain time.
+  let drain: ReturnType<typeof setTimeout> | undefined;
   proc.exited.then(() => {
     clearTimeout(timer);
-    setTimeout(release, DRAIN_MS);
+    drain = setTimeout(release, DRAIN_MS);
   });
   const [stdout, stderr] = await Promise.all([
     readCapped(proc.stdout, max, cut, deadline),
@@ -96,6 +97,7 @@ export const exec: Exec = async (cmd, options = {}) => {
   ]);
   const code = await Promise.race([proc.exited, deadline.then(() => -1)]);
   clearTimeout(timer);
+  clearTimeout(drain);
   release();
   return { code, stdout, stderr, timedOut, ...(truncated ? { truncated } : {}) };
 };

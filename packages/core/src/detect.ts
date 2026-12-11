@@ -42,7 +42,8 @@ function wireSafe(info: CliInfo): CliInfo {
     { ...rest, path },
     { ...rest, version },
   ]) {
-    if (cliInfo.safeParse(candidate).success) return candidate as CliInfo;
+    const parsed = cliInfo.safeParse(candidate);
+    if (parsed.success) return parsed.data;
   }
   return rest;
 }

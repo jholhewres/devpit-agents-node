@@ -18,13 +18,10 @@ async function cost(n: number): Promise<number> {
 }
 
 test("devflow h3: parsing a CLI version grows linearly with its output", async () => {
-  await cost(2_000);
-  const small = await cost(8_000);
-  const large = await cost(32_000);
-  const ratio = large / Math.max(small, 0.05);
+  // An absolute bound, not a ratio of sub-millisecond timings: 100 k digits
+  // took about 1.8 s with the quadratic scan and take well under this now.
+  const ms = await cost(100_000);
   expect(
-    ratio <= 8
-      ? "linear"
-      : `devflow-hole h3: version regex is super-linear (${ratio.toFixed(1)}x for 4x input)`,
+    ms < 250 ? "linear" : `devflow-hole h3: version regex is super-linear (${ms.toFixed(0)} ms)`,
   ).toBe("linear");
 });
