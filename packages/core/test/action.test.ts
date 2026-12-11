@@ -9,7 +9,7 @@ import {
   unboundReading,
 } from "../src/sessions/action.ts";
 import { parseAsk } from "../src/sessions/ask.ts";
-import { words } from "../src/sessions/guard.ts";
+import { GUARDED, guard, words } from "../src/sessions/guard.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -541,6 +541,8 @@ describe("what the folder's own settings and links may run (item 30, third revie
     const linkHome = join(folder, "..", "link-home");
     const project = join(realHome, "project");
     await mkdir(join(realHome, ".claude"), { recursive: true });
+    // The home is a repository, as a dotfiles home is: the walk would reach it.
+    await mkdir(join(realHome, ".git"), { recursive: true });
     await mkdir(project, { recursive: true });
     await writeFile(
       join(realHome, ".claude", "settings.json"),
@@ -558,6 +560,66 @@ describe("what the folder's own settings and links may run (item 30, third revie
     expect(edit(realHome)).toBe(true);
     // Had the walk passed the home, its hooks would have taken the edit away.
     expect(edit(join(folder, "..", "elsewhere"))).toBe(false);
+  });
+});
+
+describe("what the folder's git config and repository may run (item 30, fourth review)", () => {
+  test("abuse case: git config naming a program a read runs takes edits away; plain config does not", async () => {
+    const repo = join(folder, "..", "git-config-repo");
+    await mkdir(join(repo, ".git"), { recursive: true });
+    const edit = () =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(repo, "scripts", "conv.sh") }, cwd: repo },
+        repo,
+        userDir,
+      ).approvable;
+    const config = (text: string) => writeFile(join(repo, ".git", "config"), text);
+    await config('[core]\n\trepositoryformatversion = 0\n[submodule "lib"]\n\tpath = lib\n');
+    expect(edit()).toBe(true);
+    for (const text of [
+      '[diff "pdf"]\n\ttextconv = sh scripts/conv.sh\n',
+      "[core]\n\tfsmonitor = scripts/watch.sh\n",
+      '[filter "x"]\n\tclean = scripts/clean.sh\n',
+      "[include]\n\tpath = ../shared.gitconfig\n",
+      '[includeIf "gitdir:~/w/"]\n\tpath = x\n',
+    ]) {
+      await config(text);
+      expect(edit()).toBe(false);
+    }
+    await rm(join(repo, ".git"), { recursive: true });
+    // A worktree's `.git` file names the folder git uses; one the node cannot follow clears nothing.
+    await writeFile(join(repo, ".git"), "not a pointer");
+    expect(edit()).toBe(false);
+  });
+
+  test("abuse case: a linked dot folder outside the session's folder but in its repository is searched", async () => {
+    const repo = join(folder, "..", "shared-dot-repo");
+    const app = join(repo, "app");
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(join(repo, "shared", "claude"), { recursive: true });
+    await mkdir(join(app, "config"), { recursive: true });
+    await writeFile(join(app, "config", "claude.json"), "{}");
+    await symlink(
+      join(app, "config", "claude.json"),
+      join(repo, "shared", "claude", "settings.json"),
+    );
+    await symlink(join(repo, "shared", "claude"), join(app, ".claude"));
+    const edit = (file: string) =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(app, file) }, cwd: app },
+        app,
+        userDir,
+      ).approvable;
+    expect(edit("config/claude.json")).toBe(false);
+    expect(edit("config/other.json")).toBe(true);
+  });
+
+  test("the guard asks for a test runner or script at every level an agent answers, whatever allow rules say", () => {
+    for (const level of GUARDED)
+      for (const command of ["bun test", "npm run build", "node scripts/x.js"])
+        expect(
+          guard({ level, folder, tool: "Bash", toolInput: { command }, cwd: folder })?.decision,
+        ).toBe("ask");
   });
 });
 

@@ -965,10 +965,12 @@ export class Sessions {
   private bind(s: Live, ask: NonNullable<Live["ask"]>): boolean {
     const request = s.requests.take(ask.parsed);
     if (!request) return false;
+    const env = childEnv(this.options.env);
     ask.reading = classifyRequest(
       request,
       tryCanonical(s.start.folder) ?? s.start.folder,
-      claudeConfigDir(childEnv(this.options.env)),
+      claudeConfigDir(env),
+      env.HOME || homedir(),
     );
     ask.bound = true;
     return true;

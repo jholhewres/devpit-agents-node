@@ -281,17 +281,19 @@ function dotTargets(path: string, root: string, budget: { dirs: number }, out: s
 
 /**
  * The folders whose Claude settings and dot entries are the folder's own: the
- * folder and those above it up to its repository's root (where Claude Code
- * finds project settings), short of the operator's home, which holds their own.
+ * folder and, in a repository, those above it up to its root (where Claude
+ * Code finds project settings), short of the operator's home, which holds
+ * their own. Outside a repository, the folder alone.
  */
 function projectDirs(folder: string, home: string): string[] {
   const homes = new Set([resolve(home), tryCanonical(home)]);
   const dirs: string[] = [];
   for (let dir = folder; !homes.has(dir); dir = dirname(dir)) {
     dirs.push(dir);
-    if (present(join(dir, ".git")) || dirname(dir) === dir) break;
+    if (present(join(dir, ".git"))) return dirs;
+    if (dirname(dir) === dir) break;
   }
-  return dirs;
+  return [folder];
 }
 
 /**
@@ -308,6 +310,10 @@ function instructionFiles(
 ): { files: string[]; dotTargets: string[] } | undefined {
   const budget = { dirs: WALK_DIRS };
   const dotBudget = { dirs: WALK_DIRS };
+  // Links in the repository may lead into the folder from anywhere in it.
+  const dirs = projectDirs(folder, home);
+  const root = dirs[dirs.length - 1] ?? folder;
+  const above = dirs.slice(1);
   const found: string[] = [];
   const targets: string[] = [];
   const claudeSeen = new Set<string>();
@@ -337,7 +343,7 @@ function instructionFiles(
     (name) => !name.startsWith(".") && name !== "node_modules",
     (path, entry, isFolder) => {
       // A `.claude` that is a link is still the one Claude Code loads.
-      if (entry.name.startsWith(".") && !dotTargets(path, folder, dotBudget, targets))
+      if (entry.name.startsWith(".") && !dotTargets(path, root, dotBudget, targets))
         complete = false;
       if (entry.name === ".claude" && (isFolder || isDirectory(path))) {
         if (!claude(path)) complete = false;
@@ -346,7 +352,7 @@ function instructionFiles(
   );
   if (!done || !complete) return undefined;
   // A dot entry above the folder, up to its repository's root, may lead into it too.
-  for (const dir of projectDirs(folder, home).slice(1)) {
+  for (const dir of above) {
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -356,7 +362,7 @@ function instructionFiles(
     for (const entry of entries)
       if (
         entry.name.startsWith(".") &&
-        !dotTargets(join(dir, entry.name), folder, dotBudget, targets)
+        !dotTargets(join(dir, entry.name), root, dotBudget, targets)
       )
         return undefined;
   }
@@ -406,7 +412,7 @@ function readSmall(file: string): string | undefined | null {
  * imports than Claude Code makes. Undefined when the file is there but the
  * node cannot read it whole.
  */
-function importsOf(file: string): string[] | undefined {
+function importsOf(file: string, home: string): string[] | undefined {
   if (isDirectory(file)) return [];
   const text = readSmall(file);
   if (text === null) return undefined;
@@ -421,7 +427,7 @@ function importsOf(file: string): string[] | undefined {
       token.split(/[`'"()<>[\]{}#|*,;!?]/)[0] ?? "",
     ]) {
       if (!target) continue;
-      if (target.startsWith("~/")) out.add(join(homedir(), target.slice(2)));
+      if (target.startsWith("~/")) out.add(join(home, target.slice(2)));
       else out.add(isAbsolute(target) ? target : join(dirname(file), target));
     }
   }
@@ -482,7 +488,7 @@ function imported(folder: string, userDir: string, home: string): Imports | unde
     const next: string[] = [];
     for (const file of level) {
       if (read++ >= IMPORT_FILES) return undefined;
-      const targets = importsOf(file);
+      const targets = importsOf(file, home);
       if (!targets) return undefined;
       for (const target of targets) {
         const real = protect(target);
@@ -551,7 +557,10 @@ function links(path: string): number | undefined {
 /**
  * Settings keys that make Claude Code run nothing. Any other key in the
  * folder's settings (hooks, a status line, helpers, env, MCP servers,
- * plugins...) may run the folder's code unasked.
+ * plugins...) may run the folder's code unasked. `permissions` is inert here:
+ * at the levels where an agent answers a prompt the node's guard asks for
+ * every command but a plain read, and its ask beats an allow rule; at `auto`
+ * and `full` the level already runs commands unasked.
  */
 const INERT_SETTINGS = new Set([
   "$schema",
@@ -587,6 +596,43 @@ const empty = (value: unknown) =>
   typeof value === "object" && value !== null && Object.keys(value).length === 0;
 
 /**
+ * Git config keys whose value is a program a plain read (status, diff, log,
+ * show) may run: the guard leaves those reads to the CLI, so a program the
+ * session can edit would run unasked. An include may bring any of them.
+ */
+const GIT_PROGRAMS =
+  /^\s*(?:fsmonitor|textconv|command|external|clean|smudge|process|pager|program|difffilter)\s*=|^\s*\[\s*(?:include|includeif|pager)\b/im;
+
+/**
+ * Whether the repository's own git config names a program a read may run.
+ * True when the node cannot tell (a `.git` file it cannot follow, config it
+ * cannot read).
+ */
+function gitRunsCode(root: string): boolean {
+  let gitDir = join(root, ".git");
+  if (!present(gitDir)) return false;
+  if (!isDirectory(gitDir)) {
+    // A worktree or submodule: `.git` names the folder git uses.
+    const pointer = readSmall(gitDir);
+    const named = typeof pointer === "string" ? /^gitdir: (.+)$/m.exec(pointer)?.[1] : undefined;
+    if (!named) return true;
+    gitDir = isAbsolute(named) ? named : join(root, named);
+    const common = readSmall(join(gitDir, "commondir"));
+    if (common === null) return true;
+    if (typeof common === "string") {
+      const dir = common.trim();
+      gitDir = isAbsolute(dir) ? dir : join(gitDir, dir);
+    }
+  }
+  for (const file of [join(gitDir, "config"), join(gitDir, "config.worktree")]) {
+    const text = readSmall(file);
+    if (text === null) return true;
+    if (text !== undefined && GIT_PROGRAMS.test(text)) return true;
+  }
+  return false;
+}
+
+/**
  * Whether the folder's own Claude settings or MCP servers may run its code
  * unasked, right after an edit or at the next session: any settings key but
  * the inert ones (an empty `hooks`, and plugins all turned off, count as
@@ -594,7 +640,9 @@ const empty = (value: unknown) =>
  * repository's root. True when the node cannot tell.
  */
 function folderRunsCode(folder: string, home: string): boolean {
-  for (const dir of projectDirs(folder, home)) {
+  const dirs = projectDirs(folder, home);
+  if (gitRunsCode(dirs[dirs.length - 1] ?? folder)) return true;
+  for (const dir of dirs) {
     for (const name of ["settings.json", "settings.local.json"]) {
       const settings = jsonObject(join(dir, ".claude", name));
       if (settings === undefined) continue;

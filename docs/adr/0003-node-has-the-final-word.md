@@ -65,9 +65,12 @@ agent's answer only when all of these hold:
   and not cleared when the node cannot tell (a folder too big to look
   through). No edit counts while the folder's own Claude settings (at the
   folder and above it, up to its repository's root) hold anything but inert
-  keys (permissions, model and the like), or its `.mcp.json` names servers:
-  hooks, a status line, helpers, env, plugins and MCP servers run the
-  folder's code unasked. A read through
+  keys (permissions, model and the like), or its `.mcp.json` names servers,
+  or the repository's git config names a program a read runs (textconv,
+  fsmonitor, filters, an include): hooks, a status line, helpers, env,
+  plugins, MCP servers and those programs run the folder's code unasked.
+  Allow rules stay inert, since the guard asks before every command but a
+  plain read at each level where an agent answers. A read through
   git does not count either, since the repository's config can name
   programs git runs, nor a read whose flags write a file or run a program
   (`tree -o`, `rg --pre`, `rg --hostname-bin`), nor a command on more than

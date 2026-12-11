@@ -868,3 +868,25 @@ ADRs in `docs/adr/`. Newest last.
   - The operator's home is matched through its links, and taken as an
     argument (Bun's `homedir()` ignores a changed `HOME`), so a linked home
     no longer pulls the operator's own settings in.
+- 2026-12-11 · Item 30's fourth review. Decided without asking, as the
+  safest option: folder `permissions` stay inert. The review read a folder
+  allow rule (`Bash(bun test:*)`) as letting an agent-approved edit run.
+  But at `read-only`, `ask` and `default` the node's guard asks before
+  every command but a plain read, and its ask was checked to beat an allow
+  rule. At `auto` and `full` the level already runs commands unasked, so
+  an agent's yes adds nothing there. A test pins the guard's ask for test
+  runners and scripts at each guarded level. Fixed with tests:
+  - Dot walks are bounded by the repository's root, not the session's
+    folder, so a linked dot folder elsewhere in the repository is searched
+    for links back in.
+  - Outside a repository, only the folder's own settings and dot entries
+    count (as Claude Code reads them), so nothing above it is walked.
+  - The session's own `HOME` is the home the reading stops at and resolves
+    `~/` imports from.
+  - The repository's git config (its `config` and `config.worktree`,
+    through a worktree's `.git` file) takes edits away when it names a
+    program a read runs (textconv, fsmonitor, filters, a pager or
+    program, an include), since the guard leaves git reads to the CLI.
+  Gap for item 32, which reworks the guard: at `default` the guard leaves
+  edits in the folder and git reads to the CLI, so a session could set such
+  a program itself if Claude Code lets it write `.git/config` unasked.
