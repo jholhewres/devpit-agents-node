@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { absolutePath, cliToken, entityId, label, message, typedText, webUrl } from "./envelope.ts";
+import {
+  absolutePath,
+  cliToken,
+  entityId,
+  jsonValue,
+  label,
+  message,
+  typedText,
+  webUrl,
+} from "./envelope.ts";
 import { nodeArch, nodeOs } from "./handshake.ts";
 import { DEVPIT_MCP_NAME, toolCategory } from "./mcp.ts";
 
@@ -89,14 +98,67 @@ export const nodeHealth = message("node.health", {
 /* --------------------------------------------------------------- MCP config */
 
 /** A profile server's name: never the devpit Agents MCP's reserved name. */
+// Claude Code names a tool mcp__<server>__<tool>: a name never starts with the
+// devpit Agents MCP's, and its separators never lead, trail or double up.
 const serverName = z
   .string()
-  .regex(/^[A-Za-z0-9_-]{1,64}$/)
-  .refine((n) => n.toLowerCase() !== DEVPIT_MCP_NAME, { message: "reserved name" });
+  .max(64)
+  .regex(/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/)
+  .refine((n) => !n.toLowerCase().startsWith(DEVPIT_MCP_NAME), { message: "reserved name" });
 
-/** Variables that change how a program loads code: never set by a profile. */
-const LOADER_ENV =
-  /^(?:LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONUSERBASE|PERL5LIB|PERL5OPT|PERLLIB|RUBYOPT|RUBYLIB|GEM_PATH|GEM_HOME|BUNDLE_GEMFILE|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|CLASSPATH|GOFLAGS|NPM_CONFIG_.*|BASH_ENV|ENV|ZDOTDIR|PROMPT_COMMAND|PATH|HOME|SHELL|IFS|GIT_.*|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|(?:HTTPS?|ALL|NO)_PROXY)$/i;
+/** Variables that load code, redirect traffic or change what a program trusts: never set by a profile. */
+const UNSAFE_ENV = new RegExp(
+  `^(?:${[
+    // Whole families that load code, pick a package index or change trust.
+    "LD_.*",
+    "DYLD_.*",
+    "NODE_(?!ENV$).*",
+    "PYTHON(?!UNBUFFERED$|IOENCODING$|DONTWRITEBYTECODE$).*",
+    "PIP_.*",
+    "UV_.*",
+    "BUN_.*",
+    "YARN_.*",
+    "NPM_CONFIG_.*",
+    "GEM_.*",
+    "BUNDLE_.*",
+    "RUBY.*",
+    "PERL.*",
+    "DOCKER_.*",
+    "OPENSSL_.*",
+    "GIT_.*",
+    "GO(?:FLAGS|PROXY|PRIVATE|NOPROXY|NOSUMDB|SUMDB|TOOLCHAIN|ENV)",
+    "CARGO_.*",
+    "RUSTC.*",
+    "(?:_?JAVA|JDK_JAVA)_(?:TOOL_)?OPTIONS",
+    "CLASSPATH",
+    "GCONV_PATH",
+    "SSL_CERT_(?:FILE|DIR)",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "(?:HTTPS?|ALL|NO|FTP)_PROXY",
+    // What a shell reads at start, commands programs run for you, and where programs are looked up.
+    "BASH_ENV",
+    "BASH_FUNC_.*",
+    "SHELLOPTS",
+    "BASHOPTS",
+    "PS[0-4]",
+    "BROWSER",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "MANPAGER",
+    "LESSOPEN",
+    "LESSCLOSE",
+    "ENV",
+    "ZDOTDIR",
+    "PROMPT_COMMAND",
+    "IFS",
+    "PATH",
+    "HOME",
+    "SHELL",
+  ].join("|")})$`,
+  "i",
+);
 
 /**
  * One MCP server from the cloud's resolved profiles (ADR-0009). Secrets only
@@ -116,7 +178,7 @@ export const mcpServer = z.discriminatedUnion("transport", [
         z
           .string()
           .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
-          .refine((k) => !LOADER_ENV.test(k), { message: "loader variable" }),
+          .refine((k) => !UNSAFE_ENV.test(k), { message: "unsafe environment variable" }),
         z.string().max(4096),
       )
       .default({}),
@@ -207,7 +269,7 @@ export const turnEvent = z.discriminatedUnion("kind", [
     kind: z.literal("tool_use"),
     toolUseId: label(128),
     name: label(256),
-    input: z.unknown(),
+    input: jsonValue,
   }),
   z.object({
     kind: z.literal("tool_result"),
@@ -263,7 +325,7 @@ export const toolCall = message("tool.call", {
     turnId: entityId.optional(),
   }),
   tool: z.string().regex(/^[a-z_]{1,64}$/),
-  args: z.record(z.string(), z.unknown()),
+  args: z.record(z.string(), jsonValue),
 });
 
 /** Cloud → node: the answer to a `tool.call`, with `re` set to its `id`. */

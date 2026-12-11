@@ -54,7 +54,9 @@ export const absolutePath = z
   .regex(/^(?:\/[^/\0]+)+$/)
   .refine((p) => p.split("/").every((part) => part !== "." && part !== ".."), {
     message: "dot segment",
-  });
+  })
+  // A folder is shown on the web and typed into briefs: no escape, CR or bidi control.
+  .refine((p) => !UNSAFE.test(p), { message: "control, format or separator character" });
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -70,7 +72,33 @@ export const webUrl = z
       return url !== null && (url.protocol === "https:" || LOOPBACK.has(url.hostname));
     },
     { message: "plain http only for a loopback host" },
+  )
+  .refine(
+    (s) => {
+      const url = URL.parse(s);
+      return url !== null && url.username === "" && url.password === "";
+    },
+    { message: "no user or password in the URL" },
   );
+
+/** How deep a peer-written JSON value may nest. */
+export const MAX_JSON_DEPTH = 64;
+
+function depthWithin(value: unknown, max: number): boolean {
+  const stack: Array<[unknown, number]> = [[value, 0]];
+  while (stack.length) {
+    const [v, d] = stack.pop() as [unknown, number];
+    if (v === null || typeof v !== "object") continue;
+    if (d >= max) return false;
+    for (const child of Object.values(v)) stack.push([child, d + 1]);
+  }
+  return true;
+}
+
+/** Any JSON value written by a peer (tool input and arguments), nested at most MAX_JSON_DEPTH levels. */
+export const jsonValue = z
+  .unknown()
+  .refine((v) => depthWithin(v, MAX_JSON_DEPTH), { message: "nested too deep" });
 
 const envelopeShape = {
   v: z.literal(PROTOCOL_MAJOR),

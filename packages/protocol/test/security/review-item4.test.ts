@@ -3,11 +3,13 @@ import {
   absolutePath,
   decodeCloudToNode,
   issuesOf,
+  MAX_JSON_DEPTH,
   mcpProfile,
   sessionStart,
   TOOLS,
   toolCall,
   typedText,
+  webUrl,
 } from "../../src/index.ts";
 import fixtures from "../fixtures/messages.json";
 
@@ -96,9 +98,15 @@ describe("review findings on run 20261211T045912Z", () => {
       "/",
     ]) {
       expect(absolutePath.safeParse(bad).success, bad).toBe(false);
-      expect(TOOLS.session_start.args.safeParse({ folder: bad }).success, bad).toBe(false);
+      expect(
+        TOOLS.session_start.args.safeParse({ folder: bad, brief: "Fix it" }).success,
+        bad,
+      ).toBe(false);
     }
     expect(absolutePath.safeParse("/home/me/work/app").success).toBe(true);
+    expect(
+      TOOLS.session_start.args.safeParse({ folder: "/home/me/work/app", brief: "Fix it" }).success,
+    ).toBe(true);
   });
 
   test("tools that return names or screens of others are marked data", () => {
@@ -168,5 +176,50 @@ describe("review findings on run 20261211T045912Z", () => {
       });
       expect(parsed.success, key).toBe(false);
     }
+  });
+
+  test("whole families of code-loading, index and trust variables are refused; common harmless ones pass", () => {
+    const env = (key: string) =>
+      mcpProfile.safeParse({
+        servers: [{ name: "x", transport: "stdio", command: "npx", env: { [key]: "1" } }],
+      }).success;
+    for (const key of [
+      "NODE_TLS_REJECT_UNAUTHORIZED",
+      "DOCKER_HOST",
+      "OPENSSL_ENGINES",
+      "PYTHONWARNINGS",
+      "BUN_INSTALL",
+      "CARGO_HOME",
+      "ftp_proxy",
+    ]) {
+      expect(env(key), key).toBe(false);
+    }
+    for (const key of ["NODE_ENV", "PYTHONUNBUFFERED", "GITHUB_TOKEN", "LOG_LEVEL", "GOOS"]) {
+      expect(env(key), key).toBe(true);
+    }
+  });
+
+  test("a URL with a user or password is refused", () => {
+    expect(webUrl.safeParse("https://user:pw@api.example.com/mcp").success).toBe(false);
+    expect(webUrl.safeParse("https://api.example.com@evil.example/mcp").success).toBe(false);
+    expect(webUrl.safeParse("https://api.example.com/mcp").success).toBe(true);
+  });
+
+  test("tool arguments nested deeper than the limit are refused", () => {
+    let deep: unknown = "x";
+    for (let i = 0; i < MAX_JSON_DEPTH + 1; i++) deep = { a: deep };
+    let fine: unknown = "x";
+    for (let i = 0; i < MAX_JSON_DEPTH - 1; i++) fine = { a: fine };
+    const call = (args: unknown) =>
+      toolCall.safeParse({
+        v: 1,
+        type: "tool.call",
+        id: "c1",
+        tool: "memory_search",
+        process: { category: "normal", agentId: "a1" },
+        args,
+      }).success;
+    expect(call({ q: deep })).toBe(false);
+    expect(call({ q: fine })).toBe(true);
   });
 });

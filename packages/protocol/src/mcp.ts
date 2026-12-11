@@ -316,9 +316,8 @@ export const TOOLS = {
   }),
   project_profile_save: tool({
     description:
-      "Save the learned profile of a project: stack, commands, structure, conventions and key paths.",
+      "Save the learned profile of this learn session's project: stack, commands, structure, conventions and key paths.",
     args: z.object({
-      projectId: entityId.optional(),
       summary: z.string().min(1).max(16_000),
       stack: z.array(z.string().min(1).max(128)).max(64),
       commands: z

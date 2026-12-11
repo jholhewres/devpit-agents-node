@@ -61,9 +61,21 @@ ADRs in `docs/adr/`. Newest last.
   session needs a brief and a learn session a learn target.
 - 2026-12-11 · MCP profiles: no server named `devpit` and no repeated names;
   http servers use https (plain http only to loopback); stdio `env` refuses
-  loader variables. A stdio server runs only with the operator's approval of
-  its exact command, arguments and environment; a secret reaches an http
-  server only for an origin the operator allowed it for (docs/protocol.md).
+  code-loading, proxy and trust variables. A stdio server runs only with the
+  operator's approval of its exact command, arguments and environment; a
+  secret reaches an http server only for an origin the operator allowed it
+  for (docs/protocol.md).
 - 2026-12-11 · Not done for the MVP: a node → cloud audit message for
   refusals the node makes locally; they are logged on the node.
-
+- 2026-12-11 · After the item 4 attack: a stdio `env` refuses whole variable
+  families that load code, pick a package index or change trust (keeping
+  harmless ones such as `NODE_ENV`); web URLs with a user or password are
+  refused; tool input and `tool.call` args nest at most 64 levels;
+  `project_profile_save` takes its project from the calling learn session,
+  never from an argument.
+- 2026-12-11 · Also from the item 4 attack (5 exploits confirmed, kept as
+  regression tests): a stdio `env` refuses shell start-up and command
+  variables (`SHELLOPTS`, `PS4`, `BROWSER`, `EDITOR`, ...); a folder on the
+  wire refuses control, format and separator characters; an MCP server name
+  never starts with `devpit` and its `-`/`_` separators never lead, trail or
+  double, so no tool reads as `mcp__devpit__...`.
