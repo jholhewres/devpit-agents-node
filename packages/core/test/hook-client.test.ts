@@ -14,7 +14,8 @@ beforeAll(async () => {
   server = Bun.serve({
     unix: socket,
     async fetch(req) {
-      received.push({ path: new URL(req.url).pathname, body: await req.json() });
+      const body = (await req.json()) as Record<string, unknown>;
+      received.push({ path: new URL(req.url).pathname, body });
       return new Response(null, { status: 204 });
     },
   });
