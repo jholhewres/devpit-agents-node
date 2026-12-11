@@ -4,6 +4,7 @@ import {
   mayCall,
   memoryScopeKind,
   TOOLS,
+  type ToolArgs,
   type ToolCategory,
   toolCategory,
   toolsFor,
@@ -98,7 +99,8 @@ describe("arguments", () => {
 
   for (const [name, args] of Object.entries(required)) {
     test(`${name} accepts its required fields and refuses a call missing one`, () => {
-      const schema = TOOLS[name as keyof typeof TOOLS].args;
+      // Read through the common shape: each tool keeps its own precise type.
+      const schema: z.ZodObject = TOOLS[name as keyof typeof TOOLS].args;
       expect(schema.safeParse(args).success).toBe(true);
       for (const key of Object.keys(args)) {
         const { [key]: _, ...missing } = args;
@@ -137,4 +139,15 @@ describe("categories", () => {
       expect(mayCall(category, tool)).toBe(allowed);
     });
   }
+});
+
+describe("tool arg types", () => {
+  test("ToolArgs keeps each tool's own fields", () => {
+    const delegate: ToolArgs<"delegate"> = { agentId: "a1", request: "do it" };
+    const id: string = delegate.agentId;
+    // @ts-expect-error: a field the tool does not have
+    const missing = delegate.nope;
+    expect([id, missing]).toEqual(["a1", undefined]);
+    expect(TOOLS.delegate.args.safeParse(delegate).success).toBe(true);
+  });
 });

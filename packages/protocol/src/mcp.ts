@@ -37,7 +37,10 @@ type ToolSpec = {
   data: boolean;
 };
 
-function tool(spec: ToolSpec): ToolSpec {
+/** Keeps each tool's own args schema in its type, so `ToolArgs<N>` is precise. */
+function tool<const A extends z.ZodObject>(
+  spec: Omit<ToolSpec, "args"> & { args: A },
+): Omit<ToolSpec, "args"> & { args: A } {
   return spec;
 }
 
