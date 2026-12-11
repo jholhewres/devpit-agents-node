@@ -1,5 +1,35 @@
 import { z } from "zod";
-import { absolutePath, cliToken, entityId, label, typedText } from "./envelope.ts";
+import {
+  absolutePath,
+  cliToken,
+  effortLevel,
+  entityId,
+  label,
+  permissionLevel,
+  typedText,
+} from "./envelope.ts";
+
+/** What the Assistant may set on an agent besides its name, prompt and model (since 1.2). */
+const agentSettings = {
+  role: label(40).optional(),
+  /** A picture from the gallery, by id. */
+  avatar: z
+    .string()
+    .regex(/^[a-z0-9-]{1,40}$/)
+    .optional(),
+  cli: z.enum(["claude", "codex"]).optional(),
+  effort: effortLevel.optional(),
+  permission: permissionLevel.optional(),
+  limits: z
+    .object({
+      /** Delegated tasks it may have open at once. */
+      handOut: z.number().int().min(1).max(30).optional(),
+      /** Sessions it may have open at once. */
+      sessions: z.number().int().min(1).max(16).optional(),
+    })
+    .optional(),
+  projectIds: z.array(entityId).max(32).optional(),
+};
 
 /** A project's learned profile, as a learn session saves it (`project_profile_save`). */
 export const projectProfile = z.object({
@@ -131,24 +161,28 @@ export const TOOLS = {
     data: true,
   }),
   agent_create: tool({
-    description: "Create a normal or technical agent with a name and a prompt.",
+    description:
+      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask, default, auto, full), limits and projects.",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
       prompt: z.string().min(1).max(32_000),
       model: cliToken.optional(),
+      ...agentSettings,
     }),
     categories: ["assistant"],
     local: false,
     data: false,
   }),
   agent_update: tool({
-    description: "Change an agent's name, prompt or model.",
+    description:
+      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits or projects. A project on another computer than the agent's is refused.",
     args: z.object({
       agentId: entityId,
       name: label(128).pipe(z.string().min(1)).optional(),
       prompt: z.string().min(1).max(32_000).optional(),
       model: cliToken.optional(),
+      ...agentSettings,
     }),
     categories: ["assistant"],
     local: false,

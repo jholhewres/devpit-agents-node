@@ -141,6 +141,44 @@ describe("categories", () => {
   }
 });
 
+describe("agent settings the Assistant may set (since 1.2)", () => {
+  const settings = {
+    role: "Reviewer",
+    avatar: "owl-2",
+    cli: "claude",
+    effort: "high",
+    permission: "auto",
+    limits: { handOut: 30, sessions: 16 },
+    projectIds: ["p1", "p2"],
+  };
+  test("agent_create and agent_update take role, avatar, cli, effort, permission, limits and projectIds", () => {
+    const create = { type: "technical", name: "dev", prompt: "You fix bugs.", ...settings };
+    expect(TOOLS.agent_create.args.safeParse(create).success).toBe(true);
+    expect(TOOLS.agent_update.args.safeParse({ agentId: "a1", ...settings }).success).toBe(true);
+    expect(TOOLS.agent_update.description).toContain("another computer");
+  });
+  test("abuse case: out-of-range or unknown settings are refused", () => {
+    for (const bad of [
+      { permission: "bypassPermissions" },
+      { permission: "root" },
+      { effort: "extreme" },
+      { cli: "bash" },
+      { avatar: "../x" },
+      { avatar: "Owl" },
+      { avatar: "a".repeat(41) },
+      { role: "r".repeat(41) },
+      { limits: { handOut: 0 } },
+      { limits: { handOut: 31 } },
+      { limits: { sessions: 17 } },
+      { limits: { sessions: 1.5 } },
+      { projectIds: Array.from({ length: 33 }, (_, i) => `p${i}`) },
+      { projectIds: ["../p"] },
+    ]) {
+      expect(TOOLS.agent_update.args.safeParse({ agentId: "a1", ...bad }).success).toBe(false);
+    }
+  });
+});
+
 describe("tool arg types", () => {
   test("ToolArgs keeps each tool's own fields", () => {
     const delegate: ToolArgs<"delegate"> = { agentId: "a1", request: "do it" };

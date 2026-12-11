@@ -119,6 +119,28 @@ describe("boundaries", () => {
     }
   });
 
+  test("session.start may name a permission level and session.state reports one (since 1.2); an unknown level is refused", () => {
+    const start = messages.cloudToNode["session.start"];
+    const state = messages.nodeToCloud["session.state"];
+    for (const permission of ["read-only", "ask", "default", "auto", "full"]) {
+      expect(decodeCloudToNode(JSON.stringify({ ...start, permission }))).toMatchObject({
+        ok: true,
+      });
+      expect(decodeNodeToCloud(JSON.stringify({ ...state, permission }))).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(decodeCloudToNode(JSON.stringify(start))).toMatchObject({ ok: true });
+    for (const permission of ["bypassPermissions", "root", "", "FULL", 4]) {
+      expect(decodeCloudToNode(JSON.stringify({ ...start, permission }))).toMatchObject({
+        ok: false,
+      });
+      expect(decodeNodeToCloud(JSON.stringify({ ...state, permission }))).toMatchObject({
+        ok: false,
+      });
+    }
+  });
+
   test("terminal input must be base64", () => {
     const fixture = { ...messages.cloudToNode["terminal.input"], data: "rm -rf /;" };
     expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });

@@ -17,6 +17,16 @@ export const cliToken = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}$
 export const protocolVersion = z.string().regex(/^\d{1,3}\.\d{1,3}$/);
 
 /**
+ * Since 1.2: how far a session may act without asking, lowest first. The node
+ * maps each to the CLI's own permission mode and refuses one above its ceiling.
+ */
+export const permissionLevel = z.enum(["read-only", "ask", "default", "auto", "full"]);
+export type PermissionLevel = z.infer<typeof permissionLevel>;
+
+/** Since 1.2: how hard the CLI thinks, as the CLI names it. */
+export const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
+
+/**
  * Control, format (bidi, zero-width, BOM, tags) and line/paragraph separator
  * characters: never in a one-line label. ZWNJ and ZWJ stay allowed: Persian,
  * Indic scripts and emoji sequences need them.

@@ -44,8 +44,8 @@ A session's context gets the project and company memory of its folder.
 | Tool | What it does |
 |---|---|
 | `agents_list` | The account's agents, their type, node and state. |
-| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model. |
-| `agent_update` | Change an agent's name, prompt or model. |
+| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`) and projectIds. |
+| `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
 | `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. |
 | `tasks_list` | Open tasks and where each stands in the chain. |

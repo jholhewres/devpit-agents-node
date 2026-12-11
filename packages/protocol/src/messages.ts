@@ -6,6 +6,7 @@ import {
   jsonValue,
   label,
   message,
+  permissionLevel,
   typedText,
   webUrl,
 } from "./envelope.ts";
@@ -380,6 +381,8 @@ export const sessionStart = message("session.start", {
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  /** Since 1.2: the agent's level; without it, the node's default. Above the node's ceiling it is refused. */
+  permission: permissionLevel.optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });
@@ -412,6 +415,8 @@ export const sessionState = message("session.state", {
   /** What the CLI waits on, from its screen: data. */
   question: text(4000).optional(),
   error: errorInfo.optional(),
+  /** Since 1.2: the level the session runs at. */
+  permission: permissionLevel.optional(),
 });
 
 /** Node → cloud: the screen asked for by `session.read`. Data. */
