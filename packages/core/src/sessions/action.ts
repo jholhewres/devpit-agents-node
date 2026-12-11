@@ -307,10 +307,13 @@ function imported(folder: string, userDir: string): Imports | undefined {
       if (!targets) return undefined;
       for (const target of targets) {
         if (!protect(target)) return undefined;
-        // Followed from the path it is imported by: its own relative imports resolve from there.
-        if (followed.has(target)) continue;
-        followed.add(target);
-        next.push(target);
+        // Followed from the path that names it and from its real path: its
+        // own relative imports may resolve from either.
+        for (const path of new Set([target, tryCanonical(target) ?? target])) {
+          if (followed.has(path)) continue;
+          followed.add(path);
+          next.push(path);
+        }
       }
     }
     level = next;

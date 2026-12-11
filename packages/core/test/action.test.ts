@@ -218,6 +218,16 @@ describe("what a permission request would let happen", () => {
     await writeFile(join(folder, "lk", "docs", "guide.md"), "");
     await symlink(join(folder, "lk", "docs", "guide.md"), join(folder, "lk", "CLAUDE.md"));
     expect(read(write("lk/docs/guide.md")).approvable).toBe(false);
+    expect(read(write("lk/docs/other.md")).approvable).toBe(true);
+    // An imported file reached through a link: its imports count from its real path too.
+    await mkdir(join(folder, "lk", "real"), { recursive: true });
+    await writeFile(join(folder, "lk", "real", "base.md"), "@sibling.md");
+    await mkdir(join(folder, "lk", "via"), { recursive: true });
+    await symlink(join(folder, "lk", "real", "base.md"), join(folder, "lk", "via", "base.md"));
+    await writeFile(join(folder, "lk", "AGENTS.md"), "@via/base.md");
+    expect(read(write("lk/real/sibling.md")).approvable).toBe(false);
+    expect(read(write("lk/via/sibling.md")).approvable).toBe(false);
+    expect(read(write("lk/real/other.md")).approvable).toBe(true);
     await rm(join(folder, "lk"), { recursive: true, force: true });
   });
 
@@ -274,6 +284,7 @@ describe("what a permission request would let happen", () => {
     await symlink(join(folder, "shared-rules"), join(rules, "deeper", "two"));
     expect(read(write("x.md")).approvable).toBe(false);
     expect(read(write("svc/x.md")).approvable).toBe(false);
+    expect(read(write("svc/y.md")).approvable).toBe(true);
     await rm(join(folder, "svc"), { recursive: true, force: true });
     await rm(join(folder, "shared-rules"), { recursive: true, force: true });
     await rm(join(folder, "web"), { recursive: true, force: true });
