@@ -125,6 +125,16 @@ describe("memory scopes", () => {
   });
 });
 
+/** Ranks every scope's memories together, as a store that files them unscoped would. */
+class SharedBackend extends InMemoryBackend {
+  override search(_scopeDir: string, query: string, limit: number, category?: MemoryCategory) {
+    return super.search("", query, limit, category);
+  }
+  override save(_scopeDir: string, content: string, category: MemoryCategory) {
+    return super.save("", content, category);
+  }
+}
+
 /** A backend that answers every save with one id, as a store that merges saves would. */
 class MergingBackend extends InMemoryBackend {
   fixed: string | undefined;
@@ -147,6 +157,7 @@ describe("abuse cases", () => {
   });
 
   test("other scopes' hits cannot crowd a scope's own out of a search", async () => {
+    memory = new Memory({ backend: new SharedBackend(), dir: join(home.home, "shared") });
     await memory.save(assistant, "operator", "Standing rule: answer in English", "preference");
     // Many look-alike memories in the agent's own scope; a shared backend ranks them first.
     for (let i = 0; i < 30; i++)

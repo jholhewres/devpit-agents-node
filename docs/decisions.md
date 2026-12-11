@@ -405,7 +405,8 @@ ADRs in `docs/adr/`. Newest last.
   - An index.json that cannot be read or parsed turns memory off (logged)
     instead of being rewritten empty.
   - Refusals are logged once a minute per process and scope, never the
-    content; operator-scope saves are logged. At most 20 000 memories.
+    content; operator-scope saves are logged. At most 5 000 memories per
+    scope, so a looping process fills only its own scopes.
   - The Anchored sidecar gets PATH, locale, TZ, TMPDIR and its own HOME
     only, from the environment the embedder passes in.
 

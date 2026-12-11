@@ -38,8 +38,8 @@ export function scopesFor(identity: ProcessIdentity): { read: Scope[]; write: Sc
 }
 
 const index = z.record(z.string(), z.string());
-/** Memories the node keeps in all; a looping process cannot fill the disk past it. */
-const MAX_MEMORIES = 20_000;
+/** Memories one scope may hold: a looping process fills its own scopes, never another's. */
+const MAX_PER_SCOPE = 5_000;
 /** Hits asked of the backend per scope, before the node keeps only its own. */
 const FETCH_LIMIT = 50;
 const DENIED = "No memory with that id in a scope this process can write.";
@@ -127,21 +127,21 @@ export class Memory {
     if (!scope)
       return this.denied(identity, scopeKind, `This process cannot write the ${scopeKind} scope.`);
     const ids = await this.loadIds();
-    if (Object.keys(ids).length >= MAX_MEMORIES)
-      return errorOutcome("The node's memory is full; forget some memories first.", "limit");
+    const owner = key(scope);
+    if (Object.values(ids).filter((k) => k === owner).length >= MAX_PER_SCOPE)
+      return errorOutcome(`The ${scopeKind} scope is full; forget some memories first.`, "limit");
     const dir = this.scopeDir(scope);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const id = await this.options.backend.save(dir, content, category);
     // Anchored may merge a save into a memory it already has: one another scope
     // owns stays that scope's.
-    const owner = ids[id];
-    if (owner !== undefined && owner !== key(scope)) {
+    if (ids[id] !== undefined && ids[id] !== owner) {
       this.log.warn("memory save resolved to a memory of another scope; ownership kept", {
         scope: scopeKind,
       });
-      return this.denied(identity, scopeKind, "That memory already belongs to another scope.");
+      return this.denied(identity, scopeKind, "This memory could not be saved.");
     }
-    ids[id] = key(scope);
+    ids[id] = owner;
     await this.saveIds();
     if (scope.kind === "operator")
       this.log.info("operator memory saved", { category: identity.category, id });
