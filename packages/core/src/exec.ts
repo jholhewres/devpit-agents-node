@@ -1,4 +1,11 @@
-export type ExecResult = { code: number; stdout: string; stderr: string; timedOut: boolean };
+export type ExecResult = {
+  code: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  /** Output went past the cap: it was cut and the process killed. */
+  truncated?: boolean;
+};
 export type Exec = (
   cmd: string[],
   options?: {
@@ -55,22 +62,32 @@ export const exec: Exec = async (cmd, options = {}) => {
   });
   const max = options.maxBytes ?? 1024 * 1024;
   let timedOut = false;
+  let truncated = false;
   let release: () => void = () => {};
   const deadline = new Promise<void>((resolve) => {
     release = resolve;
   });
   const kill = () => proc.kill("SIGKILL");
+  const cut = () => {
+    truncated = true;
+    kill();
+  };
   const timer = setTimeout(() => {
     timedOut = true;
     kill();
     setTimeout(release, DRAIN_MS);
   }, options.timeoutMs ?? 10_000);
+  // Once the process ends, a child still holding its pipes gets only the drain time.
+  proc.exited.then(() => {
+    clearTimeout(timer);
+    setTimeout(release, DRAIN_MS);
+  });
   const [stdout, stderr] = await Promise.all([
-    readCapped(proc.stdout, max, kill, deadline),
-    readCapped(proc.stderr, max, kill, deadline),
+    readCapped(proc.stdout, max, cut, deadline),
+    readCapped(proc.stderr, max, cut, deadline),
   ]);
   const code = await Promise.race([proc.exited, deadline.then(() => -1)]);
   clearTimeout(timer);
   release();
-  return { code, stdout, stderr, timedOut };
+  return { code, stdout, stderr, timedOut, ...(truncated ? { truncated } : {}) };
 };

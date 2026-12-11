@@ -34,9 +34,14 @@ export function parseLoggedIn(stdout: string): boolean | undefined {
 /** Keeps only values the wire accepts, so one odd path or version cannot stop settings.state. */
 function wireSafe(info: CliInfo): CliInfo {
   if (cliInfo.safeParse(info).success) return info;
-  const { path: _path, version: _version, ...rest } = info;
-  const withVersion = { ...rest, ...(info.version ? { version: info.version } : {}) };
-  return cliInfo.safeParse(withVersion).success ? withVersion : rest;
+  const { path, version, ...rest } = info;
+  for (const candidate of [
+    { ...rest, path },
+    { ...rest, version },
+  ]) {
+    if (cliInfo.safeParse(candidate).success) return candidate as CliInfo;
+  }
+  return rest;
 }
 
 export async function detectClaude(options: DetectOptions = {}): Promise<CliInfo> {

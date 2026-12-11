@@ -44,6 +44,7 @@ describe("detection", () => {
     await fakeBin(bin, "tmux", `[ "$1" = "-V" ] && echo "tmux 3.4-${"b".repeat(100)}"`);
     const found = await detect({ env: { PATH: `${bin}:/usr/bin:/bin` } });
     expect(found.clis[0]?.version).toBeUndefined();
+    expect(found.clis[0]?.path).toBe(join(bin, "claude"));
     expect(found.clis[0]?.installed).toBe(true);
     expect(found.tmux).toEqual({ installed: true });
   });
