@@ -214,15 +214,9 @@ export const TOOLS = {
         companyId: entityId.optional(),
         model: cliToken.optional(),
       })
-      .refine(
-        (a) =>
-          a.purpose === "learn"
-            ? (a.projectId === undefined) !== (a.companyId === undefined)
-            : a.brief !== undefined,
-        {
-          message: "a task needs a brief; learn names one project or company",
-        },
-      ),
+      .refine((a) => (a.purpose === "learn" ? a.projectId !== undefined : a.brief !== undefined), {
+        message: "a task needs a brief; learn names its project",
+      }),
     categories: ["technical"],
     local: false,
     data: false,

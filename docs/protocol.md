@@ -38,7 +38,7 @@ Cloud → node
 | `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
 | `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`), project and company, resolved MCP profile. |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. |
-| `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn`) or stop it. |
+| `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. |
 | `session.read` | Read the screen; answered with `session.screen`. |
 | `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. |
@@ -106,8 +106,10 @@ from running code or moving secrets on its own (ADR-0003):
 - A **stdio** server runs only when the operator allowed its exact command,
   arguments and environment on the node (`devpit-node mcp allow`). Otherwise
   the launch is refused with `mcp_not_allowed`, and the error names the
-  command to allow. Loader variables (`LD_*`, `DYLD_*`, `NODE_OPTIONS`,
-  `PYTHONPATH`, `PATH`, ...) are refused in a profile's `env`.
+  command to allow. Variables that load code, pick a package index, change
+  trust or make a shell run a command (`LD_*`, `NODE_*` but `NODE_ENV`,
+  `PYTHONPATH`, `PIP_*`, `HTTPS_PROXY`, `PS4`, `PATH`, ...) are refused in a
+  profile's `env`.
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN`);

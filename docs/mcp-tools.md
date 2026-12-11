@@ -61,7 +61,7 @@ A session's context gets the project and company memory of its folder.
 | `nodes_list` | Nodes this agent may use. |
 | `projects_list` | Projects and companies, with their folders. |
 | `folders_list` | Folders in the node's allow-list. (local) |
-| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project or company. The node refuses a folder outside its allow-list before forwarding. |
+| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list before forwarding. |
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |

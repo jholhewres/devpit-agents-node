@@ -109,7 +109,8 @@ const serverName = z
 /** Variables that load code, redirect traffic or change what a program trusts: never set by a profile. */
 const UNSAFE_ENV = new RegExp(
   `^(?:${[
-    // Whole families that load code, pick a package index or change trust.
+    // Families that load code, pick a package index or change trust; single names where a
+    // family would also catch harmless ones (Go, Java).
     "LD_.*",
     "DYLD_.*",
     "NODE_(?!ENV$).*",
@@ -347,8 +348,9 @@ export const learnTarget = z
     /** For a company: the projects to learn, each with its folder on this node. */
     projects: z.array(projectRef).max(64).optional(),
   })
-  .refine((t) => (t.kind === "project" ? t.project !== undefined : t.company !== undefined), {
-    message: "a learn target names its project or company",
+  // One learn session learns one project, so project_profile_save always has one.
+  .refine((t) => t.project !== undefined && (t.kind === "project" || t.company !== undefined), {
+    message: "a learn target names its project, and a company target its company too",
   });
 
 /** Cloud → node: open a tmux session for a technical agent. */

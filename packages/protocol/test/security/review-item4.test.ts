@@ -146,17 +146,24 @@ describe("review findings on run 20261211T045912Z", () => {
     const learn = (target: unknown) =>
       sessionStart.safeParse({ ...start, purpose: "learn", brief: undefined, learn: target })
         .success;
+    const app = { id: "p1", name: "App" };
+    const acme = { id: "c1", name: "Acme" };
     expect(learn({ kind: "project" })).toBe(false);
-    expect(learn({ kind: "company", project: { id: "p1", name: "App" } })).toBe(false);
-    expect(learn({ kind: "company", company: { id: "c1", name: "Acme" } })).toBe(true);
+    expect(learn({ kind: "company", project: app })).toBe(false);
+    expect(learn({ kind: "company", company: acme })).toBe(false);
+    expect(learn({ kind: "company", company: acme, project: app })).toBe(true);
+    expect(learn({ kind: "project", project: app })).toBe(true);
     const args = TOOLS.session_start.args;
     expect(args.safeParse({ folder: "/w/app" }).success).toBe(false);
     expect(args.safeParse({ folder: "/w/app", purpose: "learn" }).success).toBe(false);
+    expect(args.safeParse({ folder: "/w/app", purpose: "learn", companyId: "c1" }).success).toBe(
+      false,
+    );
     expect(
       args.safeParse({ folder: "/w/app", purpose: "learn", projectId: "p1", companyId: "c1" })
         .success,
-    ).toBe(false);
-    expect(args.safeParse({ folder: "/w/app", purpose: "learn", companyId: "c1" }).success).toBe(
+    ).toBe(true);
+    expect(args.safeParse({ folder: "/w/app", purpose: "learn", projectId: "p1" }).success).toBe(
       true,
     );
     expect(args.safeParse({ folder: "/w/app", brief: "Fix it" }).success).toBe(true);
@@ -206,10 +213,11 @@ describe("review findings on run 20261211T045912Z", () => {
   });
 
   test("tool arguments nested deeper than the limit are refused", () => {
+    // Each argument's value may nest exactly MAX_JSON_DEPTH levels; one more is refused.
     let deep: unknown = "x";
     for (let i = 0; i < MAX_JSON_DEPTH + 1; i++) deep = { a: deep };
     let fine: unknown = "x";
-    for (let i = 0; i < MAX_JSON_DEPTH - 1; i++) fine = { a: fine };
+    for (let i = 0; i < MAX_JSON_DEPTH; i++) fine = { a: fine };
     const call = (args: unknown) =>
       toolCall.safeParse({
         v: 1,
