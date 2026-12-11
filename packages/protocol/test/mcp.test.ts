@@ -8,6 +8,7 @@ import {
   toolCategory,
   toolsFor,
 } from "@devpit/protocol";
+import { z } from "zod";
 
 const doc = await Bun.file(new URL("../../../docs/mcp-tools.md", import.meta.url)).text();
 
@@ -62,6 +63,20 @@ describe("catalog", () => {
 });
 
 describe("arguments", () => {
+  test("every tool refuses a call missing any of its required fields", () => {
+    let checked = 0;
+    for (const [name, tool] of Object.entries(TOOLS)) {
+      const required = (z.toJSONSchema(tool.args, { io: "input" }) as { required?: string[] }).required ?? [];
+      if (!required.length) continue;
+      const result = tool.args.safeParse({});
+      expect(result.success, name).toBe(false);
+      const missing = new Set(result.error?.issues.map((i) => String(i.path[0])));
+      for (const field of required) expect(missing.has(field), `${name}.${field}`).toBe(true);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(10);
+  });
+
   const required: Record<string, Record<string, unknown>> = {
     memory_save: { content: "x", category: "preference", scope: "operator" },
     agent_create: { type: "technical", name: "dev", prompt: "You fix bugs." },
