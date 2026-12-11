@@ -1,4 +1,10 @@
-import type { EditableSettings, Limits, NodeSettings, SettingsSet } from "@devpit/protocol";
+import {
+  type EditableSettings,
+  editableSettings,
+  type Limits,
+  type NodeSettings,
+  type SettingsSet,
+} from "@devpit/protocol";
 import { z } from "zod";
 import type { Detected } from "./detect.ts";
 import { readJson, writePrivateFile } from "./files.ts";
@@ -7,13 +13,9 @@ export const DEFAULT_LIMITS: Limits = { maxSessions: 8, maxTurns: 4 };
 
 const stored = z.object({
   version: z.number().int().min(0),
-  name: z.string().min(1).max(64).optional(),
-  limits: z
-    .object({
-      maxSessions: z.number().int().min(1).max(64).optional(),
-      maxTurns: z.number().int().min(1).max(64).optional(),
-    })
-    .optional(),
+  // The wire's own rules: a stored value is always one settings.state can carry.
+  name: editableSettings.shape.name,
+  limits: editableSettings.shape.limits,
 });
 type Stored = z.infer<typeof stored>;
 

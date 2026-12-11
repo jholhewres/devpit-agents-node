@@ -57,6 +57,8 @@ export const exec: Exec = async (cmd, options = {}) => {
     stdout: "pipe",
     stderr: "pipe",
     stdin: "ignore",
+    // Its own process group, so a kill reaches whatever it started too.
+    detached: true,
     ...(options.env ? { env: options.env } : {}),
     ...(options.cwd ? { cwd: options.cwd } : {}),
   });
@@ -67,7 +69,13 @@ export const exec: Exec = async (cmd, options = {}) => {
   const deadline = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const kill = () => proc.kill("SIGKILL");
+  const kill = () => {
+    try {
+      process.kill(-proc.pid, "SIGKILL");
+    } catch {
+      proc.kill("SIGKILL");
+    }
+  };
   const cut = () => {
     truncated = true;
     kill();

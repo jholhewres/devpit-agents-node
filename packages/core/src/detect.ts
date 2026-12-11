@@ -10,6 +10,9 @@ export type DetectOptions = {
 
 const VERSION = /\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/;
 
+/** A version is on the first short line; the regex never sees long output. */
+const firstLine = (text: string) => (text.split("\n", 1)[0] ?? "").slice(0, 200);
+
 function which(name: string, env: Record<string, string | undefined>): string | undefined {
   return Bun.which(name, { PATH: env.PATH ?? "" }) ?? undefined;
 }
@@ -52,7 +55,7 @@ export async function detectClaude(options: DetectOptions = {}): Promise<CliInfo
   const info: CliInfo = { name: "claude", installed: true, path };
   try {
     const version = await run([path, "--version"], { env, timeoutMs: 10_000 });
-    const match = version.code === 0 ? VERSION.exec(version.stdout) : null;
+    const match = version.code === 0 ? VERSION.exec(firstLine(version.stdout)) : null;
     if (match) info.version = match[0];
     const status = await run([path, "auth", "status", "--json"], { env, timeoutMs: 15_000 });
     const loggedIn = parseLoggedIn(status.stdout);
@@ -70,7 +73,7 @@ export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo>
   if (!path) return { installed: false };
   try {
     const result = await run([path, "-V"], { env, timeoutMs: 5000 });
-    const match = result.code === 0 ? VERSION.exec(result.stdout) : null;
+    const match = result.code === 0 ? VERSION.exec(firstLine(result.stdout)) : null;
     const info: TmuxInfo = match ? { installed: true, version: match[0] } : { installed: true };
     return tmuxInfo.safeParse(info).success ? info : { installed: true };
   } catch {

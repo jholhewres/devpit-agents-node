@@ -172,3 +172,13 @@ ADRs in `docs/adr/`. Newest last.
   - Accepted: the CLI's absolute path goes to the cloud. It is the
     operator's own account and helps them diagnose.
   - Accepted: the protocol exports types for messages later items handle.
+- 2026-12-11 · Item 7 attack (4 exploits confirmed, kept as tests):
+  - `exec` starts each command in its own process group, and a kill on
+    timeout or over the cap reaches its descendants. A normal exit kills
+    nothing.
+  - The version regex reads only the first 200 characters of the first
+    line.
+  - The settings file uses the wire's own name and limits rules.
+  - A refused message is logged with its issue paths, and an unexpected
+    key is named when it is a plain name. So a settings.set that tries the
+    allow-list says so in the log (`settings.allowList:unrecognized_keys`).

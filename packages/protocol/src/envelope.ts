@@ -119,14 +119,21 @@ export type ParseIssue = { path: string; code: string };
  * peer-written record key) is shown as `*`.
  */
 export function issuesOf(error: z.ZodError): ParseIssue[] {
-  return error.issues.slice(0, 20).map((issue) => ({
-    path: issue.path
-      .map((part) =>
-        typeof part === "number" || /^[A-Za-z0-9_]{1,64}$/.test(String(part)) ? String(part) : "*",
-      )
-      .join("."),
-    code: issue.code,
-  }));
+  const safe = (part: PropertyKey) =>
+    typeof part === "number" || /^[A-Za-z0-9_]{1,64}$/.test(String(part)) ? String(part) : "*";
+  return error.issues
+    .slice(0, 20)
+    .flatMap((issue): ParseIssue[] => {
+      const path = issue.path.map(safe);
+      // An unexpected key is named (when it is a plain name), so a refusal says what was refused.
+      if (issue.code === "unrecognized_keys") {
+        return issue.keys
+          .slice(0, 8)
+          .map((key) => ({ path: [...path, safe(key)].join("."), code: issue.code }));
+      }
+      return [{ path: path.join("."), code: issue.code }];
+    })
+    .slice(0, 20);
 }
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; issues: ParseIssue[] };

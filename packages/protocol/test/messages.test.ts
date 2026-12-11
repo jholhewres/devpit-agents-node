@@ -117,3 +117,22 @@ describe("abuse cases on part 2 fields", () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe("refusals name what was refused", () => {
+  test("an unexpected key is named when it is a plain name, and shown as * otherwise", () => {
+    const decoded = decodeCloudToNode(
+      JSON.stringify({
+        v: 1,
+        type: "settings.set",
+        version: 2,
+        settings: { allowList: ["/"], "x/../../y": 1 },
+      }),
+    );
+    expect(decoded.ok).toBe(false);
+    if (decoded.ok) return;
+    expect(decoded.error.issues).toEqual([
+      { path: "settings.allowList", code: "unrecognized_keys" },
+      { path: "settings.*", code: "unrecognized_keys" },
+    ]);
+  });
+});

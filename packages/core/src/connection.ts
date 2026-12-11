@@ -238,6 +238,9 @@ export class Connection {
         this.log.warn("dropped an invalid message from the cloud", {
           code: decoded.error.code,
           type: decoded.error.type,
+          ...(decoded.error.issues
+            ? { issues: decoded.error.issues.map((i) => `${i.path}:${i.code}`).join(" ") }
+            : {}),
         });
         return;
       }
