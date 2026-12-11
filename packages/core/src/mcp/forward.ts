@@ -5,7 +5,14 @@ import { errorOutcome, type Forward } from "./server.ts";
 /** Forwards a tool call to the cloud as `tool.call` and waits for its `tool.result`. */
 export function forwardThrough(connection: Connection): Forward {
   return async ({ identity, tool, args }, timeoutMs) => {
-    const process = {
+    // Not queued while offline: one process could otherwise crowd out the node's own messages.
+    if (!connection.online) {
+      return errorOutcome(
+        `devpit Agents is not reachable right now, so ${tool} cannot run; try again shortly.`,
+        "offline",
+      );
+    }
+    const caller = {
       category: identity.category,
       ...(identity.agentId ? { agentId: identity.agentId } : {}),
       ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
@@ -15,11 +22,24 @@ export function forwardThrough(connection: Connection): Forward {
     let answer: Awaited<ReturnType<Connection["request"]>>;
     try {
       answer = await connection.request(
-        { v: PROTOCOL_MAJOR, type: "tool.call", process, tool, args },
+        { v: PROTOCOL_MAJOR, type: "tool.call", process: caller, tool, args },
         timeoutMs,
       );
-    } catch {
-      return errorOutcome(`devpit Agents did not answer ${tool} in time; try again.`, "timeout");
+    } catch (error) {
+      const reason = (error as Error).message;
+      if (reason === "too_large") {
+        return errorOutcome(
+          `The ${tool} call is too large to send; make its arguments smaller.`,
+          "too_large",
+        );
+      }
+      if (reason === "timeout") {
+        return errorOutcome(`devpit Agents did not answer ${tool} in time; try again.`, "timeout");
+      }
+      return errorOutcome(
+        `devpit Agents is not reachable right now, so ${tool} did not run.`,
+        "offline",
+      );
     }
     if (answer.type !== "tool.result")
       return errorOutcome(`Unexpected answer to ${tool}.`, "invalid_answer");

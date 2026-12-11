@@ -247,3 +247,15 @@ ADRs in `docs/adr/`. Newest last.
   token's identity, never tool arguments, says who calls. The preferred port
   comes from config and falls back to a free one when busy. A `tool.result`
   for an unknown id is ignored.
+- 2026-12-11 · Item 10 review:
+  - `session_start` and `project_profile_save` are checked on the node
+    before they reach the cloud. Each needs a guard; a node without one
+    refuses the call (fails closed). `session_start` is refused for a
+    folder outside the allow-list. `project_profile_save` gets its guard
+    with learn sessions.
+  - A data tool's text is marked as data even when the call failed.
+  - While offline, a tool call is refused at once instead of queued, so a
+    process cannot crowd out the node's own messages. Oversized calls,
+    timeouts and lost connections each have their own error.
+  - Refused MCP requests (bad token, foreign Host or Origin) are logged at
+    most every 10 s per reason, never with the token.

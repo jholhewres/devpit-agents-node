@@ -28,6 +28,11 @@ export type ProcessIdentity = {
 
 export type ToolText = { type: "text"; text: string };
 export type ToolOutcome = { ok: boolean; content: ToolText[]; data?: boolean; error?: ErrorInfo };
+/** A node-side check before a call is answered or forwarded; a returned string refuses it. */
+export type ToolGuard = (
+  args: Record<string, unknown>,
+  identity: ProcessIdentity,
+) => string | undefined;
 export type LocalTool = (
   args: Record<string, unknown>,
   identity: ProcessIdentity,
@@ -77,16 +82,16 @@ export const textOutcome = (text: string, data = false): ToolOutcome => ({
   data,
 });
 
-/** The JSON schemas of the tools, built once. */
-const SCHEMAS = new Map<string, unknown>();
-function inputSchema(name: ToolName): unknown {
-  let schema = SCHEMAS.get(name);
-  if (!schema) {
-    schema = z.toJSONSchema(TOOLS[name].args, { io: "input", unrepresentable: "any" });
-    SCHEMAS.set(name, schema);
-  }
-  return schema;
-}
+/**
+ * Forwarded tools the node must check first (docs/mcp-tools.md): refused
+ * until a guard is set, so a node without the check fails closed.
+ */
+const NODE_CHECKED: ReadonlySet<ToolName> = new Set<ToolName>([
+  "session_start",
+  "project_profile_save",
+]);
+/** A refused request is logged at most this often per reason. */
+const REFUSAL_LOG_MS = 10_000;
 
 /**
  * The devpit Agents MCP (ADR-0006): Streamable HTTP on 127.0.0.1, answering
@@ -97,6 +102,9 @@ export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
   private local = new Map<string, LocalTool>();
+  private guards = new Map<ToolName, ToolGuard>();
+  private schemas = new Map<ToolName, unknown>();
+  private refusalLogged = new Map<string, number>();
   private readonly log: Logger;
 
   constructor(private readonly options: McpServerOptions) {
@@ -110,6 +118,34 @@ export class McpServer {
 
   get url(): string {
     return `http://127.0.0.1:${this.port}/mcp`;
+  }
+
+  /** The address the server is bound to. */
+  get hostname(): string | undefined {
+    return this.server?.hostname;
+  }
+
+  /** Checks a call before it is answered or forwarded; a returned string refuses it with that message. */
+  guard(name: ToolName, check: ToolGuard): void {
+    this.guards.set(name, check);
+  }
+
+  /** The JSON schema of a tool's arguments, built once per server. */
+  private inputSchema(name: ToolName): unknown {
+    let schema = this.schemas.get(name);
+    if (!schema) {
+      schema = z.toJSONSchema(TOOLS[name].args, { io: "input", unrepresentable: "any" });
+      this.schemas.set(name, schema);
+    }
+    return schema;
+  }
+
+  /** Records a refused request without flooding the log; never logs the token. */
+  private refused(reason: string): void {
+    const now = Date.now();
+    if (now - (this.refusalLogged.get(reason) ?? 0) < REFUSAL_LOG_MS) return;
+    this.refusalLogged.set(reason, now);
+    this.log.warn("refused a request to the devpit MCP", { reason });
   }
 
   /** Answers a local tool on the node. */
@@ -192,7 +228,10 @@ export class McpServer {
   private async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
-    if (!LOOPBACK_HOSTS.has(host)) return new Response("forbidden host", { status: 403 });
+    if (!LOOPBACK_HOSTS.has(host)) {
+      this.refused("foreign host");
+      return new Response("forbidden host", { status: 403 });
+    }
     const origin = req.headers.get("origin");
     if (origin) {
       let originHost = "";
@@ -201,7 +240,10 @@ export class McpServer {
       } catch {
         // Not a URL: refused below.
       }
-      if (!LOOPBACK_HOSTS.has(originHost)) return new Response("forbidden origin", { status: 403 });
+      if (!LOOPBACK_HOSTS.has(originHost)) {
+        this.refused("foreign origin");
+        return new Response("forbidden origin", { status: 403 });
+      }
     }
     if (url.pathname !== "/mcp") return new Response("not found", { status: 404 });
     if (req.method !== "POST") {
@@ -211,6 +253,7 @@ export class McpServer {
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const identity = token ? this.grants.get(token) : undefined;
     if (!identity) {
+      this.refused(token ? "unknown or revoked token" : "no token");
       return Response.json(
         { error: "unauthorized" },
         { status: 401, headers: { "www-authenticate": "Bearer" } },
@@ -265,7 +308,7 @@ export class McpServer {
           tools: toolsFor(identity.category).map((name) => ({
             name,
             description: TOOLS[name].description,
-            inputSchema: inputSchema(name),
+            inputSchema: this.inputSchema(name),
           })),
         });
       case "tools/call": {
@@ -282,7 +325,8 @@ export class McpServer {
         return rpcResult(id, {
           content: outcome.content.map((c) => ({
             type: "text",
-            text: data && outcome.ok ? markData(c.text, `devpit:${name}`) : c.text,
+            // An error from a data tool may still carry its text: marked either way.
+            text: data ? markData(c.text, `devpit:${name}`) : c.text,
           })),
           isError: !outcome.ok,
         });
@@ -308,6 +352,12 @@ export class McpServer {
       );
     }
     const args = parsed.data as Record<string, unknown>;
+    const guard = this.guards.get(name);
+    if (!guard && NODE_CHECKED.has(name)) {
+      return errorOutcome(`${name} is not available on this node.`, "unavailable");
+    }
+    const refusal = guard?.(args, identity);
+    if (refusal) return errorOutcome(refusal, "refused");
     try {
       if (TOOLS[name].local) {
         const handler = this.local.get(name);
