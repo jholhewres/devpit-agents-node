@@ -39,7 +39,7 @@ afterEach(async () => {
 
 /** The MCP configs written in a folder. */
 const configsIn = async (dir: string) =>
-  (await readdir(dir)).filter((f) => /^mcp-[0-9a-f-]{36}\.json$/.test(f));
+  (await readdir(dir)).filter((f) => /^mcp-[0-9a-f]{32}\.json$/.test(f));
 
 const profile = (servers: unknown[], loadCliServers = false) =>
   mcpProfile.parse({ servers, loadCliServers });
@@ -629,20 +629,45 @@ describe("abuse cases: what the CLI would add to a config", () => {
 });
 
 describe("abuse cases: files a process could plant in its folder", () => {
-  test("a FIFO or a link under a config's name is removed without being opened", async () => {
+  test("a FIFO, a link or a huge file under a config's name is removed unopened; a live sibling keeps its own", async () => {
     const dir = join(home.home, "agents", "ag1");
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const fifo = join(dir, `mcp-${crypto.randomUUID()}.json`);
-    const link = join(dir, `mcp-${crypto.randomUUID()}.json`);
-    Bun.spawnSync(["mkfifo", fifo]);
+    const stale = () =>
+      join(dir, `mcp-${"0".repeat(16)}${crypto.randomUUID().slice(0, 8)}0000aaaa.json`);
+    const fifo = stale();
+    const link = stale();
+    const huge = stale();
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
     await symlink("/dev/zero", link);
+    await Bun.write(huge, "x".repeat(200_000));
+    // A live sibling with a large config keeps it.
+    const sibling = await prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir,
+      profile: profile(
+        Array.from({ length: 20 }, (_, i) => ({
+          name: `s${i}`,
+          transport: "http",
+          url: "https://api.example.com/mcp",
+          headers: { "X-Pad": "p".repeat(4000) },
+        })),
+      ),
+    });
+    expect((await stat(sibling.configPath)).size).toBeGreaterThan(64 * 1024);
     const prepared = await Promise.race([
       prepareMcp({ mcp, identity, secrets, commands, nodeId: "n1", dir, profile: profile([]) }),
       Bun.sleep(3000).then(() => undefined),
     ]);
     if (!prepared) throw new Error("the launch hung on a planted file");
-    expect(await configsIn(dir)).toEqual([basename(prepared.configPath)]);
+    expect((await configsIn(dir)).sort()).toEqual(
+      [basename(prepared.configPath), basename(sibling.configPath)].sort(),
+    );
     await prepared.dispose();
+    await sibling.dispose();
   });
 
   test("a no-break or ideographic space in a suggested allow line is escaped", async () => {

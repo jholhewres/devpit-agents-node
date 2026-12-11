@@ -314,8 +314,10 @@ ADRs in `docs/adr/`. Newest last.
   - Preparing a process deletes the MCP configs in its folder whose token is
     no longer granted, which is what a node restart leaves behind (a turn
     disposes its own config even when it fails). A live sibling's config is
-    kept, as its token is still granted. Anything under that name that is not
-    a small regular file (a FIFO, a link) is removed without being opened.
+    kept, as its token is still granted. A config is named after a hash of
+    its token (`mcp-<sha256 prefix>.json`), so the sweep compares names with
+    the granted tokens and never opens a file: nothing planted under the name
+    (a FIFO, a link, a huge file) can hang or flood a launch.
   - The node drops any profile server whose name starts with `devpit` (any
     case), as the protocol does: the CLI names tools `mcp__<server>__<tool>`.
   - Suggested `mcp allow` lines escape every control, format, separator

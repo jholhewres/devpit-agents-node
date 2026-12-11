@@ -193,6 +193,11 @@ export class McpServer {
     return found ? { ...found } : undefined;
   }
 
+  /** The tokens granted now: the processes this server answers. */
+  grantedTokens(): string[] {
+    return [...this.grants.keys()];
+  }
+
   start(): void {
     const serve = (port: number) =>
       Bun.serve({

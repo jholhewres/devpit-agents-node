@@ -1,39 +1,30 @@
-import { lstat, readdir, readFile, rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { DEVPIT_MCP_NAME, type McpProfile } from "@devpit/protocol";
+import type { McpProfile } from "@devpit/protocol";
 import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
 import type { McpServer, ProcessIdentity } from "./server.ts";
 
-const CONFIG_NAME = /^mcp-[0-9a-f-]{36}\.json$/;
+const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.json$/;
+
+/** A config's file name id: a hash of its process's token, which never leaves the node. */
+function configId(token: string): string {
+  return new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 32);
+}
 
 /**
- * Deletes the MCP configs in `dir` left by processes that are gone: their
- * token is no longer granted (the node restarted, or a process died before
- * dispose). A live process's config is kept. They hold resolved secrets.
+ * Deletes the MCP configs in `dir` whose process is gone: its token is no
+ * longer granted (a node restart leaves these). A live process's config is
+ * kept. Files are never opened, only named, so nothing planted under the
+ * name (a FIFO, a link, a huge file) can hang or flood the launch.
  */
 async function removeStaleConfigs(dir: string, mcp: McpServer): Promise<void> {
-  const names = await readdir(dir).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!CONFIG_NAME.test(name)) continue;
-    const path = join(dir, name);
-    let token = "";
-    try {
-      // A process in this folder could plant a FIFO, a link or a huge file under
-      // this name: only a small regular file is opened, anything else is removed.
-      const info = await lstat(path);
-      if (!info.isFile() || info.size > 64 * 1024) throw new Error("not a config");
-      const config = JSON.parse(await readFile(path, "utf8"));
-      token = String(config?.mcpServers?.[DEVPIT_MCP_NAME]?.headers?.Authorization ?? "").replace(
-        /^Bearer /,
-        "",
-      );
-    } catch {
-      // Unreadable: not a config a live process could be using.
-    }
-    if (!token || !mcp.identity(token)) await rm(path, { force: true }).catch(() => {});
+  const live = new Set(mcp.grantedTokens().map(configId));
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const id = CONFIG_NAME.exec(name)?.[1];
+    if (id && !live.has(id)) await rm(join(dir, name), { force: true }).catch(() => {});
   }
 }
 
@@ -89,7 +80,7 @@ export async function prepareMcp(input: {
       ...(input.commands ? { commands: input.commands } : {}),
     });
     // One file per process: two processes in one folder never share or delete each other's.
-    const configPath = join(input.dir, `mcp-${crypto.randomUUID()}.json`);
+    const configPath = join(input.dir, `mcp-${configId(token)}.json`);
     await removeStaleConfigs(input.dir, input.mcp);
     await writeMcpConfig(configPath, config);
     return {
