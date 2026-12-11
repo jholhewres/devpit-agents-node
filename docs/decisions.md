@@ -155,3 +155,7 @@ ADRs in `docs/adr/`. Newest last.
   - an inbound frame over 4× the limit closes the socket with 1009;
     smaller oversized messages are still only dropped;
   - socket-open errors are logged with the token scrubbed.
+- 2026-12-11 · Login state comes only from `claude auth status --json`, and
+  only its `loggedIn` field is kept: no email or account data leaves the node
+  (ADR-0004). Settings are versioned; a `settings.set` applies only when
+  newer.

@@ -1,0 +1,204 @@
+import { freemem, loadavg, totalmem } from "node:os";
+import {
+  type CloudToNode,
+  type ErrorInfo,
+  type NodeSettings,
+  type NodeToCloud,
+  PROTOCOL_MAJOR,
+  PROTOCOL_VERSION,
+} from "@devpit/protocol";
+import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
+import type { Credentials } from "./credentials.ts";
+import { type Detected, detect as defaultDetect } from "./detect.ts";
+import { type Logger, silentLogger } from "./logger.ts";
+import type { NodePaths } from "./paths.ts";
+import { SettingsStore } from "./settings.ts";
+import { writeRuntimeState } from "./state.ts";
+
+/** Handles one kind of cloud message; registered by the node's features. */
+export type MessageHandler = (message: CloudToNode) => void | Promise<void>;
+
+export type NodeOptions = {
+  paths: NodePaths;
+  credentials: Credentials;
+  url: string;
+  version: string;
+  os: NodeSettings["os"];
+  arch: NodeSettings["arch"];
+  defaultName: string;
+  logger?: Logger;
+  detect?: () => Promise<Detected>;
+  createSocket?: SocketFactory;
+  healthEverySec?: number;
+  backoff?: { baseMs: number; maxMs: number };
+};
+
+/** The running node: one connection, its settings and the features. */
+export class DevpitNode {
+  readonly settings: SettingsStore;
+  readonly connection: Connection;
+  readonly log: Logger;
+  private detected: Detected = { clis: [], tmux: { installed: false } };
+  private handlers = new Map<string, MessageHandler>();
+  private counters = { sessions: () => 0, turns: () => 0 };
+  private healthTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly startedAt = Date.now();
+  private stateWrite: Promise<void> = Promise.resolve();
+
+  constructor(private readonly options: NodeOptions) {
+    this.log = options.logger ?? silentLogger;
+    this.settings = new SettingsStore(options.paths.settings);
+    this.connection = new Connection({
+      url: options.url,
+      token: options.credentials.token,
+      logger: this.log,
+      ...(options.createSocket ? { createSocket: options.createSocket } : {}),
+      ...(options.backoff ? { backoff: options.backoff } : {}),
+      hello: () => ({
+        protocol: PROTOCOL_VERSION,
+        node: { version: options.version, os: options.os, arch: options.arch },
+        capabilities: this.capabilities(),
+      }),
+      onOnline: () => {
+        this.sendSettings();
+        this.sendHealth();
+      },
+      onState: (state) => this.persistState(state),
+      onMessage: (message) => this.dispatch(message),
+    });
+    this.on("settings.set", (m) => this.onSettingsSet(m));
+  }
+
+  async start(): Promise<void> {
+    await this.settings.load();
+    this.detected = await (this.options.detect ?? (() => defaultDetect()))();
+    this.connection.start();
+    const every = (this.options.healthEverySec ?? 60) * 1000;
+    this.healthTimer = setInterval(() => this.sendHealth(), every);
+  }
+
+  async stop(): Promise<void> {
+    if (this.healthTimer) clearInterval(this.healthTimer);
+    this.connection.stop();
+    await this.stateWrite;
+  }
+
+  /** Registers the handler for one cloud message type. */
+  on<T extends CloudToNode["type"]>(
+    type: T,
+    handler: (message: Extract<CloudToNode, { type: T }>) => void | Promise<void>,
+  ): void {
+    this.handlers.set(type, handler as MessageHandler);
+  }
+
+  /** Lets features report what they run, for health and status. */
+  count(kind: "sessions" | "turns", get: () => number): void {
+    this.counters[kind] = get;
+  }
+
+  send(message: NodeToCloud): void {
+    this.connection.send(message);
+  }
+
+  sendError(error: ErrorInfo, re?: string, subject?: string): void {
+    this.send({
+      v: PROTOCOL_MAJOR,
+      type: "error",
+      ...error,
+      ...(re ? { re } : {}),
+      ...(subject ? { subject } : {}),
+    });
+  }
+
+  get detection(): Detected {
+    return this.detected;
+  }
+
+  snapshot(): NodeSettings {
+    return this.settings.snapshot({
+      defaultName: this.options.defaultName,
+      os: this.options.os,
+      arch: this.options.arch,
+      nodeVersion: this.options.version,
+      detected: this.detected,
+      folders: [],
+    });
+  }
+
+  sendSettings(re?: string): void {
+    this.send({
+      v: PROTOCOL_MAJOR,
+      type: "settings.state",
+      ...(re ? { re } : {}),
+      version: this.settings.version,
+      settings: this.snapshot(),
+    });
+  }
+
+  sendHealth(): void {
+    const [load1] = loadavg();
+    this.send({
+      v: PROTOCOL_MAJOR,
+      type: "node.health",
+      uptimeSec: Math.floor((Date.now() - this.startedAt) / 1000),
+      ...(load1 !== undefined ? { load1 } : {}),
+      memory: {
+        totalMb: Math.floor(totalmem() / 1048576),
+        freeMb: Math.floor(freemem() / 1048576),
+      },
+      clis: this.detected.clis,
+      tmux: this.detected.tmux,
+      sessions: this.counters.sessions(),
+      turns: this.counters.turns(),
+    });
+  }
+
+  private capabilities(): string[] {
+    const caps: string[] = ["mcp"];
+    if (this.detected.tmux.installed) caps.push("tmux");
+    for (const cli of this.detected.clis) if (cli.installed) caps.push(cli.name);
+    return caps;
+  }
+
+  private async onSettingsSet(
+    message: Extract<CloudToNode, { type: "settings.set" }>,
+  ): Promise<void> {
+    const applied = await this.settings.apply(message);
+    this.log.info(applied ? "settings changed" : "ignored an older settings change", {
+      version: message.version,
+    });
+    this.sendSettings(message.id);
+  }
+
+  private dispatch(message: CloudToNode): void {
+    const handler = this.handlers.get(message.type);
+    if (!handler) {
+      this.log.debug("no handler for message", { type: message.type });
+      return;
+    }
+    Promise.resolve()
+      .then(() => handler(message))
+      .catch((error: Error) => {
+        this.log.error("handler failed", { type: message.type, error: error.message });
+      });
+  }
+
+  private persistState(state: ConnectionState): void {
+    const now = new Date().toISOString();
+    const value = {
+      pid: process.pid,
+      startedAt: new Date(this.startedAt).toISOString(),
+      updatedAt: now,
+      connection: state.kind,
+      ...(state.kind === "online"
+        ? { nodeId: state.nodeId }
+        : { nodeId: this.options.credentials.nodeId }),
+      ...(state.kind === "refused" ? { refusedReason: state.reason } : {}),
+      sessions: this.counters.sessions(),
+      turns: this.counters.turns(),
+    };
+    this.stateWrite = this.stateWrite
+      .then(() => writeRuntimeState(this.options.paths.state, value))
+      .catch(() => {});
+  }
+}

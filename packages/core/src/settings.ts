@@ -1,0 +1,82 @@
+import type { EditableSettings, Limits, NodeSettings, SettingsSet } from "@devpit/protocol";
+import { z } from "zod";
+import type { Detected } from "./detect.ts";
+import { readJson, writePrivateFile } from "./files.ts";
+
+export const DEFAULT_LIMITS: Limits = { maxSessions: 8, maxTurns: 4 };
+
+const stored = z.object({
+  version: z.number().int().min(0),
+  name: z.string().min(1).max(64).optional(),
+  limits: z
+    .object({
+      maxSessions: z.number().int().min(1).max(64).optional(),
+      maxTurns: z.number().int().min(1).max(64).optional(),
+    })
+    .optional(),
+});
+type Stored = z.infer<typeof stored>;
+
+/** The node's editable settings, versioned; the web changes them with settings.set. */
+export class SettingsStore {
+  private value: Stored = { version: 0 };
+
+  constructor(private readonly path: string) {}
+
+  async load(): Promise<void> {
+    const data = await readJson(this.path);
+    if (data === undefined) return;
+    const parsed = stored.safeParse(data);
+    if (!parsed.success) throw new Error(`Invalid settings file at ${this.path}`);
+    this.value = parsed.data;
+  }
+
+  get version(): number {
+    return this.value.version;
+  }
+
+  get name(): string | undefined {
+    return this.value.name;
+  }
+
+  get limits(): Limits {
+    return { ...DEFAULT_LIMITS, ...this.value.limits };
+  }
+
+  /** Applies a change only when its version is newer; returns whether it did. */
+  async apply(message: Pick<SettingsSet, "version" | "settings">): Promise<boolean> {
+    if (message.version <= this.value.version) return false;
+    const change: EditableSettings = message.settings;
+    const next: Stored = {
+      ...this.value,
+      version: message.version,
+      ...(change.name !== undefined ? { name: change.name } : {}),
+      ...(change.limits ? { limits: { ...this.value.limits, ...change.limits } } : {}),
+    };
+    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
+    this.value = next;
+    return true;
+  }
+
+  /** The full settings the web sees, with what was detected and the read-only allow-list. */
+  snapshot(base: {
+    defaultName: string;
+    os: NodeSettings["os"];
+    arch: NodeSettings["arch"];
+    nodeVersion: string;
+    detected: Detected;
+    folders: string[];
+  }): NodeSettings {
+    return {
+      name: this.value.name ?? base.defaultName,
+      networkMode: "relay",
+      os: base.os,
+      arch: base.arch,
+      nodeVersion: base.nodeVersion,
+      clis: base.detected.clis,
+      tmux: base.detected.tmux,
+      allowList: { folders: base.folders, signed: false },
+      limits: this.limits,
+    };
+  }
+}
