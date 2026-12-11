@@ -82,15 +82,16 @@ export async function features(
   mcp.start();
 
   const secrets = new SecretStore(ctx.paths.secrets);
+  const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () =>
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
   const turns = new Turns({
     node,
     mcp,
     secrets,
+    commands,
     agentsDir: ctx.paths.agents,
     runDir: join(ctx.paths.run, "agents"),
-    commands: new McpCommands(ctx.paths.mcpCommands),
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin,
@@ -106,6 +107,7 @@ export async function features(
     mcp,
     tmux,
     secrets,
+    commands,
     sessionsDir: ctx.paths.sessions,
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,

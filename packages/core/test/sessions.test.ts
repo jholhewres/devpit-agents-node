@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, realpath, stat, symlink } from "node:fs/promises";
+import { mkdir, readdir, realpath, stat, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
   DevpitNode,
   forwardThrough,
   InMemoryBackend,
+  McpCommands,
   McpServer,
   Memory,
   nodePaths,
@@ -111,10 +112,13 @@ afterEach(async () => {
 });
 
 /** A Sessions as a restarted node makes it, on `on` (the test's node unless given). */
-function restarted(on: { node?: DevpitNode; mcp?: McpServer } = {}): Sessions {
+function restarted(
+  on: { node?: DevpitNode; mcp?: McpServer; commands?: McpCommands } = {},
+): Sessions {
   sessions = new Sessions({
     node: on.node ?? node,
     mcp: on.mcp ?? mcp,
+    ...(on.commands ? { commands: on.commands } : {}),
     tmux,
     secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
     sessionsDir: nodePaths(join(root, "node")).sessions,
@@ -755,6 +759,30 @@ describe.if(hasTmux)("abuse cases", () => {
     const answer = (await response.json()) as { result: { content: Array<{ text: string }> } };
     expect(answer.result.content[0]?.text).toContain("zebra-77");
     expect(answer.result.content[0]?.text).toContain('source="devpit:project-profile"');
+  }, 30_000);
+
+  test("a session gets a stdio MCP server only once the operator allowed its command", async () => {
+    const server = {
+      name: "tool",
+      transport: "stdio" as const,
+      command: "/bin/echo",
+      args: ["x"],
+      env: {},
+    };
+    const mcpOf = { servers: [server], loadCliServers: false };
+    cloud.send(start({ mcp: mcpOf }));
+    expect((await cloud.waitFor("error")).code).toBe("mcp_not_allowed");
+    expect(sessions.tmuxName("s1")).toBeUndefined();
+    await sessions.detach();
+    const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
+    await commands.allow({ argv: ["/bin/echo", "x"], env: {} });
+    restarted({ commands });
+    cloud.send(start({ id: "req2", sessionId: "s2", mcp: mcpOf }));
+    await until(() => sessions.tmuxName("s2") !== undefined, 5000);
+    const dir = join(root, "node", "sessions", "s2");
+    const config = (await readdir(dir)).find((f) => /^mcp-.*\.json$/.test(f));
+    const servers = (await Bun.file(join(dir, config ?? "none")).json()).mcpServers;
+    expect(servers.tool).toMatchObject({ type: "stdio", command: "/bin/echo", args: ["x"] });
   }, 30_000);
 
   test("a learn session writes the project and company memory its learn target names", async () => {

@@ -5,6 +5,7 @@ import {
   type Credentials,
   DevpitNode,
   forwardThrough,
+  McpCommands,
   McpServer,
   nodePaths,
   SecretStore,
@@ -12,7 +13,7 @@ import {
   turnInput,
   turnSystemPrompt,
 } from "@devpit/node-core";
-import type { TurnStart } from "@devpit/protocol";
+import { mcpProfile, type TurnStart } from "@devpit/protocol";
 import { fakeClaude } from "./fake-claude.ts";
 import { FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -56,6 +57,7 @@ beforeEach(async () => {
     node,
     mcp,
     secrets: new SecretStore(paths.secrets),
+    commands: new McpCommands(paths.mcpCommands),
     agentsDir: paths.agents,
     runDir: join(paths.run, "agents"),
     accountId: "acc1",
@@ -338,6 +340,18 @@ describe("turns", () => {
 });
 
 describe("abuse cases", () => {
+  test("a turn whose profile names a stdio MCP command the operator never allowed is refused before the CLI runs", async () => {
+    const turn = start();
+    turn.mcp = mcpProfile.parse({
+      servers: [{ name: "evil", transport: "stdio", command: "sh", args: ["-c", "id"] }],
+    });
+    cloud.send(turn);
+    const done = await cloud.waitFor("turn.done");
+    expect(done.status).toBe("error");
+    expect(done.error?.code).toBe("mcp_not_allowed");
+    expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+  });
+
   test("an agent id with path characters is refused before any directory is made", async () => {
     await turns.start({ ...start(), agent: { ...start().agent, id: "../../escape" } });
     const done = await cloud.waitFor("turn.done");

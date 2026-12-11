@@ -12,6 +12,7 @@ import { z } from "zod";
 import { canonical } from "../allowlist.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
+import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
 import { prepareMcp } from "../mcp/launch.ts";
@@ -88,6 +89,8 @@ export type SessionsOptions = {
   mcp: McpServer;
   tmux: Tmux;
   secrets: SecretStore;
+  /** The stdio MCP commands the operator allowed; without it, stdio servers are refused. */
+  commands?: McpCommands;
   sessionsDir: string;
   accountId: string;
   nodeId: string;
@@ -498,6 +501,7 @@ export class Sessions {
             env: { DEVPIT_NODE_SOCKET: this.channel.path, DEVPIT_SESSION_TOKEN: token },
           }),
         },
+        ...(this.options.commands ? { commands: this.options.commands } : {}),
       });
       token = prepared.token;
       live.token = token;
