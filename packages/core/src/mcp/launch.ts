@@ -15,10 +15,21 @@ const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.json$/;
  * kept. Files are never opened, only named, so nothing planted under the
  * name (a FIFO, a link, a huge file) can hang or flood the launch.
  */
-async function removeStaleConfigs(dir: string, mcp: McpServer): Promise<void> {
+async function removeStaleConfigs(dir: string, live: Set<string>): Promise<void> {
   for (const name of await readdir(dir).catch(() => [] as string[])) {
     const id = CONFIG_NAME.exec(name)?.[1];
-    if (id && !mcp.grantsDigest(id)) await rm(join(dir, name), { force: true }).catch(() => {});
+    if (id && !live.has(id)) await rm(join(dir, name), { force: true }).catch(() => {});
+  }
+}
+
+/** Sweeps `dir` and, with `root`, every real folder in it. */
+async function sweep(dir: string, root: string | undefined, mcp: McpServer): Promise<void> {
+  const live = mcp.grantedDigests();
+  await removeStaleConfigs(dir, live);
+  if (!root) return;
+  for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    // Only real folders: a link could point the sweep outside the root.
+    if (entry.isDirectory()) await removeStaleConfigs(join(root, entry.name), live);
   }
 }
 
@@ -57,6 +68,8 @@ export async function prepareMcp(input: {
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   try {
+    // First, so a refused launch still clears what dead processes left behind.
+    await sweep(input.dir, input.root, input.mcp);
     // Loading the CLI's own servers skips the node's MCP approvals, so the
     // operator must allow it on the node; the profile alone cannot.
     if (input.profile.loadCliServers && !(await input.commands?.cliServersAllowed())) {
@@ -81,13 +94,6 @@ export async function prepareMcp(input: {
     });
     // One file per process: two processes in one folder never share or delete each other's.
     const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
-    await removeStaleConfigs(input.dir, input.mcp);
-    if (input.root) {
-      for (const entry of await readdir(input.root, { withFileTypes: true }).catch(() => [])) {
-        // Only real folders: a link could point the sweep outside the root.
-        if (entry.isDirectory()) await removeStaleConfigs(join(input.root, entry.name), input.mcp);
-      }
-    }
     await writeMcpConfig(configPath, config);
     return {
       token,

@@ -320,9 +320,8 @@ ADRs in `docs/adr/`. Newest last.
     (a FIFO, a link, a huge file) can hang or flood a launch.
   - The node drops any profile server whose name starts with `devpit` (any
     case), as the protocol does: the CLI names tools `mcp__<server>__<tool>`.
-  - Suggested `mcp allow` lines escape every character outside printable
-    ASCII (`$'\u0441'`): controls, bidi and invisible marks, and lookalike
-    letters would otherwise read as another command than the one approved.
+  - Suggested `mcp allow` lines escape every control, format, separator
+    and default-ignorable character.
 - 2026-12-11 · Item 11 third attack:
   - `prepareMcp` takes the folder that holds every process folder of its kind
     (`root`: the agents' homes, the sessions') and sweeps dead configs from
@@ -330,3 +329,8 @@ ADRs in `docs/adr/`. Newest last.
     entered.
   - A refused launch is logged on the MCP server's logger when the caller
     passes none.
+  - The sweep runs first in `prepareMcp`, so a refused launch (a removed
+    secret, say) still clears what dead processes left.
+  - Suggested `mcp allow` lines escape every character outside printable
+    ASCII (`$'\u0441'`): controls, bidi and invisible marks, and lookalike
+    letters would otherwise read as another command than the one approved.

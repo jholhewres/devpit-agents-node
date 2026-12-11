@@ -685,3 +685,30 @@ describe("abuse cases: files a process could plant in its folder", () => {
     expect(String(error)).toContain("$'a\\u00a0b\\u3000c d'");
   });
 });
+
+describe("abuse cases: the sweep across process folders", () => {
+  test("a refused launch still sweeps, and the sweep never follows a link out of the root", async () => {
+    const root = join(home.home, "agents");
+    const outside = join(home.home, "outside");
+    await mkdir(join(root, "ag1"), { recursive: true, mode: 0o700 });
+    await mkdir(outside, { recursive: true, mode: 0o700 });
+    const dead = join(root, "ag1", `mcp-${"cd".repeat(16)}.json`);
+    const kept = join(outside, `mcp-${"ef".repeat(16)}.json`);
+    await Bun.write(dead, "{}");
+    await Bun.write(kept, "{}");
+    await symlink(outside, join(root, "ag-link"));
+    const attempt = prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: join(root, "ag2"),
+      root,
+      profile: profile([{ name: "x", transport: "stdio", command: "never-allowed" }]),
+    });
+    await expect(attempt).rejects.toMatchObject({ code: "mcp_not_allowed" });
+    expect(await Bun.file(dead).exists()).toBe(false);
+    expect(await Bun.file(kept).exists()).toBe(true);
+  });
+});

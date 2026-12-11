@@ -105,16 +105,16 @@ const REFUSAL_LOG_MS = 10_000;
 /** Forwarded calls one process may have waiting on the cloud at once. */
 const MAX_IN_FLIGHT = 8;
 
-/**
- * The devpit Agents MCP (ADR-0006): Streamable HTTP on 127.0.0.1, answering
- * with JSON. Each process gets its own token; its category decides the tools
- * it sees. Local tools are answered here, the rest are forwarded to the cloud.
- */
 /** A token's non-secret name: a sha256 prefix, used to name its process's files. */
 export function tokenDigest(token: string): string {
   return new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 32);
 }
 
+/**
+ * The devpit Agents MCP (ADR-0006): Streamable HTTP on 127.0.0.1, answering
+ * with JSON. Each process gets its own token; its category decides the tools
+ * it sees. Local tools are answered here, the rest are forwarded to the cloud.
+ */
 export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
@@ -203,10 +203,9 @@ export class McpServer {
     return found ? { ...found } : undefined;
   }
 
-  /** Whether a token's hash (see `tokenDigest`) names a token granted now. */
-  grantsDigest(digest: string): boolean {
-    for (const token of this.grants.keys()) if (tokenDigest(token) === digest) return true;
-    return false;
+  /** The digests (see `tokenDigest`) of the tokens granted now; never the tokens. */
+  grantedDigests(): Set<string> {
+    return new Set([...this.grants.keys()].map(tokenDigest));
   }
 
   start(): void {
