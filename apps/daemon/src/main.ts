@@ -34,6 +34,9 @@ Commands:
   permissions [show|default LEVEL|ceiling LEVEL]
                                      How far sessions may act without asking: read-only,
                                      ask, default, auto or full (both default until changed)
+  permissions assistant-answers [allow|deny]
+                                     Whether the Assistant may answer permission prompts
+                                     for you (deny by default)
   settings sources [user|all]        Which CLI settings sessions load: the operator's own,
                                      or also the folder's (all, the default)
   version                            Print the version

@@ -37,3 +37,33 @@ and types into it only after the operator runs `devpit-node terminal input
 allow` on the node (`deny` turns it off again, at once). With it on, the node
 still accepts input only for streams it opened on sessions it started, in
 arrival order, and logs the first keystroke and the bytes typed per stream.
+
+## Amendment (2026-12-11): answers to permission prompts
+An answer to a permission prompt approves the action that prompt guards.
+The node takes one from the web (`session.answer`), whatever the typing
+setting, on the same trust as typing in the live terminal: the cloud's word
+for the operator. It takes only an option the prompt on screen offers, and
+never types text. A `yes_auto` stays within the node's ceiling, and the
+option that saves a standing rule is never offered.
+
+The Assistant may answer for the operator only while the operator allowed it
+on the node: `devpit-node permissions assistant-answers allow`, deny by
+default and read on every answer. Running it on the node is the operator's
+local consent, which the node can verify. Even then, the node takes an
+agent's answer only when all of these hold:
+- the answer names the operator it answers for and its basis: the
+  operator's chat message or a rule they set;
+- the session belongs to a chain the Assistant started (`chain: assistant`
+  at its start), never one the operator opened;
+- the answer is `yes` or `no`, never `yes_auto`;
+- for `yes`, the node's own reading of the prompt is a read, a test, an edit
+  or a local commit, inside the session's folder and scope.
+
+Anything else is critical by the node's policy: a push, a pull request, a
+deploy, production, a deletion or other destructive command, root, a write
+over the network, anything outside the scope, or a prompt the node cannot
+read plainly. Such an answer is refused (`needs_operator`) and goes to the
+operator, until approvals signed by an enrolled device exist. A `no` is always
+taken. The agent's level and the node's ceiling still hold, since an answer
+never changes them. The node logs every answer with who gave it, on whose
+behalf, its basis and ref, the choice and the action.

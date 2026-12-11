@@ -20,6 +20,8 @@ export type ParsedAsk = {
   options: AskOption[];
   /** The option number the CLI's selection is on. */
   selected: number | undefined;
+  /** The lines between the rule above the dialog and its question, trimmed. */
+  body: string[];
 };
 
 const QUESTION = /^\s*(Do you want to .{1,300}\?)\s*$/;
@@ -73,16 +75,14 @@ export function parseAsk(lines: string[]): ParsedAsk | undefined {
     if (no) options.push({ choice: "no", ...no });
     // Not a permission dialog the node knows unless it offers both Yes and No.
     if (!yes || !no) return undefined;
+    const body = bodyOf(lines, i);
     return {
       // The body tells two prompts with the same question apart.
-      fingerprint: [
-        ...bodyOf(lines, i),
-        question,
-        ...drawn.map((o) => `${o.index}.${o.text}`),
-      ].join("\n"),
+      fingerprint: [...body, question, ...drawn.map((o) => `${o.index}.${o.text}`)].join("\n"),
       question,
       options,
       selected,
+      body,
     };
   }
   return undefined;

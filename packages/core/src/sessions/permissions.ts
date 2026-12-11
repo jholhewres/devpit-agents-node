@@ -98,3 +98,24 @@ export function permissionModes(help: string): string[] {
     : [];
   return modes.length ? modes : ["acceptEdits"];
 }
+
+const consent = z.object({ allowed: z.boolean() });
+
+/**
+ * The operator's consent, on the node only, to the Assistant answering
+ * permission prompts on their behalf (`devpit-node permissions
+ * assistant-answers allow|deny`). Off unless the file says so.
+ */
+export class AssistantAnswers {
+  constructor(private readonly path: string) {}
+
+  /** Read on every answer, so `deny` applies at once. */
+  async allowed(): Promise<boolean> {
+    const parsed = consent.safeParse(await readJson(this.path).catch(() => undefined));
+    return parsed.success && parsed.data.allowed;
+  }
+
+  async set(allowed: boolean): Promise<void> {
+    await writePrivateFile(this.path, `${JSON.stringify({ allowed }, null, 2)}\n`);
+  }
+}

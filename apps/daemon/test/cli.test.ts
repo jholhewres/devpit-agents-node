@@ -454,3 +454,18 @@ describe("the level guard hook", () => {
     expect(hook("default", folder, "{").decision?.permissionDecision).toBe("ask");
   });
 });
+
+describe("permissions assistant-answers", () => {
+  test("deny by default; allow and deny set the node's consent at 0600; anything else is refused", async () => {
+    expect(cli(["permissions", "assistant-answers"]).out).toContain("Only you answer");
+    expect(cli(["permissions"]).out).toContain("assistant-answers  deny");
+    const allow = cli(["permissions", "assistant-answers", "allow"]);
+    expect(allow.code).toBe(0);
+    expect(allow.out).toContain("reads, tests, edits and local commits in scope");
+    expect((await stat(join(home, "assistant-answers.json"))).mode & 0o777).toBe(0o600);
+    expect(cli(["permissions"]).out).toContain("assistant-answers  allow");
+    expect(cli(["permissions", "assistant-answers", "deny"]).out).toContain("Only you answer");
+    expect(cli(["permissions", "assistant-answers", "always"]).code).toBe(2);
+    expect(cli(["permissions", "assistant-answers", "allow", "x"]).code).toBe(2);
+  });
+});

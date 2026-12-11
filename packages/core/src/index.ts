@@ -23,6 +23,7 @@ export * from "./paths.ts";
 export * from "./profile.ts";
 export * from "./scope.ts";
 export * from "./secrets.ts";
+export * from "./sessions/action.ts";
 export * from "./sessions/briefs.ts";
 export * from "./sessions/channel.ts";
 export * from "./sessions/guard.ts";

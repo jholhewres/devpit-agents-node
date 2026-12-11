@@ -60,7 +60,7 @@ const outside = (what: string): GuardDecision => ({
 });
 
 /** Whether `path` (relative to `cwd`) resolves inside `folder`, links followed. */
-function inside(path: string, cwd: string, folder: string): boolean {
+export function inside(path: string, cwd: string, folder: string): boolean {
   if (path.startsWith("~")) return false;
   const real = tryCanonical(isAbsolute(path) ? path : join(cwd, path));
   return real !== undefined && within(real, folder);
@@ -75,7 +75,7 @@ function globBase(pattern: string): string {
 }
 
 /** The words of a plain command line: quotes kept as words, anything shell-like refused. */
-function words(command: string): string[] | undefined {
+export function words(command: string): string[] | undefined {
   const out: string[] = [];
   const re = /'([^']*)'|"([^"]*)"|(\S+)/g;
   for (let m = re.exec(command); m; m = re.exec(command)) {
@@ -88,7 +88,7 @@ function words(command: string): string[] | undefined {
 }
 
 /** Whether a command only reads inside the folder, as far as a plain reading can tell. */
-function readsInside(command: string, cwd: string, folder: string): boolean {
+export function readsInside(command: string, cwd: string, folder: string): boolean {
   if (!inside(".", cwd, folder)) return false;
   const argv = words(command.trim());
   const [name, ...args] = argv ?? [];

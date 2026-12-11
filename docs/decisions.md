@@ -743,3 +743,17 @@ ADRs in `docs/adr/`. Newest last.
   when the cloud asks). The node keeps refusing any answer that does not
   come from the operator (`not_operator`) until approvals the node can
   verify exist.
+- 2026-12-11 · Assistant answers to permission prompts are in, by the
+  operator's decision and as an amendment to ADR-0003. This lifts the hold
+  in 74d777b. The node's consent is `devpit-node permissions
+  assistant-answers allow|deny` (`assistant-answers.json`, 0600, deny
+  unless the file says allow). The node classifies each prompt itself from
+  the dialog: the command between its separators, or the file it names.
+  It names a plain command by its name and never by its quoted text, a
+  chain by the worst thing in it, and anything it cannot read plainly
+  `other`. It lets an agent's `yes` through only for read, test, edit and
+  commit in scope, the same list for the `chat` and `rule` bases. On the
+  safest reading of "critical", destructive commands inside the folder
+  (`rm`, `git reset --hard`) also go to the operator, even though only
+  deletion outside the folder was named. Their loss is just as
+  irreversible.

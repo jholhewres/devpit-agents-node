@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   AnchoredBackend,
+  AssistantAnswers,
   type DevpitNode,
   forwardThrough,
   InMemoryBackend,
@@ -144,6 +145,7 @@ export async function features(
     commands,
     sessionsDir: ctx.paths.sessions,
     permissions: new PermissionPolicy(ctx.paths.permissions),
+    assistantAnswers: new AssistantAnswers(ctx.paths.assistantAnswers),
     sources,
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,

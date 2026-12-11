@@ -22,6 +22,8 @@ export type NodePaths = {
   permissions: string;
   /** Which of the CLI's own settings sessions and turns load. */
   sources: string;
+  /** Whether the Assistant may answer permission prompts for the operator. */
+  assistantAnswers: string;
   memory: string;
   run: string;
 };
@@ -48,6 +50,7 @@ export function nodePaths(home: string): NodePaths {
     sessions: join(home, "sessions"),
     permissions: join(home, "permissions.json"),
     sources: join(home, "sources.json"),
+    assistantAnswers: join(home, "assistant-answers.json"),
     memory: join(home, "memory"),
     run: join(home, "run"),
   };

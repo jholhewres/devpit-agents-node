@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import {
+  type AskAction,
   DEVPIT_MCP_NAME,
   type PermissionLevel,
   PROTOCOL_MAJOR,
@@ -14,7 +15,7 @@ import {
   sessionStart as sessionStartSchema,
 } from "@devpit/protocol";
 import { z } from "zod";
-import { canonical } from "../allowlist.ts";
+import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -34,6 +35,7 @@ import type { DevpitNode } from "../node.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { childEnv } from "../turns.ts";
+import { AGENT_APPROVABLE, classifyAsk } from "./action.ts";
 import { type AskOption, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
@@ -105,7 +107,7 @@ type Live = {
   /** States reported since this node tracked it. */
   reported?: number;
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
-  ask?: { id: string; fingerprint: string; options: AskOption[] };
+  ask?: { id: string; fingerprint: string; options: AskOption[]; action: AskAction };
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { fingerprint: string; at: number };
   /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
@@ -136,6 +138,8 @@ export type SessionsOptions = {
   briefFallbackMs?: number;
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
   permissions: PermissionPolicy;
+  /** The operator's consent to the Assistant answering prompts for them; without it, never. */
+  assistantAnswers?: { allowed(): Promise<boolean> };
   /** Which of the CLI's own settings sessions load; without it, only the operator's (`user`). */
   sources?: { get(): Promise<SourceChoice> };
   /** Runs `claude --help` for the permission modes the CLI offers. */
@@ -297,6 +301,7 @@ export class Sessions {
               id: s.ask.id,
               kind: "permission" as const,
               options: s.ask.options.map((o) => o.choice),
+              action: s.ask.action,
             },
           }
         : {}),
@@ -862,6 +867,7 @@ export class Sessions {
       id: `ask-${randomBytes(9).toString("base64url")}`,
       fingerprint: parsed.fingerprint,
       options,
+      action: classifyAsk(parsed, tryCanonical(s.start.folder) ?? s.start.folder),
     };
     if (!quiet) this.state(s, "waiting", parsed.question);
   }
@@ -873,14 +879,22 @@ export class Sessions {
   async answer(m: SessionAnswer): Promise<void> {
     const refuse = (code: string, message: string) =>
       this.options.node.sendError({ code, message }, m.id, m.sessionId);
-    if (m.by.kind !== "operator")
-      return refuse("not_operator", "Only the operator answers a session's permission prompt.");
+    const agent = m.by.kind === "agent";
+    if (m.by.kind !== "operator" && !(agent && m.onBehalfOf?.kind === "operator" && m.basis))
+      return refuse(
+        "not_operator",
+        "Only the operator, or an agent on the operator's behalf with its basis, answers a session's permission prompt.",
+      );
     const s = this.live.get(m.sessionId);
     const ask = s?.ask;
     if (!s || s.ending || !ask || ask.id !== m.askId)
       return refuse("ask_closed", "That permission prompt is no longer open.");
     const option = ask.options.find((o) => o.choice === m.choice);
     if (!option) return refuse("choice_not_offered", "That prompt does not offer this answer.");
+    if (agent) {
+      const why = await this.agentRefusal(s, ask, m);
+      if (why) return refuse("needs_operator", why);
+    }
     if (option.grants && above(option.grants, (await this.options.permissions.get()).ceiling))
       return refuse("above_ceiling", `The node's ceiling does not allow "${option.text}".`);
     // Taken before any key goes out: a second answer to the same prompt finds it closed.
@@ -906,8 +920,35 @@ export class Sessions {
       by: m.by.kind,
       ...(m.by.id ? { byId: m.by.id } : {}),
       ...(m.by.name ? { byName: m.by.name } : {}),
+      ...(agent ? { onBehalfOf: m.onBehalfOf?.id ?? "operator" } : {}),
+      ...(m.basis ? { basis: m.basis.kind, basisRef: m.basis.ref } : {}),
+      action: ask.action.kind,
+      inScope: ask.action.inScope,
     });
     this.state(s, "busy");
+  }
+
+  /**
+   * Why the node leaves an agent's answer to the operator, if it does: the
+   * operator has not allowed it here, the session is not of an Assistant chain,
+   * it would switch the mode, or a `yes` would allow more than a read, test,
+   * edit or local commit in scope. A `no` is always taken.
+   */
+  private async agentRefusal(
+    s: Live,
+    ask: NonNullable<Live["ask"]>,
+    m: SessionAnswer,
+  ): Promise<string | undefined> {
+    if (!(await this.options.assistantAnswers?.allowed()))
+      return "The operator has not allowed the Assistant to answer permission prompts on this node.";
+    if (s.start.chain !== "assistant")
+      return "This session is not in a chain the Assistant started: the operator answers it.";
+    if (m.choice === "yes_auto") return "Only the operator switches a session's mode.";
+    if (m.choice === "no") return undefined;
+    const { kind, inScope, summary } = ask.action;
+    if (!AGENT_APPROVABLE.includes(kind) || !inScope)
+      return `The node leaves this to the operator: ${kind}${inScope ? "" : ", outside the session's folder"} (${summary.slice(0, 200)}).`;
+    return undefined;
   }
 
   /** Moves the dialog's selection to option `index` and confirms it, while it is still that dialog. */

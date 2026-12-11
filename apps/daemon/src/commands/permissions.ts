@@ -1,18 +1,39 @@
-import { above, CLI_MODE, PermissionError, PermissionPolicy } from "@devpit/node-core";
+import {
+  AssistantAnswers,
+  above,
+  CLI_MODE,
+  PermissionError,
+  PermissionPolicy,
+} from "@devpit/node-core";
 import { permissionLevel } from "@devpit/protocol";
 import type { Command } from "../context.ts";
 
 const LEVELS = permissionLevel.options.join(" | ");
-const USAGE = `Usage: devpit-node permissions [show | default LEVEL | ceiling LEVEL]
+const USAGE = `Usage: devpit-node permissions [show | default LEVEL | ceiling LEVEL | assistant-answers [allow|deny]]
 Levels, lowest first: ${LEVELS}`;
 
 export const permissionsCommand: Command = async (args, ctx) => {
-  const [action, value] = args;
+  const [action, value, ...rest] = args;
   const policy = new PermissionPolicy(ctx.paths.permissions);
   const current = await policy.get();
+  const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   if (action === undefined || action === "show") {
     ctx.out(`default  ${current.default} (${CLI_MODE[current.default]})`);
     ctx.out(`ceiling  ${current.ceiling} (${CLI_MODE[current.ceiling]})`);
+    ctx.out(`assistant-answers  ${(await answers.allowed()) ? "allow" : "deny"}`);
+    return 0;
+  }
+  if (action === "assistant-answers") {
+    if (rest.length || (value !== undefined && value !== "allow" && value !== "deny")) {
+      ctx.err(USAGE);
+      return 2;
+    }
+    if (value) await answers.set(value === "allow");
+    ctx.out(
+      (await answers.allowed())
+        ? "The Assistant may answer permission prompts for you in sessions of its chains: yes or no, and yes only to reads, tests, edits and local commits in scope. Everything else still comes to you."
+        : "Only you answer permission prompts: the Assistant's answers are refused.",
+    );
     return 0;
   }
   const level = permissionLevel.safeParse(value);

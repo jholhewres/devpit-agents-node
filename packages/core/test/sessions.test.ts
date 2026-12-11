@@ -43,10 +43,13 @@ let sessionEnv: Record<string, string | undefined>;
 let bin: string;
 /** What the sessions logged, in the order they did. */
 let logged: string[];
+/** The operator's consent to the Assistant answering prompts, as the node reads it. */
+let answersAllowed = false;
 
 beforeEach(async () => {
   if (!hasTmux) return;
   logged = [];
+  answersAllowed = false;
   home = await tempHome("dpn-sess-");
   root = await realpath(home.home);
   work = join(root, "work", "app");
@@ -85,6 +88,7 @@ beforeEach(async () => {
     sessionsDir: paths.sessions,
     permissions: new PermissionPolicy(paths.permissions),
     sources: new SettingSources(paths.sources),
+    assistantAnswers: { allowed: async () => answersAllowed },
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
@@ -423,6 +427,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       (await cloud.waitFor("session.state", (m) => m.ask !== undefined, 10_000)).ask as {
         id: string;
         options: string[];
+        action?: { kind: string; inScope: boolean; summary: string };
       };
     const chose = () => Bun.file(join(root, "claude.chose")).text();
 
@@ -506,6 +511,91 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       expect((await cloud.waitFor("error", (m) => m.re === "a1")).code).toBe("above_ceiling");
       expect(await chose().catch(() => "none")).toBe("none");
     }, 40_000);
+
+    describe("by the Assistant, for the operator", () => {
+      const byAgent = (
+        askId: string,
+        choice: SessionAnswer["choice"],
+        id = "g1",
+        basis: SessionAnswer["basis"] = { kind: "chat", ref: "msg1" },
+      ): SessionAnswer => ({
+        ...answer(askId, choice, id, "agent"),
+        by: { kind: "agent", id: "assistant1", name: "Assistant" },
+        onBehalfOf: { kind: "operator", id: "u1" },
+        ...(basis ? { basis } : {}),
+      });
+      const chained = (overrides: Partial<SessionStart> = {}) =>
+        start({ brief: "please-permission", chain: "assistant", ...overrides });
+
+      test("with the node's consent, in an Assistant chain, a yes to a read in scope is applied and logged with its basis", async () => {
+        answersAllowed = true;
+        cloud.send(chained());
+        const ask = await asked();
+        expect(ask).toMatchObject({
+          action: { kind: "read", inScope: true, summary: "echo step-1" },
+        });
+        cloud.send(byAgent(ask.id, "yes", "g1", { kind: "rule", ref: "rule7" }));
+        await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
+        await until(() => logged.some((l) => l.includes("permission prompt answered")), 5000);
+        const line = logged.find((l) => l.includes("permission prompt answered")) ?? "";
+        expect(line).toContain('by="agent" byId="assistant1"');
+        expect(line).toContain('onBehalfOf="u1" basis="rule" basisRef="rule7"');
+        expect(line).toContain('action="read" inScope=true');
+      }, 40_000);
+
+      test("abuse case: without the node's consent, or outside an Assistant chain, the operator answers", async () => {
+        cloud.send(chained());
+        const first = await asked();
+        cloud.send(byAgent(first.id, "yes", "g1"));
+        const off = await cloud.waitFor("error", (m) => m.re === "g1");
+        expect(off.code).toBe("needs_operator");
+        expect(off.message).toContain("not allowed the Assistant");
+        answersAllowed = true;
+        cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+        await cloud.waitFor("session.ended");
+        // A session the operator opened: no chain.
+        cloud.send(start({ id: "req2", sessionId: "s2", brief: "please-permission" }));
+        const own = await cloud.waitFor(
+          "session.state",
+          (m) => m.sessionId === "s2" && m.ask !== undefined,
+          10_000,
+        );
+        cloud.send({ ...byAgent(own.ask?.id ?? "", "no", "g2"), sessionId: "s2" });
+        expect((await cloud.waitFor("error", (m) => m.re === "g2")).code).toBe("needs_operator");
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 40_000);
+
+      test("abuse case: a critical action is never approved by an agent, whatever the basis; a no is taken", async () => {
+        answersAllowed = true;
+        sessionEnv.FAKE_COMMAND = "git push --force origin main";
+        cloud.send(chained());
+        const ask = await asked();
+        expect(ask).toMatchObject({ action: { kind: "push" } });
+        cloud.send(byAgent(ask.id, "yes", "g1", { kind: "chat", ref: "msg9" }));
+        const refused = await cloud.waitFor("error", (m) => m.re === "g1");
+        expect(refused.code).toBe("needs_operator");
+        expect(refused.message).toContain("push");
+        expect(await chose().catch(() => "none")).toBe("none");
+        cloud.send(byAgent(ask.id, "no", "g2"));
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+      }, 40_000);
+
+      test("abuse case: an agent never switches the mode, and needs a basis and the operator it answers for", async () => {
+        answersAllowed = true;
+        sessionEnv.FAKE_PERMISSION = "edit";
+        cloud.send(chained());
+        const ask = await asked();
+        expect(ask.options).toContain("yes_auto");
+        cloud.send(byAgent(ask.id, "yes_auto", "g1"));
+        expect((await cloud.waitFor("error", (m) => m.re === "g1")).code).toBe("needs_operator");
+        const { basis: _basis, ...baseless } = byAgent(ask.id, "yes", "g2");
+        cloud.send(baseless);
+        expect((await cloud.waitFor("error", (m) => m.re === "g2")).code).toBe("not_operator");
+        cloud.send({ ...byAgent(ask.id, "yes", "g3"), onBehalfOf: { kind: "agent", id: "x" } });
+        expect((await cloud.waitFor("error", (m) => m.re === "g3")).code).toBe("not_operator");
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 40_000);
+    });
 
     test("abuse case: no prompt on screen, no answer", async () => {
       cloud.send(start());

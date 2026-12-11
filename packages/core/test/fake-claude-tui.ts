@@ -102,7 +102,7 @@ async function permission() {
   const step = ++prompts;
   const render = () =>
     process.stdout.write(
-      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file" : "Bash command") + "\\n echo step-" + step + "\\n " + question + "\\n" +
+      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : (process.env.FAKE_COMMAND || "echo step-" + step)) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +
         options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o).join("\\n") +
         "\\n\\n tab to amend \\u00b7 esc to cancel\\n",
     );
