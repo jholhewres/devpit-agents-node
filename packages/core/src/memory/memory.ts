@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { MemoryCategory, MemoryScopeKind } from "@devpit/protocol";
@@ -63,6 +62,7 @@ export class Memory {
   private readonly log: Logger;
   private refusalLogged = new Map<string, number>();
   private prepared = new Set<string>();
+  private loading: Promise<Record<string, string>> | undefined;
   private writes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: MemoryOptions) {
@@ -79,10 +79,6 @@ export class Memory {
   }
 
   /**
-   * The id index, the scope boundary. A file that cannot be read or parsed
-   * fails closed: rewriting it would drop every memory's owner.
-   */
-  /**
    * A scope's folder, made a git root: Anchored tells projects apart only by
    * git root, and keeps, merges and searches memories per project. Plain
    * folders would share one pool across every scope.
@@ -91,7 +87,8 @@ export class Memory {
     const dir = this.scopeDir(scope);
     if (this.prepared.has(dir)) return dir;
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    if (this.options.gitScopes !== false && !existsSync(join(dir, ".git"))) {
+    // `git init` again on a repository only completes it, so a half-made one is repaired.
+    if (this.options.gitScopes !== false) {
       const env = this.options.env ?? process.env;
       const git = Bun.which("git", { PATH: env.PATH ?? "" });
       if (!git) throw new Error("git not found: memory scopes cannot be kept apart");
@@ -113,25 +110,36 @@ export class Memory {
     return next;
   }
 
-  private async loadIds(): Promise<Record<string, string>> {
-    if (!this.ids) {
-      const path = join(this.options.dir, "index.json");
-      let data: unknown;
-      try {
-        data = await readJson(path);
-      } catch (error) {
-        this.log.error("memory index unreadable; memory is off until it is fixed", {
-          error: (error as Error).message,
-        });
-        throw error;
-      }
-      const parsed = index.safeParse(data ?? {});
-      if (!parsed.success) {
-        this.log.error("memory index invalid; memory is off until it is fixed", { path });
-        throw new Error(`Invalid memory index at ${path}`);
-      }
-      this.ids = parsed.data;
+  /**
+   * The id index, the scope boundary. A file that cannot be read or parsed
+   * fails closed: rewriting it would drop every memory's owner. Loaded once,
+   * so a search and a save starting together share one copy.
+   */
+  private loadIds(): Promise<Record<string, string>> {
+    if (this.ids) return Promise.resolve(this.ids);
+    this.loading ??= this.readIds().finally(() => {
+      this.loading = undefined;
+    });
+    return this.loading;
+  }
+
+  private async readIds(): Promise<Record<string, string>> {
+    const path = join(this.options.dir, "index.json");
+    let data: unknown;
+    try {
+      data = await readJson(path);
+    } catch (error) {
+      this.log.error("memory index unreadable; memory is off until it is fixed", {
+        error: (error as Error).message,
+      });
+      throw error;
     }
+    const parsed = index.safeParse(data ?? {});
+    if (!parsed.success) {
+      this.log.error("memory index invalid; memory is off until it is fixed", { path });
+      throw new Error(`Invalid memory index at ${path}`);
+    }
+    this.ids ??= parsed.data;
     return this.ids;
   }
 

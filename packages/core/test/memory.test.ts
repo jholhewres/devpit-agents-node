@@ -175,6 +175,14 @@ describe("abuse cases", () => {
     expect(hits.map((h) => h.content)).toContain("Standing rule: answer in English");
   });
 
+  test("without Anchored, a node restart keeps saving: in-process ids never repeat", async () => {
+    const dir = join(home.home, "restart");
+    const first = new Memory({ backend: new InMemoryBackend(), dir, gitScopes: false });
+    expect((await first.save(assistant, "operator", "before restart", "fact")).ok).toBe(true);
+    const second = new Memory({ backend: new InMemoryBackend(), dir, gitScopes: false });
+    expect((await second.save(normal, "agent", "after restart", "fact")).ok).toBe(true);
+  });
+
   test("an index that cannot be read turns memory off instead of being rewritten", async () => {
     const dir = join(home.home, "broken");
     await mkdir(dir, { recursive: true, mode: 0o700 });

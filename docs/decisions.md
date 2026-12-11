@@ -422,4 +422,10 @@ ADRs in `docs/adr/`. Newest last.
     be no project, and so match every project).
   - Saves, updates and forgets run one at a time, so the per-scope cap and
     the index see each write before the next. A full scope is logged.
+  - Without Anchored, in-process memory ids are random, so the index that
+    outlives a restart never names a new memory's id. The index is loaded
+    once even when a search and a save start together.
+  - The per-scope cap stays per scope: one process of a task or project can
+    fill that shared scope for the others (accepted for the MVP; it cannot
+    touch the operator or another agent's scope).
 

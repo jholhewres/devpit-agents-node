@@ -25,7 +25,9 @@ export class InMemoryBackend implements MemoryBackend {
   private next = 0;
 
   async save(scopeDir: string, content: string, category: MemoryCategory): Promise<string> {
-    const id = `m${(this.next++).toString(16).padStart(8, "0")}`;
+    // Unique across restarts: the node's index outlives an in-process store.
+    const id = `m${crypto.randomUUID().replace(/-/g, "")}`;
+    this.next++;
     this.items.set(id, { scopeDir, content, category, at: this.next });
     return id;
   }
