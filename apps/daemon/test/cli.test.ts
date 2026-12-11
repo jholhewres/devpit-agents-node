@@ -61,6 +61,34 @@ describe("service", () => {
     );
   });
 
+  test("abuse case: a service value cannot add directives to the unit", async () => {
+    await fakeBin(bin, "systemctl", "exit 0");
+    const config = join(dir, "config");
+    const unitPath = join(config, "systemd", "user", "devpit-node.service");
+    const env = { XDG_CONFIG_HOME: config, DEVPIT_NODE_PLATFORM: "linux" };
+    // A newline in PATH, and relative entries, are dropped from the unit.
+    const path = `${bin}:/usr/bin:/bin:relative/bin:/x\nExecStartPre=/bin/sh -c evil`;
+    expect(cli(["service", "install"], { ...env, PATH: path }).code).toBe(0);
+    const unit = await readFile(unitPath, "utf8");
+    expect(unit).not.toContain("ExecStartPre");
+    expect(unit).toContain(`Environment="PATH=${bin}:/usr/bin:/bin"`);
+    // A control character in a value the unit needs refuses the install.
+    await rm(unitPath);
+    const refused = cli(["service", "install"], {
+      ...env,
+      DEVPIT_NODE_HOME: `${home}\nExecStartPre=/bin/sh -c evil`,
+    });
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("control characters");
+    expect(await Bun.file(unitPath).exists()).toBe(false);
+  });
+
+  test("service install off Linux is refused without writing anything", async () => {
+    const r = cli(["service", "install"], { DEVPIT_NODE_PLATFORM: "darwin" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("Linux only");
+  });
+
   test("service uninstall disables and removes the unit", async () => {
     await fakeBin(bin, "systemctl", "exit 0");
     const env = { XDG_CONFIG_HOME: join(dir, "config"), DEVPIT_NODE_PLATFORM: "linux" };
@@ -113,6 +141,19 @@ describe("doctor", () => {
     expect(r.out).toMatch(/FAIL\s+claude login/);
     expect(r.out).toMatch(/warn\s+paired/);
     expect(r.out).toMatch(/warn\s+folders/);
+  });
+
+  test("doctor exits non-zero when claude is installed but not logged in", async () => {
+    await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
+    await fakeBin(
+      bin,
+      "claude",
+      `[ "$1" = "--version" ] && echo "2.1.345 (Claude Code)" || echo '{"loggedIn":false}'`,
+    );
+    const r = cli(["doctor"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/ok\s+claude\s/);
+    expect(r.out).toMatch(/FAIL\s+claude login/);
   });
 
   test("doctor passes with tmux and a logged-in claude", async () => {

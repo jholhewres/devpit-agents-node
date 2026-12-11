@@ -5,7 +5,6 @@ import { exec } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 
 const UNIT = "devpit-node.service";
-const LABEL = "app.devpit.node";
 
 /** How to start this same program with `run`: the compiled binary, or bun plus the entry file. */
 export function runCommandLine(): string[] {
@@ -13,7 +12,17 @@ export function runCommandLine(): string[] {
   return compiled ? [process.execPath, "run"] : [process.execPath, Bun.main, "run"];
 }
 
+/** A control character would end the line and start a directive of its own. */
+function hasControl(value: string): boolean {
+  for (const ch of value) {
+    const code = ch.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function systemdQuote(value: string): string {
+  if (hasControl(value)) throw new Error("A service value cannot hold control characters.");
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
 }
 
@@ -22,6 +31,12 @@ function serviceEnv(ctx: CommandContext): Record<string, string> {
   for (const key of ["PATH", "DEVPIT_NODE_HOME", "DEVPIT_NODE_CLOUD"]) {
     const value = ctx.env[key];
     if (value) env[key] = value;
+  }
+  // The service runs from another folder: only absolute, plain PATH entries keep their meaning.
+  if (env.PATH) {
+    const path = env.PATH.split(":").filter((e) => e.startsWith("/") && !hasControl(e));
+    if (path.length) env.PATH = [...new Set(path)].join(":");
+    else delete env.PATH;
   }
   return env;
 }
@@ -47,48 +62,6 @@ export function systemdUnit(command: string[], env: Record<string, string>): str
   return lines.join("\n");
 }
 
-function xmlEscape(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-export function launchdPlist(
-  command: string[],
-  env: Record<string, string>,
-  logPath: string,
-): string {
-  const args = command.map((a) => `    <string>${xmlEscape(a)}</string>`).join("\n");
-  const vars = Object.entries(env)
-    .map(([k, v]) => `    <key>${xmlEscape(k)}</key>\n    <string>${xmlEscape(v)}</string>`)
-    .join("\n");
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-${args}
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-${vars}
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardErrorPath</key>
-  <string>${xmlEscape(logPath)}</string>
-</dict>
-</plist>
-`;
-}
-
 async function step(ctx: CommandContext, cmd: string[]): Promise<boolean> {
   const result = await exec(cmd, { env: ctx.env, timeoutMs: 30_000 });
   if (result.code !== 0) {
@@ -106,8 +79,15 @@ export const serviceCommand: Command = async (args, ctx) => {
     const dir = join(ctx.env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user");
     const unitPath = join(dir, UNIT);
     if (action === "install") {
+      let unit: string;
+      try {
+        unit = systemdUnit(runCommandLine(), serviceEnv(ctx));
+      } catch (error) {
+        ctx.err(`Cannot write the service: ${(error as Error).message}`);
+        return 1;
+      }
       await mkdir(dir, { recursive: true });
-      await writeFile(unitPath, systemdUnit(runCommandLine(), serviceEnv(ctx)), { mode: 0o644 });
+      await writeFile(unitPath, unit, { mode: 0o644 });
       if (!(await step(ctx, ["systemctl", "--user", "daemon-reload"]))) return 1;
       if (!(await step(ctx, ["systemctl", "--user", "enable", "--now", UNIT]))) return 1;
       ctx.out(`Installed and started ${unitPath}`);
@@ -122,27 +102,11 @@ export const serviceCommand: Command = async (args, ctx) => {
       ctx.out(`Removed ${unitPath}`);
       return 0;
     }
-  } else if (platform === "darwin") {
-    const plistPath = join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
-    const uid = String(process.getuid?.() ?? "");
-    if (action === "install") {
-      await mkdir(join(home, "Library", "LaunchAgents"), { recursive: true });
-      const log = join(ctx.paths.home, "node.log");
-      await writeFile(plistPath, launchdPlist(runCommandLine(), serviceEnv(ctx), log), {
-        mode: 0o644,
-      });
-      if (!(await step(ctx, ["launchctl", "bootstrap", `gui/${uid}`, plistPath]))) return 1;
-      ctx.out(`Installed and started ${plistPath}`);
-      return 0;
-    }
-    if (action === "uninstall") {
-      await step(ctx, ["launchctl", "bootout", `gui/${uid}/${LABEL}`]);
-      await rm(plistPath, { force: true });
-      ctx.out(`Removed ${plistPath}`);
-      return 0;
-    }
   } else {
-    ctx.err(`Unsupported platform for a service: ${platform}`);
+    // macOS packaging is outside the MVP: there, `devpit-node run` runs the node.
+    ctx.err(
+      `A service is installed on Linux only for now (not ${platform}); use \`devpit-node run\`.`,
+    );
     return 1;
   }
   ctx.err("Usage: devpit-node service <install | uninstall>");

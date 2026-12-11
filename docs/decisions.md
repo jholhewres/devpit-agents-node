@@ -216,7 +216,16 @@ ADRs in `docs/adr/`. Newest last.
   - A name that cannot be checked for any reason other than "not there"
     (a folder the node cannot search) is refused.
   - A failing change callback cannot stop later reloads.
-- 2026-12-11 · `devpit-node service install` writes a user service (a systemd
-  user unit with `Restart=always`, or a launchd agent on macOS); nothing needs
-  sudo. Starting at boot without a login needs `loginctl enable-linger`, which
+- 2026-12-11 · `devpit-node service install` writes a systemd user unit with
+  `Restart=always`; nothing needs sudo. Starting at boot without a login needs `loginctl enable-linger`, which
   only the operator runs.
+- 2026-12-11 · Item 9 review:
+  - `service install` is Linux only. macOS packaging is outside the MVP, so
+    the launchd branch was dropped; on macOS, `devpit-node run` runs the
+    node.
+  - Unit values cannot hold control characters (they would add directives),
+    and the unit keeps only absolute PATH entries.
+  - `doctor` fails when claude is installed but not logged in.
+  - Accepted for now: `status` and `doctor` show a refused credentials or
+    allow-list file as "not paired" or "0 folders", and the single-instance
+    check is pid-only (a reused pid after a crash needs a manual restart).
