@@ -1,0 +1,45 @@
+import { z } from "zod";
+import { entityId, message, protocolVersion } from "./envelope.ts";
+
+export const nodeOs = z.enum(["linux", "darwin"]);
+export const nodeArch = z.enum(["x64", "arm64"]);
+
+/**
+ * Node → cloud, first message on a connection. The node token travels in the
+ * upgrade request's `Authorization: Bearer` header, never in a message.
+ */
+export const hello = message("hello", {
+  protocol: protocolVersion,
+  node: z.object({
+    version: z.string().min(1).max(64),
+    os: nodeOs,
+    arch: nodeArch,
+  }),
+  capabilities: z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(64),
+});
+
+/** Cloud → node: the connection is accepted. */
+export const welcome = message("welcome", {
+  nodeId: entityId,
+  accountId: entityId,
+  heartbeatSec: z.number().int().min(5).max(300),
+});
+
+export const refusedReason = z.enum(["invalid_token", "revoked", "outdated", "replaced"]);
+
+/** Cloud → node: the connection is refused; the cloud closes it after sending this. */
+export const refused = message("refused", {
+  reason: refusedReason,
+  message: z.string().max(500).optional(),
+});
+
+/** Cloud → node keepalive; the node answers `pong` with `re` set to the ping's `id`. */
+export const ping = message("ping", {});
+export const pong = message("pong", {});
+
+export type Hello = z.infer<typeof hello>;
+export type Welcome = z.infer<typeof welcome>;
+export type Refused = z.infer<typeof refused>;
+export type RefusedReason = z.infer<typeof refusedReason>;
+export type Ping = z.infer<typeof ping>;
+export type Pong = z.infer<typeof pong>;

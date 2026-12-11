@@ -1,0 +1,37 @@
+{
+  "grantRequest": {
+    "protocol": "1.0",
+    "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+    "name": "op-laptop",
+    "os": "linux",
+    "arch": "x64",
+    "version": "0.1.0"
+  },
+  "grantResponse": {
+    "grantId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3C",
+    "userCode": "WDJB-MJHT",
+    "verificationUri": "http://127.0.0.1:8787/pair",
+    "verificationUriComplete": "http://127.0.0.1:8787/pair?code=WDJB-MJHT",
+    "pollSecret": "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3",
+    "interval": 5,
+    "expiresIn": 600
+  },
+  "pollRequest": {
+    "grantId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3C",
+    "pollSecret": "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3"
+  },
+  "pollResponses": [
+    { "status": "pending" },
+    { "status": "slow_down", "interval": 10 },
+    {
+      "status": "approved",
+      "nodeId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3A",
+      "accountId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3B",
+      "token": "dpn_Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5",
+      "devices": []
+    },
+    { "status": "denied" },
+    { "status": "expired" }
+  ],
+  "httpError": { "error": "grant_not_found" }
+}
