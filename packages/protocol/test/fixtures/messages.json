@@ -1,0 +1,232 @@
+{
+  "cloudToNode": {
+    "settings.set": {
+      "v": 1,
+      "type": "settings.set",
+      "id": "s1",
+      "version": 4,
+      "settings": { "name": "studio", "limits": { "maxSessions": 3 } }
+    },
+    "allowlist.set": {
+      "v": 1,
+      "type": "allowlist.set",
+      "id": "a1",
+      "version": 2,
+      "folders": ["/home/op/work/app"],
+      "deviceId": "dev1",
+      "nonce": "n1",
+      "signature": "sig"
+    },
+    "turn.start": {
+      "v": 1,
+      "type": "turn.start",
+      "id": "t1",
+      "turnId": "turn1",
+      "taskId": "task1",
+      "agent": {
+        "id": "agent1",
+        "type": "assistant",
+        "name": "Main assistant",
+        "prompt": "You are the operator's right hand.",
+        "cli": "claude",
+        "model": "sonnet",
+        "cliSessionId": "3f1c2d7e-0000-4000-8000-000000000001"
+      },
+      "input": { "source": "operator", "text": "Ask the dev agent to fix the login bug in app." },
+      "project": { "id": "proj1", "name": "app", "folder": "/home/op/work/app" },
+      "company": { "id": "co1", "name": "Acme" },
+      "mcp": {
+        "servers": [
+          {
+            "name": "github",
+            "transport": "stdio",
+            "command": "github-mcp",
+            "args": ["--stdio"],
+            "env": { "GITHUB_TOKEN": "${secret:GITHUB_TOKEN}" }
+          },
+          {
+            "name": "docs",
+            "transport": "http",
+            "url": "https://docs.example.com/mcp",
+            "headers": {}
+          }
+        ],
+        "loadCliServers": false
+      }
+    },
+    "turn.cancel": { "v": 1, "type": "turn.cancel", "id": "t2", "turnId": "turn1" },
+    "tool.result": {
+      "v": 1,
+      "type": "tool.result",
+      "re": "c1",
+      "ok": true,
+      "content": [{ "type": "text", "text": "Created agent dev (technical)." }],
+      "data": false
+    },
+    "session.start": {
+      "v": 1,
+      "type": "session.start",
+      "id": "ss1",
+      "sessionId": "sess1",
+      "agentId": "agent2",
+      "taskId": "task2",
+      "folder": "/home/op/work/app",
+      "cli": "claude",
+      "purpose": "task",
+      "brief": "Fix the login bug; run the tests; report.",
+      "project": { "id": "proj1", "name": "app", "folder": "/home/op/work/app" },
+      "mcp": { "servers": [], "loadCliServers": false }
+    },
+    "session.stop": { "v": 1, "type": "session.stop", "id": "ss2", "sessionId": "sess1" },
+    "session.send": {
+      "v": 1,
+      "type": "session.send",
+      "id": "ss3",
+      "sessionId": "sess1",
+      "kind": "peer",
+      "text": "The API branch is merged.",
+      "from": { "kind": "session", "id": "sess2", "name": "api" }
+    },
+    "session.read": {
+      "v": 1,
+      "type": "session.read",
+      "id": "ss4",
+      "sessionId": "sess1",
+      "lines": 80
+    },
+    "terminal.open": {
+      "v": 1,
+      "type": "terminal.open",
+      "id": "tm1",
+      "streamId": "st1",
+      "sessionId": "sess1",
+      "cols": 120,
+      "rows": 40
+    },
+    "terminal.input": { "v": 1, "type": "terminal.input", "streamId": "st1", "data": "bHMNCg==" },
+    "terminal.resize": {
+      "v": 1,
+      "type": "terminal.resize",
+      "streamId": "st1",
+      "cols": 100,
+      "rows": 30
+    },
+    "terminal.close": { "v": 1, "type": "terminal.close", "streamId": "st1" }
+  },
+  "nodeToCloud": {
+    "settings.state": {
+      "v": 1,
+      "type": "settings.state",
+      "version": 4,
+      "settings": {
+        "name": "studio",
+        "networkMode": "relay",
+        "os": "linux",
+        "arch": "x64",
+        "nodeVersion": "0.1.0",
+        "clis": [
+          {
+            "name": "claude",
+            "installed": true,
+            "path": "/usr/local/bin/claude",
+            "version": "2.1.345",
+            "loggedIn": true
+          }
+        ],
+        "tmux": { "installed": true, "version": "3.4" },
+        "allowList": { "folders": ["/home/op/work/app"], "signed": false },
+        "limits": { "maxSessions": 3, "maxTurns": 4 }
+      }
+    },
+    "node.health": {
+      "v": 1,
+      "type": "node.health",
+      "uptimeSec": 360,
+      "load1": 0.4,
+      "memory": { "totalMb": 32000, "freeMb": 12000 },
+      "clis": [{ "name": "claude", "installed": true, "loggedIn": true }],
+      "tmux": { "installed": true, "version": "3.4" },
+      "sessions": 1,
+      "turns": 0
+    },
+    "turn.event": {
+      "v": 1,
+      "type": "turn.event",
+      "turnId": "turn1",
+      "seq": 3,
+      "event": {
+        "kind": "tool_use",
+        "toolUseId": "tu1",
+        "name": "mcp__devpit__delegate",
+        "input": { "agentId": "agent2", "request": "Fix the login bug" }
+      }
+    },
+    "turn.done": {
+      "v": 1,
+      "type": "turn.done",
+      "turnId": "turn1",
+      "status": "ok",
+      "result": "Delegated to dev.",
+      "cliSessionId": "3f1c2d7e-0000-4000-8000-000000000001",
+      "usage": { "inputTokens": 1200, "outputTokens": 80, "costUsd": 0.01 },
+      "durationMs": 5400
+    },
+    "tool.call": {
+      "v": 1,
+      "type": "tool.call",
+      "id": "c1",
+      "process": {
+        "category": "assistant",
+        "accountId": "acc1",
+        "agentId": "agent1",
+        "taskId": "task1",
+        "turnId": "turn1"
+      },
+      "tool": "agent_create",
+      "args": { "type": "technical", "name": "dev", "prompt": "You fix bugs." }
+    },
+    "session.state": {
+      "v": 1,
+      "type": "session.state",
+      "sessionId": "sess1",
+      "state": "waiting",
+      "question": "Allow edit of src/login.ts?"
+    },
+    "session.screen": {
+      "v": 1,
+      "type": "session.screen",
+      "re": "ss4",
+      "sessionId": "sess1",
+      "lines": ["> fixing login", "✓ tests pass"]
+    },
+    "session.ended": {
+      "v": 1,
+      "type": "session.ended",
+      "sessionId": "sess1",
+      "reason": "exited",
+      "exitCode": 0,
+      "tail": "✓ tests pass\n$"
+    },
+    "terminal.output": {
+      "v": 1,
+      "type": "terminal.output",
+      "streamId": "st1",
+      "seq": 0,
+      "data": "G1sySg=="
+    },
+    "terminal.closed": {
+      "v": 1,
+      "type": "terminal.closed",
+      "streamId": "st1",
+      "reason": "session_ended"
+    },
+    "error": {
+      "v": 1,
+      "type": "error",
+      "re": "a1",
+      "code": "allowlist_unsigned",
+      "message": "This node only accepts folders added on the node itself.",
+      "subject": "a1"
+    }
+  }
+}

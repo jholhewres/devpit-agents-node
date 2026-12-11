@@ -1,11 +1,69 @@
 import { z } from "zod";
 import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
 import { hello, ping, pong, refused, welcome } from "./handshake.ts";
+import {
+  allowlistSet,
+  errorMessage,
+  nodeHealth,
+  sessionEnded,
+  sessionRead,
+  sessionScreen,
+  sessionSend,
+  sessionStart,
+  sessionState,
+  sessionStop,
+  settingsSet,
+  settingsState,
+  terminalClose,
+  terminalClosed,
+  terminalInput,
+  terminalOpen,
+  terminalOutput,
+  terminalResize,
+  toolCall,
+  toolResult,
+  turnCancel,
+  turnDone,
+  turnEventMessage,
+  turnStart,
+} from "./messages.ts";
 
 /** Every message the cloud sends a node. */
-export const cloudToNode = z.discriminatedUnion("type", [welcome, refused, ping]);
+export const cloudToNode = z.discriminatedUnion("type", [
+  welcome,
+  refused,
+  ping,
+  settingsSet,
+  allowlistSet,
+  turnStart,
+  turnCancel,
+  toolResult,
+  sessionStart,
+  sessionStop,
+  sessionSend,
+  sessionRead,
+  terminalOpen,
+  terminalInput,
+  terminalResize,
+  terminalClose,
+]);
+
 /** Every message a node sends the cloud. */
-export const nodeToCloud = z.discriminatedUnion("type", [hello, pong]);
+export const nodeToCloud = z.discriminatedUnion("type", [
+  hello,
+  pong,
+  settingsState,
+  nodeHealth,
+  turnEventMessage,
+  turnDone,
+  toolCall,
+  sessionState,
+  sessionScreen,
+  sessionEnded,
+  terminalOutput,
+  terminalClosed,
+  errorMessage,
+]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;
 export type NodeToCloud = z.infer<typeof nodeToCloud>;

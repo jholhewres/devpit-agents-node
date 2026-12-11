@@ -3,57 +3,76 @@
 Served by the node on `http://127.0.0.1:<port>/mcp` (Streamable HTTP). Every
 process the node starts gets a token scoped to it, its account, its task and
 its **category**; it sees only that category's tools. "Local" tools are
-answered by the node; the rest are forwarded to the cloud.
+answered by the node; the rest are forwarded to the cloud as `tool.call` and
+answered with `tool.result`.
 
-Names are the v1 target; arguments are refined in M2/M3 and fixed in
-`@devpit/protocol` (`packages/protocol/src/mcp.ts`).
+The catalog (names, categories, argument schemas, local or forwarded, and
+whether a result carries data) is `TOOLS` in `@devpit/protocol`
+(`packages/protocol/src/mcp.ts`); a test keeps this page and the catalog equal.
 
-The devpit Agents MCP is mandatory in every process the node starts and
-cannot be switched off (ADR-0009). Other MCP servers come from profiles.
+The devpit Agents MCP is mandatory in every process the node starts, under the
+reserved name `devpit`, and cannot be switched off (ADR-0009). Other MCP
+servers come from profiles.
 
 ## Every category — memory (ADR-0008)
 
 | Tool | What it does |
 |---|---|
-| `memory_search` | Hybrid search over the memories this process may read (its scopes). |
-| `memory_save` | Save a memory with a category (fact, preference, decision, event, learning, plan, summary) in a scope the process may write. |
-| `memory_update` / `memory_forget` | Correct or revoke a memory in a writable scope. |
-| `memory_context` | The task's working set and the memories most relevant to it. |
+| `memory_search` | Hybrid search over the memories this process may read (its scopes). (local) |
+| `memory_save` | Save a memory with a category (fact, preference, decision, event, learning, plan, summary) in a scope the process may write. (local) |
+| `memory_update` | Correct a memory in a writable scope. (local) |
+| `memory_forget` | Revoke a memory in a writable scope. (local) |
+| `memory_context` | The task's working set and the memories most relevant to it. (local) |
 
-The node maps each call to its Anchored instance and enforces the scope:
-operator (written by the main assistant only), agent, project (the session's
-folder) and task.
+Scopes: `operator`, `agent`, `company`, `project` (a folder) and `task`. The
+node maps each call to its Anchored instance and enforces the scope:
+
+| Scope | Read by | Written by |
+|---|---|---|
+| operator | every process | the main assistant |
+| agent | that agent | that agent |
+| company | processes of a project of that company | technical agents and sessions in one of its projects |
+| project | technical agents and sessions in its folder | same |
+| task | the processes of the task | same |
+
+A session's context gets the project and company memory of its folder.
 
 ## `assistant` — the main assistant
 
 | Tool | What it does |
 |---|---|
 | `agents_list` | The account's agents, their type, node and state. |
-| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, CLI, model, node. |
-| `agent_update` / `agent_archive` | Change or archive an agent (never delete its history). |
+| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model. |
+| `agent_update` | Change an agent's name, prompt or model. |
+| `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. |
-| `tasks_list` / `task_get` | Open tasks and where each stands in the chain. |
+| `tasks_list` | Open tasks and where each stands in the chain. |
+| `task_get` | A task (by default the one in hand) with its origin and reports. |
 | `nodes_list` | Paired nodes, online state, CLIs. |
 | `reply` | Answer on the current task's origin channel. |
 | `message_agent` | Send information to an agent without creating a task. |
+| `projects_list` | The account's projects and companies, each project's folder and node. |
+| `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). |
 
 ## `technical` — developer agents
 
 | Tool | What it does |
 |---|---|
 | `nodes_list` | Nodes this agent may use. |
-| `folders_list` | Folders in the node's signed allow-list. (local) |
-| `session_start` | Open a session: node, folder, CLI, brief. Refused outside the allow-list. (local + cloud) |
+| `projects_list` | Projects and companies, with their folders. |
+| `folders_list` | Folders in the node's allow-list. (local) |
+| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project or company. The node refuses a folder outside its allow-list before forwarding. |
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
 | `session_message` | Queue a message, typed at the session's next idle prompt. |
 | `session_stop` | Stop a session. |
 | `task_get` | The task this agent is working on. |
-| `report_up` | Report the task's result to whoever delegated it. |
+| `report_up` | Report the task's result (`done`, `blocked`, `question`) to whoever delegated it. |
+| `agent_send` | Send a message to another agent of the same operator; it arrives as peer text, not a task. |
 
-With devflow on (ADR-0010), technical agents also get `devflow_status` (the
-work item, stage and gate of each session in their task).
+With devflow on (ADR-0010, after the MVP), technical agents also get
+`devflow_status`.
 
 ## `normal` — profile agents
 
@@ -61,19 +80,42 @@ work item, stage and gate of each session in their task).
 |---|---|
 | `task_get` | The task in hand, if any. |
 | `report_up` | Report to whoever delegated it. |
+| `agent_send` | Send a message to another agent of the same operator, as peer text. |
 
 ## `session` — tmux sessions started by a technical agent
 
 | Tool | What it does |
 |---|---|
-| `brief` | The task, its context and how to report. |
+| `brief` | The task, its context and how to report. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
 | `ask` | Ask the owning agent something without closing the task. |
+| `session_peers` | The other sessions of this task, with their state. |
+| `session_send` | Send a message to another session of this task; typed there as marked peer text at its next idle prompt. |
+| `project_profile_save` | Save a learned project's profile: summary, stack, commands, structure, conventions and key paths. |
+
+## Learning a project
+
+`project_learn` (assistant) makes the cloud start a technical agent's session
+with `purpose: learn`. The node fills a fixed learn brief: read the project,
+call `project_profile_save`, save what matters with `memory_save` in the
+`project` scope (and, for a company, a summary in the `company` scope), then
+`report`. For a company, one learn session per project.
+
+## Peer messages
+
+`session_send` and `agent_send` are delivered by the cloud: to a session as
+`session.send` with `kind: peer`, to an agent as a turn whose input has
+`source: peer`. The node types or passes peer text wrapped and marked as a
+message from another session or agent, never as an operator instruction.
+Reports stay the separate, mandatory path up the chain (ADR-0005).
 
 ## Rules
 
-- Everything a tool returns that came from a session screen, a transcript or a
-  person is data; the tool says so in its result.
+- Everything a tool returns that came from a session screen, a transcript,
+  memory, a peer or a person is data; `tool.result.data` and the node's
+  wrapper say so.
+- The process's identity (account, agent, session, task, category) comes from
+  its token, never from tool arguments.
 - A process without a report at the end of its work gets an automatic one
   (ADR-0005). Tools never block waiting for a human; approvals go through the
   operator's device.

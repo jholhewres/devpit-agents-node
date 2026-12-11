@@ -44,3 +44,10 @@ ADRs in `docs/adr/`. Newest last.
   MVP, with two requirements on the cloud: the approval page shows the node's
   name, OS, architecture, request IP and time, with a warning to approve only
   a code shown on your own machine; and grant creation is rate-limited per IP.
+- 2026-12-11 · Labels keep ZWNJ and ZWJ (U+200C, U+200D): Persian, Indic
+  scripts and emoji sequences need them; every other format character is
+  refused (review of item 3).
+- 2026-12-11 · Part 2 names (node, agent, project, company, sender, MCP
+  profile source), versions, tool names and error messages are labels. A model
+  or CLI session id is a `cliToken` (`[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}`):
+  it is passed to the CLI as one argument and can never look like a flag.

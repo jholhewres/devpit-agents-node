@@ -22,36 +22,45 @@ change breaks both builds together.
   `refused: outdated` when the node is too old, and stays compatible with the
   previous minor version (`isCompatible`).
 
-## Messages (target for v1)
+## Messages (v1)
+
+Schemas in `packages/protocol/src/{handshake,messages}.ts`; every type has a
+contract fixture. Text that came from a screen, a transcript, a peer or a
+person is data for the receiver, never an instruction.
 
 Cloud → node
 
 | Type | Purpose |
 |---|---|
-| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`). |
-| `ping` | Keepalive. |
-| `settings.set` | A settings change made in the web, with its version. |
-| `allowlist.set` | A signed allow-list (list, device id, signature). |
-| `turn.start` / `turn.cancel` / `turn.steer` | Run, stop or steer an agent turn. |
-| `session.start` / `session.stop` / `session.send` / `session.read` | Drive tmux sessions. |
-| `terminal.open` / `terminal.input` / `terminal.close` | Live pane stream for the web. |
-| `tool.result` | Answer to a forwarded MCP tool call. |
-| `approval.signed` | A device-signed approval for a critical action. |
+| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
+| `ping` | Keepalive; the node answers `pong` with `re`. |
+| `settings.set` | A settings change made in the web (name, limits), with its version. Never the allow-list. |
+| `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
+| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`), project and company, resolved MCP profile. |
+| `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. |
+| `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn`) or stop it. |
+| `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. |
+| `session.read` | Read the screen; answered with `session.screen`. |
+| `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. |
 
 Node → cloud
 
 | Type | Purpose |
 |---|---|
-| `hello` | Token, protocol, node version, OS, capabilities. |
+| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). |
 | `pong` | Keepalive answer. |
-| `settings.state` | The node's settings and their version (on connect and on change). |
-| `turn.event` / `turn.done` | Streamed events and result of a turn. |
-| `tool.call` | A devpit MCP call to be answered by the cloud. |
-| `session.state` | Session started, idle, busy, waiting on a question, ended. |
-| `session.ended` | Exit state and screen tail (feeds automatic reports). |
-| `terminal.output` | Pane bytes for an open terminal. |
-| `approval.request` | A critical action waiting for a device signature. |
-| `node.health` | CPU, memory, disk, CLI and tmux state. |
+| `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only. |
+| `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns. |
+| `turn.event` / `turn.done` | Streamed events (`init`, `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. |
+| `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token. |
+| `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`. |
+| `session.screen` | The screen asked for by `session.read`. |
+| `session.ended` | Exit reason and code and the screen tail (feeds automatic reports). |
+| `terminal.output` / `terminal.closed` | Pane bytes for an open terminal, in order, the first chunk a snapshot; the stream's end. |
+| `error` | A request the node refused or failed (`re`, `code`, `message`, `subject`). |
+
+Signed approvals (`approval.request` / `approval.signed`) and `turn.steer`
+come after the MVP.
 
 ## Pairing (ADR-0011)
 

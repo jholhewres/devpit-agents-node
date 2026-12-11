@@ -1,0 +1,352 @@
+import { z } from "zod";
+import { cliToken, entityId, label } from "./envelope.ts";
+
+/** The set of devpit Agents MCP tools a process sees, by its role (ADR-0006). */
+export const toolCategory = z.enum(["assistant", "technical", "normal", "session"]);
+export type ToolCategory = z.infer<typeof toolCategory>;
+
+/** Where a memory belongs (ADR-0008, plus `company`). */
+export const memoryScopeKind = z.enum(["operator", "agent", "company", "project", "task"]);
+export type MemoryScopeKind = z.infer<typeof memoryScopeKind>;
+
+export const memoryCategory = z.enum([
+  "fact",
+  "preference",
+  "decision",
+  "event",
+  "learning",
+  "plan",
+  "summary",
+]);
+export type MemoryCategory = z.infer<typeof memoryCategory>;
+
+/** The name the devpit Agents MCP has in every process's MCP config; no profile may use it. */
+export const DEVPIT_MCP_NAME = "devpit";
+
+const ALL = ["assistant", "technical", "normal", "session"] as const;
+const shortText = z.string().min(1).max(8000);
+const reportStatus = z.enum(["done", "blocked", "question"]);
+
+type ToolSpec = {
+  description: string;
+  args: z.ZodObject;
+  categories: readonly ToolCategory[];
+  /** Answered by the node itself; otherwise forwarded to the cloud as `tool.call`. */
+  local: boolean;
+  /** Its result carries text from a screen, a transcript, a peer, memory or a person: data. */
+  data: boolean;
+};
+
+function tool(spec: ToolSpec): ToolSpec {
+  return spec;
+}
+
+export const TOOLS = {
+  memory_search: tool({
+    description: "Hybrid search over the memories this process may read.",
+    args: z.object({
+      query: z.string().min(1).max(2000),
+      scopes: z.array(memoryScopeKind).max(5).optional(),
+      category: memoryCategory.optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+    }),
+    categories: ALL,
+    local: true,
+    data: true,
+  }),
+  memory_save: tool({
+    description: "Save a memory with a category in a scope this process may write.",
+    args: z.object({ content: shortText, category: memoryCategory, scope: memoryScopeKind }),
+    categories: ALL,
+    local: true,
+    data: false,
+  }),
+  memory_update: tool({
+    description: "Correct a memory in a scope this process may write.",
+    args: z.object({
+      id: z.string().min(1).max(128),
+      content: shortText.optional(),
+      category: memoryCategory.optional(),
+    }),
+    categories: ALL,
+    local: true,
+    data: false,
+  }),
+  memory_forget: tool({
+    description: "Revoke a memory in a scope this process may write.",
+    args: z.object({ id: z.string().min(1).max(128) }),
+    categories: ALL,
+    local: true,
+    data: false,
+  }),
+  memory_context: tool({
+    description: "The task's working set and the memories most relevant to it.",
+    args: z.object({ query: z.string().max(2000).optional() }),
+    categories: ALL,
+    local: true,
+    data: true,
+  }),
+
+  agents_list: tool({
+    description: "The account's agents, their type, node and state.",
+    args: z.object({}),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  agent_create: tool({
+    description: "Create a normal or technical agent with a name and a prompt.",
+    args: z.object({
+      type: z.enum(["normal", "technical"]),
+      name: label(128).pipe(z.string().min(1)),
+      prompt: z.string().min(1).max(32_000),
+      model: cliToken.optional(),
+    }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  agent_update: tool({
+    description: "Change an agent's name, prompt or model.",
+    args: z.object({
+      agentId: entityId,
+      name: label(128).pipe(z.string().min(1)).optional(),
+      prompt: z.string().min(1).max(32_000).optional(),
+      model: cliToken.optional(),
+    }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  agent_archive: tool({
+    description: "Archive an agent; its history is kept.",
+    args: z.object({ agentId: entityId }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  delegate: tool({
+    description: "Hand a request to an agent as a child task; its answer comes back as a report.",
+    args: z.object({
+      agentId: entityId,
+      request: z.string().min(1).max(32_000),
+      projectId: entityId.optional(),
+    }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  tasks_list: tool({
+    description: "Open tasks and where each stands in the chain.",
+    args: z.object({ status: z.enum(["open", "done", "all"]).optional() }),
+    categories: ["assistant"],
+    local: false,
+    data: true,
+  }),
+  task_get: tool({
+    description: "A task (by default the one in hand) with its origin and reports.",
+    args: z.object({ taskId: entityId.optional() }),
+    categories: ["assistant", "technical", "normal"],
+    local: false,
+    data: true,
+  }),
+  nodes_list: tool({
+    description: "Paired nodes, their online state and CLIs.",
+    args: z.object({}),
+    categories: ["assistant", "technical"],
+    local: false,
+    data: false,
+  }),
+  reply: tool({
+    description: "Answer on the current task's origin channel.",
+    args: z.object({ text: z.string().min(1).max(64_000) }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  message_agent: tool({
+    description: "Send information to an agent without creating a task.",
+    args: z.object({ agentId: entityId, text: z.string().min(1).max(32_000) }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  projects_list: tool({
+    description: "The account's projects and companies, with each project's folder and node.",
+    args: z.object({}),
+    categories: ["assistant", "technical"],
+    local: false,
+    data: false,
+  }),
+  project_learn: tool({
+    description:
+      "Have a technical agent learn a project, or every project of a company, into memory.",
+    args: z
+      .object({
+        projectId: entityId.optional(),
+        companyId: entityId.optional(),
+        agentId: entityId.optional(),
+      })
+      .refine((a) => (a.projectId === undefined) !== (a.companyId === undefined), {
+        message: "exactly one of projectId or companyId",
+      }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+
+  folders_list: tool({
+    description: "Folders in this node's allow-list.",
+    args: z.object({}),
+    categories: ["technical"],
+    local: true,
+    data: false,
+  }),
+  session_start: tool({
+    description:
+      "Open a session in an allowed folder: a task with a brief, or purpose learn for a project or company.",
+    args: z.object({
+      folder: z.string().min(1).max(4096),
+      purpose: z.enum(["task", "learn"]).optional(),
+      brief: z.string().min(1).max(64_000).optional(),
+      projectId: entityId.optional(),
+      companyId: entityId.optional(),
+      model: cliToken.optional(),
+    }),
+    categories: ["technical"],
+    local: false,
+    data: false,
+  }),
+  sessions_list: tool({
+    description: "This agent's sessions and their state.",
+    args: z.object({}),
+    categories: ["technical"],
+    local: false,
+    data: false,
+  }),
+  session_screen: tool({
+    description: "Last lines of a session's pane and the question it waits on.",
+    args: z.object({ sessionId: entityId, lines: z.number().int().min(1).max(2000).optional() }),
+    categories: ["technical"],
+    local: true,
+    data: true,
+  }),
+  session_transcript: tool({
+    description: "The session's latest replies, read from the CLI transcript.",
+    args: z.object({ sessionId: entityId, limit: z.number().int().min(1).max(50).optional() }),
+    categories: ["technical"],
+    local: true,
+    data: true,
+  }),
+  session_message: tool({
+    description: "Queue a message, typed at the session's next idle prompt.",
+    args: z.object({ sessionId: entityId, text: z.string().min(1).max(32_000) }),
+    categories: ["technical"],
+    local: false,
+    data: false,
+  }),
+  session_stop: tool({
+    description: "Stop a session.",
+    args: z.object({ sessionId: entityId }),
+    categories: ["technical"],
+    local: false,
+    data: false,
+  }),
+  report_up: tool({
+    description: "Report the task's result to whoever delegated it.",
+    args: z.object({ status: reportStatus, summary: z.string().min(1).max(32_000) }),
+    categories: ["technical", "normal"],
+    local: false,
+    data: false,
+  }),
+  agent_send: tool({
+    description:
+      "Send a message to another agent of the same operator; it reaches that agent as peer text, not a task.",
+    args: z.object({ agentId: entityId, text: z.string().min(1).max(32_000) }),
+    categories: ["technical", "normal"],
+    local: false,
+    data: false,
+  }),
+
+  brief: tool({
+    description: "The task, its context and how to report.",
+    args: z.object({}),
+    categories: ["session"],
+    local: true,
+    data: true,
+  }),
+  report: tool({
+    description: "Close this session's part (done, blocked or question) with a summary.",
+    args: z.object({ status: reportStatus, summary: z.string().min(1).max(32_000) }),
+    categories: ["session"],
+    local: false,
+    data: false,
+  }),
+  ask: tool({
+    description: "Ask the owning agent something without closing the task.",
+    args: z.object({ question: z.string().min(1).max(8000) }),
+    categories: ["session"],
+    local: false,
+    data: true,
+  }),
+  session_peers: tool({
+    description: "The other sessions of this task, with their state.",
+    args: z.object({}),
+    categories: ["session"],
+    local: false,
+    data: true,
+  }),
+  session_send: tool({
+    description:
+      "Send a message to another session of this task; it is typed there as peer text at its next idle prompt.",
+    args: z.object({ sessionId: entityId, text: z.string().min(1).max(32_000) }),
+    categories: ["session"],
+    local: false,
+    data: false,
+  }),
+  project_profile_save: tool({
+    description:
+      "Save the learned profile of a project: stack, commands, structure, conventions and key paths.",
+    args: z.object({
+      projectId: entityId.optional(),
+      summary: z.string().min(1).max(16_000),
+      stack: z.array(z.string().min(1).max(128)).max(64),
+      commands: z
+        .object({
+          install: z.string().max(1000).optional(),
+          build: z.string().max(1000).optional(),
+          test: z.string().max(1000).optional(),
+          lint: z.string().max(1000).optional(),
+          dev: z.string().max(1000).optional(),
+        })
+        .strict(),
+      structure: z.string().max(16_000),
+      conventions: z.array(z.string().min(1).max(2000)).max(64),
+      keyPaths: z
+        .array(z.object({ path: z.string().min(1).max(1024), purpose: z.string().max(1000) }))
+        .max(128),
+    }),
+    categories: ["session"],
+    local: false,
+    data: false,
+  }),
+} as const satisfies Record<string, ToolSpec>;
+
+export type ToolName = keyof typeof TOOLS;
+export type ToolArgs<N extends ToolName> = z.infer<(typeof TOOLS)[N]["args"]>;
+
+export function isToolName(name: string): name is ToolName {
+  return Object.hasOwn(TOOLS, name);
+}
+
+/** The tool names a category sees, in catalog order. */
+export function toolsFor(category: ToolCategory): ToolName[] {
+  return (Object.keys(TOOLS) as ToolName[]).filter((name) =>
+    (TOOLS[name].categories as readonly ToolCategory[]).includes(category),
+  );
+}
+
+/** Whether a process of `category` may call `name`. */
+export function mayCall(category: ToolCategory, name: string): name is ToolName {
+  return isToolName(name) && (TOOLS[name].categories as readonly ToolCategory[]).includes(category);
+}

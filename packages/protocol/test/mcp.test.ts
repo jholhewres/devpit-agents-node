@@ -1,0 +1,124 @@
+import { describe, expect, test } from "bun:test";
+import {
+  DEVPIT_MCP_NAME,
+  mayCall,
+  memoryScopeKind,
+  TOOLS,
+  type ToolCategory,
+  toolCategory,
+  toolsFor,
+} from "@devpit/protocol";
+
+const doc = await Bun.file(new URL("../../../docs/mcp-tools.md", import.meta.url)).text();
+
+/** Tool names per section heading of docs/mcp-tools.md, and the ones marked (local). */
+function documented() {
+  const sections = new Map<string, { tools: string[]; local: string[] }>();
+  let current: string | undefined;
+  for (const line of doc.split("\n")) {
+    const heading = /^## (?:`(\w+)`|Every category)/.exec(line);
+    if (heading) {
+      current = heading[1] ?? "every";
+      sections.set(current, { tools: [], local: [] });
+      continue;
+    }
+    if (line.startsWith("## ")) current = undefined;
+    const row = /^\| `([a-z_]+)` \|(.*)\|$/.exec(line);
+    if (current && row?.[1]) {
+      const section = sections.get(current);
+      section?.tools.push(row[1]);
+      if (row[2]?.includes("(local")) section?.local.push(row[1]);
+    }
+  }
+  return sections;
+}
+
+describe("catalog", () => {
+  const sections = documented();
+  const every = sections.get("every")?.tools ?? [];
+
+  for (const category of toolCategory.options) {
+    test(`${category} tools match docs/mcp-tools.md`, () => {
+      const listed = [...every, ...(sections.get(category)?.tools ?? [])].sort();
+      expect<string[]>(toolsFor(category).sort()).toEqual(listed);
+    });
+  }
+
+  test("local tools match the (local) marks in docs/mcp-tools.md", () => {
+    const local = new Set([...sections.values()].flatMap((s) => s.local));
+    const catalogLocal = Object.entries(TOOLS)
+      .filter(([, spec]) => spec.local)
+      .map(([name]) => name);
+    expect(catalogLocal.sort()).toEqual([...local].sort());
+  });
+
+  test("memory scopes are operator, agent, company, project, task", () => {
+    expect(memoryScopeKind.options).toEqual(["operator", "agent", "company", "project", "task"]);
+  });
+
+  test("the devpit Agents MCP has a reserved name", () => {
+    expect(DEVPIT_MCP_NAME).toBe("devpit");
+  });
+});
+
+describe("arguments", () => {
+  const required: Record<string, Record<string, unknown>> = {
+    memory_save: { content: "x", category: "preference", scope: "operator" },
+    agent_create: { type: "technical", name: "dev", prompt: "You fix bugs." },
+    delegate: { agentId: "a1", request: "Fix it" },
+    session_start: { folder: "/w/app" },
+    report: { status: "done", summary: "Fixed." },
+    session_send: { sessionId: "s2", text: "hi" },
+    agent_send: { agentId: "a2", text: "hi" },
+    project_profile_save: {
+      summary: "A Bun app",
+      stack: ["bun"],
+      commands: { test: "bun test" },
+      structure: "src/",
+      conventions: [],
+      keyPaths: [],
+    },
+  };
+
+  for (const [name, args] of Object.entries(required)) {
+    test(`${name} accepts its required fields and refuses a call missing one`, () => {
+      const schema = TOOLS[name as keyof typeof TOOLS].args;
+      expect(schema.safeParse(args).success).toBe(true);
+      for (const key of Object.keys(args)) {
+        const { [key]: _, ...missing } = args;
+        if (schema.safeParse(missing).success) {
+          // Only optional fields may be left out.
+          expect(schema.shape[key]?.safeParse(undefined).success).toBe(true);
+        }
+      }
+      expect(schema.safeParse({}).success).toBe(Object.keys(args).length === 0);
+    });
+  }
+
+  test("project_learn takes exactly one of a project or a company", () => {
+    const schema = TOOLS.project_learn.args;
+    expect(schema.safeParse({ projectId: "p1" }).success).toBe(true);
+    expect(schema.safeParse({ companyId: "c1" }).success).toBe(true);
+    expect(schema.safeParse({}).success).toBe(false);
+    expect(schema.safeParse({ projectId: "p1", companyId: "c1" }).success).toBe(false);
+  });
+});
+
+describe("categories", () => {
+  const cases: [ToolCategory, string, boolean][] = [
+    ["normal", "session_start", false],
+    ["session", "delegate", false],
+    ["technical", "session_start", true],
+    ["assistant", "project_learn", true],
+    ["session", "project_profile_save", true],
+    ["normal", "agent_send", true],
+    ["session", "memory_save", true],
+    ["technical", "no_such_tool", false],
+    ["technical", "__proto__", false],
+  ];
+  for (const [category, tool, allowed] of cases) {
+    test(`${category} ${allowed ? "may" : "may not"} call ${tool}`, () => {
+      expect(mayCall(category, tool)).toBe(allowed);
+    });
+  }
+});

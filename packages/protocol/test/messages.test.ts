@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test";
+import {
+  cliToken,
+  cloudToNode,
+  decodeCloudToNode,
+  decodeNodeToCloud,
+  encodeCloudToNode,
+  encodeNodeToCloud,
+  nodeToCloud,
+} from "@devpit/protocol";
+import handshake from "./fixtures/handshake.json";
+import messages from "./fixtures/messages.json";
+
+const protocolDoc = await Bun.file(new URL("../../../docs/protocol.md", import.meta.url)).text();
+
+function typesIn(union: { options: readonly { shape: { type: { value: string } } }[] }) {
+  return union.options.map((o) => o.shape.type.value).sort();
+}
+
+describe("message fixtures", () => {
+  for (const [type, fixture] of Object.entries(messages.cloudToNode)) {
+    test(`cloud → node ${type} parses and round-trips`, () => {
+      const decoded = decodeCloudToNode(JSON.stringify(fixture));
+      expect(decoded.ok).toBe(true);
+      if (!decoded.ok) return;
+      expect(JSON.parse(encodeCloudToNode(decoded.message))).toEqual(fixture);
+    });
+  }
+  for (const [type, fixture] of Object.entries(messages.nodeToCloud)) {
+    test(`node → cloud ${type} parses and round-trips`, () => {
+      const decoded = decodeNodeToCloud(JSON.stringify(fixture));
+      expect(decoded.ok).toBe(true);
+      if (!decoded.ok) return;
+      expect(JSON.parse(encodeNodeToCloud(decoded.message))).toEqual(fixture);
+    });
+  }
+
+  test("every wire type has a fixture", () => {
+    const cloud = [...Object.keys(handshake.cloudToNode), ...Object.keys(messages.cloudToNode)];
+    const node = [...Object.keys(handshake.nodeToCloud), ...Object.keys(messages.nodeToCloud)];
+    expect(cloud.sort()).toEqual(typesIn(cloudToNode as never));
+    expect(node.sort()).toEqual(typesIn(nodeToCloud as never));
+  });
+
+  test("every wire type is documented in docs/protocol.md", () => {
+    for (const type of [...typesIn(cloudToNode as never), ...typesIn(nodeToCloud as never)]) {
+      expect(protocolDoc).toContain(`\`${type}\``);
+    }
+  });
+});
+
+describe("boundaries", () => {
+  test("settings.set cannot carry the allow-list", () => {
+    const raw = JSON.stringify({
+      v: 1,
+      type: "settings.set",
+      version: 9,
+      settings: { name: "x", allowList: { folders: ["/"], signed: true } },
+    });
+    expect(decodeCloudToNode(raw)).toMatchObject({ ok: false, error: { code: "invalid_message" } });
+  });
+
+  test("a session folder must be an absolute path", () => {
+    const fixture = { ...messages.cloudToNode["session.start"], folder: "work/app" };
+    expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });
+  });
+
+  test("an id with path characters is refused", () => {
+    const fixture = { ...messages.cloudToNode["session.stop"], sessionId: "../../etc" };
+    expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });
+  });
+
+  test("terminal input must be base64", () => {
+    const fixture = { ...messages.cloudToNode["terminal.input"], data: "rm -rf /;" };
+    expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });
+  });
+});
+
+describe("abuse cases on part 2 fields", () => {
+  test("a model or CLI session id that starts like a flag is refused", () => {
+    for (const bad of ["--dangerously-skip-permissions", "-p", "", "opus extra", "a\nb"]) {
+      expect(cliToken.safeParse(bad).success).toBe(false);
+    }
+    for (const good of [
+      "opus",
+      "claude-opus-5-5",
+      "sonnet[1m]",
+      "0b9f6c2e-3a8d-4c1e-9d55-6e2f1a7b8c90",
+    ]) {
+      expect(cliToken.safeParse(good).success).toBe(true);
+    }
+  });
+
+  test("names shown on the web or typed into a session refuse control and bidi characters", () => {
+    const start = {
+      v: 1,
+      type: "session.start",
+      sessionId: "s1",
+      agentId: "a1",
+      taskId: "t1",
+      folder: "/work/app",
+      brief: "do it",
+      project: { id: "p1", name: "App\u001b[2J‮" },
+    };
+    const result = decodeCloudToNode(JSON.stringify(start));
+    expect(result.ok).toBe(false);
+  });
+});
