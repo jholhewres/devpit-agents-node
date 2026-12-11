@@ -29,6 +29,21 @@ const agentSettings = {
     })
     .optional(),
   projectIds: z.array(entityId).max(32).optional(),
+  /** Where it may work: anywhere the node allows, or only these projects and folders. */
+  scope: z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("free") }),
+      z
+        .object({
+          kind: z.literal("folders"),
+          projectIds: z.array(entityId).max(32).optional(),
+          folders: z.array(absolutePath).max(64).optional(),
+        })
+        .refine((s) => (s.projectIds?.length ?? 0) + (s.folders?.length ?? 0) > 0, {
+          message: "a folders scope names at least one project or folder",
+        }),
+    ])
+    .optional(),
 };
 
 /** A project's learned profile, as a learn session saves it (`project_profile_save`). */
@@ -162,7 +177,7 @@ export const TOOLS = {
   }),
   agent_create: tool({
     description:
-      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits and projects.",
+      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects and scope (free, or only some projects and folders).",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
@@ -176,7 +191,7 @@ export const TOOLS = {
   }),
   agent_update: tool({
     description:
-      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits or projects. A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused.",
+      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits, projects or scope. A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused.",
     args: z.object({
       agentId: entityId,
       name: label(128).pipe(z.string().min(1)).optional(),

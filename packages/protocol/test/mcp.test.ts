@@ -150,6 +150,7 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
     permission: "auto",
     limits: { handOut: 30, sessions: 16 },
     projectIds: ["p1", "p2"],
+    scope: { kind: "folders", projectIds: ["p1"], folders: ["/srv/app"] },
   };
   test("agent_create and agent_update take role, avatar, cli, effort, permission, limits and projectIds", () => {
     const create = { type: "technical", name: "dev", prompt: "You fix bugs.", ...settings };
@@ -173,6 +174,10 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
       { limits: { sessions: 1.5 } },
       { projectIds: Array.from({ length: 33 }, (_, i) => `p${i}`) },
       { projectIds: ["../p"] },
+      { scope: { kind: "folders" } },
+      { scope: { kind: "folders", projectIds: [], folders: [] } },
+      { scope: { kind: "folders", folders: ["relative"] } },
+      { scope: { kind: "anywhere" } },
     ]) {
       expect(TOOLS.agent_update.args.safeParse({ agentId: "a1", ...bad }).success).toBe(false);
     }

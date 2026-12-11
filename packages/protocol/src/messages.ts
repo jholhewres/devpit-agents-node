@@ -230,6 +230,24 @@ export const projectRef = z.object({
 });
 export const companyRef = z.object({ id: entityId, name: label(128) });
 
+/** Since 1.2: the workspace a turn or session belongs to; one per account for now. */
+export const workspaceRef = z.object({ id: entityId, name: label(128) });
+
+/**
+ * Since 1.2: where an agent may work. `free`: any folder in the node's
+ * allow-list; `folders`: only inside these, and still in the allow-list. The
+ * cloud resolves the agent's projects into their folders on this node.
+ */
+export const agentScope = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("free") }),
+  z.object({
+    kind: z.literal("folders"),
+    folders: z.array(absolutePath).min(1).max(64),
+    projects: z.array(projectRef).max(64).optional(),
+  }),
+]);
+export type AgentScope = z.infer<typeof agentScope>;
+
 /** Cloud → node: run one agent turn. */
 export const turnStart = message("turn.start", {
   turnId: entityId,
@@ -244,6 +262,8 @@ export const turnStart = message("turn.start", {
     model: cliToken.optional(),
     /** The CLI conversation to resume. */
     cliSessionId: cliToken.optional(),
+    /** Since 1.2: where it may work; without it, anywhere in the allow-list. */
+    scope: agentScope.optional(),
   }),
   input: z.object({
     /** `operator` text is the request; `report`, `peer` and `schedule` text is wrapped as data. */
@@ -257,6 +277,7 @@ export const turnStart = message("turn.start", {
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  workspace: workspaceRef.optional(),
 });
 
 export const turnCancel = message("turn.cancel", { turnId: entityId });
@@ -383,6 +404,9 @@ export const sessionStart = message("session.start", {
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
   /** Since 1.2: the agent's level; without it, the node's default. Above the node's ceiling it is refused. */
   permission: permissionLevel.optional(),
+  /** Since 1.2: the agent's scope (a learn session's is its target's folder); a folder outside it is refused. */
+  scope: agentScope.optional(),
+  workspace: workspaceRef.optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });

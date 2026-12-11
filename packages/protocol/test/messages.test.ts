@@ -141,6 +141,41 @@ describe("boundaries", () => {
     }
   });
 
+  test("turn.start and session.start may carry the workspace and the agent's scope (since 1.2)", () => {
+    const turn = messages.cloudToNode["turn.start"];
+    const session = messages.cloudToNode["session.start"];
+    const workspace = { id: "acc1", name: "Main" };
+    for (const scope of [
+      { kind: "free" },
+      { kind: "folders", folders: ["/srv/app"] },
+      {
+        kind: "folders",
+        folders: ["/srv/app", "/srv/api"],
+        projects: [{ id: "p1", name: "App", folder: "/srv/app" }],
+      },
+    ]) {
+      const t = { ...turn, workspace, agent: { ...turn.agent, scope } };
+      expect(decodeCloudToNode(JSON.stringify(t))).toMatchObject({ ok: true });
+      expect(decodeCloudToNode(JSON.stringify({ ...session, workspace, scope }))).toMatchObject({
+        ok: true,
+      });
+    }
+    for (const scope of [
+      { kind: "folders", folders: [] },
+      { kind: "folders", folders: ["relative/app"] },
+      { kind: "folders" },
+      { kind: "project", folders: ["/srv/app"] },
+      { kind: "folders", folders: Array.from({ length: 65 }, (_, i) => `/srv/a${i}`) },
+    ]) {
+      expect(decodeCloudToNode(JSON.stringify({ ...session, scope }))).toMatchObject({ ok: false });
+      const t = { ...turn, agent: { ...turn.agent, scope } };
+      expect(decodeCloudToNode(JSON.stringify(t))).toMatchObject({ ok: false });
+    }
+    expect(
+      decodeCloudToNode(JSON.stringify({ ...session, workspace: { id: "../x", name: "M" } })),
+    ).toMatchObject({ ok: false });
+  });
+
   test("terminal input must be base64", () => {
     const fixture = { ...messages.cloudToNode["terminal.input"], data: "rm -rf /;" };
     expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });

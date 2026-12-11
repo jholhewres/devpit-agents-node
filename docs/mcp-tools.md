@@ -47,7 +47,7 @@ A session's context gets the project and company memory of its folder.
 | `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`) and projectIds. |
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
 | `agent_archive` | Archive an agent (never delete its history). |
-| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. |
+| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
 | `task_get` | A task (by default the one in hand) with its origin and reports. |
 | `nodes_list` | Paired nodes, online state, CLIs. |
@@ -62,8 +62,8 @@ A session's context gets the project and company memory of its folder.
 |---|---|
 | `nodes_list` | Nodes this agent may use. |
 | `projects_list` | Projects and companies, with their folders. |
-| `folders_list` | Folders in the node's allow-list. (local) |
-| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list before forwarding. |
+| `folders_list` | Folders in the node's allow-list, cut down to the caller's scope. (local) |
+| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. |
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
