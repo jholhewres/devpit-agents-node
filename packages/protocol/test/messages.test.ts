@@ -141,6 +141,52 @@ describe("boundaries", () => {
     }
   });
 
+  test("session.state may carry the open permission prompt and session.answer answers it (since 1.2); abuse shapes are refused", () => {
+    const state = messages.nodeToCloud["session.state"];
+    const answer = messages.cloudToNode["session.answer"];
+    const ask = { id: "ask1", kind: "permission", options: ["yes", "yes_auto", "no"] };
+    expect(decodeNodeToCloud(JSON.stringify({ ...state, ask }))).toMatchObject({ ok: true });
+    for (const bad of [
+      { ...ask, options: [] },
+      { ...ask, options: ["yes", "always"] },
+      { ...ask, options: ["yes", "no", "yes_auto", "no"] },
+      { ...ask, kind: "question" },
+      { ...ask, id: "../x" },
+    ])
+      expect(decodeNodeToCloud(JSON.stringify({ ...state, ask: bad }))).toMatchObject({
+        ok: false,
+      });
+    expect(decodeCloudToNode(JSON.stringify(answer))).toMatchObject({ ok: true });
+    const { by: _by, ...unsigned } = answer;
+    for (const bad of [
+      unsigned,
+      { ...answer, choice: "always" },
+      { ...answer, choice: "1" },
+      { ...answer, askId: undefined },
+      { ...answer, by: { kind: "root" } },
+    ])
+      expect(decodeCloudToNode(JSON.stringify(bad))).toMatchObject({ ok: false });
+    // Extra keys are dropped: an answer never carries text to type.
+    const typed = decodeCloudToNode(JSON.stringify({ ...answer, text: "yes\r" }));
+    expect(typed.ok && "text" in typed.message).toBe(false);
+  });
+
+  test("settings.state may say whether the web may type into terminals (since 1.2)", () => {
+    const state = messages.nodeToCloud["settings.state"];
+    for (const terminalInput of [true, false])
+      expect(
+        decodeNodeToCloud(
+          JSON.stringify({ ...state, settings: { ...state.settings, terminalInput } }),
+        ),
+      ).toMatchObject({ ok: true });
+    expect(decodeNodeToCloud(JSON.stringify(state))).toMatchObject({ ok: true });
+    expect(
+      decodeNodeToCloud(
+        JSON.stringify({ ...state, settings: { ...state.settings, terminalInput: "yes" } }),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
   test("turn.start and session.start may carry the workspace and the agent's scope (since 1.2)", () => {
     const turn = messages.cloudToNode["turn.start"];
     const session = messages.cloudToNode["session.start"];

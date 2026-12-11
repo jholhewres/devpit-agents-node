@@ -163,6 +163,19 @@
       "v": 1,
       "type": "terminal.close",
       "streamId": "st1"
+    },
+    "session.answer": {
+      "v": 1,
+      "type": "session.answer",
+      "id": "sa1",
+      "sessionId": "sess1",
+      "askId": "ask1",
+      "choice": "yes",
+      "by": {
+        "kind": "operator",
+        "id": "u1",
+        "name": "Ana"
+      }
     }
   },
   "nodeToCloud": {
