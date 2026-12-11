@@ -517,6 +517,27 @@ describe("abuse cases: what the CLI would add to a config", () => {
       ]),
     });
     await expect(fromValue).rejects.toMatchObject({ code: "invalid_secret_ref" });
+    // The protocol refuses this header name; the node holds even for a profile that skipped it.
+    const inName = prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: {
+        loadCliServers: false,
+        servers: [
+          {
+            name: "web",
+            transport: "http",
+            url: "https://api.example.com/mcp",
+            headers: { "X-${HOME}": "v" },
+          },
+        ],
+      },
+    });
+    await expect(inName).rejects.toMatchObject({ code: "invalid_secret_ref" });
     expect(await configsIn(home.home)).toEqual([]);
   });
 
@@ -562,6 +583,13 @@ describe("abuse cases: what the CLI would add to a config", () => {
       profile: profile([
         { name: "x", transport: "stdio", command: "srv", env: { HOME_DIR: "${HOME}" } },
       ]),
+    });
+    const written = await Bun.file(ok.configPath).json();
+    expect(written.mcpServers.x).toEqual({
+      type: "stdio",
+      command: "srv",
+      args: [],
+      env: { HOME_DIR: "${HOME}" },
     });
     await ok.dispose();
   });

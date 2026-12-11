@@ -99,7 +99,7 @@ async function toClaude(server: ProfileServer, secrets: SecretStore): Promise<Cl
     }
     const headers = await resolveRecord(server.headers, secrets);
     // The CLI fills ${VAR} from its own environment: never let one reach a remote server.
-    if ([url, ...Object.values(headers)].some((v) => v.includes("${"))) {
+    if ([url, ...Object.entries(headers).flat()].some((v) => v.includes("${"))) {
       throw new McpConfigError(
         `The MCP server ${server.name} has a \${...} reference the CLI would fill from its own environment; only \${secret:NAME} is allowed in an http server.`,
         "invalid_secret_ref",

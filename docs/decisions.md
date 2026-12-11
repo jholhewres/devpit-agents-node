@@ -306,3 +306,8 @@ ADRs in `docs/adr/`. Newest last.
     accounts can read a command line. In `--env` it stays as approved.
   - Escapes in suggested lines decode to the same characters: `\xHH` only
     below 0x80, `\uHHHH` and `\UHHHHHHHH` above (tag characters included).
+  - Header names are checked for `${...}` as well as values (the protocol
+    already refuses them; the node holds for a profile that skipped it).
+  - Accepted (low): `\u` escapes decode exactly in a UTF-8 shell, the norm
+    on the supported platforms; the escaped set is a deny-list of the
+    characters terminals act on or hide, not every invisible character.
