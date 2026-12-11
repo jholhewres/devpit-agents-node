@@ -90,8 +90,20 @@ const NODE_CHECKED: ReadonlySet<ToolName> = new Set<ToolName>([
   "session_start",
   "project_profile_save",
 ]);
+/** Who a process is, for the node's log: ids only, set by the node's grant. */
+function caller(identity: ProcessIdentity): Record<string, string> {
+  return {
+    category: identity.category,
+    ...(identity.agentId ? { agentId: identity.agentId } : {}),
+    ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
+    ...(identity.turnId ? { turnId: identity.turnId } : {}),
+  };
+}
+
 /** A refused request is logged at most this often per reason. */
 const REFUSAL_LOG_MS = 10_000;
+/** Forwarded calls one process may have waiting on the cloud at once. */
+const MAX_IN_FLIGHT = 8;
 
 /**
  * The devpit Agents MCP (ADR-0006): Streamable HTTP on 127.0.0.1, answering
@@ -105,6 +117,7 @@ export class McpServer {
   private guards = new Map<ToolName, ToolGuard>();
   private schemas = new Map<ToolName, unknown>();
   private refusalLogged = new Map<string, number>();
+  private inFlight = new Map<string, number>();
   private readonly log: Logger;
 
   constructor(private readonly options: McpServerOptions) {
@@ -140,12 +153,21 @@ export class McpServer {
     return schema;
   }
 
-  /** Records a refused request without flooding the log; never logs the token. */
-  private refused(reason: string): void {
+  /**
+   * Records a refused request without flooding the log; never logs the token.
+   * `key` is chosen by the node, never by the caller, so the set of keys stays small.
+   */
+  private refused(key: string, fields: Record<string, unknown> = {}): void {
     const now = Date.now();
-    if (now - (this.refusalLogged.get(reason) ?? 0) < REFUSAL_LOG_MS) return;
-    this.refusalLogged.set(reason, now);
-    this.log.warn("refused a request to the devpit MCP", { reason });
+    if (now - (this.refusalLogged.get(key) ?? 0) < REFUSAL_LOG_MS) return;
+    // Keys name processes, which come and go: forget the ones past their window.
+    if (this.refusalLogged.size >= 256) {
+      for (const [k, at] of this.refusalLogged) {
+        if (now - at >= REFUSAL_LOG_MS) this.refusalLogged.delete(k);
+      }
+    }
+    this.refusalLogged.set(key, now);
+    this.log.warn("refused a request to the devpit MCP", { reason: key, ...fields });
   }
 
   /** Answers a local tool on the node. */
@@ -274,9 +296,13 @@ export class McpServer {
       return Response.json(rpcError(null, -32600, "Invalid request"), { status: 400 });
     const request = parsed.data;
     if (request.id === undefined) return new Response(null, { status: 202 });
-    const answer = await this.answer(request.id, request.method, request.params ?? {}, {
-      ...identity,
-    });
+    const answer = await this.answer(
+      request.id,
+      request.method,
+      request.params ?? {},
+      { ...identity },
+      token,
+    );
     return Response.json(answer);
   }
 
@@ -285,6 +311,7 @@ export class McpServer {
     method: string,
     params: Record<string, unknown>,
     identity: ProcessIdentity,
+    token: string,
   ) {
     switch (method) {
       case "initialize": {
@@ -314,10 +341,13 @@ export class McpServer {
       case "tools/call": {
         const name = typeof params.name === "string" ? params.name : "";
         if (!isToolName(name) || !mayCall(identity.category, name)) {
-          this.refused(`tool ${name.slice(0, 64)} outside category ${identity.category}`);
+          this.refused("tool outside the process's category", {
+            tool: name.slice(0, 64),
+            ...caller(identity),
+          });
           return rpcError(id, -32602, `Unknown tool: ${name.slice(0, 64)}`);
         }
-        const outcome = await this.call(name, params.arguments, identity);
+        const outcome = await this.call(name, params.arguments, identity, token);
         const data = outcome.data || TOOLS[name].data;
         return rpcResult(id, {
           content: outcome.content.map((c) => ({
@@ -337,6 +367,7 @@ export class McpServer {
     name: ToolName,
     raw: unknown,
     identity: ProcessIdentity,
+    token: string,
   ): Promise<ToolOutcome> {
     const parsed = TOOLS[name].args.safeParse(raw ?? {});
     if (!parsed.success) {
@@ -356,7 +387,13 @@ export class McpServer {
     try {
       const refusal = guard?.(args, identity);
       if (refusal) {
-        this.refused(`${name} refused by the node`);
+        // Keyed by tool and process, both set by the node: one record per caller.
+        const who = caller(identity);
+        this.refused(`${name} refused for ${Object.values(who).join(":")}`, {
+          tool: name,
+          ...who,
+          why: refusal.slice(0, 300),
+        });
         return errorOutcome(refusal, "refused");
       }
       if (TOOLS[name].local) {
@@ -364,10 +401,25 @@ export class McpServer {
         if (!handler) return errorOutcome(`${name} is not available on this node.`, "unavailable");
         return await handler(args, identity);
       }
-      return await this.options.forward(
-        { identity, tool: name, args },
-        this.options.timeoutMs ?? 60_000,
-      );
+      const waiting = this.inFlight.get(token) ?? 0;
+      if (waiting >= MAX_IN_FLIGHT) {
+        this.refused("too many calls in flight", { tool: name, ...caller(identity) });
+        return errorOutcome(
+          `Too many devpit calls are still waiting on the cloud (${MAX_IN_FLIGHT}); wait for them first.`,
+          "busy",
+        );
+      }
+      this.inFlight.set(token, waiting + 1);
+      try {
+        return await this.options.forward(
+          { identity, tool: name, args },
+          this.options.timeoutMs ?? 60_000,
+        );
+      } finally {
+        const left = (this.inFlight.get(token) ?? 1) - 1;
+        if (left > 0) this.inFlight.set(token, left);
+        else this.inFlight.delete(token);
+      }
     } catch (error) {
       this.log.error("tool failed", { tool: name, error: (error as Error).message });
       return errorOutcome(`${name} failed on the node.`, "node_error");

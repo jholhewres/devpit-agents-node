@@ -259,3 +259,11 @@ ADRs in `docs/adr/`. Newest last.
     timeouts and lost connections each have their own error.
   - Refused MCP requests (bad token, foreign Host or Origin) are logged at
     most every 10 s per reason, never with the token.
+- 2026-12-11 · Item 10 attack (h1, h2, h4, h5 confirmed, kept as tests):
+  - MCP refusals are logged under keys the node chooses, never the caller,
+    and old keys are pruned. A refusal by a node guard names the calling
+    process (category, agent, session, turn) and why.
+  - The connection counts as online only while its socket is open, so tool
+    calls made while it closes are refused, not queued.
+  - One process may have at most 8 forwarded calls waiting on the cloud;
+    more are answered `busy`.

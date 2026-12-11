@@ -91,8 +91,9 @@ export class Connection {
     return this.state;
   }
 
+  /** Welcomed and able to send now: a socket already closing is not online. */
   get online(): boolean {
-    return this.state.kind === "online";
+    return this.state.kind === "online" && this.socket?.readyState === WebSocket.OPEN;
   }
 
   start(): void {
@@ -122,7 +123,7 @@ export class Connection {
       this.log.warn("dropped a message over the size limit", { type: message.type });
       return false;
     }
-    if (this.online && this.socket?.readyState === WebSocket.OPEN) {
+    if (this.online && this.socket) {
       this.socket.send(data);
       return true;
     }
