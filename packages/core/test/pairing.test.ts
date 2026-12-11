@@ -323,3 +323,36 @@ describe("stored credentials", () => {
     expect((await loadCredentials(paths))?.cloud).toBe(cloud);
   });
 });
+
+describe("private files", () => {
+  test("a home under a parent writable only by our own group, or a sticky one like /tmp, is accepted", async () => {
+    const { chmod, mkdir } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const shared = join(home.home, "team");
+    await mkdir(shared);
+    await chmod(shared, 0o770);
+    const paths = nodePaths(join(shared, "node"));
+    await saveCredentials(paths, {
+      nodeId: "n1",
+      accountId: "acc1",
+      token: TOKEN,
+      cloud: "ws://127.0.0.1:8787/node",
+      pairedAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect((await loadCredentials(paths))?.nodeId).toBe("n1");
+  });
+
+  test("a credentials file another account could write is refused on load", async () => {
+    const { chmod } = await import("node:fs/promises");
+    const paths = nodePaths(home.home);
+    await saveCredentials(paths, {
+      nodeId: "n1",
+      accountId: "acc1",
+      token: TOKEN,
+      cloud: "ws://127.0.0.1:8787/node",
+      pairedAt: "2026-12-11T00:00:00.000Z",
+    });
+    await chmod(paths.credentials, 0o666);
+    await expect(loadCredentials(paths)).rejects.toThrow(/other accounts/);
+  });
+});

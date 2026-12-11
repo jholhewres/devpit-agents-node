@@ -7,7 +7,7 @@ import {
   parseWith,
   pollResponse,
 } from "@devpit/protocol";
-import type { CloudEndpoint } from "./config.ts";
+import { type CloudEndpoint, cloudEndpoint } from "./config.ts";
 import {
   type Credentials,
   credentials,
@@ -131,8 +131,12 @@ export async function pair(options: PairOptions): Promise<PairResult> {
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
   const timeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
-  // A cloud the node could not store is refused before the cloud issues anything.
-  if (!credentials.shape.cloud.safeParse(options.endpoint.ws).success) {
+  // A cloud the node could not store is refused before the cloud issues anything,
+  // and every request goes to the base that cloud names, never a separate one.
+  if (
+    !credentials.shape.cloud.safeParse(options.endpoint.ws).success ||
+    cloudEndpoint(options.endpoint.ws).http !== options.endpoint.http
+  ) {
     return fail("refused", `Not a cloud URL this node can pair with: ${options.endpoint.ws}`);
   }
   const key = generateNodeKey();

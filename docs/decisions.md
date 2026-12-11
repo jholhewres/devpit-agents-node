@@ -109,3 +109,9 @@ ADRs in `docs/adr/`. Newest last.
   is trusted as named; that is the dev setup. Production uses `wss://`.
   Refusing an implicit default covers the case where the operator never chose
   it.
+- 2026-12-11 · Second item 5 attack (3 exploits confirmed and kept as tests):
+  - node files another account owns or can write are refused on read;
+  - a node home under a parent folder another account could swap is refused
+    when private files are written. Allowed parents: sticky ones such as
+    `/tmp`, and group-writable ones whose group is the account's own;
+  - grant and poll requests go only to the base the paired cloud names.
