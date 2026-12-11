@@ -213,6 +213,19 @@ describe("boundaries", () => {
     });
   });
 
+  test("terminal.input may say who typed (since 1.2)", () => {
+    const input = messages.cloudToNode["terminal.input"];
+    expect(
+      decodeCloudToNode(JSON.stringify({ ...input, by: { kind: "operator", id: "u1" } })),
+    ).toMatchObject({ ok: true });
+    expect(
+      decodeCloudToNode(JSON.stringify({ ...input, by: { kind: "agent", id: "a1" } })),
+    ).toMatchObject({ ok: true });
+    expect(decodeCloudToNode(JSON.stringify({ ...input, by: { kind: "robot" } }))).toMatchObject({
+      ok: false,
+    });
+  });
+
   test("settings.state may say whether the web may type into terminals (since 1.2)", () => {
     const state = messages.nodeToCloud["settings.state"];
     for (const terminalInput of [true, false])

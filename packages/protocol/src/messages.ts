@@ -530,6 +530,11 @@ export const terminalOpen = message("terminal.open", {
 export const terminalInput = message("terminal.input", {
   streamId: entityId,
   data: base64.max(16_384),
+  /**
+   * Since 1.2: who typed. Only the operator types in a live terminal; absent
+   * means the operator (the web). The node refuses any other sender.
+   */
+  by: sender.optional(),
 });
 export const terminalResize = message("terminal.resize", {
   streamId: entityId,

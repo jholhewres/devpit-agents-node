@@ -776,3 +776,19 @@ ADRs in `docs/adr/`. Newest last.
   Left for later, as found by the same review: at `default`, an edit to
   `.git/config` or `.git/hooks` passes the level guard unasked. That holds
   for the operator's own approvals as much as for the agent's.
+- 2026-12-11 · Suggested prompts are off in every session the node launches
+  (security; found in Academia: "push the branch feat/site-ajustes" sat as
+  grey text in an idle session, one Enter from running). The switch, per
+  https://code.claude.com/docs/en/env-vars, is
+  `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`, which outranks the
+  `promptSuggestionEnabled` setting. The node sets the variable in the
+  session's environment and both in its `--settings`, which outrank the
+  operator's own settings.
+  On the lone Enter, the safest option was taken over the narrower one asked
+  for ("refuse a lone Enter from the Assistant outside a choice prompt"):
+  `terminal.input` gains `by?`, and keystrokes from anyone but the operator
+  are refused (`not_operator`), since an agent typing in the live terminal
+  would bypass every check a permission prompt gets. `session.answer`
+  already presses Enter only after re-reading the dialog with the selection
+  on the chosen option. A blank `session.send` is refused (`empty_text`),
+  and the node never presses Enter after typing nothing.
