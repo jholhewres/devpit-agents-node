@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmuxSocketFor } from "@devpit/node-core";
 import { eventually, FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
@@ -12,7 +12,8 @@ import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
  * MCP, a technical session in tmux that reports, a live terminal, peer
  * messages, stop and shutdown. Only Claude Code is faked; tmux is real.
  */
-const hasTmux = Bun.which("tmux") !== null;
+const tmuxBin = Bun.which("tmux");
+const hasTmux = tmuxBin !== null;
 const TOKEN = "e2e-node-token-0123456789abcdefghijklmnopq";
 const root = new URL("../../../", import.meta.url).pathname;
 
@@ -71,7 +72,8 @@ beforeAll(async () => {
   env = {
     HOME: join(dir, "home"),
     DEVPIT_NODE_HOME: join(dir, "node"),
-    PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
+    // The tmux the suite found, and no host tool such as Anchored: the same run on every machine.
+    PATH: `${bin}:${dirname(tmuxBin as string)}:/usr/bin:/bin`,
   };
 }, 120_000);
 
@@ -105,6 +107,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(r.out + r.err).not.toContain(TOKEN);
     expect((await stat(join(dir, "node", "credentials.json"))).mode & 0o777).toBe(0o600);
     expect(cloud.grants).toHaveLength(1);
+    expect(cloud.grants[0]).toMatchObject({ name: "e2e-box" });
   }, 30_000);
 
   test("folders add and doctor pass with the fake Claude Code logged in and real tmux", () => {
@@ -289,6 +292,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     const screen = await cloud.waitFor("session.screen", (m) => m.re === "r1", 10_000);
     const text = screen.lines.join("\n");
     expect(text).toContain("Peer message from session Backend (s2)");
+    expect(text).toContain('<data source="devpit:peer"');
     expect(text).toContain("The API now returns 201");
   }, 40_000);
 

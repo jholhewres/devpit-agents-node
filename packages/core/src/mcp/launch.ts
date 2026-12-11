@@ -72,6 +72,11 @@ export async function prepareMcp(input: {
   /** The process's system prompt, written 0600 beside its config. */
   systemPrompt?: string;
   /**
+   * Whether the CLI's own MCP servers may load at all. Not for a session: in a
+   * repository they include its .mcp.json, which the repository writes.
+   */
+  cliServers?: boolean;
+  /**
    * The node's private socket a session reaches the devpit MCP through, and the
    * server entry that does it; without it, loopback TCP with the token.
    */
@@ -83,6 +88,12 @@ export async function prepareMcp(input: {
     await sweep(input.dir, input.root, input.mcp);
     // Loading the CLI's own servers skips the node's MCP approvals, so the
     // operator must allow it on the node; the profile alone cannot.
+    if (input.profile.loadCliServers && input.cliServers === false) {
+      throw new McpConfigError(
+        "A session never loads the CLI's own MCP servers: in a repository they include its .mcp.json. Add the server to the MCP profile instead.",
+        "mcp_not_allowed",
+      );
+    }
     if (input.profile.loadCliServers && !(await input.commands?.cliServersAllowed())) {
       throw new McpConfigError(
         "The MCP profile asks to load the CLI's own MCP servers, which this node does not allow. If you want that, run: devpit-node mcp cli-servers allow",

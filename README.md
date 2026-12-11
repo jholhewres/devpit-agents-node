@@ -66,6 +66,11 @@ devpit-node mcp list
 # receives one only at an origin you allowed it for.
 devpit-node secrets set GITHUB_TOKEN --for https://mcp.example.com
 devpit-node secrets allow GITHUB_TOKEN https://other.example
+
+# An http server without a secret, allowed by its origin.
+devpit-node mcp allow-origin https://mcp.example.com
+# Agent turns may also load Claude Code's own MCP servers; sessions never do.
+devpit-node mcp cli-servers allow
 ```
 
 A launch that needs one of these fails with a message naming the command to

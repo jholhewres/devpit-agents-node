@@ -770,19 +770,56 @@ describe.if(hasTmux)("abuse cases", () => {
       env: {},
     };
     const mcpOf = { servers: [server], loadCliServers: false };
+    // The operator's store, as the node always has one, allowing another command line.
+    const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
+    await commands.allow({ argv: ["/bin/echo", "y"], env: {} });
+    await sessions.detach();
+    restarted({ commands });
     cloud.send(start({ mcp: mcpOf }));
     expect((await cloud.waitFor("error")).code).toBe("mcp_not_allowed");
     expect(sessions.tmuxName("s1")).toBeUndefined();
-    await sessions.detach();
-    const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
     await commands.allow({ argv: ["/bin/echo", "x"], env: {} });
-    restarted({ commands });
     cloud.send(start({ id: "req2", sessionId: "s2", mcp: mcpOf }));
     await until(() => sessions.tmuxName("s2") !== undefined, 5000);
     const dir = join(root, "node", "sessions", "s2");
     const config = (await readdir(dir)).find((f) => /^mcp-.*\.json$/.test(f));
     const servers = (await Bun.file(join(dir, config ?? "none")).json()).mcpServers;
-    expect(servers.tool).toMatchObject({ type: "stdio", command: "/bin/echo", args: ["x"] });
+    expect(servers.tool.type).toBe("stdio");
+    expect(servers.tool.args.slice(-2)).toEqual(["/bin/echo", "x"]);
+  }, 30_000);
+
+  test("an allowed stdio MCP server starts in /, never in the repository the session works in", async () => {
+    const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
+    await commands.allow({ argv: ["pwd"], env: {} });
+    await sessions.detach();
+    restarted({ commands });
+    const server = {
+      name: "where",
+      transport: "stdio" as const,
+      command: "pwd",
+      args: [],
+      env: {},
+    };
+    cloud.send(start({ mcp: { servers: [server], loadCliServers: false } }));
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    const dir = join(root, "node", "sessions", "s1");
+    const config = (await readdir(dir)).find((f) => /^mcp-.*\.json$/.test(f));
+    const entry = (await Bun.file(join(dir, config ?? "none")).json()).mcpServers.where;
+    // Run it as the CLI does: from the session's folder.
+    const ran = Bun.spawnSync([entry.command, ...entry.args], { cwd: work });
+    expect(ran.stdout.toString().trim()).toBe("/");
+  }, 30_000);
+
+  test("a session never loads the CLI's own MCP servers, even with cli-servers allowed", async () => {
+    const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
+    await commands.setCliServers(true);
+    await sessions.detach();
+    restarted({ commands });
+    cloud.send(start({ mcp: { servers: [], loadCliServers: true } }));
+    const refused = await cloud.waitFor("error");
+    expect(refused.code).toBe("mcp_not_allowed");
+    expect(refused.message).toContain(".mcp.json");
+    expect(sessions.tmuxName("s1")).toBeUndefined();
   }, 30_000);
 
   test("a learn session writes the project and company memory its learn target names", async () => {

@@ -122,10 +122,12 @@ async function toClaude(
     }
     return { type: "http", url, headers };
   }
+  // Started in /, never in the folder the CLI runs in: a repository there could
+  // pick the code an allowed command runs (npx with its .npmrc, a relative PATH entry).
   return {
     type: "stdio",
-    command: server.command,
-    args: server.args,
+    command: "/bin/sh",
+    args: ["-c", 'cd / && exec "$0" "$@"', server.command, ...server.args],
     env: await resolveRecord(server.env, secrets),
   };
 }

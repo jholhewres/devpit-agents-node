@@ -89,7 +89,7 @@ export type SessionsOptions = {
   mcp: McpServer;
   tmux: Tmux;
   secrets: SecretStore;
-  /** The stdio MCP commands the operator allowed; without it, stdio servers are refused. */
+  /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
   sessionsDir: string;
   accountId: string;
@@ -502,6 +502,7 @@ export class Sessions {
           }),
         },
         ...(this.options.commands ? { commands: this.options.commands } : {}),
+        cliServers: false,
       });
       token = prepared.token;
       live.token = token;

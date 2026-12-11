@@ -2,7 +2,10 @@ import {
   type CloudToNode,
   decodeNodeToCloud,
   encodeCloudToNode,
+  grantRequest,
   type NodeToCloud,
+  PAIRING_PATHS,
+  pollRequest,
 } from "@devpit/protocol";
 import type { ServerWebSocket } from "bun";
 
@@ -92,8 +95,11 @@ export class FakeCloud {
     const pairing = this.options.pairing;
     if (!pairing || req.method !== "POST") return new Response("not found", { status: 404 });
     const body = await req.json().catch(() => ({}));
-    if (path === "/api/node/grants") {
-      this.grants.push(body);
+    // The node's requests are held to the shared contract, as the real cloud does.
+    if (path === PAIRING_PATHS.grants) {
+      const grant = grantRequest.safeParse(body);
+      if (!grant.success) return new Response("bad grant", { status: 400 });
+      this.grants.push(grant.data);
       return Response.json({
         grantId: "g1",
         userCode: "WDJB-MJHT",
@@ -103,6 +109,10 @@ export class FakeCloud {
         expiresIn: 60,
       });
     }
+    if (path !== PAIRING_PATHS.poll) return new Response("not found", { status: 404 });
+    const poll = pollRequest.safeParse(body);
+    if (!poll.success || poll.data.grantId !== "g1")
+      return new Response("bad poll", { status: 400 });
     this.polls += 1;
     if (this.polls < 2) return Response.json({ status: "pending" });
     return Response.json({
