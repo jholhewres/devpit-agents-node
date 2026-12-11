@@ -406,3 +406,51 @@ describe("mcp", () => {
     expect(cli(["mcp", "list"]).out.trim()).toBe("--env 'TOKEN=${secret:GH}' -- gh-mcp");
   });
 });
+
+describe("settings sources", () => {
+  test("all by default; user keeps the folder's settings out; anything else is refused", async () => {
+    expect(cli(["settings", "sources"]).out).toContain("folder's project and local settings");
+    const user = cli(["settings", "sources", "user"]);
+    expect(user.code).toBe(0);
+    expect(user.out).toContain("only the CLI's user settings");
+    expect((await stat(join(home, "sources.json"))).mode & 0o777).toBe(0o600);
+    expect(cli(["settings", "sources"]).out).toContain("only the CLI's user settings");
+    expect(cli(["settings", "sources", "all"]).out).toContain("folder's project and local");
+    expect(cli(["settings", "sources", "project"]).code).toBe(2);
+    expect(cli(["settings", "other"]).code).toBe(2);
+  });
+});
+
+describe("the level guard hook", () => {
+  const hook = (level: string, folder: string, body: unknown) => {
+    const proc = Bun.spawnSync([process.execPath, main, "hook", "PreToolUse", level, folder], {
+      env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+      stdin: Buffer.from(typeof body === "string" ? body : JSON.stringify(body)),
+    });
+    const out = proc.stdout.toString().trim();
+    return { code: proc.exitCode, decision: out ? JSON.parse(out).hookSpecificOutput : undefined };
+  };
+
+  test("answers Claude Code's PreToolUse: asks outside the folder, stays silent inside", async () => {
+    const folder = join(dir, "repo");
+    await mkdir(folder, { recursive: true });
+    const inside = hook("default", folder, {
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+      cwd: folder,
+    });
+    expect(inside).toEqual({ code: 0, decision: undefined });
+    const outside = hook("default", folder, {
+      tool_name: "Read",
+      tool_input: { file_path: join(dir, ".ssh", "id_ed25519") },
+      cwd: folder,
+    });
+    expect(outside.code).toBe(0);
+    expect(outside.decision).toMatchObject({
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+    });
+    // Unreadable input asks rather than lets the call through.
+    expect(hook("default", folder, "{").decision?.permissionDecision).toBe("ask");
+  });
+});

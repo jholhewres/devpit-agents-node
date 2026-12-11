@@ -20,6 +20,8 @@ export type NodePaths = {
   sessions: string;
   /** The operator's permission levels for sessions: default and ceiling. */
   permissions: string;
+  /** Which of the CLI's own settings sessions and turns load. */
+  sources: string;
   memory: string;
   run: string;
 };
@@ -45,6 +47,7 @@ export function nodePaths(home: string): NodePaths {
     conversations: join(home, "conversations"),
     sessions: join(home, "sessions"),
     permissions: join(home, "permissions.json"),
+    sources: join(home, "sources.json"),
     memory: join(home, "memory"),
     run: join(home, "run"),
   };

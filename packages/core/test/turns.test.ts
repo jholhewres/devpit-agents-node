@@ -4,6 +4,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Credentials,
+  claudeTurnArgs,
   DevpitNode,
   forwardThrough,
   McpCommands,
@@ -229,6 +230,20 @@ describe("turns", () => {
     await cloud.waitFor("turn.done", (d) => d.turnId === "turn1");
   });
 
+  test("turn arguments load the operator's settings, and with `all` the folder's", () => {
+    const base = {
+      bin: "claude",
+      configPath: "/c",
+      strict: true,
+      allowedServers: ["devpit"],
+      promptPath: "/p",
+    };
+    const sources = (args: string[]) => args[args.indexOf("--setting-sources") + 1];
+    expect(sources(claudeTurnArgs(base))).toBe("user");
+    expect(sources(claudeTurnArgs({ ...base, sources: "user" }))).toBe("user");
+    expect(sources(claudeTurnArgs({ ...base, sources: "all" }))).toBe("user,project,local");
+  });
+
   test("the command line has --strict-mcp-config and the generated --mcp-config", async () => {
     cloud.send(start());
     await cloud.waitFor("turn.done");
@@ -243,6 +258,9 @@ describe("turns", () => {
     expect(argv).toContain("-p");
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("dontAsk");
     expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__devpit");
+    // Only the operator's settings without a store; built-in tools stay off.
+    expect(argv[argv.indexOf("--setting-sources") + 1]).toBe("user");
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("");
     expect(argv[argv.indexOf("--resume") + 1]).toBe("prev-sess");
   });
 

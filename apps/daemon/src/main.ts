@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { postHook, runMcpProxy } from "@devpit/node-core";
+import { guardHook, postHook, runMcpProxy } from "@devpit/node-core";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
@@ -8,6 +8,7 @@ import { permissionsCommand } from "./commands/permissions.ts";
 import { runCommand } from "./commands/run.ts";
 import { secretsCommand } from "./commands/secrets.ts";
 import { serviceCommand } from "./commands/service.ts";
+import { settingsCommand } from "./commands/settings.ts";
 import { statusCommand } from "./commands/status.ts";
 import { terminalCommand } from "./commands/terminal.ts";
 import { type Command, createContext } from "./context.ts";
@@ -33,6 +34,8 @@ Commands:
   permissions [show|default LEVEL|ceiling LEVEL]
                                      How far sessions may act without asking: read-only,
                                      ask, default, auto or full (both default until changed)
+  settings sources [user|all]        Which CLI settings sessions load: the operator's own,
+                                     or also the folder's (all, the default)
   version                            Print the version
   help                               Show this help
 
@@ -54,6 +57,7 @@ const COMMANDS: Record<string, Command> = {
   secrets: secretsCommand,
   mcp: mcpCommand,
   terminal: terminalCommand,
+  settings: settingsCommand,
   permissions: permissionsCommand,
 };
 
@@ -61,6 +65,16 @@ export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "hook":
+      if (rest[0] === "PreToolUse") {
+        // The level guard: decides alone, from the call and its own arguments.
+        const answer = guardHook(
+          rest[1] ?? "",
+          rest[2] ?? "",
+          await new Response(Bun.stdin.stream()).text().catch(() => ""),
+        );
+        if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
+        return 0;
+      }
       // Called by a session's Claude Code hooks; never fails the CLI.
       await postHook(
         process.env,

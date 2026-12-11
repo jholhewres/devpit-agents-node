@@ -22,6 +22,7 @@ import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
+import { type SourceChoice, settingSources } from "./sessions/sources.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** How long text deltas are joined before one turn.event carries them. */
@@ -80,6 +81,8 @@ export type TurnsOptions = {
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
+  /** Which of the CLI's own settings turns load; without it, only the operator's (`user`). */
+  sources?: { get(): Promise<SourceChoice> };
   /** Memory text for the turn's input, fenced there as data (ADR-0008); absent when memory is off. */
   memory?: (identity: ProcessIdentity, query: string) => Promise<string | undefined>;
   logger?: Logger;
@@ -107,6 +110,8 @@ export function claudeTurnArgs(input: {
   strict: boolean;
   allowedServers: string[];
   promptPath: string;
+  /** Which of the CLI's own settings load; built-in tools stay off either way. */
+  sources?: SourceChoice;
   model?: string;
   resume?: string;
 }): string[] {
@@ -123,7 +128,7 @@ export function claudeTurnArgs(input: {
     input.configPath,
     ...(input.strict ? ["--strict-mcp-config"] : []),
     "--setting-sources",
-    "project,local",
+    settingSources(input.sources ?? "user"),
     // No built-in tools: Read, Grep and the like run unasked in the working folder.
     "--tools",
     "",
@@ -415,6 +420,7 @@ export class Turns {
       const configPath = prepared.configPath;
       const strict = prepared.strict;
       const servers = prepared.servers;
+      const sources = (await this.options.sources?.get()) ?? "user";
       // The CLI conversation ids this turn's runs reported, whatever their end.
       const seen: string[] = [];
       /** One run of the CLI: resuming `resumeId` when given. */
@@ -423,6 +429,7 @@ export class Turns {
           bin,
           configPath,
           strict,
+          sources,
           allowedServers: servers,
           promptPath,
           ...(agent.model ? { model: agent.model } : {}),

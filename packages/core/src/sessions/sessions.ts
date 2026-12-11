@@ -37,6 +37,7 @@ import { childEnv } from "../turns.ts";
 import { type AskOption, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
+import { GUARDED } from "./guard.ts";
 import {
   above,
   CLI_MODE,
@@ -44,6 +45,7 @@ import {
   type PermissionPolicy,
   permissionModes,
 } from "./permissions.ts";
+import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
 import type { Tmux } from "./tmux.ts";
 
@@ -134,6 +136,8 @@ export type SessionsOptions = {
   briefFallbackMs?: number;
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
   permissions: PermissionPolicy;
+  /** Which of the CLI's own settings sessions load; without it, only the operator's (`user`). */
+  sources?: { get(): Promise<SourceChoice> };
   /** Runs `claude --help` for the permission modes the CLI offers. */
   exec?: Exec;
   /** Where Claude Code keeps transcripts (its config dir's projects); paths outside it are ignored. */
@@ -562,7 +566,9 @@ export class Sessions {
       const prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
-        profile: start.mcp,
+        // A session always loads the CLI's own servers, as the operator's own CLI does;
+        // the profile's flag is for turns. Other servers' tools still ask (the guard).
+        profile: { ...start.mcp, loadCliServers: false },
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
         dir,
@@ -579,7 +585,6 @@ export class Sessions {
           }),
         },
         ...(this.options.commands ? { commands: this.options.commands } : {}),
-        inRepository: true,
       });
       token = prepared.token;
       live.token = token;
@@ -593,8 +598,30 @@ export class Sessions {
           [{ hooks: [{ type: "command", command: `${hook} ${event}`, timeout: 10 }] }],
         ]),
       );
+      // Below `auto` the operator's own allow rules, or the folder's, would run unasked
+      // what the level asks about: the guard holds the level, ahead of every rule.
+      if (GUARDED.includes(level))
+        Object.assign(hooks, {
+          PreToolUse: [
+            {
+              matcher: "*",
+              hooks: [
+                {
+                  type: "command",
+                  command: `${hook} PreToolUse ${shellQuote(level)} ${shellQuote(folder.path)}`,
+                  timeout: 10,
+                },
+              ],
+            },
+          ],
+        });
+      const sources = (await this.options.sources?.get()) ?? "user";
       const settingsPath = join(dir, "settings.json");
-      await writePrivateFile(settingsPath, JSON.stringify({ hooks }, null, 2));
+      // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
+      await writePrivateFile(
+        settingsPath,
+        JSON.stringify({ disableAllHooks: false, hooks }, null, 2),
+      );
       await writePrivateFile(
         join(dir, "meta.json"),
         JSON.stringify({
@@ -607,15 +634,16 @@ export class Sessions {
       );
       const command = [
         bin,
+        // Added to the CLI's own servers, never written into its config.
         "--mcp-config",
         prepared.configPath,
-        ...(prepared.strict ? ["--strict-mcp-config"] : []),
+        // Added to the operator's own settings and hooks.
         "--settings",
         settingsPath,
-        // No settings from the repository: its hooks and permissions would run as
-        // the operator once the node answers the trust menu. Only the node's own apply.
+        // The operator's settings (statusline, plugins, skills, hooks), and with `all`
+        // the folder's: the allow-list is the operator's consent to run it as theirs.
         "--setting-sources",
-        "",
+        settingSources(sources),
         "--permission-mode",
         CLI_MODE[level],
         // Only devpit's own tools go unasked; another server's ask the person, as Bash does.

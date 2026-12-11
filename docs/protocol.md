@@ -114,7 +114,10 @@ from running code or moving secrets on its own (ADR-0003):
   `PYTHONPATH`, `PIP_*`, `HTTPS_PROXY`, `PS4`, `PATH`, ...) are refused in a
   profile's `env`. The command is an absolute path or a name on `PATH`, and a
   `${secret:NAME}` goes only in `env`, never on the command line.
-- `loadCliServers: true` (drop `--strict-mcp-config`) is honored only when the
+- A **session** always loads the CLI's own MCP servers (the operator's, as in
+  their own terminal), with the profile's servers added; `loadCliServers` is
+  for turns. Another server's tools still ask below `auto` (the level guard).
+- In a turn, `loadCliServers: true` (drop `--strict-mcp-config`) is honored only when the
   operator allowed it on the node (`devpit-node mcp cli-servers allow`);
   otherwise the launch is refused with `mcp_not_allowed`.
 - An **http** server's URL is https, or plain http only to a loopback host. A

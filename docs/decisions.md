@@ -691,3 +691,46 @@ ADRs in `docs/adr/`. Newest last.
   gets a new id, and its body is part of what tells two prompts apart, so a
   stale answer never lands on the next one. Only `by.kind: operator` may
   answer for now; an answer from an agent is refused (`not_operator`).
+- 2026-12-11 · Sessions load the operator's own Claude Code setup (operator's
+  request): `--setting-sources user,project,local` by default, or `user` with
+  `devpit-node settings sources user` (stored in `sources.json`, 0600; a file
+  the node cannot read means `user`). The statusline, plugins, skills, hooks
+  and MCP servers of the profile's config dir load as in the operator's own
+  terminal, and the folder's settings do too, because the allow-list is the
+  operator's consent to it. devpit's hooks come in through `--settings` and
+  its MCP through `--mcp-config`, added to the operator's and never written
+  into their config. A session no longer runs `--strict-mcp-config`, and the
+  profile's `loadCliServers` stays a turn-only switch. This reverses the
+  earlier "sessions never load the CLI's own MCP servers".
+  Turns load the same sources but keep built-in tools off and
+  `--strict-mcp-config`. A check showed that this leaves a turn with no tools
+  but devpit's (`tools: []`, `mcp_servers: []`) even with the operator's
+  plugins loaded.
+- 2026-12-11 · Checked: the operator's permission rules loosen the agent's
+  level. With an allow rule `Bash(python3:*)`, a session at `default`
+  (acceptEdits) ran it unasked. The profile's own rules include
+  `Read(//home/<user>/**)` and `Bash(cat:*)`, which would let an agent read
+  the CLI's credentials unasked. The level wins: below `auto`, a devpit
+  `PreToolUse` hook (`devpit-node hook PreToolUse LEVEL FOLDER`) guards every
+  call, and its `ask` was checked to beat an allow rule and a folder hook's
+  `allow`. The guard decides as follows:
+  - It leaves to the CLI only reads and edits inside the session's folder
+    (links followed) and plain read-only commands (ls, cat, grep, git
+    status/log/diff/show…) whose paths all lie inside it.
+  - It asks for anything else: other commands, anything that chains, expands
+    or redirects, reads outside the folder, other MCP servers' tools,
+    WebFetch and WebSearch.
+  - At `read-only` it refuses edits; at `ask` it asks before them.
+  - A call it cannot read is asked.
+  - At `auto` and `full` there is no guard: what is already unasked cannot
+    be loosened.
+  devpit's settings also set `disableAllHooks: false`. It was checked that
+  command-line settings outrank the folder's, so a repository cannot turn
+  the guard off.
+  Accepted limits:
+  - With `all`, the folder's own hooks run as the operator, as they do in
+    the operator's terminal. A repository that is not trusted calls for
+    `settings sources user`.
+  - A `PermissionRequest` hook in the operator's own settings (an app that
+    answers prompts for them) still answers the guard's prompts, which is
+    the operator's own channel.

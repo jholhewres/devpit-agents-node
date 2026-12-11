@@ -16,6 +16,7 @@ import {
   projectInScope,
   SecretStore,
   Sessions,
+  SettingSources,
   scopedFolders,
   scopeWithin,
   TerminalInputConsent,
@@ -115,6 +116,7 @@ export async function features(
   const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () =>
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
+  const sources = new SettingSources(ctx.paths.sources);
   const turns = new Turns({
     node,
     mcp,
@@ -126,6 +128,7 @@ export async function features(
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin,
+    sources,
     // The turn fences it as data in its input itself.
     memory: (identity, query) => memory.context(identity, query, undefined, false),
     logger,
@@ -141,6 +144,7 @@ export async function features(
     commands,
     sessionsDir: ctx.paths.sessions,
     permissions: new PermissionPolicy(ctx.paths.permissions),
+    sources,
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin,

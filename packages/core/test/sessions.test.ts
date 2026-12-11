@@ -20,6 +20,7 @@ import {
 } from "@devpit/node-core";
 import type { SessionAnswer, SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
+import { SettingSources } from "../src/sessions/sources.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -83,6 +84,7 @@ beforeEach(async () => {
     secrets: new SecretStore(paths.secrets),
     sessionsDir: paths.sessions,
     permissions: new PermissionPolicy(paths.permissions),
+    sources: new SettingSources(paths.sources),
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
@@ -169,7 +171,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
     expect(await screen("dp-s1")).toContain("Fix the failing test in src/app.ts>>");
     const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
-    expect(argv).toContain("--strict-mcp-config");
+    // The CLI's own MCP servers load too: devpit's config is added to them.
+    expect(argv).not.toContain("--strict-mcp-config");
     cloud.send({ v: 1, type: "session.read", id: "r1", sessionId: "s1", lines: 20 });
     const read = await cloud.waitFor("session.screen", (m) => m.re === "r1");
     expect(read.lines.join("\n")).toContain("fake claude ready");
@@ -895,13 +898,44 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(await Bun.file(join(work, "pwned")).exists()).toBe(false);
   }, 30_000);
 
-  test("the CLI loads no settings from the session's folder", async () => {
-    cloud.send(start());
-    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
-    await eventually(async () => Bun.file(join(root, "claude.argv")).exists(), 10_000);
-    const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
-    expect(argv[argv.indexOf("--setting-sources") + 1]).toBe("");
-  }, 30_000);
+  describe("the operator's own settings", () => {
+    const argv = async () => {
+      await eventually(async () => Bun.file(join(root, "claude.argv")).exists(), 10_000);
+      return (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    };
+    const settings = async () =>
+      Bun.file(join(nodePaths(join(root, "node")).sessions, "s1", "settings.json")).json();
+
+    test("load by default with the folder's, the node's hooks added and the level guarded", async () => {
+      cloud.send(start());
+      const args = await argv();
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("user,project,local");
+      const written = await settings();
+      // The folder's settings cannot turn the node's hooks off: command-line settings outrank them.
+      expect(written.disableAllHooks).toBe(false);
+      expect(Object.keys(written.hooks)).toContain("Stop");
+      const guard = written.hooks.PreToolUse[0].hooks[0].command as string;
+      expect(guard).toContain("'hook' PreToolUse 'default' ");
+      expect(guard).toContain(`'${work}'`);
+    }, 30_000);
+
+    test("`settings sources user` keeps the folder's settings out", async () => {
+      await new SettingSources(nodePaths(join(root, "node")).sources).set("user");
+      cloud.send(start());
+      const args = await argv();
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+    }, 30_000);
+
+    test("at auto the CLI decides alone: no guard", async () => {
+      await new PermissionPolicy(nodePaths(join(root, "node")).permissions).set({
+        default: "auto",
+        ceiling: "auto",
+      });
+      cloud.send(start());
+      await argv();
+      expect((await settings()).hooks.PreToolUse).toBeUndefined();
+    }, 30_000);
+  });
 
   test("the CLI gets no variable the long-lived tmux server inherited", async () => {
     // Another session starts the server, then it gains a variable this node never had.
@@ -1087,16 +1121,16 @@ describe.if(hasTmux)("abuse cases", () => {
     await eventually(gone, 10_000);
   }, 30_000);
 
-  test("a session never loads the CLI's own MCP servers, even with cli-servers allowed", async () => {
-    const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
-    await commands.setCliServers(true);
-    await sessions.detach();
-    restarted({ commands });
+  test("a session loads the CLI's own MCP servers whatever the profile says, the node's not allowing it included", async () => {
+    // The node never allowed cli-servers; the profile asks anyway. Neither matters to a session.
     cloud.send(start({ mcp: { servers: [], loadCliServers: true } }));
-    const refused = await cloud.waitFor("error");
-    expect(refused.code).toBe("mcp_not_allowed");
-    expect(refused.message).toContain(".mcp.json");
-    expect(sessions.tmuxName("s1")).toBeUndefined();
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    await eventually(async () => Bun.file(join(root, "claude.argv")).exists(), 10_000);
+    const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    expect(argv).not.toContain("--strict-mcp-config");
+    // Another server's tools still ask: only devpit's go unasked.
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__devpit");
+    expect(cloud.messages("error")).toEqual([]);
   }, 30_000);
 
   test("a learn session writes the project and company memory its learn target names", async () => {
