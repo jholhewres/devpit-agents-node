@@ -101,6 +101,27 @@ describe("MCP config per process", () => {
     expect(await Bun.file(join(home.home, "mcp.json")).exists()).toBe(false);
   });
 
+  test("a missing secret in an http server is reported missing, not as an origin to allow", async () => {
+    const attempt = prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: profile([
+        {
+          name: "web",
+          transport: "http",
+          url: "https://mcp.example.com/mcp",
+          headers: { Authorization: "Bearer ${secret:MISSING_TWO}" },
+        },
+      ]),
+    });
+    await expect(attempt).rejects.toMatchObject({ code: "missing_secret" });
+    await expect(attempt).rejects.toThrow("secrets set MISSING_TWO");
+  });
+
   test("a profile server named devpit is dropped", async () => {
     const prepared = await prepareMcp({
       mcp,

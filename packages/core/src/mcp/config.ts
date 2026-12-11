@@ -31,6 +31,14 @@ export type McpConfig = { mcpServers: Record<string, ClaudeServer> };
 
 const REF = /\$\{secret:([^}]*)\}/g;
 
+/** Names only the secret, never a value. */
+function missingSecret(name: string): McpConfigError {
+  return new McpConfigError(
+    `The MCP profile needs the secret ${name}; set it with \`devpit-node secrets set ${name}\`.`,
+    "missing_secret",
+  );
+}
+
 async function resolve(value: string, secrets: SecretStore): Promise<string> {
   const names = [...value.matchAll(REF)].map((m) => m[1] ?? "");
   let out = value;
@@ -39,12 +47,7 @@ async function resolve(value: string, secrets: SecretStore): Promise<string> {
       throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
     }
     const secret = await secrets.get(name);
-    if (secret === undefined) {
-      throw new McpConfigError(
-        `The MCP profile needs the secret ${name}; set it with \`devpit-node secrets set ${name}\`.`,
-        "missing_secret",
-      );
-    }
+    if (secret === undefined) throw missingSecret(name);
     out = out.split(`\${secret:${name}}`).join(secret);
   }
   return out;
@@ -70,6 +73,8 @@ async function checkSecretOrigins(
     if (!SECRET_NAME.test(name)) {
       throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
     }
+    // A secret not set at all is missing, whatever its origins would be.
+    if (!(await secrets.names()).includes(name)) throw missingSecret(name);
     if (!origin || !(await secrets.origins(name)).includes(origin)) {
       throw new McpConfigError(
         `The MCP server ${server.name} would send the secret ${name} to ${origin ?? "an origin hidden in a secret"}. If you trust it, run: devpit-node secrets allow ${name} ${origin ?? "ORIGIN"}`,
