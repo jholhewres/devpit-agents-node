@@ -9,6 +9,14 @@ import { originOf, SECRET_NAME } from "../secrets.ts";
 import { commandLine, type McpCommands, runnableCommand } from "./commands.ts";
 
 /** Why a process could not be given its MCP config. Messages name secrets, never their values. */
+/** The variables a session's CLI gets for the devpit proxy; a third-party stdio server never sees them. */
+export const SESSION_VARS = [
+  "DEVPIT_NODE_SOCKET",
+  "DEVPIT_SESSION_ID",
+  "DEVPIT_SESSION_TOKEN",
+  "DEVPIT_SESSION_DIR",
+] as const;
+
 export class McpConfigError extends Error {
   constructor(
     message: string,
@@ -131,7 +139,8 @@ async function toClaude(
     command: "/bin/sh",
     args: [
       "-c",
-      'cd -- "$1" && shift && exec "$@"',
+      // A session's own devpit variables are for its proxy, never for another server.
+      `unset ${SESSION_VARS.join(" ")}; cd -- "$1" && shift && exec "$@"`,
       "sh",
       stdioDir,
       server.command,

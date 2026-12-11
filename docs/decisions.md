@@ -617,3 +617,10 @@ ADRs in `docs/adr/`. Newest last.
   `server-filesystem .` reaches nothing rather than the repository or `/`. Sessions get the operator's allowed stdio commands,
   and never load the CLI's own MCP servers, even with `mcp cli-servers
   allow`: in a repository those include its .mcp.json (item 18 review).
+- 2026-12-11 · A session pre-approves only devpit's own MCP tools; a
+  third-party server's tools ask the person, as Bash does (repository text must
+  not drive an operator-allowed server unasked). Turns keep pre-approving their
+  profile's servers: headless, an unapproved tool is denied, never asked.
+- 2026-12-11 · The stdio wrapper unsets the session's devpit variables (socket,
+  session id, token, folder) before it runs a third-party server, and a
+  `.stdio-start` that is not a real folder is removed, never followed.

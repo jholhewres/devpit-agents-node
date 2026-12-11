@@ -84,7 +84,7 @@ describe("MCP config per process", () => {
       command: "/bin/sh",
       args: [
         "-c",
-        'cd -- "$1" && shift && exec "$@"',
+        'unset DEVPIT_NODE_SOCKET DEVPIT_SESSION_ID DEVPIT_SESSION_TOKEN DEVPIT_SESSION_DIR; cd -- "$1" && shift && exec "$@"',
         "sh",
         expect.stringMatching(/\/\.stdio-start\/[0-9a-f]{32}$/),
         "npx",
@@ -620,7 +620,7 @@ describe("abuse cases: what the CLI would add to a config", () => {
       command: "/bin/sh",
       args: [
         "-c",
-        'cd -- "$1" && shift && exec "$@"',
+        'unset DEVPIT_NODE_SOCKET DEVPIT_SESSION_ID DEVPIT_SESSION_TOKEN DEVPIT_SESSION_DIR; cd -- "$1" && shift && exec "$@"',
         "sh",
         expect.stringMatching(/\/\.stdio-start\/[0-9a-f]{32}$/),
         "srv",

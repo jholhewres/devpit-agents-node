@@ -28,6 +28,19 @@ async function removeStaleConfigs(dir: string, live: Set<string>): Promise<void>
 const startsDir = (dir: string, root: string | undefined) =>
   join(root ?? dirname(dir), ".stdio-start");
 
+/**
+ * Whether `.stdio-start` is a real folder; anything else there (a link a
+ * process planted) is removed, never followed.
+ */
+async function realStarts(path: string): Promise<boolean> {
+  const kind = await lstat(path).then(
+    (s) => (s.isDirectory() ? "dir" : "other"),
+    () => "none",
+  );
+  if (kind === "other") await rm(path, { force: true }).catch(() => {});
+  return kind === "dir";
+}
+
 /** Removes a start folder, made writable again first if a server changed it. */
 async function removeStart(path: string): Promise<void> {
   if (
@@ -54,7 +67,8 @@ async function sweep(dir: string, root: string | undefined, mcp: McpServer): Pro
   const live = mcp.grantedDigests();
   await removeStaleConfigs(dir, live);
   const starts = startsDir(dir, root);
-  for (const name of await readdir(starts).catch(() => [] as string[])) {
+  const names = (await realStarts(starts)) ? await readdir(starts).catch(() => []) : [];
+  for (const name of names) {
     if (!live.has(name)) await removeStart(join(starts, name));
   }
   if (!root) return;
@@ -140,6 +154,7 @@ export async function prepareMcp(input: {
     // no server can leave code there for another, and a relative argument reaches nothing.
     stdioDir = join(startsDir(input.dir, input.root), tokenDigest(token));
     if (input.profile.servers.some((s) => s.transport === "stdio")) {
+      await realStarts(dirname(stdioDir));
       await mkdir(dirname(stdioDir), { recursive: true, mode: 0o700 });
       await removeStart(stdioDir);
       await mkdir(stdioDir, { mode: 0o700 });

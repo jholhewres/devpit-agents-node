@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import {
+  DEVPIT_MCP_NAME,
   PROTOCOL_MAJOR,
   type SessionSend,
   type SessionStart,
@@ -543,8 +544,9 @@ export class Sessions {
         "",
         "--permission-mode",
         "acceptEdits",
+        // Only devpit's own tools go unasked; another server's ask the person, as Bash does.
         "--allowedTools",
-        prepared.servers.map((s) => `mcp__${s}`).join(","),
+        `mcp__${DEVPIT_MCP_NAME}`,
         "--append-system-prompt",
         sessionSystemPrompt(start, boundToProject(start, identity)),
         ...(start.model ? ["--model", start.model] : []),
