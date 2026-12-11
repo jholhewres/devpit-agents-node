@@ -715,6 +715,42 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(refused.code).toBe("unknown_stream");
   });
 
+  test("a stream whose pane output passes its size limit closes", async () => {
+    await terminals.closeAll();
+    terminals = new Terminals({
+      node,
+      tmux,
+      sessions,
+      dir: join(root, "node", "run"),
+      pollMs: 20,
+      maxStreamBytes: 8192,
+    });
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "st3", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "st3");
+    for (let i = 0; i < 6; i++)
+      cloud.send({
+        v: 1,
+        type: "session.send",
+        sessionId: "s1",
+        kind: "operator",
+        text: "z".repeat(3000),
+      });
+    const closed = await cloud.waitFor("terminal.closed", (m) => m.streamId === "st3", 20_000);
+    expect(closed.reason).toBe("error");
+    // The pane is no longer piped: its output file is gone and stays gone.
+    await Bun.sleep(300);
+    expect(await Bun.file(join(root, "node", "run", "term-st3.out")).exists()).toBe(false);
+  }, 40_000);
+
+  test("the pane is piped only to an absolute file path, never to caller text", async () => {
+    cloud.send(start());
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    expect(tmux.pipeToFile("dp-s1", "relative.out")).rejects.toThrow("invalid pipe file");
+    expect(tmux.pipeToFile("dp-s1", "/tmp/x\n; touch pwned")).rejects.toThrow("invalid pipe file");
+  }, 30_000);
+
   test("output chunks are bounded in size", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);

@@ -558,3 +558,13 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · A session held behind a startup menu keeps its brief across a
   node restart (`briefed` is kept with its state); a node that cannot open
   the sessions' socket still runs turns and memory, with sessions refused.
+- 2026-12-11 · A terminal stream pipes the pane to a private file the node
+  reads; `Tmux.pipeToFile` builds pipe-pane's `sh` command itself from a
+  checked absolute path, so no caller text reaches a shell. The file only
+  grows while the stream is open, so a stream closes (`error`) past 64 MiB
+  of pane output; the web opens a new one, which starts from a fresh
+  snapshot.
+- 2026-12-11 · `terminal.input` from the web is the operator typing in the
+  live terminal: the node accepts it only for sessions it started, unsigned in
+  the MVP (risk accepted, item 4 attack h6); signed approvals come with
+  ADR-0003's device keys.

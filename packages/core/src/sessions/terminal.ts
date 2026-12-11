@@ -27,12 +27,10 @@ export type TerminalsOptions = {
   logger?: Logger;
   /** Largest pane chunk sent in one terminal.output, in bytes. */
   chunkBytes?: number;
+  /** Past this many bytes of pane output a stream closes; the web opens a new one (default 64 MiB). */
+  maxStreamBytes?: number;
   pollMs?: number;
 };
-
-function quote(path: string): string {
-  return `'${path.replace(/'/g, `'\\''`)}'`;
-}
 
 /** Live pane streams for the web (N3.6): only for sessions this node started. */
 export class Terminals {
@@ -117,7 +115,7 @@ export class Terminals {
     this.streams.set(message.streamId, stream);
     const snapshot = (await tmux.capture(name, 200, true)).join("\r\n");
     this.output(stream, new TextEncoder().encode(`\x1b[2J\x1b[H${snapshot}`));
-    await tmux.pipe(name, `cat >> ${quote(file)}`);
+    await tmux.pipeToFile(name, file);
   }
 
   private async read(stream: Stream): Promise<void> {
@@ -126,6 +124,14 @@ export class Terminals {
     try {
       const size = (await stat(stream.file)).size;
       if (size <= stream.offset) return;
+      // The pane's output file only grows while the stream is open: it is bounded.
+      if (size > (this.options.maxStreamBytes ?? 64 * 1024 * 1024)) {
+        this.log.warn("terminal stream reached its size limit; closed", {
+          streamId: stream.streamId,
+        });
+        await this.close(stream.streamId, "error");
+        return;
+      }
       const handle = await open(stream.file, "r");
       try {
         const length = Math.min(size - stream.offset, 1024 * 1024);
@@ -149,7 +155,7 @@ export class Terminals {
     stream.closed = true;
     clearInterval(stream.timer);
     this.streams.delete(streamId);
-    if (reason !== "session_ended") await this.options.tmux.pipe(stream.name).catch(() => {});
+    if (reason !== "session_ended") await this.options.tmux.unpipe(stream.name).catch(() => {});
     await rm(stream.file, { force: true }).catch(() => {});
     this.options.node.send({ v: PROTOCOL_MAJOR, type: "terminal.closed", streamId, reason });
   }

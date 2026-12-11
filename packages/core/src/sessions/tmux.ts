@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { exec as defaultExec, type Exec, type ExecResult } from "../exec.ts";
 import { writePrivateFile } from "../files.ts";
 
@@ -170,14 +171,27 @@ export class Tmux {
     await this.tmux(["send-keys", "-t", this.target(name), "-H", ...hex]);
   }
 
-  /** Pipes the pane's output to a shell command, or stops piping when none is given. */
-  async pipe(name: string, command?: string): Promise<void> {
-    await this.tmux([
+  /**
+   * Appends the pane's output to `file`. pipe-pane runs its command through
+   * `sh`, so the command is built here from a checked absolute path, never
+   * from text a caller passes.
+   */
+  async pipeToFile(name: string, file: string): Promise<void> {
+    if (!isAbsolute(file) || /[\0\n\r]/.test(file)) throw new Error("invalid pipe file");
+    const quoted = `'${file.replace(/'/g, `'\\''`)}'`;
+    const result = await this.tmux([
       "pipe-pane",
       "-t",
       this.target(name),
-      ...(command ? ["-O", literal(command)] : []),
+      "-O",
+      literal(`exec cat >> ${quoted}`),
     ]);
+    if (result.code !== 0) throw new Error("tmux pipe-pane failed");
+  }
+
+  /** Stops piping the pane's output. */
+  async unpipe(name: string): Promise<void> {
+    await this.tmux(["pipe-pane", "-t", this.target(name)]);
   }
 
   async resize(name: string, cols: number, rows: number): Promise<void> {
