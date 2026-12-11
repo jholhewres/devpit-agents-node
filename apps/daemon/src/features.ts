@@ -1,10 +1,14 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  AnchoredBackend,
   type DevpitNode,
   forwardThrough,
+  InMemoryBackend,
   type Logger,
   McpCommands,
   McpServer,
+  Memory,
   SecretStore,
   Turns,
   textOutcome,
@@ -27,7 +31,18 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
   });
 }
 
-/** Starts the devpit MCP and agent turns; returns how to stop them. */
+function anchoredBin(ctx: CommandContext): string | undefined {
+  if (ctx.config.anchored) return ctx.config.anchored;
+  return (
+    Bun.which("anchored", { PATH: ctx.env.PATH ?? "" }) ??
+    (() => {
+      const fallback = join(ctx.env.HOME || homedir(), ".anchored", "bin", "anchored");
+      return Bun.file(fallback).size > 0 ? fallback : undefined;
+    })()
+  );
+}
+
+/** Starts the devpit MCP, memory and agent turns; returns how to stop them. */
 export async function features(
   node: DevpitNode,
   ctx: CommandContext,
@@ -40,6 +55,16 @@ export async function features(
     logger,
     ...(ctx.config.mcpPort !== undefined ? { port: ctx.config.mcpPort } : {}),
   });
+  const bin = anchoredBin(ctx);
+  if (!bin) logger.warn("Anchored not found: memory lasts only while the node runs");
+  const memory = new Memory({
+    backend: bin
+      ? new AnchoredBackend(bin, join(ctx.paths.memory, "anchored-home"), logger)
+      : new InMemoryBackend(),
+    dir: ctx.paths.memory,
+    logger,
+  });
+  memory.register(mcp);
   registerNodeTools(mcp, node);
   mcp.start();
 
@@ -55,6 +80,8 @@ export async function features(
     claudeBin: () =>
       ctx.config.claude ??
       node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path,
+    // The turn's system prompt fences it as data itself.
+    memory: (identity, query) => memory.context(identity, query, undefined, false),
     logger,
     env: ctx.env,
   });
@@ -62,5 +89,6 @@ export async function features(
   return async () => {
     turns.stopAll();
     mcp.stop();
+    memory.close();
   };
 }

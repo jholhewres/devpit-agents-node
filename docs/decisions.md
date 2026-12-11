@@ -384,3 +384,7 @@ ADRs in `docs/adr/`. Newest last.
     since a public name can resolve to a loopback address.
   - Two turns never resume one CLI session at once, whatever their agents:
     the second is refused as `busy`.
+- 2026-12-11 · Memory runs on a local Anchored sidecar with its own home under
+  the node home. Its embedding model and runtime libraries are linked from the
+  operator's `~/.anchored/data` when present, to avoid a second download.
+  Without Anchored the node keeps memory in process only, and warns.

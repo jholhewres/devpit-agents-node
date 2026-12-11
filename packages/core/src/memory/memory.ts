@@ -1,0 +1,257 @@
+import { mkdir } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import type { MemoryCategory, MemoryScopeKind } from "@devpit/protocol";
+import { z } from "zod";
+import { readJson, writePrivateFile } from "../files.ts";
+import { type Logger, silentLogger } from "../logger.ts";
+import { markData } from "../mcp/data.ts";
+import { errorOutcome, type McpServer, type ProcessIdentity, textOutcome } from "../mcp/server.ts";
+import type { MemoryBackend, MemoryHit } from "./backend.ts";
+
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
+export type Scope = { kind: MemoryScopeKind; id: string };
+const key = (s: Scope) => `${s.kind}:${s.id}`;
+
+/**
+ * Which scopes a process reads and writes (docs/mcp-tools.md). Its identity
+ * comes from its token; ids that are not plain ids give no scope.
+ */
+export function scopesFor(identity: ProcessIdentity): { read: Scope[]; write: Scope[] } {
+  const read: Scope[] = [];
+  const write: Scope[] = [];
+  const add = (kind: MemoryScopeKind, id: string | undefined, writable: boolean) => {
+    if (!id || !ID.test(id)) return;
+    read.push({ kind, id });
+    if (writable) write.push({ kind, id });
+  };
+  const inTurn = identity.category !== "session";
+  const technical = identity.category === "technical" || identity.category === "session";
+  add("operator", identity.accountId, identity.category === "assistant");
+  if (inTurn) add("agent", identity.agentId, true);
+  add("task", identity.taskId, true);
+  const inProject = technical && identity.projectId !== undefined && ID.test(identity.projectId);
+  if (inProject) add("project", identity.projectId, true);
+  add("company", identity.companyId, inProject);
+  return { read, write };
+}
+
+const index = z.record(z.string(), z.string());
+
+export type MemoryOptions = {
+  backend: MemoryBackend;
+  dir: string;
+  logger?: Logger;
+  /** Characters of memory put in a turn's system prompt. */
+  contextBudget?: number;
+};
+
+/** The `memory_*` tools over the node's memory backend, with scope enforcement (ADR-0008). */
+export class Memory {
+  private ids: Record<string, string> | undefined;
+  private readonly log: Logger;
+
+  constructor(private readonly options: MemoryOptions) {
+    this.log = options.logger ?? silentLogger;
+  }
+
+  /** The folder that keys a scope; never outside the scopes folder. */
+  scopeDir(scope: Scope): string {
+    if (!ID.test(scope.id)) throw new Error("invalid scope id");
+    const base = resolve(this.options.dir, "scopes");
+    const dir = resolve(base, scope.kind, scope.id);
+    if (!dir.startsWith(base + sep)) throw new Error("invalid scope id");
+    return dir;
+  }
+
+  private async loadIds(): Promise<Record<string, string>> {
+    if (!this.ids) {
+      const data = await readJson(join(this.options.dir, "index.json")).catch(() => undefined);
+      const parsed = index.safeParse(data ?? {});
+      this.ids = parsed.success ? parsed.data : {};
+    }
+    return this.ids;
+  }
+
+  private async saveIds(): Promise<void> {
+    await writePrivateFile(join(this.options.dir, "index.json"), JSON.stringify(this.ids ?? {}));
+  }
+
+  async save(
+    identity: ProcessIdentity,
+    scopeKind: MemoryScopeKind,
+    content: string,
+    category: MemoryCategory,
+  ) {
+    const scope = scopesFor(identity).write.find((s) => s.kind === scopeKind);
+    if (!scope)
+      return errorOutcome(`This process cannot write the ${scopeKind} scope.`, "scope_denied");
+    const dir = this.scopeDir(scope);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const id = await this.options.backend.save(dir, content, category);
+    const ids = await this.loadIds();
+    ids[id] = key(scope);
+    await this.saveIds();
+    return textOutcome(`Saved ${category} memory ${id} in the ${scopeKind} scope.`);
+  }
+
+  private async writableId(identity: ProcessIdentity, id: string): Promise<boolean> {
+    const owner = (await this.loadIds())[id];
+    return owner !== undefined && scopesFor(identity).write.some((s) => key(s) === owner);
+  }
+
+  async update(
+    identity: ProcessIdentity,
+    id: string,
+    change: { content?: string; category?: MemoryCategory },
+  ) {
+    if (!(await this.writableId(identity, id))) {
+      return errorOutcome(
+        "No memory with that id in a scope this process can write.",
+        "scope_denied",
+      );
+    }
+    await this.options.backend.update(id, change);
+    return textOutcome(`Updated memory ${id}.`);
+  }
+
+  async forget(identity: ProcessIdentity, id: string) {
+    if (!(await this.writableId(identity, id))) {
+      return errorOutcome(
+        "No memory with that id in a scope this process can write.",
+        "scope_denied",
+      );
+    }
+    await this.options.backend.forget(id);
+    const ids = await this.loadIds();
+    delete ids[id];
+    await this.saveIds();
+    return textOutcome(`Forgot memory ${id}.`);
+  }
+
+  /** Hits from the scopes the process reads, filtered to ids the node saved there. */
+  async search(
+    identity: ProcessIdentity,
+    query: string,
+    options: { scopes?: MemoryScopeKind[]; category?: MemoryCategory; limit?: number } = {},
+  ): Promise<(MemoryHit & { scope: MemoryScopeKind })[]> {
+    const ids = await this.loadIds();
+    const readable = scopesFor(identity).read.filter(
+      (s) => !options.scopes || options.scopes.includes(s.kind),
+    );
+    const limit = options.limit ?? 10;
+    const found: (MemoryHit & { scope: MemoryScopeKind })[] = [];
+    for (const scope of readable) {
+      const hits = await this.options.backend.search(
+        this.scopeDir(scope),
+        query,
+        limit,
+        options.category,
+      );
+      for (const hit of hits)
+        if (ids[hit.id] === key(scope)) found.push({ ...hit, scope: scope.kind });
+    }
+    return found.sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, limit);
+  }
+
+  /** Memory for a turn's prompt: operator preferences first, then hits on the input, within the budget. */
+  async context(
+    identity: ProcessIdentity,
+    query: string,
+    budget = this.options.contextBudget ?? 4000,
+    mark = true,
+  ): Promise<string | undefined> {
+    const seen = new Set<string>();
+    const picked: string[] = [];
+    let used = 0;
+    const take = (hit: MemoryHit & { scope: MemoryScopeKind }) => {
+      if (seen.has(hit.id)) return;
+      const line = `- [${hit.scope}/${hit.category}] ${hit.content.replace(/\s+/g, " ").trim()}`;
+      if (used + line.length + 1 > budget) return;
+      seen.add(hit.id);
+      picked.push(line);
+      used += line.length + 1;
+    };
+    const preferences = await this.search(identity, "operator preferences and standing rules", {
+      scopes: ["operator"],
+      category: "preference",
+      limit: 10,
+    }).catch(() => []);
+    for (const hit of preferences) take(hit);
+    const relevant = await this.search(identity, query.slice(0, 2000) || "current task", {
+      limit: 20,
+    }).catch(() => []);
+    for (const hit of relevant) take(hit);
+    if (!picked.length) return undefined;
+    const text = `Memories relevant to this turn:\n${picked.join("\n")}`;
+    return mark ? markData(text, "devpit:memory") : text;
+  }
+
+  /** Registers the `memory_*` tools on the devpit MCP. */
+  register(mcp: McpServer): void {
+    const guard =
+      (
+        fn: (
+          args: Record<string, unknown>,
+          identity: ProcessIdentity,
+        ) => Promise<ReturnType<typeof textOutcome>>,
+      ) =>
+      async (args: Record<string, unknown>, identity: ProcessIdentity) => {
+        try {
+          return await fn(args, identity);
+        } catch (error) {
+          this.log.error("memory call failed", { error: (error as Error).message });
+          return errorOutcome(
+            "Memory is not available on this node right now.",
+            "memory_unavailable",
+          );
+        }
+      };
+    mcp.register(
+      "memory_save",
+      guard((a, id) =>
+        this.save(id, a.scope as MemoryScopeKind, String(a.content), a.category as MemoryCategory),
+      ),
+    );
+    mcp.register(
+      "memory_update",
+      guard((a, id) =>
+        this.update(id, String(a.id), {
+          ...(typeof a.content === "string" ? { content: a.content } : {}),
+          ...(typeof a.category === "string" ? { category: a.category as MemoryCategory } : {}),
+        }),
+      ),
+    );
+    mcp.register(
+      "memory_forget",
+      guard((a, id) => this.forget(id, String(a.id))),
+    );
+    mcp.register(
+      "memory_search",
+      guard(async (a, id) => {
+        const hits = await this.search(id, String(a.query), {
+          ...(Array.isArray(a.scopes) ? { scopes: a.scopes as MemoryScopeKind[] } : {}),
+          ...(typeof a.category === "string" ? { category: a.category as MemoryCategory } : {}),
+          ...(typeof a.limit === "number" ? { limit: a.limit } : {}),
+        });
+        if (!hits.length) return textOutcome("No memories found.", true);
+        return textOutcome(
+          hits.map((h) => `${h.id} [${h.scope}/${h.category}] ${h.content}`).join("\n"),
+          true,
+        );
+      }),
+    );
+    mcp.register(
+      "memory_context",
+      guard(async (a, id) =>
+        textOutcome(
+          (await this.context(id, String(a.query ?? ""), 8000, false)) ?? "No memories yet.",
+          true,
+        ),
+      ),
+    );
+  }
+
+  close(): void {
+    this.options.backend.close();
+  }
+}
