@@ -38,6 +38,14 @@ describe("agent scope", () => {
     expect(inScope(scope(app, join(root, "work", "api")), join(root, "work", "api"))).toBe(true);
   });
 
+  test("a folders scope with no folder on this node allows nowhere", async () => {
+    const nowhere: AgentScope = { kind: "folders", folders: [] };
+    await list.add(join(root, "work"));
+    expect(inScope(nowhere, join(root, "work"))).toBe(false);
+    expect(projectInScope(nowhere, "p1")).toBe(false);
+    expect(scopedFolders(nowhere, list)).toEqual([]);
+  });
+
   test("abuse case: a link inside a scope folder that leads out of it is outside the scope", async () => {
     const app = join(root, "work", "app");
     await symlink(join(root, "secret"), join(app, "escape"));

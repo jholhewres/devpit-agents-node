@@ -235,14 +235,15 @@ export const workspaceRef = z.object({ id: entityId, name: label(128) });
 
 /**
  * Since 1.2: where an agent may work. `free`: any folder in the node's
- * allow-list; `folders`: only inside these, and still in the allow-list. The
- * cloud resolves the agent's projects into their folders on this node.
+ * allow-list; `folders`: only inside these, and still in the allow-list; none
+ * (`[]`) means nowhere on this node. The cloud resolves the agent's projects
+ * into their folders on this node.
  */
 export const agentScope = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("free") }),
   z.object({
     kind: z.literal("folders"),
-    folders: z.array(absolutePath).min(1).max(64),
+    folders: z.array(absolutePath).max(64),
     projects: z.array(projectRef).max(64).optional(),
   }),
 ]);

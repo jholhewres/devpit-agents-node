@@ -148,6 +148,8 @@ describe("boundaries", () => {
     for (const scope of [
       { kind: "free" },
       { kind: "folders", folders: ["/srv/app"] },
+      // Nowhere on this node: its projects are on another computer.
+      { kind: "folders", folders: [] },
       {
         kind: "folders",
         folders: ["/srv/app", "/srv/api"],
@@ -161,7 +163,6 @@ describe("boundaries", () => {
       });
     }
     for (const scope of [
-      { kind: "folders", folders: [] },
       { kind: "folders", folders: ["relative/app"] },
       { kind: "folders" },
       { kind: "project", folders: ["/srv/app"] },
