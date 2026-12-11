@@ -6,12 +6,21 @@ change breaks both builds together.
 
 ## Transport
 
-- The node opens a WebSocket to `wss://agents.devpit.app/node` (relay mode) and
-  keeps it: heartbeat, reconnect with backoff, a send queue while offline.
+- The node opens a WebSocket to `<cloud>/node` (relay mode) and keeps it:
+  heartbeat, reconnect with backoff, a send queue while offline. The cloud URL
+  is configurable (`--cloud`, `DEVPIT_NODE_CLOUD`, config). In the MVP it
+  defaults to the local dev server `ws://127.0.0.1:8787/node`; production is
+  `wss://agents.devpit.app/node`. Plain `ws://`/`http://` is accepted only for
+  loopback hosts.
+- The node token travels in the upgrade request's `Authorization: Bearer`
+  header, never inside a message.
 - JSON messages: `{ v: 1, type, id?, re?, ...payload }`. `id` on requests,
-  `re` on their answers.
-- `hello` carries `protocol`; the cloud answers `refused: outdated` when the
-  node is too old, and stays compatible with the previous minor version.
+  `re` on their answers. `v` is the protocol's major version. A message is at
+  most 1 MiB; anything larger, malformed or of an unknown type is dropped by
+  the receiver (`decodeCloudToNode` / `decodeNodeToCloud` never throw).
+- `hello` carries `protocol` (`major.minor`); the cloud answers
+  `refused: outdated` when the node is too old, and stays compatible with the
+  previous minor version (`isCompatible`).
 
 ## Messages (target for v1)
 
@@ -44,14 +53,28 @@ Node → cloud
 | `approval.request` | A critical action waiting for a device signature. |
 | `node.health` | CPU, memory, disk, CLI and tmux state. |
 
-## Pairing
+## Pairing (ADR-0011)
 
-1. The web creates a short-lived one-time code for the account.
-2. `devpit-node pair <code>` sends it with the node's public key; the cloud
-   answers with a node token.
-3. The node stores the token in `~/.devpit-node/credentials.json` (0600) and the
-   public keys of the account's devices, used to verify allow-lists and
-   approvals.
+A device grant over HTTPS JSON, in the style of devpit.app's `device_grants`
+(schemas in `packages/protocol/src/pairing.ts`):
+
+1. `devpit-node pair` creates the node's Ed25519 key pair and calls
+   `POST <cloud>/api/node/grants` with `{ protocol, publicKey, name, os, arch,
+   version }`. The cloud stores a grant (user code, hashed poll secret,
+   expiry) and answers `{ grantId, userCode, verificationUri,
+   verificationUriComplete?, pollSecret, interval, expiresIn }`.
+2. The node prints the user code (`ABCD-EFGH`, devpit.app's alphabet) and the
+   verification URL. The operator signs in on the web and approves that code.
+3. The node polls `POST <cloud>/api/node/grants/poll` with `{ grantId,
+   pollSecret }` every `interval` seconds and gets `pending`,
+   `slow_down` (new interval), `approved` (`nodeId`, `accountId`, `token`,
+   `devices`), `denied` or `expired`. Errors answer `{ error }` with a non-2xx
+   status.
+4. The node stores the token, ids and device keys in
+   `~/.devpit-node/credentials.json` (0600), next to its private key (0600).
+   Device keys verify allow-lists and approvals once passkeys exist.
+
+No code is typed from the web into the node.
 
 ## Signatures
 

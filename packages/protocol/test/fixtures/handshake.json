@@ -1,0 +1,31 @@
+{
+  "nodeToCloud": {
+    "hello": {
+      "v": 1,
+      "type": "hello",
+      "id": "m1",
+      "protocol": "1.0",
+      "node": { "version": "0.1.0", "os": "linux", "arch": "x64" },
+      "capabilities": ["claude", "tmux", "memory"]
+    },
+    "pong": { "v": 1, "type": "pong", "re": "p1" }
+  },
+  "cloudToNode": {
+    "welcome": {
+      "v": 1,
+      "type": "welcome",
+      "re": "m1",
+      "nodeId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3A",
+      "accountId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3B",
+      "heartbeatSec": 25
+    },
+    "refused": {
+      "v": 1,
+      "type": "refused",
+      "re": "m1",
+      "reason": "outdated",
+      "message": "Update devpit-node to 0.2 or newer."
+    },
+    "ping": { "v": 1, "type": "ping", "id": "p1" }
+  }
+}

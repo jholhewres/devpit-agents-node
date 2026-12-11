@@ -6,7 +6,7 @@ in the folders you allow, and reports everything back to the web.
 
 ```
 curl -fsSL https://devpit.app/node.sh | sh
-devpit-node pair <code from agents.devpit.app>
+devpit-node pair    # shows a code to approve at agents.devpit.app
 ```
 
 Status: planning. See `docs/protocol.md`, `docs/mcp-tools.md` and

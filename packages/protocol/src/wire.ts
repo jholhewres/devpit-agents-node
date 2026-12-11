@@ -1,0 +1,78 @@
+import { z } from "zod";
+import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
+import { hello, ping, pong, refused, welcome } from "./handshake.ts";
+
+/** Every message the cloud sends a node. */
+export const cloudToNode = z.discriminatedUnion("type", [welcome, refused, ping]);
+/** Every message a node sends the cloud. */
+export const nodeToCloud = z.discriminatedUnion("type", [hello, pong]);
+
+export type CloudToNode = z.infer<typeof cloudToNode>;
+export type NodeToCloud = z.infer<typeof nodeToCloud>;
+
+export type DecodeErrorCode =
+  | "too_large"
+  | "invalid_json"
+  | "not_an_object"
+  | "unsupported_version"
+  | "unknown_type"
+  | "invalid_message";
+
+export type DecodeError = { code: DecodeErrorCode; type?: string; issues?: ParseIssue[] };
+export type DecodeResult<M> = { ok: true; message: M } | { ok: false; error: DecodeError };
+
+const encoder = new TextEncoder();
+
+function byteLength(raw: string | ArrayBuffer | Uint8Array): number {
+  if (typeof raw !== "string") return raw.byteLength;
+  if (raw.length > MAX_MESSAGE_BYTES) return raw.length;
+  return raw.length * 3 <= MAX_MESSAGE_BYTES ? raw.length : encoder.encode(raw).byteLength;
+}
+
+function typesOf(union: z.ZodDiscriminatedUnion): Set<string> {
+  return new Set(union.options.map((option) => (option as z.ZodObject).shape.type.value as string));
+}
+
+function decoderFor<S extends z.ZodDiscriminatedUnion>(union: S) {
+  const known = typesOf(union);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  return (raw: string | ArrayBuffer | Uint8Array): DecodeResult<z.output<S>> => {
+    if (byteLength(raw) > MAX_MESSAGE_BYTES) return { ok: false, error: { code: "too_large" } };
+    let data: unknown;
+    try {
+      data = JSON.parse(typeof raw === "string" ? raw : decoder.decode(raw));
+    } catch {
+      return { ok: false, error: { code: "invalid_json" } };
+    }
+    if (typeof data !== "object" || data === null || Array.isArray(data)) {
+      return { ok: false, error: { code: "not_an_object" } };
+    }
+    const record = data as Record<string, unknown>;
+    if (record.v !== PROTOCOL_MAJOR) return { ok: false, error: { code: "unsupported_version" } };
+    const type = typeof record.type === "string" ? record.type.slice(0, 64) : undefined;
+    if (type === undefined || !known.has(type)) {
+      return { ok: false, error: { code: "unknown_type", ...(type ? { type } : {}) } };
+    }
+    const result = union.safeParse(record);
+    if (!result.success) {
+      return {
+        ok: false,
+        error: { code: "invalid_message", type, issues: issuesOf(result.error) },
+      };
+    }
+    return { ok: true, message: result.data };
+  };
+}
+
+/** Parses a message received by a node. Never throws. */
+export const decodeCloudToNode = decoderFor(cloudToNode);
+/** Parses a message received by the cloud from a node. Never throws. */
+export const decodeNodeToCloud = decoderFor(nodeToCloud);
+
+/** Serialises a message after validating it; throws on a sender bug. */
+export function encode(schema: z.ZodType, message: unknown): string {
+  return JSON.stringify(schema.parse(message));
+}
+
+export const encodeCloudToNode = (message: CloudToNode): string => encode(cloudToNode, message);
+export const encodeNodeToCloud = (message: NodeToCloud): string => encode(nodeToCloud, message);
