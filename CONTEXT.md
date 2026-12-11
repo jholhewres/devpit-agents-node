@@ -28,7 +28,9 @@ docs; the ones under "Avoid" mean the same thing and must not be used.
 | **Tool category** | The set of devpit MCP tools a process sees, by role: `assistant`, `technical`, `normal`, `session`. |
 | **devpit Agents MCP** | The MCP server the node serves on localhost to the agents and sessions it starts, exposing the tools of their category. Mandatory in every process. |
 | **Memory** | What agents remember, built on Anchored: short term (conversation, task working set) and long term (categorised memories). |
-| **Memory scope** | Where a memory belongs: `operator`, `agent`, `project` (a folder) or `task`. |
+| **Memory scope** | Where a memory belongs: `operator`, `agent`, `company`, `project` (a folder) or `task`. |
+| **Project** | A codebase the operator works on, in a folder on a node; learned once into a profile and project memories. |
+| **Company** | A group of projects (the operator's employer or a client), with its own memories shared by its projects. |
 | **MCP profile** | A set of extra MCP servers attached to the account, an agent type, an agent or a session template. |
 | **Feature** | An optional capability switched on per account, agent or project, such as devflow. |
 

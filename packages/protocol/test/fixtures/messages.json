@@ -5,7 +5,12 @@
       "type": "settings.set",
       "id": "s1",
       "version": 4,
-      "settings": { "name": "studio", "limits": { "maxSessions": 3 } }
+      "settings": {
+        "name": "studio",
+        "limits": {
+          "maxSessions": 3
+        }
+      }
     },
     "allowlist.set": {
       "v": 1,
@@ -32,9 +37,19 @@
         "model": "sonnet",
         "cliSessionId": "3f1c2d7e-0000-4000-8000-000000000001"
       },
-      "input": { "source": "operator", "text": "Ask the dev agent to fix the login bug in app." },
-      "project": { "id": "proj1", "name": "app", "folder": "/home/op/work/app" },
-      "company": { "id": "co1", "name": "Acme" },
+      "input": {
+        "source": "operator",
+        "text": "Ask the dev agent to fix the login bug in app."
+      },
+      "project": {
+        "id": "proj1",
+        "name": "app",
+        "folder": "/home/op/work/app"
+      },
+      "company": {
+        "id": "co1",
+        "name": "Acme"
+      },
       "mcp": {
         "servers": [
           {
@@ -42,7 +57,9 @@
             "transport": "stdio",
             "command": "github-mcp",
             "args": ["--stdio"],
-            "env": { "GITHUB_TOKEN": "${secret:GITHUB_TOKEN}" }
+            "env": {
+              "GITHUB_TOKEN": "${secret:GITHUB_TOKEN}"
+            }
           },
           {
             "name": "docs",
@@ -54,13 +71,23 @@
         "loadCliServers": false
       }
     },
-    "turn.cancel": { "v": 1, "type": "turn.cancel", "id": "t2", "turnId": "turn1" },
+    "turn.cancel": {
+      "v": 1,
+      "type": "turn.cancel",
+      "id": "t2",
+      "turnId": "turn1"
+    },
     "tool.result": {
       "v": 1,
       "type": "tool.result",
       "re": "c1",
       "ok": true,
-      "content": [{ "type": "text", "text": "Created agent dev (technical)." }],
+      "content": [
+        {
+          "type": "text",
+          "text": "Created agent dev (technical)."
+        }
+      ],
       "data": false
     },
     "session.start": {
@@ -74,10 +101,22 @@
       "cli": "claude",
       "purpose": "task",
       "brief": "Fix the login bug; run the tests; report.",
-      "project": { "id": "proj1", "name": "app", "folder": "/home/op/work/app" },
-      "mcp": { "servers": [], "loadCliServers": false }
+      "project": {
+        "id": "proj1",
+        "name": "app",
+        "folder": "/home/op/work/app"
+      },
+      "mcp": {
+        "servers": [],
+        "loadCliServers": false
+      }
     },
-    "session.stop": { "v": 1, "type": "session.stop", "id": "ss2", "sessionId": "sess1" },
+    "session.stop": {
+      "v": 1,
+      "type": "session.stop",
+      "id": "ss2",
+      "sessionId": "sess1"
+    },
     "session.send": {
       "v": 1,
       "type": "session.send",
@@ -85,7 +124,11 @@
       "sessionId": "sess1",
       "kind": "peer",
       "text": "The API branch is merged.",
-      "from": { "kind": "session", "id": "sess2", "name": "api" }
+      "from": {
+        "kind": "session",
+        "id": "sess2",
+        "name": "api"
+      }
     },
     "session.read": {
       "v": 1,
@@ -103,7 +146,12 @@
       "cols": 120,
       "rows": 40
     },
-    "terminal.input": { "v": 1, "type": "terminal.input", "streamId": "st1", "data": "bHMNCg==" },
+    "terminal.input": {
+      "v": 1,
+      "type": "terminal.input",
+      "streamId": "st1",
+      "data": "bHMNCg=="
+    },
     "terminal.resize": {
       "v": 1,
       "type": "terminal.resize",
@@ -111,7 +159,11 @@
       "cols": 100,
       "rows": 30
     },
-    "terminal.close": { "v": 1, "type": "terminal.close", "streamId": "st1" }
+    "terminal.close": {
+      "v": 1,
+      "type": "terminal.close",
+      "streamId": "st1"
+    }
   },
   "nodeToCloud": {
     "settings.state": {
@@ -133,9 +185,18 @@
             "loggedIn": true
           }
         ],
-        "tmux": { "installed": true, "version": "3.4" },
-        "allowList": { "folders": ["/home/op/work/app"], "signed": false },
-        "limits": { "maxSessions": 3, "maxTurns": 4 }
+        "tmux": {
+          "installed": true,
+          "version": "3.4"
+        },
+        "allowList": {
+          "folders": ["/home/op/work/app"],
+          "signed": false
+        },
+        "limits": {
+          "maxSessions": 3,
+          "maxTurns": 4
+        }
       }
     },
     "node.health": {
@@ -143,9 +204,21 @@
       "type": "node.health",
       "uptimeSec": 360,
       "load1": 0.4,
-      "memory": { "totalMb": 32000, "freeMb": 12000 },
-      "clis": [{ "name": "claude", "installed": true, "loggedIn": true }],
-      "tmux": { "installed": true, "version": "3.4" },
+      "memory": {
+        "totalMb": 32000,
+        "freeMb": 12000
+      },
+      "clis": [
+        {
+          "name": "claude",
+          "installed": true,
+          "loggedIn": true
+        }
+      ],
+      "tmux": {
+        "installed": true,
+        "version": "3.4"
+      },
       "sessions": 1,
       "turns": 0
     },
@@ -158,7 +231,10 @@
         "kind": "tool_use",
         "toolUseId": "tu1",
         "name": "mcp__devpit__delegate",
-        "input": { "agentId": "agent2", "request": "Fix the login bug" }
+        "input": {
+          "agentId": "agent2",
+          "request": "Fix the login bug"
+        }
       }
     },
     "turn.done": {
@@ -168,7 +244,11 @@
       "status": "ok",
       "result": "Delegated to dev.",
       "cliSessionId": "3f1c2d7e-0000-4000-8000-000000000001",
-      "usage": { "inputTokens": 1200, "outputTokens": 80, "costUsd": 0.01 },
+      "usage": {
+        "inputTokens": 1200,
+        "outputTokens": 80,
+        "costUsd": 0.01
+      },
       "durationMs": 5400
     },
     "tool.call": {
@@ -177,13 +257,16 @@
       "id": "c1",
       "process": {
         "category": "assistant",
-        "accountId": "acc1",
         "agentId": "agent1",
         "taskId": "task1",
         "turnId": "turn1"
       },
       "tool": "agent_create",
-      "args": { "type": "technical", "name": "dev", "prompt": "You fix bugs." }
+      "args": {
+        "type": "technical",
+        "name": "dev",
+        "prompt": "You fix bugs."
+      }
     },
     "session.state": {
       "v": 1,

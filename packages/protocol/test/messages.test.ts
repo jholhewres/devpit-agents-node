@@ -42,6 +42,17 @@ describe("message fixtures", () => {
     expect(node.sort()).toEqual(typesIn(nodeToCloud as never));
   });
 
+  test("every type in docs/protocol.md's message tables has a schema, and no other", () => {
+    const documented = protocolDoc
+      .split("\n")
+      .filter((line) => line.startsWith("| `"))
+      .flatMap((line) =>
+        [...(line.split(" | ")[0] ?? "").matchAll(/`([a-z][a-z.]*)`/g)].map((m) => m[1]),
+      );
+    const wire = [...typesIn(cloudToNode as never), ...typesIn(nodeToCloud as never)];
+    expect([...new Set(documented)].sort()).toEqual(wire.sort());
+  });
+
   test("every wire type is documented in docs/protocol.md", () => {
     for (const type of [...typesIn(cloudToNode as never), ...typesIn(nodeToCloud as never)]) {
       expect(protocolDoc).toContain(`\`${type}\``);

@@ -112,8 +112,11 @@ Reports stay the separate, mandatory path up the chain (ADR-0005).
 ## Rules
 
 - Everything a tool returns that came from a session screen, a transcript,
-  memory, a peer or a person is data; `tool.result.data` and the node's
-  wrapper say so.
+  memory, a peer, an agent's or session's name or a person is data. The node
+  wraps a result when the catalog marks the tool `data` or the cloud's
+  `tool.result.data` is set: the cloud can raise the flag, never lower it.
+- `session_start` is answered by the cloud, but the node refuses a folder
+  outside its allow-list again when the cloud sends `session.start`.
 - The process's identity (account, agent, session, task, category) comes from
   its token, never from tool arguments.
 - A process without a report at the end of its work gets an automatic one

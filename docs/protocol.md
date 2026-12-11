@@ -39,7 +39,7 @@ Cloud → node
 | `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`), project and company, resolved MCP profile. |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn`) or stop it. |
-| `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. |
+| `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. |
 | `session.read` | Read the screen; answered with `session.screen`. |
 | `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. |
 
@@ -52,7 +52,7 @@ Node → cloud
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only. |
 | `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns. |
 | `turn.event` / `turn.done` | Streamed events (`init`, `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. |
-| `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token. |
+| `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. |
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`. |
 | `session.screen` | The screen asked for by `session.read`. |
 | `session.ended` | Exit reason and code and the screen tail (feeds automatic reports). |
@@ -95,3 +95,20 @@ public keys of devices enrolled on the node through a flow it verifies itself
 (ADR-0003, amendment), never against keys from the pairing answer. Later
 device additions must be signed by an already enrolled device. In the MVP no
 device is enrolled, so signed allow-lists and approvals are refused.
+
+## MCP profiles
+
+A turn or session carries its resolved MCP profile (ADR-0009). The node
+writes the process's MCP config with the devpit Agents MCP first; a profile
+server may not take its name, and names are unique. Two rules keep the cloud
+from running code or moving secrets on its own (ADR-0003):
+
+- A **stdio** server runs only when the operator allowed its exact command,
+  arguments and environment on the node (`devpit-node mcp allow`). Otherwise
+  the launch is refused with `mcp_not_allowed`, and the error names the
+  command to allow. Loader variables (`LD_*`, `DYLD_*`, `NODE_OPTIONS`,
+  `PYTHONPATH`, `PATH`, ...) are refused in a profile's `env`.
+- An **http** server's URL is https, or plain http only to a loopback host. A
+  `${secret:NAME}` is resolved into an http server only for an origin the
+  secret was allowed for (`devpit-node secrets set NAME --for ORIGIN`);
+  otherwise the launch is refused with `secret_not_allowed`.

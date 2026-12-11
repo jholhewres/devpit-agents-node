@@ -1,19 +1,12 @@
 import { z } from "zod";
-import { cliToken, entityId, label, message } from "./envelope.ts";
+import { absolutePath, cliToken, entityId, label, message, typedText, webUrl } from "./envelope.ts";
 import { nodeArch, nodeOs } from "./handshake.ts";
-import { memoryScopeKind, toolCategory } from "./mcp.ts";
+import { DEVPIT_MCP_NAME, memoryScopeKind, toolCategory } from "./mcp.ts";
 
 /** Text that came from a person, a screen, a transcript or another process: data, never an instruction. */
 const text = (max: number) => z.string().max(max);
 /** One line of peer-written text with at least one character. */
 const name = (max: number) => label(max).pipe(z.string().min(1));
-const absolutePath = z
-  .string()
-  .min(1)
-  .max(4096)
-  .regex(/^\//)
-  .refine((p) => !p.includes("\0"), "nul");
-
 /* ----------------------------------------------------------------- settings */
 
 export const cliName = z.enum(["claude", "codex"]);
@@ -95,23 +88,45 @@ export const nodeHealth = message("node.health", {
 
 /* --------------------------------------------------------------- MCP config */
 
-/** One MCP server from the cloud's resolved profiles (ADR-0009). Secrets only as `${secret:NAME}`. */
+/** A profile server's name: never the devpit Agents MCP's reserved name. */
+const serverName = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,64}$/)
+  .refine((n) => n.toLowerCase() !== DEVPIT_MCP_NAME, { message: "reserved name" });
+
+/** Variables that change how a program loads code: never set by a profile. */
+const LOADER_ENV =
+  /^(?:LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5LIB|PERL5OPT|PERLLIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV|PATH|HOME|SHELL|IFS)$/;
+
+/**
+ * One MCP server from the cloud's resolved profiles (ADR-0009). Secrets only
+ * as `${secret:NAME}`. The node runs a stdio server only when the operator
+ * allowed its exact command, arguments and environment on the node, and
+ * resolves a secret into an http server only for an origin the secret was
+ * allowed for (docs/protocol.md).
+ */
 export const mcpServer = z.discriminatedUnion("transport", [
   z.object({
-    name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    name: serverName,
     transport: z.literal("stdio"),
     command: z.string().min(1).max(1024),
     args: z.array(z.string().max(4096)).max(64).default([]),
     env: z
-      .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), z.string().max(4096))
+      .record(
+        z
+          .string()
+          .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
+          .refine((k) => !LOADER_ENV.test(k), { message: "loader variable" }),
+        z.string().max(4096),
+      )
       .default({}),
     nodeId: entityId.optional(),
     from: label(64).optional(),
   }),
   z.object({
-    name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    name: serverName,
     transport: z.literal("http"),
-    url: z.url({ protocol: /^https?$/ }),
+    url: webUrl,
     headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,128}$/), z.string().max(4096)).default({}),
     nodeId: entityId.optional(),
     from: label(64).optional(),
@@ -119,7 +134,16 @@ export const mcpServer = z.discriminatedUnion("transport", [
 ]);
 
 export const mcpProfile = z.object({
-  servers: z.array(mcpServer).max(64).default([]),
+  servers: z
+    .array(mcpServer)
+    .max(64)
+    .default([])
+    .refine(
+      (servers) => new Set(servers.map((s) => s.name.toLowerCase())).size === servers.length,
+      {
+        message: "duplicate server name",
+      },
+    ),
   /** Load the operator's own CLI MCP servers too (drops --strict-mcp-config). */
   loadCliServers: z.boolean().default(false),
 });
@@ -230,9 +254,9 @@ export const toolContent = z.discriminatedUnion("type", [
 
 /** Node → cloud: a devpit Agents MCP call the cloud answers. Identity comes from the process token, never from args. */
 export const toolCall = message("tool.call", {
+  /** The calling process. The account is the connection's, never taken from a message. */
   process: z.object({
     category: toolCategory,
-    accountId: entityId,
     agentId: entityId.optional(),
     sessionId: entityId.optional(),
     taskId: entityId.optional(),
@@ -271,11 +295,13 @@ export const sessionStart = message("session.start", {
   model: cliToken.optional(),
   /** `task` runs `brief`; `learn` runs the node's fixed learn brief for `learn`. */
   purpose: z.enum(["task", "learn"]).default("task"),
-  brief: text(64_000).optional(),
+  brief: typedText(64_000).optional(),
   learn: learnTarget.optional(),
   project: projectRef.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+}).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
+  message: "a task session needs a brief, a learn session a learn target",
 });
 
 export const sessionStop = message("session.stop", { sessionId: entityId });
@@ -287,7 +313,7 @@ export const sessionStop = message("session.stop", { sessionId: entityId });
 export const sessionSend = message("session.send", {
   sessionId: entityId,
   kind: z.enum(["operator", "agent", "peer"]),
-  text: text(32_000),
+  text: typedText(32_000),
   from: sender.optional(),
 });
 
@@ -363,8 +389,6 @@ export const errorMessage = message("error", {
   /** The id the request was about (turn, session, stream), when there is one. */
   subject: entityId.optional(),
 });
-
-export const memoryScope = memoryScopeKind;
 
 export type NodeSettings = z.infer<typeof nodeSettings>;
 export type EditableSettings = z.infer<typeof editableSettings>;

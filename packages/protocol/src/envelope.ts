@@ -31,6 +31,31 @@ export function label(max: number) {
     .refine((s) => !UNSAFE.test(s), { message: "control, format or separator character" });
 }
 
+/** Characters that act in a terminal: every control character except newline and tab. */
+const TERMINAL_UNSAFE = /[^\P{Cc}\n\t]/u;
+
+/**
+ * Text that is typed into a session's terminal (a brief, a message): newlines
+ * and tabs, never CR, ESC or other control characters that would submit, end
+ * a bracketed paste or drive the terminal.
+ */
+export function typedText(max: number) {
+  return z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((s) => !TERMINAL_UNSAFE.test(s), { message: "control character" });
+}
+
+/** An absolute path with no empty, `.` or `..` segment and no NUL. */
+export const absolutePath = z
+  .string()
+  .max(4096)
+  .regex(/^(?:\/[^/\0]+)+$/)
+  .refine((p) => p.split("/").every((part) => part !== "." && part !== ".."), {
+    message: "dot segment",
+  });
+
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /** An http(s) URL of at most 2048 characters with no unsafe characters; plain http only for a loopback host. */
@@ -60,10 +85,18 @@ export function message<const T extends string, S extends z.ZodRawShape>(type: T
 
 export type ParseIssue = { path: string; code: string };
 
-/** Turns Zod issues into paths and codes only, so no received value (a token, a secret) leaks. */
+/**
+ * Turns Zod issues into paths and codes only, so no received value (a token,
+ * a secret) leaks. A path segment that is not a plain key or an index (a
+ * peer-written record key) is shown as `*`.
+ */
 export function issuesOf(error: z.ZodError): ParseIssue[] {
   return error.issues.slice(0, 20).map((issue) => ({
-    path: issue.path.map(String).join("."),
+    path: issue.path
+      .map((part) =>
+        typeof part === "number" || /^[A-Za-z0-9_]{1,64}$/.test(String(part)) ? String(part) : "*",
+      )
+      .join("."),
     code: issue.code,
   }));
 }

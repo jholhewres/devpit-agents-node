@@ -51,3 +51,19 @@ ADRs in `docs/adr/`. Newest last.
   profile source), versions, tool names and error messages are labels. A model
   or CLI session id is a `cliToken` (`[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}`):
   it is passed to the CLI as one argument and can never look like a flag.
+- 2026-12-11 · Review of item 4: `tool.call` carries no `accountId` (the
+  cloud takes the account from the connection and checks every id in
+  `process`); typed text (`session.send`, briefs, `session_send`,
+  `agent_send`) refuses CR, ESC and other control characters; folders are
+  absolute with no dot segments; memory ids are entity ids; `agents_list` and
+  `sessions_list` results are data, and the node wraps when the catalog or the
+  cloud says so; decode issues show a peer-written record key as `*`; a task
+  session needs a brief and a learn session a learn target.
+- 2026-12-11 · MCP profiles: no server named `devpit` and no repeated names;
+  http servers use https (plain http only to loopback); stdio `env` refuses
+  loader variables. A stdio server runs only with the operator's approval of
+  its exact command, arguments and environment; a secret reaches an http
+  server only for an origin the operator allowed it for (docs/protocol.md).
+- 2026-12-11 · Not done for the MVP: a node → cloud audit message for
+  refusals the node makes locally; they are logged on the node.
+

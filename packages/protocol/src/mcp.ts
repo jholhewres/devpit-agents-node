@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cliToken, entityId, label } from "./envelope.ts";
+import { absolutePath, cliToken, entityId, label, typedText } from "./envelope.ts";
 
 /** The set of devpit Agents MCP tools a process sees, by its role (ADR-0006). */
 export const toolCategory = z.enum(["assistant", "technical", "normal", "session"]);
@@ -64,7 +64,7 @@ export const TOOLS = {
   memory_update: tool({
     description: "Correct a memory in a scope this process may write.",
     args: z.object({
-      id: z.string().min(1).max(128),
+      id: entityId,
       content: shortText.optional(),
       category: memoryCategory.optional(),
     }),
@@ -74,7 +74,7 @@ export const TOOLS = {
   }),
   memory_forget: tool({
     description: "Revoke a memory in a scope this process may write.",
-    args: z.object({ id: z.string().min(1).max(128) }),
+    args: z.object({ id: entityId }),
     categories: ALL,
     local: true,
     data: false,
@@ -92,7 +92,7 @@ export const TOOLS = {
     args: z.object({}),
     categories: ["assistant"],
     local: false,
-    data: false,
+    data: true,
   }),
   agent_create: tool({
     description: "Create a normal or technical agent with a name and a prompt.",
@@ -166,7 +166,7 @@ export const TOOLS = {
   }),
   message_agent: tool({
     description: "Send information to an agent without creating a task.",
-    args: z.object({ agentId: entityId, text: z.string().min(1).max(32_000) }),
+    args: z.object({ agentId: entityId, text: typedText(32_000) }),
     categories: ["assistant"],
     local: false,
     data: false,
@@ -206,9 +206,9 @@ export const TOOLS = {
     description:
       "Open a session in an allowed folder: a task with a brief, or purpose learn for a project or company.",
     args: z.object({
-      folder: z.string().min(1).max(4096),
+      folder: absolutePath,
       purpose: z.enum(["task", "learn"]).optional(),
-      brief: z.string().min(1).max(64_000).optional(),
+      brief: typedText(64_000).optional(),
       projectId: entityId.optional(),
       companyId: entityId.optional(),
       model: cliToken.optional(),
@@ -222,7 +222,7 @@ export const TOOLS = {
     args: z.object({}),
     categories: ["technical"],
     local: false,
-    data: false,
+    data: true,
   }),
   session_screen: tool({
     description: "Last lines of a session's pane and the question it waits on.",
@@ -240,7 +240,7 @@ export const TOOLS = {
   }),
   session_message: tool({
     description: "Queue a message, typed at the session's next idle prompt.",
-    args: z.object({ sessionId: entityId, text: z.string().min(1).max(32_000) }),
+    args: z.object({ sessionId: entityId, text: typedText(32_000) }),
     categories: ["technical"],
     local: false,
     data: false,
@@ -262,7 +262,7 @@ export const TOOLS = {
   agent_send: tool({
     description:
       "Send a message to another agent of the same operator; it reaches that agent as peer text, not a task.",
-    args: z.object({ agentId: entityId, text: z.string().min(1).max(32_000) }),
+    args: z.object({ agentId: entityId, text: typedText(32_000) }),
     categories: ["technical", "normal"],
     local: false,
     data: false,
@@ -299,7 +299,7 @@ export const TOOLS = {
   session_send: tool({
     description:
       "Send a message to another session of this task; it is typed there as peer text at its next idle prompt.",
-    args: z.object({ sessionId: entityId, text: z.string().min(1).max(32_000) }),
+    args: z.object({ sessionId: entityId, text: typedText(32_000) }),
     categories: ["session"],
     local: false,
     data: false,
