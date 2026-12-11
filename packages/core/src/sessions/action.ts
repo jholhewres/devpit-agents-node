@@ -203,11 +203,14 @@ function instructionFiles(folder: string, userDir: string): string[] | undefined
   const budget = { dirs: WALK_DIRS };
   const found: string[] = [];
   const claudeSeen = new Set<string>();
-  /** A `.claude` folder's files, each folder once (the user's may also lie above the folder). */
+  /**
+   * A `.claude` folder's files, each path once (the user's may also lie above
+   * the folder). Two links to one folder are two paths: relative imports
+   * resolve from each.
+   */
   const claude = (dir: string) => {
-    const key = tryCanonical(dir) ?? dir;
-    if (claudeSeen.has(key)) return true;
-    claudeSeen.add(key);
+    if (claudeSeen.has(dir)) return true;
+    claudeSeen.add(dir);
     const files = claudeFolder(dir, budget);
     if (files) found.push(...files);
     return files !== undefined;

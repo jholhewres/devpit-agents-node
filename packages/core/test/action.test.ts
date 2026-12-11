@@ -213,6 +213,20 @@ describe("what a permission request would let happen", () => {
     await rm(join(folder, "read"), { recursive: true, force: true });
   });
 
+  test("abuse case: a folder the node cannot list clears no edit", async () => {
+    if (process.getuid?.() === 0) return;
+    const shut = join(folder, "shut");
+    await mkdir(shut, { recursive: true });
+    await chmod(shut, 0o000);
+    try {
+      expect(read(write("src/a.ts")).approvable).toBe(false);
+    } finally {
+      await chmod(shut, 0o700);
+      await rm(shut, { recursive: true, force: true });
+    }
+    expect(read(write("src/a.ts")).approvable).toBe(true);
+  });
+
   test("abuse case: an import the node cannot resolve clears no edit", async () => {
     await mkdir(join(folder, "unres"), { recursive: true });
     // A link to itself: no path past it resolves.
@@ -237,6 +251,13 @@ describe("what a permission request would let happen", () => {
     await mkdir(join(folder, "app"), { recursive: true });
     await symlink(outside, join(folder, "app", ".claude"));
     expect(read(write("src/linked.md")).approvable).toBe(false);
+    // A second link to the same folder: its relative imports resolve from its own path.
+    await writeFile(join(outside, "rules", "rel.md"), "@../../src/rel.md");
+    await mkdir(join(folder, "web", "src"), { recursive: true });
+    await symlink(outside, join(folder, "web", ".claude"));
+    expect(read(write("app/src/rel.md")).approvable).toBe(false);
+    expect(read(write("web/src/rel.md")).approvable).toBe(false);
+    await rm(join(folder, "web"), { recursive: true, force: true });
     await rm(join(folder, "app"), { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
     expect(read(write("src/linked.md")).approvable).toBe(true);
