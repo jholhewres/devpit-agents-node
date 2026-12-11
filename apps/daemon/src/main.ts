@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { postHook } from "@devpit/node-core";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
@@ -51,6 +52,14 @@ const COMMANDS: Record<string, Command> = {
 export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
+    case "hook":
+      // Called by a session's Claude Code hooks; never fails the CLI.
+      await postHook(
+        process.env,
+        rest[0] ?? "",
+        await new Response(Bun.stdin.stream()).text().catch(() => ""),
+      );
+      return 0;
     case "--version":
     case "-v":
     case "version":

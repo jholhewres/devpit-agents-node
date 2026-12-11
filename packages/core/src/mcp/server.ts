@@ -42,6 +42,24 @@ export type Forward = (
   timeoutMs: number,
 ) => Promise<ToolOutcome>;
 
+/** A Claude Code hook a session's process reported to the node. */
+export type HookEvent = "SessionStart" | "Stop" | "Notification" | "UserPromptSubmit";
+export const HOOK_EVENTS: readonly HookEvent[] = [
+  "SessionStart",
+  "Stop",
+  "Notification",
+  "UserPromptSubmit",
+];
+export type HookHandler = (
+  identity: ProcessIdentity,
+  event: HookEvent,
+  body: Record<string, unknown>,
+) => Promise<void>;
+export type CallObserver = (
+  call: { identity: ProcessIdentity; tool: ToolName; args: Record<string, unknown> },
+  outcome: ToolOutcome,
+) => void;
+
 export type McpServerOptions = {
   forward: Forward;
   version: string;
@@ -123,6 +141,8 @@ export class McpServer {
   private schemas = new Map<ToolName, unknown>();
   private refusalLogged = new Map<string, number>();
   private inFlight = new Map<string, number>();
+  private hookHandler: HookHandler | undefined;
+  private observers: CallObserver[] = [];
   private readonly log: Logger;
 
   /** Where this server and the processes it serves record what they refuse. */
@@ -178,6 +198,20 @@ export class McpServer {
     }
     this.refusalLogged.set(key, now);
     this.log.warn("refused a request to the devpit MCP", { reason: key, ...fields });
+  }
+
+  /** Where sessions report their hooks: `${hooksUrl}/<sessionId>/<event>`. */
+  get hooksUrl(): string {
+    return `http://127.0.0.1:${this.port}/hooks`;
+  }
+
+  onHook(handler: HookHandler): void {
+    this.hookHandler = handler;
+  }
+
+  /** Sees every answered tool call, after it is answered. */
+  observe(observer: CallObserver): void {
+    this.observers.push(observer);
   }
 
   /** Answers a local tool on the node. */
@@ -282,6 +316,7 @@ export class McpServer {
         return new Response("forbidden origin", { status: 403 });
       }
     }
+    if (url.pathname.startsWith("/hooks/")) return this.hook(req, url.pathname);
     if (url.pathname !== "/mcp") return new Response("not found", { status: 404 });
     if (req.method !== "POST") {
       return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
@@ -319,6 +354,42 @@ export class McpServer {
       token,
     );
     return Response.json(answer);
+  }
+
+  private bearer(req: Request): ProcessIdentity | undefined {
+    const auth = req.headers.get("authorization") ?? "";
+    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const identity = token ? this.grants.get(token) : undefined;
+    return identity ? { ...identity } : undefined;
+  }
+
+  private async hook(req: Request, path: string): Promise<Response> {
+    if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+    const [, , sessionId, event] = path.split("/");
+    const identity = this.bearer(req);
+    if (!identity) return new Response("unauthorized", { status: 401 });
+    if (identity.category !== "session" || !sessionId || identity.sessionId !== sessionId) {
+      this.log.warn("refused a hook for another session");
+      return new Response("forbidden", { status: 403 });
+    }
+    if (!HOOK_EVENTS.includes(event as HookEvent))
+      return new Response("unknown hook", { status: 404 });
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      body = {};
+    }
+    const record =
+      body && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    try {
+      await this.hookHandler?.(identity, event as HookEvent, record);
+    } catch (error) {
+      this.log.error("hook failed", { event: String(event), error: (error as Error).message });
+    }
+    return new Response(null, { status: 204 });
   }
 
   private async answer(
@@ -363,6 +434,17 @@ export class McpServer {
           return rpcError(id, -32602, `Unknown tool: ${name.slice(0, 64)}`);
         }
         const outcome = await this.call(name, params.arguments, identity, token);
+        if (outcome.ok) {
+          const parsed = TOOLS[name].args.safeParse(params.arguments ?? {});
+          const args = (parsed.success ? parsed.data : {}) as Record<string, unknown>;
+          for (const observer of this.observers) {
+            try {
+              observer({ identity, tool: name, args }, outcome);
+            } catch {
+              // An observer never changes the answer.
+            }
+          }
+        }
         const data = outcome.data || TOOLS[name].data;
         return rpcResult(id, {
           content: outcome.content.map((c) => ({

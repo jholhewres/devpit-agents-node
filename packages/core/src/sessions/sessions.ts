@@ -1,0 +1,639 @@
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import {
+  PROTOCOL_MAJOR,
+  type SessionSend,
+  type SessionStart,
+  type SessionStateKind,
+  sessionStart as sessionStartSchema,
+} from "@devpit/protocol";
+import { z } from "zod";
+import { canonical } from "../allowlist.ts";
+import { readJson, writePrivateFile } from "../files.ts";
+import { type Logger, silentLogger } from "../logger.ts";
+import { McpConfigError } from "../mcp/config.ts";
+import { markData } from "../mcp/data.ts";
+import { prepareMcp } from "../mcp/launch.ts";
+import {
+  errorOutcome,
+  type HookEvent,
+  type McpServer,
+  type ProcessIdentity,
+  textOutcome,
+} from "../mcp/server.ts";
+import type { DevpitNode } from "../node.ts";
+import type { SecretStore } from "../secrets.ts";
+import { childEnv } from "../turns.ts";
+import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
+import { stripControl, typedText } from "./text.ts";
+import type { Tmux } from "./tmux.ts";
+
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
+const TAIL_LINES = 60;
+const TAIL_CHARS = 16_000;
+const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
+
+const meta = z.object({
+  start: z.unknown(),
+  token: z.string(),
+  brief: z.string(),
+  transcript: z.string().optional(),
+});
+
+type Live = {
+  start: SessionStart;
+  name: string;
+  token: string;
+  brief: string;
+  state: SessionStateKind;
+  briefed: boolean;
+  queue: string[];
+  transcript?: string;
+  ending: boolean;
+  stopRequested: boolean;
+  startedAt: number;
+  /** The tmux session exists. */
+  ready: boolean;
+  /** Typing into the pane, one text at a time. */
+  typing: Promise<void>;
+};
+
+export type SessionsOptions = {
+  node: DevpitNode;
+  mcp: McpServer;
+  tmux: Tmux;
+  secrets: SecretStore;
+  sessionsDir: string;
+  accountId: string;
+  nodeId: string;
+  claudeBin: () => string | undefined;
+  /** How a session's hooks call the node: argv of `devpit-node hook`. */
+  hookCommand: string[];
+  logger?: Logger;
+  env?: Record<string, string | undefined>;
+  pollMs?: number;
+  /** Paste the brief this long after start when no SessionStart hook came. */
+  briefFallbackMs?: number;
+  /** Where Claude Code keeps transcripts; transcript paths outside it are ignored. */
+  transcriptsRoot?: string;
+};
+
+function shellQuote(arg: string): string {
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
+export class Sessions {
+  private live = new Map<string, Live>();
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private readonly log: Logger;
+
+  constructor(private readonly options: SessionsOptions) {
+    this.log = options.logger ?? silentLogger;
+    const { node, mcp } = options;
+    node.on("session.start", (m) => this.start(m));
+    node.on("session.stop", (m) => this.stop(m.sessionId));
+    node.on("session.send", (m) => this.send(m));
+    node.on("session.read", async (m) => {
+      const s = this.live.get(m.sessionId);
+      if (!s?.ready)
+        return node.sendError(
+          { code: "unknown_session", message: "No such session on this node." },
+          m.id,
+          m.sessionId,
+        );
+      const lines = (await this.options.tmux.capture(s.name, m.lines)).map((l) =>
+        stripControl(l).slice(0, 4000),
+      );
+      node.send({
+        v: PROTOCOL_MAJOR,
+        type: "session.screen",
+        ...(m.id ? { re: m.id } : {}),
+        sessionId: m.sessionId,
+        lines,
+      });
+    });
+    node.count("sessions", () => this.live.size);
+    mcp.onHook((identity, event, body) => this.hook(identity, event, body));
+    mcp.register("brief", async (_args, identity) => {
+      const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+      if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
+      return textOutcome(briefText(s.start, s.brief), true);
+    });
+    mcp.register("session_screen", async (args, identity) => {
+      const s = this.owned(identity, String(args.sessionId));
+      if (!s)
+        return errorOutcome("No session of yours with that id on this node.", "unknown_session");
+      const lines = await this.options.tmux.capture(
+        s.name,
+        typeof args.lines === "number" ? args.lines : 80,
+      );
+      const question = s.state === "waiting" ? "\n(The session is waiting for an answer.)" : "";
+      return textOutcome(
+        `State: ${s.state}${question}\n${lines.map(stripControl).join("\n")}`,
+        true,
+      );
+    });
+    mcp.register("session_transcript", async (args, identity) => {
+      const s = this.owned(identity, String(args.sessionId));
+      if (!s)
+        return errorOutcome("No session of yours with that id on this node.", "unknown_session");
+      const replies = await this.replies(s, typeof args.limit === "number" ? args.limit : 5);
+      return textOutcome(replies.length ? replies.join("\n\n---\n\n") : "No replies yet.", true);
+    });
+  }
+
+  get count(): number {
+    return this.live.size;
+  }
+
+  private owned(identity: ProcessIdentity, sessionId: string): Live | undefined {
+    const s = this.live.get(sessionId);
+    if (!s || identity.category !== "technical" || s.start.agentId !== identity.agentId)
+      return undefined;
+    return s;
+  }
+
+  private state(
+    s: Live,
+    state: SessionStateKind,
+    question?: string,
+    error?: { code: string; message: string },
+  ): void {
+    s.state = state;
+    this.options.node.send({
+      v: PROTOCOL_MAJOR,
+      type: "session.state",
+      sessionId: s.start.sessionId,
+      state,
+      ...(question
+        ? { question: markData(stripControl(question).slice(0, 3000), "devpit:screen") }
+        : {}),
+      ...(error ? { error } : {}),
+    });
+  }
+
+  private refuse(start: SessionStart, code: string, message: string): void {
+    if (!ID.test(start.sessionId)) {
+      this.options.node.sendError({ code, message }, start.id);
+      return;
+    }
+    this.options.node.send({
+      v: PROTOCOL_MAJOR,
+      type: "session.state",
+      sessionId: start.sessionId,
+      state: "error",
+      error: { code, message },
+    });
+    this.options.node.sendError({ code, message }, start.id, start.sessionId);
+  }
+
+  /** Restores sessions that outlived a node restart; ends the ones whose tmux session is gone. */
+  async restore(): Promise<void> {
+    let ids: string[] = [];
+    try {
+      const { readdir } = await import("node:fs/promises");
+      ids = await readdir(this.options.sessionsDir);
+    } catch {
+      return;
+    }
+    const running = new Set(await this.options.tmux.list());
+    for (const id of ids) {
+      if (!ID.test(id)) continue;
+      const data = meta.safeParse(
+        await readJson(join(this.options.sessionsDir, id, "meta.json")).catch(() => undefined),
+      );
+      if (!data.success) continue;
+      const start = sessionStartSchema.safeParse(data.data.start);
+      if (!start.success) continue;
+      const name = `dp-${id}`;
+      if (!running.has(name)) {
+        this.options.node.send({
+          v: PROTOCOL_MAJOR,
+          type: "session.ended",
+          sessionId: id,
+          reason: "lost",
+          tail: "",
+        });
+        await rm(join(this.options.sessionsDir, id), { recursive: true, force: true });
+        continue;
+      }
+      this.options.mcp.grant(this.identity(start.data), data.data.token);
+      this.live.set(id, {
+        start: start.data,
+        name,
+        token: data.data.token,
+        brief: data.data.brief,
+        state: "busy",
+        briefed: true,
+        queue: [],
+        ...(data.data.transcript ? { transcript: data.data.transcript } : {}),
+        ending: false,
+        stopRequested: false,
+        startedAt: Date.now(),
+        ready: true,
+        typing: Promise.resolve(),
+      });
+      this.state(this.live.get(id) as Live, "busy");
+    }
+    this.watch();
+  }
+
+  private identity(start: SessionStart): ProcessIdentity {
+    // A project's memory only when the session's folder is inside the project's folder.
+    const project =
+      start.project &&
+      (!start.project.folder || within(canonical(start.folder), canonical(start.project.folder)))
+        ? start.project
+        : undefined;
+    return {
+      category: "session",
+      accountId: this.options.accountId,
+      agentId: start.agentId,
+      sessionId: start.sessionId,
+      taskId: start.taskId,
+      folder: start.folder,
+      ...(project ? { projectId: project.id } : {}),
+      ...(start.company ? { companyId: start.company.id } : {}),
+    };
+  }
+
+  async start(start: SessionStart): Promise<void> {
+    if (!ID.test(start.sessionId) || !ID.test(start.agentId)) {
+      return this.refuse(start, "invalid_id", "Invalid session or agent id.");
+    }
+    if (this.live.has(start.sessionId))
+      return this.refuse(start, "exists", "A session with that id is running.");
+    const folder = this.options.node.allowList.check(start.folder);
+    if (!folder.ok) return this.refuse(start, "folder_not_allowed", folder.reason);
+    if (this.live.size >= this.options.node.settings.limits.maxSessions) {
+      return this.refuse(start, "limit", "The node is running its maximum number of sessions.");
+    }
+    if (!this.options.node.detection.tmux.installed)
+      return this.refuse(start, "tmux_missing", "tmux is not installed on this node.");
+    if (start.cli !== "claude")
+      return this.refuse(
+        start,
+        "cli_unsupported",
+        `${start.cli} is not supported on this node yet.`,
+      );
+    const bin = this.options.claudeBin();
+    if (!bin)
+      return this.refuse(start, "cli_missing", "Claude Code is not installed on this node.");
+    if (start.purpose === "task" && !start.brief)
+      return this.refuse(start, "no_brief", "A task session needs a brief.");
+
+    const dir = join(this.options.sessionsDir, start.sessionId);
+    const name = `dp-${start.sessionId}`;
+    const brief = start.purpose === "learn" ? learnBrief(start) : (start.brief ?? "");
+    // Registered before the async work, so messages sent right after the start queue up.
+    const live: Live = {
+      start,
+      name,
+      token: "",
+      brief,
+      state: "starting",
+      briefed: false,
+      queue: [],
+      ending: false,
+      stopRequested: false,
+      startedAt: Date.now(),
+      ready: false,
+      typing: Promise.resolve(),
+    };
+    this.live.set(start.sessionId, live);
+    let token: string | undefined;
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const prepared = await prepareMcp({
+        mcp: this.options.mcp,
+        identity: this.identity(start),
+        profile: start.mcp,
+        secrets: this.options.secrets,
+        nodeId: this.options.nodeId,
+        dir,
+        root: this.options.sessionsDir,
+        logger: this.log,
+      });
+      token = prepared.token;
+      live.token = token;
+      const hook = this.options.hookCommand.map(shellQuote).join(" ");
+      const hooks = Object.fromEntries(
+        (["SessionStart", "Stop", "Notification", "UserPromptSubmit"] as const).map((event) => [
+          event,
+          [{ hooks: [{ type: "command", command: `${hook} ${event}`, timeout: 10 }] }],
+        ]),
+      );
+      const settingsPath = join(dir, "settings.json");
+      await writePrivateFile(settingsPath, JSON.stringify({ hooks }, null, 2));
+      await writePrivateFile(
+        join(dir, "meta.json"),
+        JSON.stringify({ start, token, brief } satisfies z.infer<typeof meta>),
+      );
+      const command = [
+        bin,
+        "--mcp-config",
+        prepared.configPath,
+        ...(prepared.strict ? ["--strict-mcp-config"] : []),
+        "--settings",
+        settingsPath,
+        "--setting-sources",
+        "project,local",
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        prepared.servers.map((s) => `mcp__${s}`).join(","),
+        "--append-system-prompt",
+        sessionSystemPrompt(start),
+        ...(start.model ? ["--model", start.model] : []),
+      ];
+      // The CLI gets exactly the node's child environment plus the session's own variables.
+      const env = {
+        ...childEnv(this.options.env),
+        DEVPIT_HOOK_URL: this.options.mcp.hooksUrl,
+        DEVPIT_SESSION_ID: start.sessionId,
+        DEVPIT_SESSION_TOKEN: prepared.token,
+      };
+      const unset = Object.keys(process.env)
+        .filter((k) => !(k in env) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+        .flatMap((k) => ["-u", k]);
+      // Values never go on a command line, which other local accounts can read:
+      // a private file holds them, and the wrapper loads and removes it.
+      const envFile = join(dir, "env.sh");
+      await writePrivateFile(
+        envFile,
+        Object.entries(env)
+          .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+          .map(([k, v]) => `export ${k}=${shellQuote(v)}\n`)
+          .join(""),
+      );
+      // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
+      const exitFile = join(dir, "exit-code");
+      const wrapper = [
+        "sh",
+        "-c",
+        '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"',
+        exitFile,
+        envFile,
+      ];
+      await this.options.tmux.newSession({
+        name,
+        cwd: folder.path,
+        env: {},
+        command: [...wrapper, "env", ...unset, ...command],
+      });
+      live.ready = true;
+      this.state(live, "starting");
+      this.log.info("session started", { sessionId: start.sessionId });
+      this.watch();
+      const fallback = async (): Promise<void> => {
+        if (live.briefed || live.ending) return;
+        // Never into Claude Code's trust menu: the brief's Enter would choose its highlighted option.
+        if (TRUST_PROMPT.test((await this.options.tmux.screen(name)).join("\n"))) {
+          setTimeout(() => fallback().catch(() => {}), 1000).unref();
+          return;
+        }
+        await this.deliverBrief(live);
+      };
+      setTimeout(() => fallback().catch(() => {}), this.options.briefFallbackMs ?? 20_000).unref();
+    } catch (error) {
+      this.live.delete(start.sessionId);
+      if (token) this.options.mcp.revoke(token);
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      const code = error instanceof McpConfigError ? error.code : "start_failed";
+      const message =
+        error instanceof McpConfigError ? error.message : "The node could not start the session.";
+      if (!(error instanceof McpConfigError))
+        this.log.error("session start failed", { error: (error as Error).message });
+      this.refuse(start, code, message);
+    }
+  }
+
+  private async deliverBrief(s: Live): Promise<void> {
+    if (s.briefed) return;
+    s.briefed = true;
+    await this.type(s, briefPrompt(s.start, s.brief));
+  }
+
+  /** Types text into the pane and submits it; the session is busy from the moment it is called. */
+  private type(s: Live, text: string): Promise<void> {
+    if (s.state !== "busy") this.state(s, "busy");
+    s.typing = s.typing.then(async () => {
+      if (s.ending) return;
+      await this.options.tmux.paste(s.name, text);
+      await Bun.sleep(150);
+      await this.options.tmux.keys(s.name, "Enter");
+    });
+    return s.typing.catch((error: Error) =>
+      this.log.warn("typing failed", { error: error.message }),
+    );
+  }
+
+  async send(message: SessionSend): Promise<void> {
+    const s = this.live.get(message.sessionId);
+    if (!s) {
+      this.options.node.sendError(
+        { code: "unknown_session", message: "No such session on this node." },
+        message.id,
+        message.sessionId,
+      );
+      return;
+    }
+    const text = typedText(message.kind, message.text, message.from);
+    if (s.state === "idle" && s.briefed && s.ready) await this.type(s, text);
+    else s.queue.push(text);
+  }
+
+  private async hook(
+    identity: ProcessIdentity,
+    event: HookEvent,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+    if (!s || s.ending) return;
+    const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
+    if (transcript && transcript !== s.transcript && this.transcriptAllowed(transcript)) {
+      s.transcript = transcript;
+      await writePrivateFile(
+        join(this.options.sessionsDir, s.start.sessionId, "meta.json"),
+        JSON.stringify({ start: s.start, token: s.token, brief: s.brief, transcript }),
+      ).catch(() => {});
+    }
+    switch (event) {
+      case "SessionStart":
+        if (!s.briefed) {
+          await Bun.sleep(800);
+          await this.deliverBrief(s);
+        }
+        return;
+      case "UserPromptSubmit":
+        if (s.state !== "busy") this.state(s, "busy");
+        return;
+      case "Notification": {
+        const text =
+          typeof body.message === "string" ? body.message : "The session is waiting for input.";
+        // Claude Code also notifies when it is merely idle; that is not a question.
+        if (/waiting for your input/i.test(text) && s.state === "idle") return;
+        this.state(s, "waiting", text);
+        return;
+      }
+      case "Stop": {
+        const next = s.queue.shift();
+        if (next !== undefined) {
+          await this.type(s, next);
+          return;
+        }
+        this.state(s, "idle");
+        return;
+      }
+    }
+  }
+
+  private transcriptAllowed(path: string): boolean {
+    const root = resolve(this.options.transcriptsRoot ?? join(homedir(), ".claude", "projects"));
+    const full = resolve(path);
+    return full.endsWith(".jsonl") && full.startsWith(root + sep);
+  }
+
+  private async replies(s: Live, limit: number): Promise<string[]> {
+    if (!s.transcript) return [];
+    let text: string;
+    try {
+      text = await readFile(s.transcript, "utf8");
+    } catch {
+      return [];
+    }
+    const out: string[] = [];
+    for (const line of text.split("\n").reverse()) {
+      if (out.length >= limit) break;
+      try {
+        const entry = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
+        if (entry.type !== "assistant" || !Array.isArray(entry.message?.content)) continue;
+        const parts = (entry.message.content as { type?: string; text?: string }[])
+          .filter((p) => p.type === "text" && typeof p.text === "string")
+          .map((p) => p.text as string);
+        if (parts.length) out.push(parts.join("\n").slice(0, 8000));
+      } catch {
+        // Not a JSON line.
+      }
+    }
+    return out.reverse();
+  }
+
+  async stop(sessionId: string): Promise<void> {
+    const s = this.live.get(sessionId);
+    if (!s) return;
+    s.stopRequested = true;
+    await this.end(s, "stopped");
+  }
+
+  /** Polls each session: a dead pane ends it; the CLI's trust prompt is accepted for an allowed folder. */
+  private watch(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      this.poll().catch((error: Error) =>
+        this.log.error("session poll failed", { error: error.message }),
+      );
+    }, this.options.pollMs ?? 1000);
+  }
+
+  private polling = false;
+
+  private async poll(): Promise<void> {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      await this.pollOnce();
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private async pollOnce(): Promise<void> {
+    for (const s of [...this.live.values()]) {
+      if (s.ending || !s.ready) continue;
+      const pane = await this.options.tmux.pane(s.name);
+      if (!pane) {
+        await this.end(s, "lost");
+        continue;
+      }
+      if (pane.dead) {
+        // tmux may report the pane dead a moment before its exit status.
+        const recorded = Number.parseInt(
+          await readFile(
+            join(this.options.sessionsDir, s.start.sessionId, "exit-code"),
+            "utf8",
+          ).catch(() => ""),
+          10,
+        );
+        await this.end(s, "exited", Number.isFinite(recorded) ? recorded : pane.status);
+        continue;
+      }
+      if (s.state === "starting" && Date.now() - s.startedAt < 60_000) {
+        const screen = await this.options.tmux.screen(s.name);
+        if (TRUST_PROMPT.test(screen.join("\n"))) {
+          // The operator allowed this folder on the node: that is the trust the CLI asks for.
+          // Its menu starts on "No, exit": confirm only once the selection is on "Yes".
+          const selected = screen.findLast((line) => line.includes("\u276f"));
+          const yes =
+            selected !== undefined && /\byes\b/i.test(selected) && /trust/i.test(selected);
+          await this.options.tmux.keys(s.name, yes ? "Enter" : "Down");
+        }
+      }
+    }
+    if (!this.live.size && this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+  }
+
+  private async end(
+    s: Live,
+    reason: "exited" | "stopped" | "lost",
+    exitCode?: number,
+  ): Promise<void> {
+    if (s.ending) return;
+    s.ending = true;
+    let tail = "";
+    if (reason !== "lost") {
+      const lines = await this.options.tmux.capture(s.name, TAIL_LINES);
+      tail = stripControl(lines.join("\n")).slice(-(TAIL_CHARS - 400));
+    }
+    await this.options.tmux.kill(s.name);
+    this.options.mcp.revoke(s.token);
+    this.live.delete(s.start.sessionId);
+    this.onEnded?.(s.start.sessionId);
+    this.options.node.send({
+      v: PROTOCOL_MAJOR,
+      type: "session.ended",
+      sessionId: s.start.sessionId,
+      reason,
+      ...(exitCode !== undefined ? { exitCode } : {}),
+      tail: tail ? markData(tail, "devpit:screen") : "",
+    });
+    await rm(join(this.options.sessionsDir, s.start.sessionId), {
+      recursive: true,
+      force: true,
+    }).catch(() => {});
+    this.log.info("session ended", { sessionId: s.start.sessionId, reason });
+  }
+
+  /** Called when a session ends, for features tied to it (terminal streams). */
+  onEnded: ((sessionId: string) => void) | undefined;
+
+  /** The tmux name of a session this node started, if it is running. */
+  tmuxName(sessionId: string): string | undefined {
+    const s = this.live.get(sessionId);
+    return s?.ready && !s.ending ? s.name : undefined;
+  }
+
+  async stopAll(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+}
+
+function within(child: string, parent: string): boolean {
+  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}

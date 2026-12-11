@@ -445,4 +445,39 @@ ADRs in `docs/adr/`. Newest last.
   the cloud trims a larger saved profile to fit. A session wrote it: the
   node gives it to the process as fenced data, never in the system prompt
   (rendered with item 17). Older nodes drop the unknown field.
-
+- 2026-12-11 · One tmux server per node home (`-L devpit-<hash>`), sessions
+  named `dp-<id>`, with `remain-on-exit on` and `history-limit 20000`.
+  `window-size manual` was dropped: it crashed tmux 3.4.
+- 2026-12-11 · The session's CLI runs under a fixed `sh` wrapper that writes
+  its exit code to the session folder, because tmux sometimes loses
+  `pane_dead_status`.
+- 2026-12-11 · Sessions run interactive Claude Code with `--permission-mode
+  acceptEdits` and hooks that call the node's local
+  `/hooks/<sessionId>/<event>` endpoint with the session's token. The folder
+  trust prompt is accepted by the node: the operator allowed the folder.
+  Briefs are pasted through a tmux buffer (bracketed paste), at most
+  `maxSessions` sessions at a time.
+- 2026-12-11 · A task brief is typed behind a fixed first line, so an agent's
+  text that starts with `!` or `/` never runs as a shell or slash command at
+  Claude Code's prompt. Peer and agent messages already start with the node's
+  label; operator text is typed as is.
+- 2026-12-11 · tmux expands formats in `new-session -c` and `pipe-pane`, so a
+  folder named `a#(cmd)` would run `cmd` (checked on tmux 3.4): the node
+  escapes `#` as `##` there.
+- 2026-12-11 · A `session.send` that arrives while the session is `waiting`
+  (a permission prompt) is held, never typed: typed text and Enter in Claude
+  Code's select menu would choose its highlighted option, i.e. approve. The
+  operator answers in the live terminal; held messages are typed at the next
+  Stop. Every typed message yields `busy` then `idle`, so the cloud, which
+  sends one message per reported state, never stalls.
+- 2026-12-11 · A session's environment (its token and the operator's own
+  variables) never goes on a command line, which other local accounts can
+  read in `/proc`: the node writes it to a 0600 `env.sh` in the session
+  folder, and the fixed `sh` wrapper sources and removes it before the CLI
+  starts. Only variable names to unset stay on argv.
+- 2026-12-11 · Claude Code 2.1's folder trust menu starts on "No, exit":
+  the node reads the visible screen (never history), moves the selection
+  until the highlighted line is "Yes, I trust this folder", and only then
+  confirms. The brief's fallback never types while the menu is showing (its
+  Enter would choose the highlighted option). Found with a real session test
+  (`DEVPIT_TEST_REAL_CLAUDE=1`); the fake TUI now shows the same menu.

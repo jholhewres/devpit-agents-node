@@ -10,9 +10,13 @@ import {
   McpServer,
   Memory,
   SecretStore,
+  Sessions,
+  Tmux,
   Turns,
   textOutcome,
+  tmuxSocketFor,
 } from "@devpit/node-core";
+import { selfCommand } from "./commands/service.ts";
 import type { CommandContext } from "./context.ts";
 import { VERSION } from "./version.ts";
 
@@ -74,25 +78,44 @@ export async function features(
   registerNodeTools(mcp, node);
   mcp.start();
 
+  const secrets = new SecretStore(ctx.paths.secrets);
+  const claudeBin = () =>
+    ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
   const turns = new Turns({
     node,
     mcp,
-    secrets: new SecretStore(ctx.paths.secrets),
+    secrets,
     agentsDir: ctx.paths.agents,
     runDir: join(ctx.paths.run, "agents"),
     commands: new McpCommands(ctx.paths.mcpCommands),
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
-    claudeBin: () =>
-      ctx.config.claude ??
-      node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path,
+    claudeBin,
     // The turn fences it as data in its input itself.
     memory: (identity, query) => memory.context(identity, query, undefined, false),
     logger,
     env: ctx.env,
   });
 
+  const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+  const sessions = new Sessions({
+    node,
+    mcp,
+    tmux,
+    secrets,
+    sessionsDir: ctx.paths.sessions,
+    accountId: credentials.accountId,
+    nodeId: credentials.nodeId,
+    claudeBin,
+    hookCommand: selfCommand("hook"),
+    logger,
+    env: ctx.env,
+  });
+  // Sessions outlive the node: running ones are taken back, vanished ones reported ended.
+  await sessions.restore();
+
   return async () => {
+    await sessions.stopAll();
     turns.stopAll();
     mcp.stop();
     memory.close();

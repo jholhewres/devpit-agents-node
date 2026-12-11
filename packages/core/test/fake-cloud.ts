@@ -142,3 +142,15 @@ export async function until(check: () => boolean, timeoutMs = 5000, stepMs = 10)
     await sleep(stepMs);
   }
 }
+
+export async function eventually(
+  check: () => Promise<boolean>,
+  timeoutMs = 5000,
+  stepMs = 50,
+): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error("condition not met in time");
+    await sleep(stepMs);
+  }
+}

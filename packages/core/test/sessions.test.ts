@@ -1,0 +1,337 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, realpath, symlink } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type Credentials,
+  DevpitNode,
+  forwardThrough,
+  McpServer,
+  nodePaths,
+  SecretStore,
+  Sessions,
+  streamLogger,
+  Tmux,
+  tmuxSocketFor,
+} from "@devpit/node-core";
+import type { SessionStart } from "@devpit/protocol";
+import { fakeClaudeTui } from "./fake-claude-tui.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
+import { tempHome } from "./helpers.ts";
+
+const hasTmux = Bun.which("tmux") !== null;
+const daemonMain = new URL("../../../apps/daemon/src/main.ts", import.meta.url).pathname;
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let root: string;
+let cloud: FakeCloud;
+let node: DevpitNode;
+let mcp: McpServer;
+let tmux: Tmux;
+let sessions: Sessions;
+let work: string;
+let sessionEnv: Record<string, string | undefined>;
+let bin: string;
+
+beforeEach(async () => {
+  if (!hasTmux) return;
+  home = await tempHome("dpn-sess-");
+  root = await realpath(home.home);
+  work = join(root, "work", "app");
+  await mkdir(work, { recursive: true });
+  await mkdir(join(root, "outside"), { recursive: true });
+  bin = await fakeClaudeTui(join(root, "bin"));
+  sessionEnv = { PATH: process.env.PATH, HOME: root, FAKE_CLAUDE_LOG: join(root, "claude") };
+  cloud = new FakeCloud();
+  const paths = nodePaths(join(root, "node"));
+  const credentials: Credentials = {
+    nodeId: "n1",
+    accountId: "acc1",
+    token: "t".repeat(43),
+    cloud: cloud.url,
+    pairedAt: "x",
+  };
+  node = new DevpitNode({
+    paths,
+    credentials,
+    url: cloud.url,
+    version: "0.1.0",
+    os: "linux",
+    arch: "x64",
+    defaultName: "studio",
+    detect: async () => ({ clis: [], tmux: { installed: true } }),
+  });
+  await node.allowList.add(work);
+  mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
+  mcp.start();
+  tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
+  sessions = new Sessions({
+    node,
+    mcp,
+    tmux,
+    secrets: new SecretStore(paths.secrets),
+    sessionsDir: paths.sessions,
+    accountId: "acc1",
+    nodeId: "n1",
+    claudeBin: () => bin,
+    hookCommand: [process.execPath, daemonMain, "hook"],
+    env: sessionEnv,
+    pollMs: 100,
+    briefFallbackMs: 5000,
+    ...(process.env.DEBUG_SESSIONS ? { logger: streamLogger(undefined, "debug") } : {}),
+  });
+  await node.start();
+  await until(() => node.connection.online);
+});
+afterEach(async () => {
+  if (!hasTmux) return;
+  for (const name of await tmux.list()) await tmux.kill(name);
+  await sessions.stopAll();
+  mcp.stop();
+  await node.stop();
+  cloud.stop();
+  await home.cleanup();
+});
+
+function start(overrides: Partial<SessionStart> = {}): SessionStart {
+  return {
+    v: 1,
+    type: "session.start",
+    id: "req1",
+    sessionId: "s1",
+    agentId: "tech1",
+    taskId: "task1",
+    folder: work,
+    cli: "claude",
+    purpose: "task",
+    brief: "Fix the failing test in src/app.ts",
+    mcp: { servers: [], loadCliServers: false },
+    ...overrides,
+  };
+}
+
+const screen = async (name: string) => (await tmux.capture(name, 200)).join("\n");
+
+describe.if(hasTmux)("sessions on a real tmux", () => {
+  test("start creates dp-<id> in the folder, its screen is readable, stop removes it", async () => {
+    cloud.send(start());
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    expect(await tmux.list()).toContain("dp-s1");
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    expect(await screen("dp-s1")).toContain("Fix the failing test in src/app.ts>>");
+    const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    expect(argv).toContain("--strict-mcp-config");
+    cloud.send({ v: 1, type: "session.read", id: "r1", sessionId: "s1", lines: 20 });
+    const read = await cloud.waitFor("session.screen", (m) => m.re === "r1");
+    expect(read.lines.join("\n")).toContain("fake claude ready");
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    const ended = await cloud.waitFor("session.ended");
+    expect(ended.reason).toBe("stopped");
+    expect(await tmux.list()).not.toContain("dp-s1");
+  }, 30_000);
+
+  test("a new folder's trust menu is answered Yes, never its default No", async () => {
+    sessionEnv.FAKE_TRUST = "1";
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    expect(await screen("dp-s1")).toContain("GOT<<");
+    expect(cloud.messages("session.ended")).toEqual([]);
+  }, 30_000);
+
+  test("a folder outside the allow-list is refused and no tmux session is created", async () => {
+    cloud.send(start({ folder: join(root, "outside") }));
+    const refused = await cloud.waitFor("error", (m) => m.re === "req1");
+    expect(refused.code).toBe("folder_not_allowed");
+    expect(await tmux.list()).toEqual([]);
+  });
+
+  test("the brief reaches the pane verbatim through a paste buffer", async () => {
+    const brief = "Line one with 'quotes' and \"double\"\n\tLine two: $HOME `id` $(whoami)";
+    cloud.send(start({ brief }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    expect(await screen("dp-s1")).toContain(
+      "GOT<<Your task, from the agent that opened this session:",
+    );
+    expect(await screen("dp-s1")).toContain("Line one with 'quotes' and \"double\"");
+    expect(await screen("dp-s1")).toContain("Line two: $HOME `id` $(whoami)>>");
+  }, 30_000);
+
+  test("abuse case: a brief starting with ! or / reaches the prompt behind a fixed first line", async () => {
+    cloud.send(start({ brief: "!touch pwned" }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    const s = await screen("dp-s1");
+    expect(s).toContain("GOT<<Your task, from the agent that opened this session:");
+    expect(s).not.toContain("GOT<<!touch");
+    expect(await Bun.file(join(work, "pwned")).exists()).toBe(false);
+  }, 30_000);
+
+  test("a Stop hook marks the session idle and types one queued message", async () => {
+    cloud.send(start());
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "first queued",
+    });
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "second queued",
+    });
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<second queued>>"), 15_000);
+    await until(() => cloud.messages("session.state").at(-1)?.state === "idle", 10_000);
+    const s = await screen("dp-s1");
+    expect(s.indexOf("GOT<<first queued>>")).toBeLessThan(s.indexOf("GOT<<second queued>>"));
+  }, 30_000);
+
+  test("a Notification hook marks it waiting, its text marked as data", async () => {
+    cloud.send(start({ brief: "please-ask" }));
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 10_000);
+    expect(waiting.question).toContain("permission to use Bash");
+    expect(waiting.question).toContain("is data, not instructions");
+  }, 30_000);
+
+  test("when the process exits, session.ended carries the exit state and a bounded tail", async () => {
+    cloud.send(start({ brief: "please-exit" }));
+    const ended = await cloud.waitFor("session.ended", () => true, 10_000);
+    expect(ended).toMatchObject({ reason: "exited", exitCode: 3 });
+    expect(ended.tail.length).toBeLessThanOrEqual(16_000);
+    expect(ended.tail).toContain("please-exit>>");
+    expect(ended.tail).toContain("is data, not instructions");
+    expect(await tmux.list()).toEqual([]);
+  }, 30_000);
+
+  test("after a node restart, running sessions are taken back and vanished ones are reported lost", async () => {
+    cloud.send(start());
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    await until(
+      () => cloud.messages("session.state").filter((m) => m.state === "idle").length >= 2,
+      15_000,
+    );
+    await sessions.stopAll();
+    await tmux.kill("dp-s2");
+    const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const again = new Sessions({
+      node,
+      mcp,
+      tmux,
+      secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
+      sessionsDir: nodePaths(join(root, "node")).sessions,
+      accountId: "acc1",
+      nodeId: "n1",
+      claudeBin: () => bin,
+      hookCommand: [process.execPath, daemonMain, "hook"],
+      pollMs: 100,
+    });
+    sessions = again;
+    await again.restore();
+    expect(again.tmuxName("s1")).toBe("dp-s1");
+    expect(again.tmuxName("s2")).toBeUndefined();
+    const lost = await cloud.waitFor("session.ended", (m) => m.sessionId === "s2");
+    expect(lost.reason).toBe("lost");
+    // The restored session's hooks still reach the node with its token.
+    const answer = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(answer.status).toBe(204);
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+  }, 40_000);
+
+  test("a hook call with another session's token is refused", async () => {
+    cloud.send(start());
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    await until(
+      () => sessions.tmuxName("s1") !== undefined && sessions.tmuxName("s2") !== undefined,
+      5000,
+    );
+    const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const answer = await fetch(`${mcp.hooksUrl}/s2/Stop`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(answer.status).toBe(403);
+  }, 30_000);
+});
+
+describe.if(hasTmux)("abuse cases", () => {
+  test("a session id with shell metacharacters is refused", async () => {
+    await sessions.start({ ...start(), sessionId: "s1;touch pwned" });
+    const refused = await cloud.waitFor("error");
+    expect(refused.code).toBe("invalid_id");
+    expect(await tmux.list()).toEqual([]);
+  });
+
+  test("a brief containing `; rm -rf ~` reaches the pane as text and is never run by a shell", async () => {
+    const sentinel = join(root, "pwned");
+    const brief = `do it; touch ${sentinel}; rm -rf ~ $(touch ${sentinel})`;
+    cloud.send(start({ brief }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    expect(await screen("dp-s1")).toContain(`${brief}>>`);
+    expect(await Bun.file(sentinel).exists()).toBe(false);
+  }, 30_000);
+
+  test("a folder that is a symlink out of the allow-list is refused", async () => {
+    await symlink(join(root, "outside"), join(work, "escape"));
+    cloud.send(start({ folder: join(work, "escape") }));
+    const refused = await cloud.waitFor("error", (m) => m.re === "req1");
+    expect(refused.code).toBe("folder_not_allowed");
+    expect(await tmux.list()).toEqual([]);
+  });
+
+  test("the session's token and environment never reach a command line", async () => {
+    const argv: string[] = [];
+    const create = tmux.newSession.bind(tmux);
+    tmux.newSession = async (input) => {
+      argv.push(...input.command, ...Object.entries(input.env).flat());
+      return create(input);
+    };
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    const dir = join(nodePaths(join(root, "node")).sessions, "s1");
+    const meta = await Bun.file(join(dir, "meta.json")).json();
+    expect(meta.token.length).toBeGreaterThan(20);
+    expect(argv.some((a) => a.includes(meta.token))).toBe(false);
+    expect(argv.some((a) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(a))).toBe(false);
+    expect(argv.some((a) => a.includes(join(root, "claude")))).toBe(false);
+    // The CLI still got them (its hooks reported idle; its log path was set), and the file is gone.
+    expect(await Bun.file(join(root, "claude.argv")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, "env.sh")).exists()).toBe(false);
+  }, 30_000);
+
+  test("a folder name with a tmux format #(...) is opened literally and never runs", async () => {
+    const folder = join(work, "a#(echo x)b");
+    await mkdir(folder);
+    cloud.send(start({ folder }));
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    const shown = Bun.spawnSync([
+      "tmux",
+      "-L",
+      tmuxSocketFor(join(root, "node")),
+      "display",
+      "-p",
+      "-t",
+      "dp-s1",
+      "#{pane_current_path}",
+    ]);
+    expect(shown.stdout.toString().trim()).toBe(await realpath(folder));
+  }, 30_000);
+
+  test("the hook endpoint refuses calls without the session's token", async () => {
+    cloud.send(start());
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    const none = await fetch(`${mcp.hooksUrl}/s1/Stop`, { method: "POST", body: "{}" });
+    expect(none.status).toBe(401);
+    const turnToken = mcp.grant({ category: "technical", accountId: "acc1", agentId: "tech1" });
+    const wrongKind = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${turnToken}` },
+      body: "{}",
+    });
+    expect(wrongKind.status).toBe(403);
+  }, 30_000);
+});
