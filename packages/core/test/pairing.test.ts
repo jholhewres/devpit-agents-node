@@ -327,19 +327,23 @@ describe("stored credentials", () => {
 });
 
 describe("private files", () => {
-  test("a home under a parent writable only by our own group, or a sticky one like /tmp, is accepted", async () => {
-    const shared = join(home.home, "team");
-    await mkdir(shared);
-    await chmod(shared, 0o770);
-    const paths = nodePaths(join(shared, "node"));
-    await saveCredentials(paths, {
+  test("a home under a sticky parent like /tmp is accepted, and one under a group-writable parent refused", async () => {
+    const value = {
       nodeId: "n1",
       accountId: "acc1",
       token: TOKEN,
       cloud: "ws://127.0.0.1:8787/node",
       pairedAt: "2026-12-11T00:00:00.000Z",
-    });
-    expect((await loadCredentials(paths))?.nodeId).toBe("n1");
+    };
+    // tempHome lives under the sticky /tmp.
+    await saveCredentials(nodePaths(home.home), value);
+    expect((await loadCredentials(nodePaths(home.home)))?.nodeId).toBe("n1");
+    const team = join(home.home, "team");
+    await mkdir(team);
+    await chmod(team, 0o770);
+    await expect(saveCredentials(nodePaths(join(team, "node")), value)).rejects.toThrow(
+      /other accounts/,
+    );
   });
 
   test("a credentials file another account could write is refused on load", async () => {
@@ -353,9 +357,9 @@ describe("private files", () => {
     });
     await chmod(paths.credentials, 0o666);
     await expect(loadCredentials(paths)).rejects.toThrow(/other accounts/);
-    // Group-write is fine when the group is the account's own (umask 002 setups).
+    // Group-write is refused too, as OpenSSH does; the error says how to fix it.
     await chmod(paths.credentials, 0o660);
-    expect((await loadCredentials(paths))?.nodeId).toBe("n1");
+    await expect(loadCredentials(paths)).rejects.toThrow(/chmod 600/);
   });
 
   test("a node file that is a symbolic link is refused on read", async () => {

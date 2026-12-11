@@ -121,3 +121,15 @@ ADRs in `docs/adr/`. Newest last.
   folder is accepted when its group is the account's primary group (umask 002
   setups). Accepted risk: on systems without user-private groups, that group
   may be shared.
+- 2026-12-11 · Third item 5 attack (4 exploits confirmed, kept as tests):
+  node folders and files follow OpenSSH's StrictModes. This replaces the
+  own-group exception above, which an ACL could hide behind.
+  - Every folder on the path to the node home is checked one name at a
+    time, following links as the system does. Each must be this account's
+    or root's and not writable by group or others; a sticky folder such as
+    `/tmp` is fine.
+  - The home must belong to this account and is tightened to 0700.
+  - Checks run before anything is created or changed, and files are
+    written through the real path.
+  - A node file writable by group or others is refused with the fix
+    (`chmod 600 <file>`).

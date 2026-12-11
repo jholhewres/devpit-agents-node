@@ -1,59 +1,114 @@
 import { constants, type Stats } from "node:fs";
-import { chmod, mkdir, open, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { chmod, lstat, mkdir, open, readlink, rename, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
+
+const MAX_LINKS = 40;
 
 /**
- * Whether another account could change a file or directory: it is owned by
- * someone other than this account or root, or writable by others (a sticky
- * directory such as /tmp is fine, and so is group-write when the group is our own).
+ * Whether another account could change what a folder holds: it is owned by
+ * someone other than this account or root, or writable by group or others
+ * (as OpenSSH's StrictModes). A sticky folder such as /tmp is fine.
  */
-function openToOthers(info: Stats, uid: number, gid: number): boolean {
+function openFolder(info: Stats, uid: number): boolean {
   if (info.uid !== uid && info.uid !== 0) return true;
-  if (info.isDirectory() && info.mode & 0o1000) return false;
-  if (info.mode & 0o002) return true;
-  return (info.mode & 0o020) !== 0 && info.gid !== gid;
+  if (info.mode & 0o1000) return false;
+  return (info.mode & 0o022) !== 0;
+}
+
+/** Whether another account could change a file: not ours or root's, or writable by group or others. */
+function openFile(info: Stats, uid: number): boolean {
+  return (info.uid !== uid && info.uid !== 0) || (info.mode & 0o022) !== 0;
 }
 
 /**
- * Makes sure a directory that holds private files cannot be changed by others:
- * one this account owns is tightened to 0700, any other is refused, and so is
- * a home under a parent folder another account could swap.
+ * Walks a folder path one name at a time, following each link as the system
+ * would, and refuses it when a folder passed through could be changed by
+ * another account. Answers the real path of the part that exists and the
+ * names still to make. Nothing is created or changed on the way.
  */
-async function privateDir(dir: string): Promise<void> {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (!process.getuid || !process.getgid) return;
-  const uid = process.getuid();
-  const gid = process.getgid();
-  const info = await stat(dir);
-  if (info.mode & 0o022) {
-    if (info.uid !== uid) {
+async function resolveSafely(
+  path: string,
+  uid: number,
+): Promise<{ real: string; missing: string[] }> {
+  const queue = (isAbsolute(path) ? path : `${process.cwd()}/${path}`).split("/");
+  let current = "/";
+  let links = 0;
+  while (queue.length > 0) {
+    const name = queue.shift() as string;
+    if (name === "" || name === ".") continue;
+    if (name === "..") {
+      current = dirname(current);
+      continue;
+    }
+    if (openFolder(await stat(current), uid)) {
       throw new Error(
-        `${dir} is writable by others and owned by another account; refusing to keep private files in it.`,
+        `${current} can be changed by other accounts; refusing to keep private files under it.`,
       );
     }
-    await chmod(dir, 0o700);
-  }
-  // Both the path as given and the real one: a symlinked home is judged by the
-  // folders holding the link and by those it really sits in.
-  for (const start of new Set([dir, await realpath(dir)])) {
-    for (let parent = dirname(start); ; parent = dirname(parent)) {
-      if (openToOthers(await stat(parent), uid, gid)) {
-        throw new Error(
-          `${parent} can be changed by other accounts; refusing to keep private files under it.`,
-        );
-      }
-      if (dirname(parent) === parent) break;
+    const next = join(current, name);
+    let info: Stats;
+    try {
+      info = await lstat(next);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const missing = [name, ...queue].filter((n) => n !== "" && n !== ".");
+      if (missing.includes(".."))
+        throw new Error(`${path} climbs out of a folder that does not exist`);
+      return { real: current, missing };
     }
+    if (info.isSymbolicLink()) {
+      if (++links > MAX_LINKS) throw new Error(`${path} goes through too many links`);
+      const target = await readlink(next);
+      queue.unshift(...target.split("/"));
+      if (isAbsolute(target)) current = "/";
+      continue;
+    }
+    if (!info.isDirectory()) throw new Error(`${next} is not a folder`);
+    current = next;
   }
+  return { real: current, missing: [] };
 }
 
-/** Writes a file only its owner can read (0600), atomically, in a directory others cannot write. */
+/**
+ * Makes a folder ready for private files and answers its real path: every
+ * folder on the way must be safe from other accounts, the folder itself must
+ * be this account's, and it is tightened to 0700. Checks come before any change.
+ */
+async function privateDir(dir: string): Promise<string> {
+  if (!process.getuid) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    return dir;
+  }
+  const uid = process.getuid();
+  const { real, missing } = await resolveSafely(dir, uid);
+  if (missing.length > 0) {
+    if (openFolder(await stat(real), uid)) {
+      throw new Error(
+        `${real} can be changed by other accounts; refusing to keep private files under it.`,
+      );
+    }
+    const made = join(real, ...missing);
+    await mkdir(made, { recursive: true, mode: 0o700 });
+    return made;
+  }
+  const info = await stat(real);
+  if (info.uid !== uid) {
+    throw new Error(`${dir} belongs to another account; refusing to keep private files in it.`);
+  }
+  if (info.mode & 0o077) await chmod(real, 0o700);
+  return real;
+}
+
+/**
+ * Writes a file only its owner can read (0600), atomically, in a folder no
+ * other account can change, through that folder's real path.
+ */
 export async function writePrivateFile(path: string, data: string): Promise<void> {
-  await privateDir(dirname(path));
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  const target = join(await privateDir(dirname(path)), basename(path));
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
   await chmod(tmp, 0o600);
-  await rename(tmp, path);
+  await rename(tmp, target);
 }
 
 /**
@@ -72,12 +127,10 @@ export async function readJson(path: string): Promise<unknown | undefined> {
     try {
       const info = await handle.stat();
       if (!info.isFile()) throw new Error(`${path} is not a regular file; refusing to read it`);
-      if (
-        process.getuid &&
-        process.getgid &&
-        openToOthers(info, process.getuid(), process.getgid())
-      ) {
-        throw new Error(`${path} can be changed by other accounts; refusing to read it`);
+      if (process.getuid && openFile(info, process.getuid())) {
+        throw new Error(
+          `${path} can be changed by other accounts; refusing to read it (chmod 600 ${path})`,
+        );
       }
       text = await handle.readFile("utf8");
     } finally {
