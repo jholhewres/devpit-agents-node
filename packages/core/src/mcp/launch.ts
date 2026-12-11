@@ -81,6 +81,7 @@ export async function prepareMcp(input: {
         category: input.identity.category,
         agentId: input.identity.agentId,
         turnId: input.identity.turnId,
+        sessionId: input.identity.sessionId,
       });
     }
     throw error;

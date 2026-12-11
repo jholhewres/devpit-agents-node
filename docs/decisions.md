@@ -301,3 +301,8 @@ ADRs in `docs/adr/`. Newest last.
   - A secret on a stdio command line is refused before an `mcp allow` is
     suggested; a stored relative command no longer makes the commands file
     unreadable, it just never runs.
+  - No `${...}` on a stdio command line at all, in a profile or in
+    `mcp allow`: the CLI fills it from its environment and other local
+    accounts can read a command line. In `--env` it stays as approved.
+  - Escapes in suggested lines decode to the same characters: `\xHH` only
+    below 0x80, `\uHHHH` and `\UHHHHHHHH` above (tag characters included).

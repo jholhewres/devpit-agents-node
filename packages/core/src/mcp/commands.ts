@@ -76,6 +76,9 @@ export class McpCommands {
     if (!runnableCommand(valid.argv[0] ?? "")) {
       throw new Error("A command is an absolute path or a name on PATH, never a relative path.");
     }
+    if (valid.argv.some((v) => v.includes("${"))) {
+      throw new Error("A command line holds no ${...}: secrets and variables go only in --env.");
+    }
     const value = await this.read();
     if (value.commands.some((c) => same(c, valid))) return;
     await this.write({ ...value, commands: [...value.commands, valid] });
@@ -101,6 +104,7 @@ const UNSAFE: [number, number][] = [
   [0x2028, 0x202e],
   [0x2060, 0x2069],
   [0xfeff, 0xfeff],
+  [0xe0000, 0xe007f],
 ];
 
 function unsafe(code: number): boolean {
@@ -116,10 +120,13 @@ function quote(arg: string): string {
   for (const ch of arg) {
     const code = ch.codePointAt(0) ?? 0;
     if (unsafe(code)) {
+      // \x is a raw byte to the shell; \u and \U are the character itself.
       escaped +=
-        code < 0x100
+        code < 0x80
           ? `\\x${code.toString(16).padStart(2, "0")}`
-          : `\\u${code.toString(16).padStart(4, "0")}`;
+          : code <= 0xffff
+            ? `\\u${code.toString(16).padStart(4, "0")}`
+            : `\\U${code.toString(16).padStart(8, "0")}`;
     } else if (ch === "\\" || ch === "'") {
       escaped += `\\${ch}`;
     } else {

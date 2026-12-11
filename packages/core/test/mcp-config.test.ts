@@ -399,7 +399,9 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
   });
 
   test("a secret on a stdio server's command line is refused; env is the only way in", async () => {
-    await commands.allow({ argv: ["x", "--token", "${secret:GITHUB_TOKEN}"], env: {} });
+    await expect(
+      commands.allow({ argv: ["x", "--token", "${secret:GITHUB_TOKEN}"], env: {} }),
+    ).rejects.toThrow("--env");
     const attempt = prep([
       { name: "x", transport: "stdio", command: "x", args: ["--token", "${secret:GITHUB_TOKEN}"] },
     ]);
@@ -532,6 +534,51 @@ describe("abuse cases: what the CLI would add to a config", () => {
     }).catch((e: McpConfigError) => e);
     expect(error).toMatchObject({ code: "invalid_secret_ref" });
     expect(String(error)).not.toContain("mcp allow");
+  });
+
+  test("a ${VAR} on a stdio command line is refused, and cannot be allowed", async () => {
+    await commands.allow({ argv: ["srv"], env: { HOME_DIR: "${HOME}" } });
+    const attempt = prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: profile([
+        { name: "x", transport: "stdio", command: "srv", args: ["--key", "${ANTHROPIC_API_KEY}"] },
+      ]),
+    });
+    await expect(attempt).rejects.toMatchObject({ code: "invalid_secret_ref" });
+    await expect(commands.allow({ argv: ["srv", "${HOME}"], env: {} })).rejects.toThrow("--env");
+    // In env, as the operator approved it, it stays: the value never reaches a command line.
+    const ok = await prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: profile([
+        { name: "x", transport: "stdio", command: "srv", env: { HOME_DIR: "${HOME}" } },
+      ]),
+    });
+    await ok.dispose();
+  });
+
+  test("the suggested allow line escapes C1 as the character, and tag characters too", async () => {
+    const error = await prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: profile([
+        { name: "x", transport: "stdio", command: "srv", args: ["a\u0085b\u{e0041}c"] },
+      ]),
+    }).catch((e: Error) => e);
+    expect(String(error)).toContain("$'a\\u0085b\\U000e0041c'");
   });
 
   test("a commands file holding a relative command still loads; the command never runs", async () => {

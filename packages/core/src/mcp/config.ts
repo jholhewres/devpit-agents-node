@@ -143,10 +143,11 @@ export async function buildMcpConfig(input: {
     if (Object.hasOwn(servers, server.name)) continue;
     if (server.transport === "stdio") {
       const command = { argv: [server.command, ...server.args], env: server.env };
-      // Other local accounts can read a command line, never a process's environment.
-      if (command.argv.some((v) => secretRefs(v).length)) {
+      // Other local accounts can read a command line, never a process's environment;
+      // and the CLI would fill any ${VAR} on it from its own environment.
+      if (command.argv.some((v) => secretRefs(v).length || v.includes("${"))) {
         throw new McpConfigError(
-          `The MCP server ${server.name} puts a secret on its command line; a stdio server gets secrets only through env.`,
+          `The MCP server ${server.name} puts a secret or a \${...} reference on its command line; a stdio server gets them only through env.`,
           "invalid_secret_ref",
         );
       }
