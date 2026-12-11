@@ -84,10 +84,17 @@ export class DevpitNode {
     await this.settings.load();
     await this.allowList.load();
     this.detected = await (this.options.detect ?? (() => defaultDetect()))();
-    this.unwatch = this.allowList.watch(() => {
-      this.log.info("allow-list changed", { folders: this.allowList.list().length });
-      this.sendSettings();
-    });
+    this.unwatch = this.allowList.watch(
+      () => {
+        this.log.info("allow-list changed", { folders: this.allowList.list().length });
+        this.sendSettings();
+      },
+      (error) => {
+        this.log.warn("could not read the allow-list; no folder is allowed until it is fixed", {
+          error: error.message,
+        });
+      },
+    );
     this.connection.start();
     const every = (this.options.healthEverySec ?? 60) * 1000;
     this.healthTimer = setInterval(() => this.sendHealth(), every);

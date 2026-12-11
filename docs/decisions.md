@@ -187,3 +187,14 @@ ADRs in `docs/adr/`. Newest last.
   Every check resolves symlinks. The filesystem root, the home folder itself
   and any folder holding or inside the node home are refused. `allowlist.set`
   from the cloud is refused until device signatures land.
+- 2026-12-11 · Item 8 review, allow-list:
+  - Paths resolve the way the kernel does: one name at a time, through
+    every link, dangling ones included. `..` applies to the folder reached
+    so far, and more than 40 links is refused.
+  - Each folder is stored resolved, and a check compares against that
+    stored path, never a fresh resolution. Swapping an allowed folder for a
+    link therefore narrows the list, never widens it.
+  - Entries written by hand get the same refusals as `folders add`.
+  - The running node re-reads the file on change events and on a 2 s poll.
+    A file it cannot read empties the list (fail closed) and is logged.
+  - A refusal names the path as asked, not where its links lead.

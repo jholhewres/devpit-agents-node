@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, realpath, symlink } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, type Credentials, DevpitNode, nodePaths } from "@devpit/node-core";
 import { FakeCloud, until } from "./fake-cloud.ts";
@@ -82,6 +82,97 @@ describe("abuse cases", () => {
   });
 });
 
+describe("resolution and reload", () => {
+  test("a dangling symlink inside an allowed folder that points outside is refused", async () => {
+    await list.add(join(root, "work", "app"));
+    await symlink(join(root, "secret", "not-yet"), join(root, "work", "app", "dangling"));
+    expect(list.check(join(root, "work", "app", "dangling")).ok).toBe(false);
+    expect(list.check(join(root, "work", "app", "dangling", "file")).ok).toBe(false);
+  });
+
+  test("an allowed folder swapped for a symlink to / does not widen the list", async () => {
+    await list.add(join(root, "work", "app"));
+    await rename(join(root, "work", "app"), join(root, "work", "app-old"));
+    await symlink("/", join(root, "work", "app"));
+    expect(list.check("/etc").ok).toBe(false);
+    expect(list.check(join(root, "secret")).ok).toBe(false);
+    expect(list.check(join(root, "work", "app", "etc")).ok).toBe(false);
+  });
+
+  test("`..` after a symlink is applied where the link leads, as the kernel does", async () => {
+    await mkdir(join(root, "secret", "deep"), { recursive: true });
+    await list.add(join(root, "work", "app"));
+    await symlink(join(root, "secret", "deep"), join(root, "work", "app", "jump"));
+    // Lexically app/jump/../src is app/src; the kernel reaches secret/src.
+    // Written out: path.join would collapse the `..` itself.
+    expect(list.check(`${root}/work/app/jump/../src`).ok).toBe(false);
+    expect(list.check(`${root}/work/app/src/../src`).ok).toBe(true);
+  });
+
+  test("a symlink loop is refused, not followed forever", async () => {
+    await list.add(join(root, "work", "app"));
+    await symlink(join(root, "work", "app", "b"), join(root, "work", "app", "a"));
+    await symlink(join(root, "work", "app", "a"), join(root, "work", "app", "b"));
+    expect(list.check(join(root, "work", "app", "a")).ok).toBe(false);
+  });
+
+  test("a refusal names the path as asked, not where its links lead", async () => {
+    await list.add(join(root, "work", "app"));
+    await symlink(join(root, "secret"), join(root, "work", "app", "escape"));
+    const check = list.check(join(root, "work", "app", "escape"));
+    expect(check.ok).toBe(false);
+    if (!check.ok) expect(check.reason).not.toContain("secret");
+  });
+
+  test("entries written by hand get the same refusals as folders add", async () => {
+    await writeFile(
+      join(nodeHome, "allowlist.json"),
+      JSON.stringify({
+        folders: [
+          "/",
+          join(root, "user-home"),
+          nodeHome,
+          `${root}/work/../work/app`,
+          join(root, "work", "app"),
+        ],
+      }),
+      { mode: 0o600 },
+    );
+    await list.load();
+    expect(list.list()).toEqual([join(root, "work", "app")]);
+  });
+
+  test("a removal from another process reaches the running list, and an unreadable file empties it", async () => {
+    await list.add(join(root, "work", "app"));
+    await list.add(join(root, "work", "app-evil"));
+    const errors: string[] = [];
+    let changes = 0;
+    const stop = list.watch(
+      () => changes++,
+      (error) => errors.push(error.message),
+    );
+    try {
+      const other = new AllowList(
+        join(nodeHome, "allowlist.json"),
+        nodeHome,
+        join(root, "user-home"),
+      );
+      await other.remove(join(root, "work", "app-evil"));
+      await until(() => list.list().length === 1, 5000);
+      expect(list.check(join(root, "work", "app-evil")).ok).toBe(false);
+
+      await rm(join(nodeHome, "allowlist.json"));
+      await writeFile(join(nodeHome, "allowlist.json"), "{broken", { mode: 0o600 });
+      await until(() => errors.length > 0, 5000);
+      expect(list.list()).toEqual([]);
+      expect(list.check(join(root, "work", "app")).ok).toBe(false);
+      expect(changes).toBeGreaterThan(1);
+    } finally {
+      stop();
+    }
+  });
+});
+
 describe("node", () => {
   test("folders add from another process sends a new settings.state; allowlist.set is refused", async () => {
     const cloud = new FakeCloud();
@@ -129,8 +220,13 @@ describe("node", () => {
       });
       const refused = await cloud.waitFor("error", (m) => m.re === "a1");
       expect(refused.code).toBe("refused");
-      await until(() => true);
+      // A round trip after the refusal, then both the list and the file are unchanged.
+      cloud.send({ v: 1, type: "ping", id: "after" });
+      await cloud.waitFor("pong", (m) => m.re === "after");
       expect(node.allowList.list()).toEqual([join(root, "work", "app")]);
+      expect(JSON.parse(await readFile(paths.allowlist, "utf8")).folders).toEqual([
+        join(root, "work", "app"),
+      ]);
     } finally {
       await node.stop();
       cloud.stop();
