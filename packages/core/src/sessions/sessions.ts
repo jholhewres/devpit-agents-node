@@ -817,7 +817,9 @@ export class Sessions {
       s.answered?.fingerprint === parsed.fingerprint &&
       Date.now() - s.answered.at < 3000;
     if (!parsed || recent) {
-      if (!s.ask || (s.askMissed = (s.askMissed ?? 0) + 1) < 2) return;
+      if (!s.ask) return;
+      s.askMissed = (s.askMissed ?? 0) + 1;
+      if (s.askMissed < 2) return;
       s.ask = undefined;
       // Answered at the terminal: the CLI has moved on.
       if (!quiet) this.state(s, s.state === "waiting" ? "busy" : s.state);
