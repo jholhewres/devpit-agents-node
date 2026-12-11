@@ -39,7 +39,8 @@ export const mcpCommand: Command = async (args, ctx) => {
       ctx.out(`Allowed: ${commandLine(command)}`);
       return 0;
     }
-    case "remove": {
+    case "remove":
+    case "rm": {
       const command = parseCommand(rest);
       if (!command) break;
       if (!(await store.remove(command))) {

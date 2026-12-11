@@ -62,6 +62,7 @@ export const secretsCommand: Command = async (args, ctx) => {
       return 0;
     }
     case "remove":
+    case "rm":
       if (!name) break;
       if (!(await store.remove(name))) {
         ctx.err(`No secret named ${name}.`);

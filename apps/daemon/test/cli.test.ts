@@ -307,6 +307,8 @@ describe("secrets", () => {
       value: "ghp_SECRET_VALUE",
       origins: [],
     });
+    expect(cli(["secrets", "rm", "GITHUB_TOKEN"]).code).toBe(0);
+    expect(cli(["secrets", "list"]).out.trim()).toBe("");
   });
 });
 

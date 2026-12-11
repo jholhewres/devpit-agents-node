@@ -26,7 +26,8 @@ export const foldersCommand: Command = async (args, ctx) => {
       ctx.out(`Allowed: ${result.path}`);
       return 0;
     }
-    case "remove": {
+    case "remove":
+    case "rm": {
       if (!folder) break;
       if (!(await list.remove(folder))) {
         ctx.err(`Not in the allow-list: ${folder}`);
