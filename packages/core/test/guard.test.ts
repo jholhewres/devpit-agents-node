@@ -32,6 +32,28 @@ const bash = (command: string, level: PermissionLevel = "default") =>
   call("Bash", { command }, level);
 
 describe("the level guard", () => {
+  test("abuse case: a tool it does not know is asked at every guarded level: Monitor runs commands", () => {
+    for (const tool of [
+      "Monitor",
+      "Skill",
+      "LSP",
+      "SendMessage",
+      "EnterWorktree",
+      "Workflow",
+      "BrandNewTool",
+    ])
+      for (const level of ["read-only", "ask", "default"] as const)
+        expect(call(tool, { command: "bun test" }, level)).toBe("ask");
+    const odd = guard({
+      level: "default",
+      folder,
+      tool: "x\u001b[2J\n",
+      toolInput: {},
+      cwd: folder,
+    });
+    expect(odd?.reason).not.toContain("\u001b");
+  });
+
   test("reads and edits inside the folder are left to the CLI at its level", () => {
     expect(call("Read", { file_path: join(folder, "src", "a.ts") })).toBeUndefined();
     expect(call("Grep", { pattern: "x" })).toBeUndefined();
@@ -39,7 +61,16 @@ describe("the level guard", () => {
     expect(call("Edit", { file_path: join(folder, "src", "a.ts") })).toBeUndefined();
     expect(call("Write", { file_path: join(folder, "src", "new.ts") })).toBeUndefined();
     expect(call(`mcp__devpit__memory_search`, {})).toBeUndefined();
-    expect(call("TodoWrite", {})).toBeUndefined();
+    for (const quiet of [
+      "TodoWrite",
+      "TaskCreate",
+      "TaskOutput",
+      "ExitPlanMode",
+      "Agent",
+      "ToolSearch",
+    ])
+      for (const level of ["read-only", "ask", "default"] as const)
+        expect(call(quiet, {}, level)).toBeUndefined();
   });
 
   test("plain read-only commands inside the folder are left to the CLI", () => {

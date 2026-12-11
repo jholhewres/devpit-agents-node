@@ -890,3 +890,17 @@ ADRs in `docs/adr/`. Newest last.
   Gap for item 32, which reworks the guard: at `default` the guard leaves
   edits in the folder and git reads to the CLI, so a session could set such
   a program itself if Claude Code lets it write `.git/config` unasked.
+- 2026-12-11 · Item 30's fifth review. Two findings of the same class came
+  back, so both lists were turned around instead of grown: what the node
+  does not know is asked, never passed.
+  - The guard asks for every tool it does not know at `read-only`, `ask`
+    and `default`. Claude Code's `Monitor` runs commands under the Bash
+    allow rules, and a skill may run some too. Plans, the task list,
+    background output and subagents (whose own calls come back through the
+    guard) still pass.
+  - The node asks git for the keys of the repository's config instead of
+    matching its text, and any key not known to be plain takes edits away
+    (`core.hooksPath`, a lazy fetch, submodules, an include). A linked
+    worktree's own `config.worktree` counts beside the shared config.
+  - A `.mcp.json` with servers in any folder above counts, in a repository
+    or not, up to the operator's home.

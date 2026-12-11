@@ -24,6 +24,29 @@ export type GuardInput = {
 const READS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
 const EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 const WEB = new Set(["WebFetch", "WebSearch"]);
+/**
+ * Claude Code's own tools that touch neither files nor programs: plans, its
+ * task list, a background task's output or stop, and subagents, whose own
+ * calls come back through this guard.
+ */
+const QUIET = new Set([
+  "TodoWrite",
+  "TaskCreate",
+  "TaskUpdate",
+  "TaskList",
+  "TaskGet",
+  "TaskOutput",
+  "TaskStop",
+  "BashOutput",
+  "KillShell",
+  "KillBash",
+  "EnterPlanMode",
+  "ExitPlanMode",
+  "Agent",
+  "Task",
+  "ToolSearch",
+  "AskUserQuestion",
+]);
 
 /** Commands that only read, when every path they name lies in the folder. */
 const READ_ONLY = new Set([
@@ -179,8 +202,17 @@ export function guard(input: GuardInput): GuardDecision | undefined {
       ? undefined
       : { decision: "ask", reason: "devpit Agents: the agent's level asks before this command." };
   }
-  return undefined;
+  if (QUIET.has(tool)) return undefined;
+  // Any other tool may run a command (Monitor does, under the Bash allow rules;
+  // a skill may too) or reach outside: a tool the node does not know is asked.
+  return {
+    decision: "ask",
+    reason: `devpit Agents: ${summary(tool)} is a tool the agent's level asks before.`,
+  };
 }
+
+/** A tool's name for a reason line: short, with no control character. */
+const summary = (tool: string) => tool.replace(/[^\w.:-]/g, "").slice(0, 64) || "this";
 
 /** The PreToolUse hook's answer: on input it cannot read, it asks. */
 export function guardHook(

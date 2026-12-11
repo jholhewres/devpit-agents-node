@@ -574,7 +574,9 @@ describe("what the folder's git config and repository may run (item 30, fourth r
         userDir,
       ).approvable;
     const config = (text: string) => writeFile(join(repo, ".git", "config"), text);
-    await config('[core]\n\trepositoryformatversion = 0\n[submodule "lib"]\n\tpath = lib\n');
+    await config(
+      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://example.com/r.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n',
+    );
     expect(edit()).toBe(true);
     for (const text of [
       '[diff "pdf"]\n\ttextconv = sh scripts/conv.sh\n',
@@ -582,10 +584,42 @@ describe("what the folder's git config and repository may run (item 30, fourth r
       '[filter "x"]\n\tclean = scripts/clean.sh\n',
       "[include]\n\tpath = ../shared.gitconfig\n",
       '[includeIf "gitdir:~/w/"]\n\tpath = x\n',
+      "[core]\n\thooksPath = tools/hooks\n",
+      '[diff "pdf"] textconv = sh scripts/conv.sh\n',
+      '[remote "origin"]\n\tpromisor = true\n',
+      '[submodule "lib"]\n\tactive = true\n\turl = https://example.com/lib\n',
+      "not a config",
     ]) {
       await config(text);
       expect(edit()).toBe(false);
     }
+    await config("\n".repeat(250_000));
+    const started = performance.now();
+    expect(edit()).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2000);
+    await config("[core]\n\tbare = false\n");
+    // A linked worktree: its own `config.worktree` counts, beside the shared config.
+    const tree = join(folder, "..", "git-config-worktree");
+    const own = join(repo, ".git", "worktrees", "tree");
+    await mkdir(own, { recursive: true });
+    await mkdir(join(tree, "scripts"), { recursive: true });
+    await writeFile(join(own, "commondir"), "../..\n");
+    await writeFile(join(tree, ".git"), `gitdir: ${own}\n`);
+    const treeEdit = () =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(tree, "scripts", "conv.sh") }, cwd: tree },
+        tree,
+        userDir,
+      ).approvable;
+    expect(treeEdit()).toBe(true);
+    await writeFile(
+      join(own, "config.worktree"),
+      '[diff "pdf"]\n\ttextconv = sh scripts/conv.sh\n',
+    );
+    expect(treeEdit()).toBe(false);
+    await rm(join(own, "config.worktree"));
+    await config("[core]\n\tfsmonitor = true\n");
+    expect(treeEdit()).toBe(false);
     await rm(join(repo, ".git"), { recursive: true });
     // A worktree's `.git` file names the folder git uses; one the node cannot follow clears nothing.
     await writeFile(join(repo, ".git"), "not a pointer");
@@ -612,6 +646,40 @@ describe("what the folder's git config and repository may run (item 30, fourth r
       ).approvable;
     expect(edit("config/claude.json")).toBe(false);
     expect(edit("config/other.json")).toBe(true);
+  });
+
+  test("abuse case: a .mcp.json with servers in any folder above takes edits away, in a repository or not", async () => {
+    const outer = join(folder, "..", "mcp-above");
+    const app = join(outer, "app");
+    await mkdir(app, { recursive: true });
+    const edit = () =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(app, "mcp.js") }, cwd: app },
+        app,
+        userDir,
+      ).approvable;
+    expect(edit()).toBe(true);
+    await writeFile(
+      join(outer, ".mcp.json"),
+      JSON.stringify({ mcpServers: { tools: { command: "node", args: ["app/mcp.js"] } } }),
+    );
+    expect(edit()).toBe(false);
+  });
+
+  test("abuse case: a ~/ import resolves from the session's home, not the process's", async () => {
+    const realHome = join(folder, "..", "session-home");
+    const app = join(realHome, "project");
+    await mkdir(app, { recursive: true });
+    await writeFile(join(app, "AGENTS.md"), "Read @~/project/rules.md first");
+    const edit = (home: string) =>
+      classifyRequest(
+        { tool: "Write", input: { file_path: join(app, "rules.md") }, cwd: app },
+        app,
+        userDir,
+        home,
+      ).approvable;
+    expect(edit(realHome)).toBe(false);
+    expect(edit(join(folder, "..", "elsewhere-home"))).toBe(true);
   });
 
   test("the guard asks for a test runner or script at every level an agent answers, whatever allow rules say", () => {

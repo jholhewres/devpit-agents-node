@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   closeSync,
   constants,
@@ -559,8 +560,9 @@ function links(path: string): number | undefined {
  * folder's settings (hooks, a status line, helpers, env, MCP servers,
  * plugins...) may run the folder's code unasked. `permissions` is inert here:
  * at the levels where an agent answers a prompt the node's guard asks for
- * every command but a plain read, and its ask beats an allow rule; at `auto`
- * and `full` the level already runs commands unasked.
+ * every command but a plain read and every tool it does not know, and its ask
+ * beats an allow rule; at `auto` and `full` the level already runs commands
+ * unasked.
  */
 const INERT_SETTINGS = new Set([
   "$schema",
@@ -596,38 +598,74 @@ const empty = (value: unknown) =>
   typeof value === "object" && value !== null && Object.keys(value).length === 0;
 
 /**
- * Git config keys whose value is a program a plain read (status, diff, log,
- * show) may run: the guard leaves those reads to the CLI, so a program the
- * session can edit would run unasked. An include may bring any of them.
+ * Git config keys that name no program: what git, hosts and editors write in
+ * a clone. The guard leaves git reads (status, diff, log, show) to the CLI,
+ * and a config key can name a program one runs (textconv, fsmonitor, a hook
+ * folder, a filter, a lazy fetch's remote command...), so any other key
+ * counts as one that may. `submodule.*` is one of them: a status reads each
+ * submodule under its own config, which the node does not look through.
  */
-const GIT_PROGRAMS =
-  /^\s*(?:fsmonitor|textconv|command|external|clean|smudge|process|pager|program|difffilter)\s*=|^\s*\[\s*(?:include|includeif|pager)\b/im;
+const QUIET_GIT_KEYS = [
+  /^core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|safecrlf|symlinks|quotepath|abbrev|longpaths|protectntfs|protecthfs)$/,
+  /^remote\..+\.(?:url|pushurl|fetch|push|tagopt|prune|gh-resolved|skipdefaultupdate)$/,
+  /^branch\..+\.(?:remote|merge|pushremote|rebase|description|vscode-merge-base|gh-merge-base|github-pr-owner-number|github-pr-base-branch)$/,
+  /^user\.(?:name|email)$/,
+  /^(?:pull\.(?:rebase|ff)|push\.(?:default|autosetupremote|followtags)|init\.defaultbranch|merge\.conflictstyle|rerere\.enabled|fetch\.prune|gc\.auto|gc\.autodetach|maintenance\.auto)$/,
+];
 
 /**
- * Whether the repository's own git config names a program a read may run.
- * True when the node cannot tell (a `.git` file it cannot follow, config it
+ * A git config file's keys, as git itself reads them: the file alone, its
+ * includes named but not followed. Undefined when git cannot say.
+ */
+function gitConfigKeys(file: string): string[] | undefined {
+  try {
+    const out = execFileSync("git", ["config", "--file", file, "--name-only", "--list", "-z"], {
+      // No repository, no other config: only this file is read.
+      cwd: "/",
+      env: { PATH: process.env.PATH ?? "", LC_ALL: "C" },
+      encoding: "utf8",
+      timeout: 2000,
+      maxBuffer: 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return out.split("\0").filter(Boolean);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the repository's own git config may name a program a read runs.
+ * True when the node cannot tell (a `.git` file it cannot follow, config git
  * cannot read).
  */
 function gitRunsCode(root: string): boolean {
-  let gitDir = join(root, ".git");
-  if (!present(gitDir)) return false;
-  if (!isDirectory(gitDir)) {
-    // A worktree or submodule: `.git` names the folder git uses.
-    const pointer = readSmall(gitDir);
+  const dotGit = join(root, ".git");
+  if (!present(dotGit)) return false;
+  let gitDir = dotGit;
+  let common = dotGit;
+  if (!isDirectory(dotGit)) {
+    // A linked worktree or a submodule: `.git` names its own folder, and a
+    // worktree's `commondir` the repository's, where the shared config is.
+    const pointer = readSmall(dotGit);
     const named = typeof pointer === "string" ? /^gitdir: (.+)$/m.exec(pointer)?.[1] : undefined;
     if (!named) return true;
     gitDir = isAbsolute(named) ? named : join(root, named);
-    const common = readSmall(join(gitDir, "commondir"));
-    if (common === null) return true;
-    if (typeof common === "string") {
-      const dir = common.trim();
-      gitDir = isAbsolute(dir) ? dir : join(gitDir, dir);
-    }
+    const shared = readSmall(join(gitDir, "commondir"));
+    if (shared === null) return true;
+    const dir = shared?.trim();
+    common = dir ? (isAbsolute(dir) ? dir : join(gitDir, dir)) : gitDir;
   }
-  for (const file of [join(gitDir, "config"), join(gitDir, "config.worktree")]) {
-    const text = readSmall(file);
-    if (text === null) return true;
-    if (text !== undefined && GIT_PROGRAMS.test(text)) return true;
+  const files = new Set(
+    [
+      join(common, "config"),
+      join(common, "config.worktree"),
+      join(gitDir, "config.worktree"),
+    ].filter(present),
+  );
+  for (const file of files) {
+    const keys = gitConfigKeys(file);
+    if (!keys?.every((key) => QUIET_GIT_KEYS.some((quiet) => quiet.test(key)))) return true;
   }
   return false;
 }
@@ -636,8 +674,9 @@ function gitRunsCode(root: string): boolean {
  * Whether the folder's own Claude settings or MCP servers may run its code
  * unasked, right after an edit or at the next session: any settings key but
  * the inert ones (an empty `hooks`, and plugins all turned off, count as
- * inert), or a `.mcp.json` with servers, in the folder or above it up to its
- * repository's root. True when the node cannot tell.
+ * inert) in the folder or above it up to its repository's root, a `.mcp.json`
+ * with servers in the folder or any folder above it, or the repository's git
+ * config. True when the node cannot tell.
  */
 function folderRunsCode(folder: string, home: string): boolean {
   const dirs = projectDirs(folder, home);
@@ -659,14 +698,18 @@ function folderRunsCode(folder: string, home: string): boolean {
         return true;
       }
     }
+  }
+  // Claude Code may read a `.mcp.json` from any folder above, in a repository or not.
+  const homes = new Set([resolve(home), tryCanonical(home)]);
+  for (let dir = folder; ; dir = dirname(dir)) {
     const mcp = jsonObject(join(dir, ".mcp.json"));
     if (
       mcp === null ||
       (mcp !== undefined && mcp.mcpServers !== undefined && !empty(mcp.mcpServers))
     )
       return true;
+    if (homes.has(dir) || homes.has(dirname(dir)) || dirname(dir) === dir) return false;
   }
-  return false;
 }
 
 /**
