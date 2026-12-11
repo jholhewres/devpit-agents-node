@@ -94,15 +94,12 @@ export class McpCommands {
 }
 
 /**
- * Characters a terminal acts on or hides: controls, format and bidi marks,
- * line and paragraph separators, and every default-ignorable character
- * (zero-width marks, variation selectors, fillers, tags).
+ * Shown escaped: anything outside printable ASCII. Controls, bidi and
+ * invisible marks, and lookalike letters (Cyrillic, Greek, fullwidth) would
+ * otherwise read as a different command than the one approved.
  */
-const UNSAFE = /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-
-/** Unsafe, or a space other than the plain one (no-break, wide, ideographic...). */
 function unsafe(code: number): boolean {
-  return code !== 0x20 && UNSAFE.test(String.fromCodePoint(code));
+  return code < 0x20 || code > 0x7e;
 }
 
 /** Shell-quotes an argument; unsafe characters are shown escaped, never raw. */

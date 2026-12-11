@@ -46,8 +46,14 @@ export async function prepareMcp(input: {
   token?: string;
   /** The stdio MCP commands allowed on the node; without it, stdio servers are refused. */
   commands?: McpCommands;
-  /** Where a refused launch is recorded. */
+  /** Where a refused launch is recorded; the MCP server's logger when left out. */
   logger?: Logger;
+  /**
+   * The folder holding every process folder of this kind (the agents' homes,
+   * the sessions'): its subfolders are swept of dead processes' configs too,
+   * so a restart leaves no resolved secrets in folders not launched again.
+   */
+  root?: string;
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   try {
@@ -76,6 +82,12 @@ export async function prepareMcp(input: {
     // One file per process: two processes in one folder never share or delete each other's.
     const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
     await removeStaleConfigs(input.dir, input.mcp);
+    if (input.root) {
+      for (const entry of await readdir(input.root, { withFileTypes: true }).catch(() => [])) {
+        // Only real folders: a link could point the sweep outside the root.
+        if (entry.isDirectory()) await removeStaleConfigs(join(input.root, entry.name), input.mcp);
+      }
+    }
     await writeMcpConfig(configPath, config);
     return {
       token,
@@ -91,7 +103,7 @@ export async function prepareMcp(input: {
     input.mcp.revoke(token);
     if (error instanceof McpConfigError) {
       // The message names servers, commands and secret names, never a secret's value.
-      input.logger?.warn("refused to start a process: its MCP config", {
+      (input.logger ?? input.mcp.logger).warn("refused to start a process: its MCP config", {
         code: error.code,
         why: error.message,
         category: input.identity.category,

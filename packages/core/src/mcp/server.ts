@@ -125,6 +125,11 @@ export class McpServer {
   private inFlight = new Map<string, number>();
   private readonly log: Logger;
 
+  /** Where this server and the processes it serves record what they refuse. */
+  get logger(): Logger {
+    return this.log;
+  }
+
   constructor(private readonly options: McpServerOptions) {
     this.log = options.logger ?? silentLogger;
   }
