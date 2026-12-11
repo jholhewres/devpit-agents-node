@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   type DevpitNode,
   forwardThrough,
@@ -46,6 +47,7 @@ export async function features(
     mcp,
     secrets: new SecretStore(ctx.paths.secrets),
     agentsDir: ctx.paths.agents,
+    runDir: join(ctx.paths.run, "agents"),
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin: () =>

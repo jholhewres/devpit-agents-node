@@ -349,5 +349,21 @@ ADRs in `docs/adr/`. Newest last.
   - `turn.done` goes out only after the turn's MCP config is disposed (token
     revoked, file with resolved secrets deleted) and the agent is free, so a
     `turn.start` sent right after it is never refused as busy.
-  - A turn passes the agents' folder as the sweep root: a restart's dead
-    configs are cleared from every agent home.
+- 2026-12-11 · Item 12 review:
+  - Turns run with `--tools ""`: no built-in tool at all. Claude Code runs
+    Read, Grep and Glob in its working folder without asking even under
+    `dontAsk` (checked on 2.1.345: a turn read a file in its folder); with no
+    built-in tools it cannot.
+  - A turn's MCP config and system prompt live under `run/agents/<id>/`,
+    never in the agent's working folder, and are swept as one set by the
+    token's digest. The prompt goes by `--append-system-prompt-file`: other
+    local accounts can read a command line, and one argument is capped.
+  - A turn message the protocol would refuse (a CLI error with control
+    characters, a malformed CLI session id) is cleaned or dropped, never
+    thrown: `turn.done` always goes out, and a failed turn always stops its
+    CLI and frees its agent.
+  - A turn lost to a disconnect keeps its agent busy until its CLI has
+    exited (at most the 5 s kill window), so two CLIs never resume one CLI
+    session at once.
+  - Names other parties write are quoted in prompts; memory text is fenced
+    as data.

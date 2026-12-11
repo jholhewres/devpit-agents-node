@@ -1,6 +1,13 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { type ErrorInfo, PROTOCOL_MAJOR, type TurnEvent, type TurnStart } from "@devpit/protocol";
+import {
+  cliToken,
+  type ErrorInfo,
+  type NodeToCloud,
+  PROTOCOL_MAJOR,
+  type TurnEvent,
+  type TurnStart,
+} from "@devpit/protocol";
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Logger, silentLogger } from "./logger.ts";
@@ -15,6 +22,29 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const DELTA_FLUSH_MS = 100;
 /** The protocol's ceiling for one text_delta. */
 const MAX_DELTA = 64_000;
+/** How much of the CLI's stderr is kept for the log. */
+const STDERR_TAIL = 4096;
+
+/** An error message as one line the protocol accepts: no control, format or separator character. */
+function oneLine(text: string): string {
+  return text
+    .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .trim()
+    .slice(0, 2000);
+}
+
+/** The last bytes of a stream, read as they come, so a chatty CLI cannot fill memory. */
+async function lastBytes(stream: ReadableStream<Uint8Array>, max: number): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+    size += chunk.length;
+    while (chunks.length > 1 && size - (chunks[0]?.length ?? 0) >= max)
+      size -= chunks.shift()?.length ?? 0;
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks)).slice(-max);
+}
 
 /** Environment a CLI process inherits, minus what would make it think it runs inside another. */
 export function childEnv(
@@ -35,6 +65,8 @@ export type TurnsOptions = {
   mcp: McpServer;
   secrets: SecretStore;
   agentsDir: string;
+  /** Where each agent's turn keeps its MCP config and prompt: outside every working folder. */
+  runDir: string;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -60,7 +92,7 @@ export function claudeTurnArgs(input: {
   configPath: string;
   strict: boolean;
   allowedServers: string[];
-  systemPrompt: string;
+  promptPath: string;
   model?: string;
   resume?: string;
 }): string[] {
@@ -78,12 +110,15 @@ export function claudeTurnArgs(input: {
     ...(input.strict ? ["--strict-mcp-config"] : []),
     "--setting-sources",
     "project,local",
+    // No built-in tools: Read, Grep and the like run unasked in the working folder.
+    "--tools",
+    "",
     "--permission-mode",
     "dontAsk",
     "--allowedTools",
     input.allowedServers.map((s) => `mcp__${s}`).join(","),
-    "--append-system-prompt",
-    input.systemPrompt,
+    "--append-system-prompt-file",
+    input.promptPath,
   ];
   if (input.model) args.push("--model", input.model);
   if (input.resume) args.push("--resume", input.resume);
@@ -110,6 +145,19 @@ export class Turns {
     return this.running.size;
   }
 
+  /** Sends a message; one that does not fit the protocol is dropped and logged, never thrown. */
+  private send(message: NodeToCloud): boolean {
+    try {
+      return this.options.node.send(message);
+    } catch (error) {
+      this.log.warn("dropped a turn message the protocol refused", {
+        type: message.type,
+        error: (error as Error).message,
+      });
+      return false;
+    }
+  }
+
   private done(
     turnId: string,
     status: "ok" | "error" | "cancelled",
@@ -124,17 +172,34 @@ export class Turns {
       durationMs,
       ...(extra.error ? { error: extra.error.code } : {}),
     });
-    this.options.node.send({
+    const sent = this.send({
       v: PROTOCOL_MAJOR,
       type: "turn.done",
       turnId,
       status,
       ...(extra.result !== undefined ? { result: extra.result } : {}),
-      ...(extra.cliSessionId ? { cliSessionId: extra.cliSessionId } : {}),
+      ...(extra.cliSessionId && cliToken.safeParse(extra.cliSessionId).success
+        ? { cliSessionId: extra.cliSessionId }
+        : {}),
       ...(extra.usage ? { usage: extra.usage } : {}),
-      ...(extra.error ? { error: extra.error } : {}),
+      ...(extra.error
+        ? { error: { code: extra.error.code, message: oneLine(extra.error.message) } }
+        : {}),
       durationMs,
     });
+    // The cloud still learns the turn ended, so the agent is not left waiting.
+    if (!sent)
+      this.send({
+        v: PROTOCOL_MAJOR,
+        type: "turn.done",
+        turnId,
+        status: "error",
+        error: {
+          code: "node_error",
+          message: "The turn ended with a result the node could not send.",
+        },
+        durationMs,
+      });
   }
 
   async start(message: TurnStart): Promise<void> {
@@ -181,11 +246,14 @@ export class Turns {
     this.log.info("turn started", { turnId, agentId: agent.id });
     this.agents.add(agent.id);
     let prepared: PreparedMcp | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // turn.done goes out last, once the agent is free for its next turn.
     let finish: (() => void) | undefined;
     try {
       const dir = join(this.options.agentsDir, agent.id);
+      const filesDir = join(this.options.runDir, agent.id);
       await mkdir(dir, { recursive: true, mode: 0o700 });
+      await mkdir(filesDir, { recursive: true, mode: 0o700 });
       const identity: ProcessIdentity = {
         category: agent.type,
         accountId: this.options.accountId,
@@ -195,30 +263,36 @@ export class Turns {
         ...(message.project ? { projectId: message.project.id } : {}),
         ...(message.company ? { companyId: message.company.id } : {}),
       };
+      const memory = await this.options
+        .memory?.(identity, message.input.text)
+        .catch(() => undefined);
       prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
         profile: message.mcp,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
-        dir,
-        root: this.options.agentsDir,
+        dir: filesDir,
+        root: this.options.runDir,
+        systemPrompt: turnSystemPrompt(message, memory),
         logger: this.log,
       });
-      const memory = await this.options
-        .memory?.(identity, message.input.text)
-        .catch(() => undefined);
+      if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
       const cmd = claudeTurnArgs({
         bin,
         configPath: prepared.configPath,
         strict: prepared.strict,
         allowedServers: prepared.servers,
-        systemPrompt: turnSystemPrompt(message, memory),
+        promptPath: prepared.promptPath,
         ...(agent.model ? { model: agent.model } : {}),
         ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
       });
       if (running.cancelled) {
         finish = () => this.done(turnId, "cancelled", started);
+        return;
+      }
+      if (running.lost) {
+        this.log.warn("connection lost before the CLI started: not starting it", { turnId });
         return;
       }
       const proc = Bun.spawn(cmd, {
@@ -229,7 +303,7 @@ export class Turns {
         stderr: "pipe",
       });
       running.proc = proc;
-      const timer = setTimeout(
+      timer = setTimeout(
         () => {
           running.timedOut = true;
           this.kill(running);
@@ -247,7 +321,7 @@ export class Turns {
       let seq = 0;
       const sendEvent = (event: TurnEvent) => {
         if (running.lost) return;
-        this.options.node.send({
+        this.send({
           v: PROTOCOL_MAJOR,
           type: "turn.event",
           turnId,
@@ -266,7 +340,7 @@ export class Turns {
         delta = "";
       };
       let result: StreamResult | undefined;
-      const stderr = new Response(proc.stderr).text();
+      const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
       // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
       const drained = new AbortController();
       proc.exited.then(() => setTimeout(() => drained.abort(), 500));
@@ -299,7 +373,6 @@ export class Turns {
       }
       flushDelta();
       const code = await proc.exited;
-      clearTimeout(timer);
       const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
       if (running.cancelled) {
         finish = () => this.done(turnId, "cancelled", started, result ?? {});
@@ -329,11 +402,15 @@ export class Turns {
         this.log.error("turn failed", { turnId, error: (error as Error).message });
       finish = () => this.done(turnId, "error", started, { error: { code, message: text } });
     } finally {
+      clearTimeout(timer);
+      // A turn that failed after the spawn must not leave its CLI running.
+      this.kill(running);
       // The config holds resolved secrets: it lives only as long as the turn.
       await prepared?.dispose().catch(() => {});
-      finish?.();
+      const lost = running.lost;
       this.running.delete(turnId);
       this.agents.delete(agent.id);
+      if (!lost) finish?.();
     }
   }
 

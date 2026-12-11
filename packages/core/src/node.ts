@@ -143,8 +143,9 @@ export class DevpitNode {
     this.counters[kind] = get;
   }
 
-  send(message: NodeToCloud): void {
-    this.connection.send(message);
+  /** False when the message was dropped (over the size limit). Throws when it fails its schema. */
+  send(message: NodeToCloud): boolean {
+    return this.connection.send(message);
   }
 
   sendError(error: ErrorInfo, re?: string, subject?: string): void {

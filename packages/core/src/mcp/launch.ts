@@ -1,13 +1,15 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpProfile } from "@devpit/protocol";
+import { writePrivateFile } from "../files.ts";
 import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
 import { type McpServer, type ProcessIdentity, tokenDigest } from "./server.ts";
 
-const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.json$/;
+/** A process's private files: its MCP config and its system prompt, named by its token's digest. */
+const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.(?:json|prompt)$/;
 
 /**
  * Deletes the MCP configs in `dir` whose process is gone: its token is no
@@ -36,9 +38,11 @@ async function sweep(dir: string, root: string | undefined, mcp: McpServer): Pro
 export type PreparedMcp = {
   token: string;
   configPath: string;
+  /** The system prompt's file, when one was given: for `--append-system-prompt-file`. */
+  promptPath?: string;
   strict: boolean;
   servers: string[];
-  /** Revokes the token and deletes the config, which holds resolved secrets. */
+  /** Revokes the token and deletes the config (resolved secrets) and the prompt. */
   dispose(): Promise<void>;
 };
 
@@ -65,6 +69,8 @@ export async function prepareMcp(input: {
    * so a restart leaves no resolved secrets in folders not launched again.
    */
   root?: string;
+  /** The process's system prompt, written 0600 beside its config. */
+  systemPrompt?: string;
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   try {
@@ -95,14 +101,22 @@ export async function prepareMcp(input: {
     // One file per process: two processes in one folder never share or delete each other's.
     const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
     await writeMcpConfig(configPath, config);
+    // A file, not an argument: other accounts can read a command line, and one argument is capped.
+    const promptPath =
+      input.systemPrompt !== undefined
+        ? join(input.dir, `mcp-${tokenDigest(token)}.prompt`)
+        : undefined;
+    if (promptPath) await writePrivateFile(promptPath, input.systemPrompt ?? "");
     return {
       token,
       configPath,
+      ...(promptPath ? { promptPath } : {}),
       strict: !input.profile.loadCliServers,
       servers: Object.keys(config.mcpServers),
       dispose: async () => {
         input.mcp.revoke(token);
         await rm(configPath, { force: true });
+        if (promptPath) await rm(promptPath, { force: true });
       },
     };
   } catch (error) {

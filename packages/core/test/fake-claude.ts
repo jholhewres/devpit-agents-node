@@ -2,7 +2,8 @@ import { fakeBin } from "./fake-bin.ts";
 
 /**
  * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
- * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, garbage, fail, nomcp or burst.
+ * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, garbage, fail, nomcp, burst,
+ * badresult (a result the protocol refuses as is) or early (exits before reading its input).
  */
 export function fakeClaude(dir: string): Promise<string> {
   return fakeBin(
@@ -10,10 +11,15 @@ export function fakeClaude(dir: string): Promise<string> {
     "claude",
     `log="\${FAKE_CLAUDE_LOG:-/dev/null}"
 printf '%s\\n' "$@" > "$log.argv"
-prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "$log.mcp.json" 2>/dev/null; prev="$a"; done
+prev=""; for a in "$@"; do
+  [ "$prev" = "--mcp-config" ] && cp "$a" "$log.mcp.json" 2>/dev/null
+  [ "$prev" = "--append-system-prompt-file" ] && cp "$a" "$log.prompt" 2>/dev/null
+  prev="$a"
+done
 mode="\${FAKE_CLAUDE_MODE:-ok}"
 if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
+if [ "$mode" = "early" ]; then exit 3; fi
 cat > "$log.stdin"
 echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","model":"claude-test","mcp_servers":[{"name":"devpit","status":"connected"}]}'
 case "$mode" in
@@ -24,6 +30,7 @@ case "$mode" in
     echo '[1,2,3]'
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":"survived"}]}}'
     echo '{"type":"result","subtype":"success","is_error":false,"result":"survived","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
+  badresult) printf '%s\\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"line one\\u0007\\nline two","session_id":"not a valid id!"}'; exit 1;;
   fail) echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"cli-sess-1"}'; exit 1;;
   nomcp) echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","mcp_servers":[{"name":"devpit","status":"failed"}]}'; sleep 30;;
   burst)
