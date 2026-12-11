@@ -81,7 +81,7 @@ export type DecodeResult<M> = { ok: true; message: M } | { ok: false; error: Dec
 
 const encoder = new TextEncoder();
 
-/** Size of a raw message on the wire in UTF-8 bytes; past the limit, a cheap upper bound. */
+/** UTF-8 size of a raw message; a string longer than the limit returns its length, already enough to refuse it. */
 export function wireBytes(raw: string | ArrayBuffer | Uint8Array): number {
   if (typeof raw !== "string") return raw.byteLength;
   if (raw.length > MAX_MESSAGE_BYTES) return raw.length;

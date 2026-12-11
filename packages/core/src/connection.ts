@@ -114,7 +114,6 @@ export class Connection {
     this.socket = undefined;
   }
 
-  /** Sends now when online, otherwise queues for the next welcome. */
   /** Sends now or queues; false when the message was dropped for its size. */
   send(message: Outgoing): boolean {
     const data = encodeNodeToCloud(message);

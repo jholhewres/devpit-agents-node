@@ -152,7 +152,7 @@ ADRs in `docs/adr/`. Newest last.
     to a remote host, userinfo, or other schemes;
   - an outbound message over the 1 MiB wire limit is dropped alone, never
     evicting the backlog;
-  - an inbound frame over 4× the limit closes the socket with 1009;
+  - an inbound frame over 4× the limit closes the socket with 4009 (an application code: 1009 is not one a client may send);
     smaller oversized messages are still only dropped;
   - socket-open errors are logged with the token scrubbed.
 - 2026-12-11 · Login state comes only from `claude auth status --json`, and
