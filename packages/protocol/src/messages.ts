@@ -410,6 +410,8 @@ export const sessionStart = message("session.start", {
   /** Since 1.2: the agent's scope (a learn session's is its target's folder); a folder outside it is refused. */
   scope: agentScope.optional(),
   workspace: workspaceRef.optional(),
+  /** Since 1.2: the session belongs to a chain the Assistant started (its delegate or its own start). */
+  chain: z.enum(["assistant"]).optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });
@@ -430,12 +432,35 @@ export const sessionSend = message("session.send", {
 /** Since 1.2: an answer a session's permission prompt offers. */
 export const askChoice = z.enum(["yes", "yes_auto", "no"]);
 
+/** Since 1.2: what a permission prompt would let happen, as the node classifies it; `other` when unsure. */
+export const askActionKind = z.enum([
+  "read",
+  "test",
+  "edit",
+  "commit",
+  "push",
+  "pr",
+  "deploy",
+  "destructive",
+  "production",
+  "other",
+]);
+
+export const askAction = z.object({
+  kind: askActionKind,
+  /** Every path the prompt names lies in the session's folder and its agent's scope. */
+  inScope: z.boolean(),
+  /** The command or file it asks about, shortened. */
+  summary: label(500),
+});
+
 /** Since 1.2: the permission prompt a session waits on, as the node read it from the screen. */
 export const sessionAsk = z.object({
   /** New for each prompt, so a stale answer never lands on the next one. */
   id: entityId,
   kind: z.literal("permission"),
   options: z.array(askChoice).min(1).max(3),
+  action: askAction.optional(),
 });
 
 /**
@@ -447,8 +472,12 @@ export const sessionAnswer = message("session.answer", {
   sessionId: entityId,
   askId: entityId,
   choice: askChoice,
-  /** Who answered; only the operator may. */
+  /** Who answered: the operator, or (since 1.2) an agent on the operator's behalf. */
   by: sender,
+  /** For an agent's answer: the operator it answers for. */
+  onBehalfOf: sender.optional(),
+  /** For an agent's answer: the operator's chat message (`chat`) or pre-approval rule (`rule`) it rests on. */
+  basis: z.object({ kind: z.enum(["chat", "rule"]), ref: entityId }).optional(),
 });
 
 /** Cloud → node: read the session's screen; answered by `session.screen` with `re`. */
@@ -557,6 +586,7 @@ export type SessionStart = z.infer<typeof sessionStart>;
 export type SessionSend = z.infer<typeof sessionSend>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
+export type AskAction = z.infer<typeof askAction>;
 export type SessionStateKind = z.infer<typeof sessionStateKind>;
 export type LearnTarget = z.infer<typeof learnTarget>;
 export type ProjectRef = z.infer<typeof projectRef>;

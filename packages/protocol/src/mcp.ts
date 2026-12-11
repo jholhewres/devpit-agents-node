@@ -216,6 +216,18 @@ export const TOOLS = {
       agentId: entityId,
       request: z.string().min(1).max(32_000),
       projectId: entityId.optional(),
+      /**
+       * Since 1.2: the kinds of permission prompt the Assistant may answer for this
+       * task's sessions, from the operator's message; the node still holds its own limits.
+       */
+      preapprove: z
+        .object({
+          kinds: z
+            .array(z.enum(["read", "test", "edit", "commit"]))
+            .min(1)
+            .max(4),
+        })
+        .optional(),
     }),
     categories: ["assistant"],
     local: false,
@@ -384,6 +396,27 @@ export const TOOLS = {
     categories: ["session"],
     local: false,
     data: true,
+  }),
+  asks_list: tool({
+    description:
+      "The permission prompts open in sessions of your chains: session, prompt id, agent, question, what it would let happen, its options and whether a rule covers it.",
+    args: z.object({}),
+    categories: ["assistant"],
+    local: false,
+    data: true,
+  }),
+  session_answer: tool({
+    description:
+      "Answer a permission prompt in a session of your chain, for the operator: yes or no, with the reason. Allowed only on the operator's chat message or a rule they set; the node answers only reads, tests, edits and local commits in scope, and refuses the rest with needs_operator.",
+    args: z.object({
+      sessionId: entityId,
+      askId: entityId,
+      choice: z.enum(["yes", "no"]),
+      reason: typedText(500),
+    }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
   }),
   session_send: tool({
     description:

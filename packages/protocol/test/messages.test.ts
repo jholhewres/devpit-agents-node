@@ -171,6 +171,48 @@ describe("boundaries", () => {
     expect(typed.ok && "text" in typed.message).toBe(false);
   });
 
+  test("an agent may answer for the operator on a basis, and the node reports what a prompt allows (since 1.2)", () => {
+    const answer = messages.cloudToNode["session.answer"];
+    const state = messages.nodeToCloud["session.state"];
+    const start = messages.cloudToNode["session.start"];
+    const agent = {
+      ...answer,
+      by: { kind: "agent", id: "assistant1", name: "Assistant" },
+      onBehalfOf: { kind: "operator", id: "u1" },
+      basis: { kind: "chat", ref: "msg1" },
+    };
+    expect(decodeCloudToNode(JSON.stringify(agent))).toMatchObject({ ok: true });
+    for (const basis of [
+      { kind: "vibes", ref: "m" },
+      { kind: "rule" },
+      { kind: "chat", ref: "../x" },
+    ])
+      expect(decodeCloudToNode(JSON.stringify({ ...agent, basis }))).toMatchObject({ ok: false });
+    const ask = {
+      id: "ask1",
+      kind: "permission",
+      options: ["yes", "no"],
+      action: { kind: "test", inScope: true, summary: "bun test" },
+    };
+    expect(decodeNodeToCloud(JSON.stringify({ ...state, ask }))).toMatchObject({ ok: true });
+    for (const action of [
+      { ...ask.action, kind: "root" },
+      { ...ask.action, inScope: "yes" },
+      { ...ask.action, summary: "x".repeat(501) },
+    ])
+      expect(
+        decodeNodeToCloud(JSON.stringify({ ...state, ask: { ...ask, action } })),
+      ).toMatchObject({
+        ok: false,
+      });
+    expect(decodeCloudToNode(JSON.stringify({ ...start, chain: "assistant" }))).toMatchObject({
+      ok: true,
+    });
+    expect(decodeCloudToNode(JSON.stringify({ ...start, chain: "operator" }))).toMatchObject({
+      ok: false,
+    });
+  });
+
   test("settings.state may say whether the web may type into terminals (since 1.2)", () => {
     const state = messages.nodeToCloud["settings.state"];
     for (const terminalInput of [true, false])
