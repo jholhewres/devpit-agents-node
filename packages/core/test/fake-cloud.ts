@@ -1,0 +1,144 @@
+import {
+  type CloudToNode,
+  decodeNodeToCloud,
+  encodeCloudToNode,
+  type NodeToCloud,
+} from "@devpit/protocol";
+import type { ServerWebSocket } from "bun";
+
+type Socket = ServerWebSocket<{ id: number; authorization: string | null }>;
+
+export type FakeCloudOptions = {
+  token?: string;
+  /** What to answer a hello with; default welcome. */
+  onHello?: (hello: NodeToCloud, cloud: FakeCloud) => CloudToNode | undefined;
+  heartbeatSec?: number;
+};
+
+/** An in-process cloud for tests: the node WebSocket plus recorded traffic. */
+export class FakeCloud {
+  readonly received: { socket: number; message: NodeToCloud }[] = [];
+  readonly raw: string[] = [];
+  readonly authorizations: (string | null)[] = [];
+  connections = 0;
+  private sockets = new Map<number, Socket>();
+  private waiters: { predicate: (m: NodeToCloud) => boolean; resolve: (m: NodeToCloud) => void }[] =
+    [];
+  readonly server: ReturnType<typeof Bun.serve>;
+
+  constructor(private readonly options: FakeCloudOptions = {}) {
+    let next = 0;
+    this.server = Bun.serve<{ id: number; authorization: string | null }>({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (req, server) => {
+        if (new URL(req.url).pathname !== "/node")
+          return new Response("not found", { status: 404 });
+        const authorization = req.headers.get("authorization");
+        if (server.upgrade(req, { data: { id: ++next, authorization } })) return undefined;
+        return new Response("upgrade failed", { status: 400 });
+      },
+      websocket: {
+        open: (ws) => {
+          this.connections += 1;
+          this.authorizations.push(ws.data.authorization);
+          this.sockets.set(ws.data.id, ws);
+        },
+        message: (ws, data) => {
+          const text = typeof data === "string" ? data : new TextDecoder().decode(data);
+          this.raw.push(text);
+          const decoded = decodeNodeToCloud(text);
+          if (!decoded.ok) return;
+          const message = decoded.message;
+          this.received.push({ socket: ws.data.id, message });
+          if (message.type === "hello") {
+            const answer = this.options.onHello
+              ? this.options.onHello(message, this)
+              : ({
+                  v: 1,
+                  type: "welcome",
+                  ...(message.id ? { re: message.id } : {}),
+                  nodeId: "n1",
+                  accountId: "acc1",
+                  heartbeatSec: this.options.heartbeatSec ?? 30,
+                } as CloudToNode);
+            if (answer) ws.send(encodeCloudToNode(answer));
+          }
+          for (const waiter of [...this.waiters]) {
+            if (waiter.predicate(message)) {
+              this.waiters.splice(this.waiters.indexOf(waiter), 1);
+              waiter.resolve(message);
+            }
+          }
+        },
+        close: (ws) => {
+          this.sockets.delete(ws.data.id);
+        },
+      },
+    });
+  }
+
+  get url(): string {
+    return `ws://127.0.0.1:${this.server.port}/node`;
+  }
+
+  get open(): number {
+    return this.sockets.size;
+  }
+
+  /** Sends a message to every open node socket. */
+  send(message: CloudToNode): void {
+    const text = encodeCloudToNode(message);
+    for (const ws of this.sockets.values()) ws.send(text);
+  }
+
+  sendRaw(text: string): void {
+    for (const ws of this.sockets.values()) ws.send(text);
+  }
+
+  dropAll(): void {
+    for (const ws of this.sockets.values()) ws.close(1012, "restart");
+  }
+
+  /** Resolves with the first received message (already or later) matching the predicate. */
+  waitFor<T extends NodeToCloud["type"]>(
+    type: T,
+    predicate: (m: Extract<NodeToCloud, { type: T }>) => boolean = () => true,
+    timeoutMs = 5000,
+  ): Promise<Extract<NodeToCloud, { type: T }>> {
+    const match = (m: NodeToCloud) =>
+      m.type === type && predicate(m as Extract<NodeToCloud, { type: T }>);
+    const found = this.received.find((r) => match(r.message));
+    if (found) return Promise.resolve(found.message as Extract<NodeToCloud, { type: T }>);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${type}`)), timeoutMs);
+      this.waiters.push({
+        predicate: match,
+        resolve: (m) => {
+          clearTimeout(timer);
+          resolve(m as Extract<NodeToCloud, { type: T }>);
+        },
+      });
+    });
+  }
+
+  messages<T extends NodeToCloud["type"]>(type: T): Extract<NodeToCloud, { type: T }>[] {
+    return this.received
+      .filter((r) => r.message.type === type)
+      .map((r) => r.message as Extract<NodeToCloud, { type: T }>);
+  }
+
+  stop(): void {
+    this.server.stop(true);
+  }
+}
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function until(check: () => boolean, timeoutMs = 5000, stepMs = 10): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("condition not met in time");
+    await sleep(stepMs);
+  }
+}

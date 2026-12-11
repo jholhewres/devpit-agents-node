@@ -60,7 +60,7 @@ test("devpit-node pair prints the code, stores 0600 credentials and never prints
 });
 
 test("devpit-node pair refuses an unencrypted non-loopback cloud", async () => {
-  const proc = Bun.spawnSync(["bun", main, "pair", "--cloud", "ws://example.com/node"], {
+  const proc = Bun.spawnSync([process.execPath, main, "pair", "--cloud", "ws://example.com/node"], {
     env: { ...process.env, DEVPIT_NODE_HOME: home },
   });
   expect(proc.exitCode).toBe(1);

@@ -133,3 +133,7 @@ ADRs in `docs/adr/`. Newest last.
     written through the real path.
   - A node file writable by group or others is refused with the fix
     (`chmod 600 <file>`).
+- 2026-12-11 · The connection reconnects with jittered exponential backoff (1
+  s up to 30 s). Messages sent while offline wait in a bounded queue until the
+  next `welcome`; messages from a replaced socket are ignored; a `refused`
+  stops reconnecting until the node is started again.
