@@ -110,6 +110,11 @@ const MAX_IN_FLIGHT = 8;
  * with JSON. Each process gets its own token; its category decides the tools
  * it sees. Local tools are answered here, the rest are forwarded to the cloud.
  */
+/** A token's non-secret name: a sha256 prefix, used to name its process's files. */
+export function tokenDigest(token: string): string {
+  return new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 32);
+}
+
 export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
@@ -193,9 +198,10 @@ export class McpServer {
     return found ? { ...found } : undefined;
   }
 
-  /** The tokens granted now: the processes this server answers. */
-  grantedTokens(): string[] {
-    return [...this.grants.keys()];
+  /** Whether a token's hash (see `tokenDigest`) names a token granted now. */
+  grantsDigest(digest: string): boolean {
+    for (const token of this.grants.keys()) if (tokenDigest(token) === digest) return true;
+    return false;
   }
 
   start(): void {

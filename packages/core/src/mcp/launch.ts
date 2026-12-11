@@ -5,14 +5,9 @@ import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
-import type { McpServer, ProcessIdentity } from "./server.ts";
+import { type McpServer, type ProcessIdentity, tokenDigest } from "./server.ts";
 
 const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.json$/;
-
-/** A config's file name id: a hash of its process's token, which never leaves the node. */
-function configId(token: string): string {
-  return new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 32);
-}
 
 /**
  * Deletes the MCP configs in `dir` whose process is gone: its token is no
@@ -21,10 +16,9 @@ function configId(token: string): string {
  * name (a FIFO, a link, a huge file) can hang or flood the launch.
  */
 async function removeStaleConfigs(dir: string, mcp: McpServer): Promise<void> {
-  const live = new Set(mcp.grantedTokens().map(configId));
   for (const name of await readdir(dir).catch(() => [] as string[])) {
     const id = CONFIG_NAME.exec(name)?.[1];
-    if (id && !live.has(id)) await rm(join(dir, name), { force: true }).catch(() => {});
+    if (id && !mcp.grantsDigest(id)) await rm(join(dir, name), { force: true }).catch(() => {});
   }
 }
 
@@ -80,7 +74,7 @@ export async function prepareMcp(input: {
       ...(input.commands ? { commands: input.commands } : {}),
     });
     // One file per process: two processes in one folder never share or delete each other's.
-    const configPath = join(input.dir, `mcp-${configId(token)}.json`);
+    const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
     await removeStaleConfigs(input.dir, input.mcp);
     await writeMcpConfig(configPath, config);
     return {
