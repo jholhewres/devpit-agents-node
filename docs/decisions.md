@@ -752,7 +752,8 @@ ADRs in `docs/adr/`. Newest last.
   It names a plain command by its name and never by its quoted text, a
   chain by the worst thing in it, and anything it cannot read plainly
   `other`. It lets an agent's `yes` through only for read, test, edit and
-  commit in scope, the same list for the `chat` and `rule` bases. On the
+  commit in scope, the same list for the `chat` and `rule` bases
+  (superseded by the next entry: reads and edits only). On the
   safest reading of "critical", destructive commands inside the folder
   (`rm`, `git reset --hard`) also go to the operator, even though only
   deletion outside the folder was named. Their loss is just as

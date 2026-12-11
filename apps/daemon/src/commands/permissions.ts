@@ -31,7 +31,7 @@ export const permissionsCommand: Command = async (args, ctx) => {
     if (value) await answers.set(value === "allow");
     ctx.out(
       (await answers.allowed())
-        ? "The Assistant may answer permission prompts for you in sessions of its chains: yes or no, and yes only to reads, tests, edits and local commits in scope. Everything else still comes to you."
+        ? "The Assistant may answer permission prompts for you in sessions of its chains: yes or no, and yes only to reads (not git) and edits in the session's folder, outside tool and agent config (.git/, .claude/, CLAUDE.md, AGENTS.md). Tests, commits and everything else still come to you."
         : "Only you answer permission prompts: the Assistant's answers are refused.",
     );
     return 0;

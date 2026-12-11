@@ -461,7 +461,9 @@ describe("permissions assistant-answers", () => {
     expect(cli(["permissions"]).out).toContain("assistant-answers  deny");
     const allow = cli(["permissions", "assistant-answers", "allow"]);
     expect(allow.code).toBe(0);
-    expect(allow.out).toContain("reads, tests, edits and local commits in scope");
+    expect(allow.out).toContain("yes only to reads (not git) and edits in the session's folder");
+    expect(allow.out).toContain("Tests, commits and everything else still come to you");
+    expect(allow.out).not.toMatch(/yes only to[^.]*\btests?\b/);
     expect((await stat(join(home, "assistant-answers.json"))).mode & 0o777).toBe(0o600);
     expect(cli(["permissions"]).out).toContain("assistant-answers  allow");
     expect(cli(["permissions", "assistant-answers", "deny"]).out).toContain("Only you answer");
