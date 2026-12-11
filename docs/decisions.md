@@ -734,3 +734,12 @@ ADRs in `docs/adr/`. Newest last.
   - A `PermissionRequest` hook in the operator's own settings (an app that
     answers prompts for them) still answers the guard's prompts, which is
     the operator's own channel.
+- 2026-12-11 · The cloud proposed that the Assistant answer permission
+  prompts for the operator: `by: agent` with `onBehalfOf` and a basis of
+  `chat` or `rule`, plus `ask.action`, `asks_list`, `session_answer` and
+  `delegate.preapprove`. Held. Answering a prompt approves the action it
+  guards, and the only proof of the operator's consent would be the cloud's
+  word, unsigned (ADR-0003: the node refuses unsigned critical actions even
+  when the cloud asks). The node keeps refusing any answer that does not
+  come from the operator (`not_operator`) until approvals the node can
+  verify exist.
