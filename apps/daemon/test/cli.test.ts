@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
+import { systemdUnit } from "../src/commands/service.ts";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
 let dir: string;
@@ -84,9 +85,24 @@ describe("service", () => {
   });
 
   test("service install off Linux is refused without writing anything", async () => {
-    const r = cli(["service", "install"], { DEVPIT_NODE_PLATFORM: "darwin" });
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("Linux only");
+    const calls = join(dir, "calls.log");
+    await fakeBin(bin, "systemctl", `echo "$@" >> ${calls}`);
+    await fakeBin(bin, "launchctl", `echo "$@" >> ${calls}`);
+    const env = { DEVPIT_NODE_PLATFORM: "darwin", XDG_CONFIG_HOME: join(dir, "config") };
+    for (const action of ["install", "uninstall"]) {
+      const r = cli(["service", action], env);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("Linux only");
+    }
+    expect(await Bun.file(calls).exists()).toBe(false);
+    expect(await Bun.file(join(dir, "config")).exists()).toBe(false);
+    expect(await Bun.file(join(dir, "Library")).exists()).toBe(false);
+  });
+
+  test("a $ stays single in Environment= and is doubled only in ExecStart=", () => {
+    const unit = systemdUnit(["/opt/a$b/devpit-node", "run"], { DEVPIT_NODE_HOME: "/srv/a$b%c" });
+    expect(unit).toContain('ExecStart="/opt/a$$b/devpit-node" "run"');
+    expect(unit).toContain('Environment="DEVPIT_NODE_HOME=/srv/a$b%%c"');
   });
 
   test("service uninstall disables and removes the unit", async () => {

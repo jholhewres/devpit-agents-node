@@ -21,9 +21,11 @@ function hasControl(value: string): boolean {
   return false;
 }
 
-function systemdQuote(value: string): string {
+/** A quoted unit value; `$` is expanded only in ExecStart=, so only there is it doubled. */
+function systemdQuote(value: string, exec = false): string {
   if (hasControl(value)) throw new Error("A service value cannot hold control characters.");
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
+  const quoted = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%");
+  return `"${exec ? quoted.replace(/\$/g, "$$$$") : quoted}"`;
 }
 
 function serviceEnv(ctx: CommandContext): Record<string, string> {
@@ -50,7 +52,7 @@ export function systemdUnit(command: string[], env: Record<string, string>): str
     "",
     "[Service]",
     "Type=simple",
-    `ExecStart=${command.map(systemdQuote).join(" ")}`,
+    `ExecStart=${command.map((part) => systemdQuote(part, true)).join(" ")}`,
     ...Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`),
     "Restart=always",
     "RestartSec=5",
