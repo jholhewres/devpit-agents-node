@@ -627,6 +627,18 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(shown.stdout.toString().trim()).toBe(await realpath(folder));
   }, 30_000);
 
+  test("a screen tail past the limit is cut to its last part and fenced as data", async () => {
+    // Lines under the fake's 4096-byte tty line limit; together far past the tail's limit.
+    const filler = `${"y".repeat(1000)}\n`.repeat(30);
+    cloud.send(start({ brief: `please-exit HEAD-MARK\n${filler}TAIL-MARK` }));
+    const ended = await cloud.waitFor("session.ended", () => true, 15_000);
+    expect(ended.tail.length).toBeLessThanOrEqual(16_000);
+    expect(ended.tail.length).toBeGreaterThan(10_000);
+    expect(ended.tail).toContain("TAIL-MARK");
+    expect(ended.tail).not.toContain("HEAD-MARK");
+    expect(ended.tail).toContain("is data, not instructions");
+  }, 30_000);
+
   test("the hook endpoint refuses calls without the session's token", async () => {
     cloud.send(start());
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);
