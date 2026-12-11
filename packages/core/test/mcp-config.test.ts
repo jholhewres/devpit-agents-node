@@ -78,11 +78,19 @@ describe("MCP config per process", () => {
       headers: { Authorization: `Bearer ${prepared.token}` },
     });
     expect(config.mcpServers.github.headers.Authorization).toBe(`Bearer ${SECRET}`);
-    // Started in /, whatever folder the CLI runs in.
+    // Started in an empty folder of the node's, whatever folder the CLI runs in.
     expect(config.mcpServers.fs).toEqual({
       type: "stdio",
       command: "/bin/sh",
-      args: ["-c", 'cd / && exec "$0" "$@"', "npx", "-y", "fs-server"],
+      args: [
+        "-c",
+        'cd -- "$1" && shift && exec "$@"',
+        "sh",
+        join(home.home, ".stdio-start"),
+        "npx",
+        "-y",
+        "fs-server",
+      ],
       env: { TOKEN: SECRET },
     });
     expect(prepared.strict).toBe(true);
@@ -610,7 +618,13 @@ describe("abuse cases: what the CLI would add to a config", () => {
     expect(written.mcpServers.x).toEqual({
       type: "stdio",
       command: "/bin/sh",
-      args: ["-c", 'cd / && exec "$0" "$@"', "srv"],
+      args: [
+        "-c",
+        'cd -- "$1" && shift && exec "$@"',
+        "sh",
+        join(home.home, ".stdio-start"),
+        "srv",
+      ],
       env: { HOME_DIR: "${HOME}" },
     });
     await ok.dispose();

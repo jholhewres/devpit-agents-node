@@ -788,7 +788,7 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(servers.tool.args.slice(-2)).toEqual(["/bin/echo", "x"]);
   }, 30_000);
 
-  test("an allowed stdio MCP server starts in /, never in the repository the session works in", async () => {
+  test("an allowed stdio MCP server starts in an empty folder of the node's, never in the repository", async () => {
     const commands = new McpCommands(nodePaths(join(root, "node")).mcpCommands);
     await commands.allow({ argv: ["pwd"], env: {} });
     await sessions.detach();
@@ -807,7 +807,11 @@ describe.if(hasTmux)("abuse cases", () => {
     const entry = (await Bun.file(join(dir, config ?? "none")).json()).mcpServers.where;
     // Run it as the CLI does: from the session's folder.
     const ran = Bun.spawnSync([entry.command, ...entry.args], { cwd: work });
-    expect(ran.stdout.toString().trim()).toBe("/");
+    const where = ran.stdout.toString().trim();
+    expect(where).not.toBe(work);
+    expect(where).not.toBe("/");
+    // `server-filesystem .` there reaches nothing.
+    expect(await readdir(where)).toEqual([]);
   }, 30_000);
 
   test("a session never loads the CLI's own MCP servers, even with cli-servers allowed", async () => {

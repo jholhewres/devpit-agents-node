@@ -502,7 +502,7 @@ export class Sessions {
           }),
         },
         ...(this.options.commands ? { commands: this.options.commands } : {}),
-        cliServers: false,
+        inRepository: true,
       });
       token = prepared.token;
       live.token = token;

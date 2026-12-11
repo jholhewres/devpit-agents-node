@@ -9,6 +9,8 @@ import {
 } from "@devpit/protocol";
 import type { ServerWebSocket } from "bun";
 
+const POLL_SECRET = "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3";
+
 type Socket = ServerWebSocket<{ id: number; authorization: string | null }>;
 
 export type FakeCloudOptions = {
@@ -104,14 +106,14 @@ export class FakeCloud {
         grantId: "g1",
         userCode: "WDJB-MJHT",
         verificationUri: `http://127.0.0.1:${this.server.port}/pair`,
-        pollSecret: "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3",
+        pollSecret: POLL_SECRET,
         interval: 1,
         expiresIn: 60,
       });
     }
     if (path !== PAIRING_PATHS.poll) return new Response("not found", { status: 404 });
     const poll = pollRequest.safeParse(body);
-    if (!poll.success || poll.data.grantId !== "g1")
+    if (!poll.success || poll.data.grantId !== "g1" || poll.data.pollSecret !== POLL_SECRET)
       return new Response("bad poll", { status: 400 });
     this.polls += 1;
     if (this.polls < 2) return Response.json({ status: "pending" });

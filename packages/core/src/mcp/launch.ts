@@ -1,4 +1,4 @@
-import { readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpProfile } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
@@ -72,10 +72,10 @@ export async function prepareMcp(input: {
   /** The process's system prompt, written 0600 beside its config. */
   systemPrompt?: string;
   /**
-   * Whether the CLI's own MCP servers may load at all. Not for a session: in a
-   * repository they include its .mcp.json, which the repository writes.
+   * The process runs in a repository: the CLI's own MCP servers never load
+   * there, as they include the repository's .mcp.json.
    */
-  cliServers?: boolean;
+  inRepository?: boolean;
   /**
    * The node's private socket a session reaches the devpit MCP through, and the
    * server entry that does it; without it, loopback TCP with the token.
@@ -88,7 +88,7 @@ export async function prepareMcp(input: {
     await sweep(input.dir, input.root, input.mcp);
     // Loading the CLI's own servers skips the node's MCP approvals, so the
     // operator must allow it on the node; the profile alone cannot.
-    if (input.profile.loadCliServers && input.cliServers === false) {
+    if (input.profile.loadCliServers && input.inRepository) {
       throw new McpConfigError(
         "A session never loads the CLI's own MCP servers: in a repository they include its .mcp.json. Add the server to the MCP profile instead.",
         "mcp_not_allowed",
@@ -106,7 +106,11 @@ export async function prepareMcp(input: {
         "mcp_unreachable",
       );
     }
+    // Empty and the node's own: where stdio servers start.
+    const stdioDir = join(input.root ?? input.dir, ".stdio-start");
+    await mkdir(stdioDir, { recursive: true, mode: 0o700 });
     const config = await buildMcpConfig({
+      stdioDir,
       devpitUrl: input.mcp.url,
       token,
       ...(input.channel ? { devpitServer: input.channel.server(token) } : {}),

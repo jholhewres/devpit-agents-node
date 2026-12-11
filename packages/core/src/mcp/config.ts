@@ -90,6 +90,7 @@ async function toClaude(
   server: ProfileServer,
   secrets: SecretStore,
   commands: McpCommands | undefined,
+  stdioDir: string,
 ): Promise<ClaudeServer> {
   if (server.transport === "http") {
     await checkSecretOrigins(server, secrets);
@@ -122,12 +123,20 @@ async function toClaude(
     }
     return { type: "http", url, headers };
   }
-  // Started in /, never in the folder the CLI runs in: a repository there could
-  // pick the code an allowed command runs (npx with its .npmrc, a relative PATH entry).
+  // Started in an empty folder of the node's, never in the folder the CLI runs in:
+  // a repository there could pick the code an allowed command runs (npx with its
+  // .npmrc, a relative PATH entry), and a relative argument such as `.` reaches nothing.
   return {
     type: "stdio",
     command: "/bin/sh",
-    args: ["-c", 'cd / && exec "$0" "$@"', server.command, ...server.args],
+    args: [
+      "-c",
+      'cd -- "$1" && shift && exec "$@"',
+      "sh",
+      stdioDir,
+      server.command,
+      ...server.args,
+    ],
     env: await resolveRecord(server.env, secrets),
   };
 }
@@ -150,6 +159,8 @@ export async function buildMcpConfig(input: {
   secrets: SecretStore;
   nodeId: string;
   commands?: McpCommands;
+  /** An empty folder of the node's that stdio servers start in. */
+  stdioDir: string;
 }): Promise<McpConfig> {
   const servers: Record<string, ClaudeServer> = {
     [DEVPIT_MCP_NAME]: input.devpitServer ?? {
@@ -186,7 +197,7 @@ export async function buildMcpConfig(input: {
         );
       }
     }
-    servers[server.name] = await toClaude(server, input.secrets, input.commands);
+    servers[server.name] = await toClaude(server, input.secrets, input.commands, input.stdioDir);
   }
   return { mcpServers: servers };
 }
