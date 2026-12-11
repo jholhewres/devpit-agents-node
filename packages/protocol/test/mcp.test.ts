@@ -66,7 +66,8 @@ describe("arguments", () => {
   test("every tool refuses a call missing any of its required fields", () => {
     let checked = 0;
     for (const [name, tool] of Object.entries(TOOLS)) {
-      const required = (z.toJSONSchema(tool.args, { io: "input" }) as { required?: string[] }).required ?? [];
+      const required =
+        (z.toJSONSchema(tool.args, { io: "input" }) as { required?: string[] }).required ?? [];
       if (!required.length) continue;
       const result = tool.args.safeParse({});
       expect(result.success, name).toBe(false);
