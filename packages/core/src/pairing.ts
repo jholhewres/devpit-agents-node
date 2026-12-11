@@ -26,9 +26,11 @@ export type PairOptions = {
   /** Shows the operator the code to approve. Never given the poll secret. */
   onCode: (code: PairingCode) => void;
   fetch?: typeof fetch;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now?: () => number;
   signal?: AbortSignal;
+  /** How long one grant or poll request may take (default 30 s). */
+  requestTimeoutMs?: number;
 };
 
 export type PairFailure = "denied" | "expired" | "refused" | "invalid_response" | "cancelled";
@@ -36,22 +38,62 @@ export type PairResult =
   | { ok: true; credentials: Credentials }
   | { ok: false; reason: PairFailure; message: string };
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** The most a grant or poll answer may weigh; a larger one is refused unread. */
+export const MAX_ANSWER_BYTES = 64 * 1024;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Waits, or stops early when the signal aborts (Ctrl-C). */
+const defaultSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+
+const fail = (reason: PairFailure, message: string): PairResult => ({ ok: false, reason, message });
+const CANCELLED = () => fail("cancelled", "Pairing cancelled.");
+const EXPIRED = () => fail("expired", "The pairing code expired before it was approved.");
+
+/** Reads at most `limit` bytes of a body; undefined when it is larger. */
+async function boundedText(response: Response, limit: number): Promise<string | undefined> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 async function postJson(
   doFetch: typeof fetch,
   url: string,
   body: unknown,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
 ): Promise<{ status: number; data: unknown }> {
+  // Every request has its own deadline, so a cloud that never answers cannot hold pairing.
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await doFetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify(body),
     redirect: "error",
-    ...(signal ? { signal } : {}),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  const text = await response.text();
+  const text = await boundedText(response, MAX_ANSWER_BYTES);
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : undefined;
@@ -72,9 +114,17 @@ function errorText(data: unknown): string {
  * key and credentials (0600). Nothing is written unless the grant is approved.
  */
 export async function pair(options: PairOptions): Promise<PairResult> {
+  // Any account on this computer can listen on the local default port: pair with it only when named.
+  if (options.endpoint.implicit) {
+    return fail(
+      "refused",
+      `No cloud was named. To pair with a devpit Agents server on this computer, run: devpit-node pair --cloud ${options.endpoint.ws}`,
+    );
+  }
   const doFetch = options.fetch ?? fetch;
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
+  const timeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   const key = generateNodeKey();
 
   let grant: GrantResponse;
@@ -91,6 +141,7 @@ export async function pair(options: PairOptions): Promise<PairResult> {
         version: options.version,
       },
       options.signal,
+      timeoutMs,
     );
     if (answer.status < 200 || answer.status >= 300) {
       return {
@@ -109,8 +160,7 @@ export async function pair(options: PairOptions): Promise<PairResult> {
     }
     grant = parsed.value;
   } catch (error) {
-    if (options.signal?.aborted)
-      return { ok: false, reason: "cancelled", message: "Pairing cancelled." };
+    if (options.signal?.aborted) return CANCELLED();
     return {
       ok: false,
       reason: "refused",
@@ -128,9 +178,8 @@ export async function pair(options: PairOptions): Promise<PairResult> {
   const deadline = now() + grant.expiresIn * 1000;
   let interval = grant.interval;
   while (now() < deadline) {
-    await sleep(interval * 1000);
-    if (options.signal?.aborted)
-      return { ok: false, reason: "cancelled", message: "Pairing cancelled." };
+    await sleep(interval * 1000, options.signal);
+    if (options.signal?.aborted) return CANCELLED();
     let answer: { status: number; data: unknown };
     try {
       answer = await postJson(
@@ -138,10 +187,10 @@ export async function pair(options: PairOptions): Promise<PairResult> {
         `${options.endpoint.http}${PAIRING_PATHS.poll}`,
         { grantId: grant.grantId, pollSecret: grant.pollSecret },
         options.signal,
+        timeoutMs,
       );
     } catch {
-      if (options.signal?.aborted)
-        return { ok: false, reason: "cancelled", message: "Pairing cancelled." };
+      if (options.signal?.aborted) return CANCELLED();
       interval = Math.min(interval * 2, 60);
       continue;
     }
@@ -174,11 +223,7 @@ export async function pair(options: PairOptions): Promise<PairResult> {
       case "denied":
         return { ok: false, reason: "denied", message: "The pairing was denied on the web." };
       case "expired":
-        return {
-          ok: false,
-          reason: "expired",
-          message: "The pairing code expired before it was approved.",
-        };
+        return EXPIRED();
       case "approved": {
         const value: Credentials = {
           nodeId: poll.nodeId,
@@ -193,9 +238,5 @@ export async function pair(options: PairOptions): Promise<PairResult> {
       }
     }
   }
-  return {
-    ok: false,
-    reason: "expired",
-    message: "The pairing code expired before it was approved.",
-  };
+  return EXPIRED();
 }

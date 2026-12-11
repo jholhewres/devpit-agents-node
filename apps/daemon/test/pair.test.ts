@@ -7,9 +7,11 @@ const main = new URL("../src/main.ts", import.meta.url).pathname;
 const TOKEN = "tok_SECRET_q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2";
 let home: string;
 let server: ReturnType<typeof Bun.serve>;
+let poll: Record<string, unknown>;
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "devpit-node-pair-"));
+  poll = { status: "approved", nodeId: "n1", accountId: "acc1", token: TOKEN };
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -25,12 +27,7 @@ beforeEach(async () => {
           expiresIn: 60,
         });
       }
-      return Response.json({
-        status: "approved",
-        nodeId: "n1",
-        accountId: "acc1",
-        token: TOKEN,
-      });
+      return Response.json(poll);
     },
   });
 });
@@ -68,4 +65,53 @@ test("devpit-node pair refuses an unencrypted non-loopback cloud", async () => {
   });
   expect(proc.exitCode).toBe(1);
   expect(proc.stderr.toString()).toContain("unencrypted");
+});
+
+async function pairCli(args: string[], env: Record<string, string | undefined> = {}) {
+  const proc = Bun.spawn(["bun", main, "pair", ...args], {
+    env: { ...process.env, DEVPIT_NODE_CLOUD: undefined, DEVPIT_NODE_HOME: home, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, code };
+}
+
+const cloudFlag = () => ["--cloud", `ws://127.0.0.1:${server.port}/node`];
+
+test("a denied grant exits non-zero with a clear message and stores nothing", async () => {
+  poll = { status: "denied" };
+  const r = await pairCli(cloudFlag());
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("The pairing was denied on the web.");
+  expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(false);
+  expect(await Bun.file(join(home, "node-key.pem")).exists()).toBe(false);
+});
+
+test("an expired grant exits non-zero with a clear message and stores nothing", async () => {
+  poll = { status: "expired" };
+  const r = await pairCli(cloudFlag());
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("The pairing code expired before it was approved.");
+  expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(false);
+});
+
+test("pair with no cloud named refuses the implicit local default and says how to name it", async () => {
+  const r = await pairCli([]);
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("devpit-node pair --cloud ws://127.0.0.1:8787/node");
+  expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(false);
+});
+
+test("pair --force pairs again over a credentials file that no longer loads", async () => {
+  await Bun.write(join(home, "credentials.json"), "{not json");
+  const refused = await pairCli(cloudFlag());
+  expect(refused.code).toBe(1);
+  const forced = await pairCli([...cloudFlag(), "--force"]);
+  expect(forced.code).toBe(0);
+  expect(forced.stdout).toContain("Paired as node n1");
 });

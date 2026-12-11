@@ -23,7 +23,8 @@ export async function loadConfig(path: string): Promise<NodeConfig> {
   return parsed.data;
 }
 
-export type CloudEndpoint = { ws: string; http: string };
+/** `implicit` marks the local default, used because nothing named a cloud. */
+export type CloudEndpoint = { ws: string; http: string; implicit?: true };
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -54,11 +55,12 @@ export function cloudEndpoint(raw: string): CloudEndpoint {
   };
 }
 
-/** Flag, then DEVPIT_NODE_CLOUD, then config, then the local default. */
+/** Flag, then DEVPIT_NODE_CLOUD, then config, then the local default (marked implicit). */
 export function resolveCloud(
   flag: string | undefined,
   env: Record<string, string | undefined>,
   config: NodeConfig,
 ): CloudEndpoint {
-  return cloudEndpoint(flag || env.DEVPIT_NODE_CLOUD || config.cloud || DEFAULT_CLOUD_URL);
+  const named = flag || env.DEVPIT_NODE_CLOUD || config.cloud;
+  return named ? cloudEndpoint(named) : { ...cloudEndpoint(DEFAULT_CLOUD_URL), implicit: true };
 }

@@ -83,3 +83,21 @@ ADRs in `docs/adr/`. Newest last.
   adds 5 s on `slow_down` and backs off on network errors (at most 60 s).
   Credentials are saved 0600 in `credentials.json` in the node home
   (`~/.devpit-node`, or `DEVPIT_NODE_HOME`).
+- 2026-12-11 · `devpit-node pair` needs a named cloud (`--cloud`,
+  `DEVPIT_NODE_CLOUD` or config). Without one it refuses and prints the command
+  for the local server (`--cloud ws://127.0.0.1:8787/node`). This narrows the
+  earlier "defaults to ws://127.0.0.1:8787/node": the item 5 attack showed
+  that any account on the computer can listen on that port first and pair the
+  node with itself.
+- 2026-12-11 · Also from the item 5 attack (6 exploits confirmed, kept as
+  regression tests):
+  - stored credentials load only with a cloud URL pairing would store and a
+    header-safe token;
+  - a node home writable by others is tightened to 0700, or refused when
+    another account owns it;
+  - a JSON parse error names the file, never its text;
+  - grant and poll answers are read up to 64 KiB;
+  - each pairing request has a 30 s deadline, and Ctrl-C stops the wait
+    between polls at once.
+- 2026-12-11 · `devpit-node pair --force` pairs again even over a credentials
+  file that no longer loads.

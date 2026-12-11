@@ -1,16 +1,30 @@
 import { generateKeyPairSync } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { entityId } from "@devpit/protocol";
 import { z } from "zod";
+import { cloudEndpoint } from "./config.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import type { NodePaths } from "./paths.ts";
 
 export const credentials = z.object({
   nodeId: entityId,
   accountId: entityId,
-  token: z.string().min(32).max(512),
-  cloud: z.string(),
-  pairedAt: z.string(),
+  /** As the pairing answer gives it: safe in an Authorization header. */
+  token: z.string().regex(/^[A-Za-z0-9_.-]{32,512}$/),
+  /** A cloud pairing accepts: encrypted, or plain only to a loopback host. */
+  cloud: z
+    .string()
+    .max(2048)
+    .refine(
+      (url) => {
+        try {
+          return cloudEndpoint(url).ws === url;
+        } catch {
+          return false;
+        }
+      },
+      { message: "not a cloud URL pairing would store" },
+    ),
+  pairedAt: z.string().max(64),
 });
 export type Credentials = z.infer<typeof credentials>;
 
@@ -44,13 +58,4 @@ export function generateNodeKey(): NodeKey {
 
 export async function saveNodeKey(paths: NodePaths, key: NodeKey): Promise<void> {
   await writePrivateFile(paths.privateKey, key.privateKeyPem);
-}
-
-export async function hasNodeKey(paths: NodePaths): Promise<boolean> {
-  try {
-    await readFile(paths.privateKey);
-    return true;
-  } catch {
-    return false;
-  }
 }

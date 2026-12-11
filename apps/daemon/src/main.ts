@@ -6,13 +6,16 @@ import { VERSION } from "./version.ts";
 const USAGE = `Usage: devpit-node <command> [options]
 
 Commands:
-  pair [--cloud URL] [--name NAME]   Pair this computer with devpit Agents
-  version                            Print the version
-  help                               Show this help
+  pair [--cloud URL] [--name NAME] [--force]   Pair this computer with devpit Agents
+  version                                      Print the version
+  help                                         Show this help
 
 Environment:
   DEVPIT_NODE_HOME    Where the node keeps its state (default ~/.devpit-node)
-  DEVPIT_NODE_CLOUD   Cloud URL (default ws://127.0.0.1:8787/node)
+  DEVPIT_NODE_CLOUD   Cloud URL, when --cloud is not given
+
+A cloud must be named (--cloud, DEVPIT_NODE_CLOUD or config): for a local
+devpit Agents server, --cloud ws://127.0.0.1:8787/node.
 `;
 
 const COMMANDS: Record<string, Command> = {
