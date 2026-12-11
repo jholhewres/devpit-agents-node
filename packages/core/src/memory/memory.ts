@@ -50,6 +50,8 @@ const writerOf = (identity: ProcessIdentity) =>
 
 /** Hits asked of the backend per scope, before the node keeps only its own. */
 const FETCH_LIMIT = 50;
+/** A report summary kept in project memory: under memory_save's 8000 characters with its prefix. */
+const REPORT_SUMMARY_CHARS = 7_000;
 const DENIED = "No memory with that id in a scope this process can write.";
 
 export type MemoryOptions = {
@@ -421,7 +423,9 @@ export class Memory {
         !identity.projectId
       )
         return;
-      const summary = String(args.summary ?? "").slice(0, 7000);
+      const full = String(args.summary ?? "");
+      const summary =
+        full.length > REPORT_SUMMARY_CHARS ? `${full.slice(0, REPORT_SUMMARY_CHARS)}…` : full;
       if (!summary) return;
       this.save(
         identity,

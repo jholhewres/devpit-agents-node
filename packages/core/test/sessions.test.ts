@@ -5,7 +5,9 @@ import {
   type Credentials,
   DevpitNode,
   forwardThrough,
+  InMemoryBackend,
   McpServer,
+  Memory,
   nodePaths,
   SecretStore,
   Sessions,
@@ -717,6 +719,52 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(call.args).not.toHaveProperty("projectId");
     cloud.send({ v: 1, type: "tool.result", re: call.id, ok: true, content: [], data: false });
     await pending;
+  }, 30_000);
+
+  test("a learn session writes the project and company memory its learn target names", async () => {
+    const memory = new Memory({ backend: new InMemoryBackend(), dir: join(root, "memory") });
+    memory.register(mcp);
+    memory.rememberReports(mcp);
+    // The learn target alone names the project and company: no top-level project.
+    cloud.send(
+      start({
+        purpose: "learn",
+        brief: undefined,
+        learn: {
+          kind: "company",
+          project: { id: "p1", name: "App", folder: work },
+          company: { id: "c1", name: "Acme" },
+        },
+      }),
+    );
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await fetch("http://localhost/mcp", {
+        unix: sessions.channel.path,
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${meta.token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return (await response.json()) as { result: { isError?: boolean } };
+    };
+    for (const scope of ["project", "company"]) {
+      const saved = await call("memory_save", {
+        scope,
+        category: "fact",
+        content: `${scope} fact`,
+      });
+      expect(saved.result.isError ?? false).toBe(false);
+    }
   }, 30_000);
 
   test("a session id with shell metacharacters is refused", async () => {

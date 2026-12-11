@@ -595,3 +595,9 @@ ADRs in `docs/adr/`. Newest last.
   never in a system prompt, and never typed into the pane. Assistant and
   normal turns do not get it: the profile is project knowledge, read like
   project memory, which only technical turns and sessions read.
+- 2026-12-11 · A terminal close is queued at most once per open: a stream
+  opened again after a close is closed by the next close (amends the item 16
+  entry above).
+- 2026-12-11 · A learn session's project and company come from its learn
+  target (falling back to session.start's own), so its memory_save in the
+  project and company scopes and its report summary land where it learns.

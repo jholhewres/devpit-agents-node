@@ -87,6 +87,58 @@ describe("peer messages", () => {
     expect(report).toContain('<data source="devpit:report"');
   });
 
+  test("a blocked report, or a done report outside a project, saves no project memory", async () => {
+    const home = await tempHome();
+    const memory = new Memory({ backend: new InMemoryBackend(), dir: join(home.home, "memory") });
+    const mcp = new McpServer({
+      forward: async () => ({ ok: true, content: [{ type: "text", text: "reported" }] }),
+      version: "0",
+    });
+    memory.rememberReports(mcp);
+    mcp.start();
+    try {
+      const inProject: ProcessIdentity = {
+        category: "session",
+        accountId: "acc1",
+        agentId: "t1",
+        sessionId: "s1",
+        taskId: "task9",
+        projectId: "p1",
+      };
+      const { projectId: _, ...outside } = { ...inProject, sessionId: "s3" };
+      const report = (identity: ProcessIdentity, status: string) =>
+        mcp.handle(
+          new Request("http://localhost/mcp", {
+            method: "POST",
+            headers: {
+              host: "localhost",
+              "content-type": "application/json",
+              authorization: `Bearer ${mcp.grant(identity)}`,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "report", arguments: { status, summary: `${status} login work` } },
+            }),
+          }),
+          "unix",
+        );
+      await report(inProject, "blocked");
+      await report(outside, "done");
+      await Bun.sleep(200);
+      const hits = await memory.search(
+        { ...inProject, sessionId: "s2", taskId: "other" },
+        "login work",
+        { scopes: ["project"] },
+      );
+      expect(hits).toEqual([]);
+    } finally {
+      mcp.stop();
+      await home.cleanup();
+    }
+  });
+
   test("report(done) from a session saves a summary memory in its project scope", async () => {
     const home = await tempHome();
     const memory = new Memory({ backend: new InMemoryBackend(), dir: join(home.home, "memory") });

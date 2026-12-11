@@ -154,13 +154,13 @@ export class Sessions {
     node.count("sessions", () => this.live.size);
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
     mcp.guard("project_profile_save", (_args, identity) => {
-      const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+      const s = this.sessionOf(identity);
       return s?.start.purpose === "learn"
         ? undefined
         : "Only a learn session saves a project profile, for the project it is learning.";
     });
     mcp.register("brief", async (_args, identity) => {
-      const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+      const s = this.sessionOf(identity);
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
       return textOutcome(briefText(s.start, s.brief), true);
     });
@@ -392,11 +392,14 @@ export class Sessions {
   }
 
   private identity(start: SessionStart): ProcessIdentity {
+    // A learn session's project and company are the ones its learn target names.
+    const learning = start.purpose === "learn" ? start.learn : undefined;
+    const named = learning?.project ?? start.project;
+    const company = learning?.company ?? start.company;
     // A project's memory only when the session's folder is inside the project's folder.
     const project =
-      start.project &&
-      (!start.project.folder || within(canonical(start.folder), canonical(start.project.folder)))
-        ? start.project
+      named && (!named.folder || within(canonical(start.folder), canonical(named.folder)))
+        ? named
         : undefined;
     return {
       category: "session",
@@ -406,7 +409,7 @@ export class Sessions {
       taskId: start.taskId,
       folder: start.folder,
       ...(project ? { projectId: project.id } : {}),
-      ...(start.company ? { companyId: start.company.id } : {}),
+      ...(company ? { companyId: company.id } : {}),
     };
   }
 
@@ -659,7 +662,7 @@ export class Sessions {
     event: HookEvent,
     body: Record<string, unknown>,
   ): Promise<void> {
-    const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+    const s = this.sessionOf(identity);
     if (!s || s.ending) return;
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
     if (transcript && transcript !== s.transcript && this.transcriptAllowed(transcript)) {
@@ -845,6 +848,11 @@ export class Sessions {
   onEnded(listener: (sessionId: string) => void): () => void {
     this.endedListeners.add(listener);
     return () => this.endedListeners.delete(listener);
+  }
+
+  /** The live session a process's token was granted for, if any. */
+  private sessionOf(identity: ProcessIdentity): Live | undefined {
+    return identity.sessionId ? this.live.get(identity.sessionId) : undefined;
   }
 
   /** The tmux name of a session this node started, if it is running. */
