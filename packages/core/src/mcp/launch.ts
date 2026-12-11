@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { McpProfile } from "@devpit/protocol";
 import type { SecretStore } from "../secrets.ts";
+import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
 import type { McpServer, ProcessIdentity } from "./server.ts";
 
@@ -19,6 +20,8 @@ export async function prepareMcp(input: {
   nodeId: string;
   dir: string;
   token?: string;
+  /** The stdio MCP commands allowed on the node; without it, stdio servers are refused. */
+  commands?: McpCommands;
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   try {
@@ -34,6 +37,7 @@ export async function prepareMcp(input: {
       profile: input.profile,
       secrets: input.secrets,
       nodeId: input.nodeId,
+      ...(input.commands ? { commands: input.commands } : {}),
     });
     const configPath = join(input.dir, "mcp.json");
     await writeMcpConfig(configPath, config);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
@@ -303,8 +303,46 @@ describe("secrets", () => {
     const list = cli(["secrets", "list"]);
     expect(list.out.trim()).toBe("GITHUB_TOKEN");
     expect(list.out).not.toContain("ghp_SECRET_VALUE");
-    expect((await Bun.file(join(home, "secrets.json")).json()).GITHUB_TOKEN).toBe(
-      "ghp_SECRET_VALUE",
+    expect((await Bun.file(join(home, "secrets.json")).json()).GITHUB_TOKEN).toEqual({
+      value: "ghp_SECRET_VALUE",
+      origins: [],
+    });
+  });
+});
+
+describe("secrets origins", () => {
+  test("secrets set --for and secrets allow bind a secret to http origins", async () => {
+    const set = Bun.spawnSync(
+      [process.execPath, main, "secrets", "set", "GH", "--for", "https://api.github.com/some/path"],
+      {
+        env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+        stdin: new TextEncoder().encode("v\n"),
+      },
     );
+    expect(set.exitCode).toBe(0);
+    expect(cli(["secrets", "allow", "GH", "http://127.0.0.1:7000"]).code).toBe(0);
+    expect(cli(["secrets", "list"]).out.trim()).toBe(
+      "GH  (http: https://api.github.com, http://127.0.0.1:7000)",
+    );
+    expect(cli(["secrets", "allow", "NOPE", "https://a.example"]).code).toBe(1);
+    expect(cli(["secrets", "allow", "GH", "ftp://a.example"]).code).toBe(1);
+  });
+});
+
+describe("mcp", () => {
+  test("mcp allow, list and remove keep exact stdio command lines on the node", async () => {
+    expect(cli(["mcp", "list"]).out).toContain("No stdio MCP commands");
+    expect(cli(["mcp", "allow", "--", "npx", "-y", "@scope/server", "--root", "/a b"]).code).toBe(
+      0,
+    );
+    expect(cli(["mcp", "list"]).out.trim()).toBe("-- npx -y @scope/server --root '/a b'");
+    expect((await stat(join(home, "mcp-commands.json"))).mode & 0o777).toBe(0o600);
+    expect(cli(["mcp", "remove", "--", "npx", "-y", "@scope/server"]).code).toBe(1);
+    expect(cli(["mcp", "remove", "--", "npx", "-y", "@scope/server", "--root", "/a b"]).code).toBe(
+      0,
+    );
+    expect(cli(["mcp", "allow"]).code).toBe(2);
+    expect(cli(["mcp", "allow", "--env", "TOKEN=${secret:GH}", "--", "gh-mcp"]).code).toBe(0);
+    expect(cli(["mcp", "list"]).out.trim()).toBe("--env 'TOKEN=${secret:GH}' -- gh-mcp");
   });
 });

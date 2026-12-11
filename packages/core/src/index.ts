@@ -6,6 +6,7 @@ export * from "./detect.ts";
 export * from "./exec.ts";
 export * from "./files.ts";
 export * from "./logger.ts";
+export * from "./mcp/commands.ts";
 export * from "./mcp/config.ts";
 export * from "./mcp/data.ts";
 export * from "./mcp/forward.ts";

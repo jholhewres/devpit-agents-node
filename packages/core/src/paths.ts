@@ -10,6 +10,7 @@ export type NodePaths = {
   settings: string;
   allowlist: string;
   secrets: string;
+  mcpCommands: string;
   state: string;
   agents: string;
   sessions: string;
@@ -31,6 +32,7 @@ export function nodePaths(home: string): NodePaths {
     settings: join(home, "settings.json"),
     allowlist: join(home, "allowlist.json"),
     secrets: join(home, "secrets.json"),
+    mcpCommands: join(home, "mcp-commands.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),
     sessions: join(home, "sessions"),

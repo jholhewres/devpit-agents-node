@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
+import { mcpCommand } from "./commands/mcp.ts";
 import { pairCommand } from "./commands/pair.ts";
 import { runCommand } from "./commands/run.ts";
 import { secretsCommand } from "./commands/secrets.ts";
@@ -20,8 +21,11 @@ Commands:
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
   service <install|uninstall>        Run the node as a user service
-  secrets [list|set NAME|remove NAME]
-                                     Local secrets for MCP profiles (value on stdin)
+  secrets [list|set NAME [--for ORIGIN]|allow NAME ORIGIN|remove NAME]
+                                     Local secrets for MCP profiles (value on stdin),
+                                     sent only to the origins allowed for them
+  mcp [list|allow -- CMD ARGS|remove -- CMD ARGS]
+                                     stdio MCP commands cloud profiles may run here
   version                            Print the version
   help                               Show this help
 
@@ -41,6 +45,7 @@ const COMMANDS: Record<string, Command> = {
   folders: foldersCommand,
   service: serviceCommand,
   secrets: secretsCommand,
+  mcp: mcpCommand,
 };
 
 export async function main(argv: string[]): Promise<number> {

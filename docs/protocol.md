@@ -114,5 +114,6 @@ from running code or moving secrets on its own (ADR-0003):
   profile's `env`.
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
-  secret was allowed for (`devpit-node secrets set NAME --for ORIGIN`);
+  secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or
+  `devpit-node secrets allow NAME ORIGIN`);
   otherwise the launch is refused with `secret_not_allowed`.
