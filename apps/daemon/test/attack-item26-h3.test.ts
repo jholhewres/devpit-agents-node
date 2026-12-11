@@ -28,9 +28,12 @@ describe("devpit-hole h3", () => {
       throw new Error("setup: default full refused");
     // Incident: the operator pulls every session back to read-only.
     cli(["permissions", "ceiling", "read-only"]);
-    if (!/ceiling\s+read-only/.test(cli(["permissions", "show"]).out))
+    const shown = cli(["permissions", "show"]).out;
+    if (!/ceiling\s+read-only/.test(shown))
       throw new Error(
         "devpit-hole h3: lowering the ceiling was refused; sessions keep running at full",
       );
+    if (!/default\s+read-only/.test(shown))
+      throw new Error("devpit-hole h3: the default was left above the ceiling");
   });
 });

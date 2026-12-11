@@ -162,7 +162,7 @@ export const TOOLS = {
   }),
   agent_create: tool({
     description:
-      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask, default, auto, full), limits and projects.",
+      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits and projects.",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
@@ -176,7 +176,7 @@ export const TOOLS = {
   }),
   agent_update: tool({
     description:
-      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits or projects. A project on another computer than the agent's is refused.",
+      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits or projects. A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused.",
     args: z.object({
       agentId: entityId,
       name: label(128).pipe(z.string().min(1)).optional(),

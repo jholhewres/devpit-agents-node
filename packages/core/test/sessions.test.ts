@@ -290,6 +290,26 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await eventually(async () => !(await tmux.list()).length, 5000);
   }, 40_000);
 
+  test("a restored session saved without a level runs at default, held to the ceiling", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    await sessions.detach();
+    // As a node from before levels saved it.
+    const path = join(root, "node", "sessions", "s1", "meta.json");
+    const { level: _level, ...old } = await Bun.file(path).json();
+    await Bun.write(path, JSON.stringify(old));
+    await new PermissionPolicy(nodePaths(join(root, "node")).permissions).set({
+      default: "read-only",
+      ceiling: "read-only",
+    });
+    const again = restarted();
+    await again.restore();
+    expect(again.tmuxName("s1")).toBeUndefined();
+    expect((await cloud.waitFor("session.ended", (m) => m.sessionId === "s1")).reason).toBe(
+      "stopped",
+    );
+  }, 30_000);
+
   test("the brief reaches the pane verbatim through a paste buffer", async () => {
     const brief = "Line one with 'quotes' and \"double\"\n\tLine two: $HOME `id` $(whoami)";
     cloud.send(start({ brief }));
