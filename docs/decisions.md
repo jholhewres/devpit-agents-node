@@ -242,3 +242,8 @@ ADRs in `docs/adr/`. Newest last.
   - A throwing allow-list change callback is logged as a warning.
   - The node home is always resolved to an absolute path, so a relative
     `DEVPIT_NODE_HOME` cannot change meaning in the service.
+- 2026-12-11 · The devpit Agents MCP is Streamable HTTP on 127.0.0.1 with a
+  random 32-byte bearer token per process and a loopback Host check; the
+  token's identity, never tool arguments, says who calls. The preferred port
+  comes from config and falls back to a free one when busy. A `tool.result`
+  for an unknown id is ignored.
