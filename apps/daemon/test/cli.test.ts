@@ -291,3 +291,20 @@ describe("run", () => {
     }
   });
 });
+
+describe("secrets", () => {
+  test("secrets set reads the value from stdin and list shows only names", async () => {
+    const set = Bun.spawnSync([process.execPath, main, "secrets", "set", "GITHUB_TOKEN"], {
+      env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+      stdin: new TextEncoder().encode("ghp_SECRET_VALUE\n"),
+    });
+    expect(set.exitCode).toBe(0);
+    expect(set.stdout.toString() + set.stderr.toString()).not.toContain("ghp_SECRET_VALUE");
+    const list = cli(["secrets", "list"]);
+    expect(list.out.trim()).toBe("GITHUB_TOKEN");
+    expect(list.out).not.toContain("ghp_SECRET_VALUE");
+    expect((await Bun.file(join(home, "secrets.json")).json()).GITHUB_TOKEN).toBe(
+      "ghp_SECRET_VALUE",
+    );
+  });
+});

@@ -3,6 +3,7 @@ import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { pairCommand } from "./commands/pair.ts";
 import { runCommand } from "./commands/run.ts";
+import { secretsCommand } from "./commands/secrets.ts";
 import { serviceCommand } from "./commands/service.ts";
 import { statusCommand } from "./commands/status.ts";
 import { type Command, createContext } from "./context.ts";
@@ -19,6 +20,8 @@ Commands:
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
   service <install|uninstall>        Run the node as a user service
+  secrets [list|set NAME|remove NAME]
+                                     Local secrets for MCP profiles (value on stdin)
   version                            Print the version
   help                               Show this help
 
@@ -37,6 +40,7 @@ const COMMANDS: Record<string, Command> = {
   doctor: doctorCommand,
   folders: foldersCommand,
   service: serviceCommand,
+  secrets: secretsCommand,
 };
 
 export async function main(argv: string[]): Promise<number> {

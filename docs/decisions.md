@@ -259,6 +259,7 @@ ADRs in `docs/adr/`. Newest last.
     timeouts and lost connections each have their own error.
   - Refused MCP requests (bad token, foreign Host or Origin) are logged at
     most every 10 s per reason, never with the token.
+<<<<<<< HEAD
 - 2026-12-11 · Item 10 attack (h1, h2, h4, h5 confirmed, kept as tests):
   - MCP refusals are logged under keys the node chooses, never the caller,
     and old keys are pruned. A refusal by a node guard names the calling
@@ -267,3 +268,8 @@ ADRs in `docs/adr/`. Newest last.
     calls made while it closes are refused, not queued.
   - One process may have at most 8 forwarded calls waiting on the cloud;
     more are answered `busy`.
+=======
+- 2026-12-11 · Each process gets its own `mcp.json` (0600) with the devpit
+  Agents MCP first, checked healthy before the CLI starts; the CLI runs with
+  `--strict-mcp-config` unless the profile asks to load the CLI's own servers.
+>>>>>>> bb5f3fc (feat(node): write each process's MCP config with the devpit Agents MCP first)
