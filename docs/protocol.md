@@ -111,7 +111,11 @@ from running code or moving secrets on its own (ADR-0003):
   command to allow. Variables that load code, pick a package index, change
   trust or make a shell run a command (`LD_*`, `NODE_*` but `NODE_ENV`,
   `PYTHONPATH`, `PIP_*`, `HTTPS_PROXY`, `PS4`, `PATH`, ...) are refused in a
-  profile's `env`.
+  profile's `env`. The command is an absolute path or a name on `PATH`, and a
+  `${secret:NAME}` goes only in `env`, never on the command line.
+- `loadCliServers: true` (drop `--strict-mcp-config`) is honored only when the
+  operator allowed it on the node (`devpit-node mcp cli-servers allow`);
+  otherwise the launch is refused with `mcp_not_allowed`.
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or

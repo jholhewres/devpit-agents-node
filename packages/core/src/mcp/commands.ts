@@ -4,13 +4,28 @@ import { readJson, writePrivateFile } from "../files.ts";
 /** A stdio MCP server's command line as a profile writes it, secret references unresolved. */
 export type StdioCommand = { argv: string[]; env: Record<string, string> };
 
+/** A command is an absolute path or a bare name looked up on PATH, never relative to a folder. */
+export function runnableCommand(cmd: string): boolean {
+  return cmd.length > 0 && (cmd.startsWith("/") || !cmd.includes("/"));
+}
+
 const command = z.object({
-  argv: z.array(z.string().max(4096)).min(1).max(65),
+  argv: z
+    .array(z.string().max(4096))
+    .min(1)
+    .max(65)
+    .refine((argv) => runnableCommand(argv[0] ?? ""), {
+      message: "the command must be an absolute path or a bare name",
+    }),
   env: z
     .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), z.string().max(4096))
     .default({}),
 });
-const stored = z.object({ commands: z.array(command).max(256) });
+const stored = z.object({
+  commands: z.array(command).max(256),
+  /** Whether a profile may turn on the CLI's own MCP servers (drop --strict-mcp-config). */
+  cliServers: z.boolean().default(false),
+});
 
 function same(a: StdioCommand, b: StdioCommand): boolean {
   const keys = Object.keys(a.env).sort();
@@ -32,12 +47,30 @@ function same(a: StdioCommand, b: StdioCommand): boolean {
 export class McpCommands {
   constructor(private readonly path: string) {}
 
-  async list(): Promise<StdioCommand[]> {
+  private async read(): Promise<z.infer<typeof stored>> {
     const data = await readJson(this.path);
-    if (data === undefined) return [];
+    if (data === undefined) return { commands: [], cliServers: false };
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid MCP commands file at ${this.path}`);
-    return parsed.data.commands;
+    return parsed.data;
+  }
+
+  private async write(value: z.infer<typeof stored>): Promise<void> {
+    await writePrivateFile(this.path, `${JSON.stringify(value, null, 2)}\n`);
+  }
+
+  async list(): Promise<StdioCommand[]> {
+    return (await this.read()).commands;
+  }
+
+  /** Whether the operator lets a profile load the CLI's own MCP servers on this node. */
+  async cliServersAllowed(): Promise<boolean> {
+    return (await this.read()).cliServers;
+  }
+
+  async setCliServers(allowed: boolean): Promise<void> {
+    const value = await this.read();
+    await this.write({ ...value, cliServers: allowed });
   }
 
   async allowed(candidate: StdioCommand): Promise<boolean> {
@@ -46,23 +79,37 @@ export class McpCommands {
 
   async allow(candidate: StdioCommand): Promise<void> {
     const valid = command.parse(candidate);
-    const all = await this.list();
-    if (all.some((c) => same(c, valid))) return;
-    all.push(valid);
-    await writePrivateFile(this.path, `${JSON.stringify({ commands: all }, null, 2)}\n`);
+    const value = await this.read();
+    if (value.commands.some((c) => same(c, valid))) return;
+    await this.write({ ...value, commands: [...value.commands, valid] });
   }
 
   async remove(candidate: StdioCommand): Promise<boolean> {
-    const all = await this.list();
-    const rest = all.filter((c) => !same(c, candidate));
-    if (rest.length === all.length) return false;
-    await writePrivateFile(this.path, `${JSON.stringify({ commands: rest }, null, 2)}\n`);
+    const value = await this.read();
+    const rest = value.commands.filter((c) => !same(c, candidate));
+    if (rest.length === value.commands.length) return false;
+    await this.write({ ...value, commands: rest });
     return true;
   }
 }
 
+/** Shell-quotes an argument; control characters are shown escaped, never raw. */
 function quote(arg: string): string {
-  return /^[A-Za-z0-9@%+=:,./_-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+  if (/^[A-Za-z0-9@%+=:,./_-]+$/.test(arg)) return arg;
+  let control = false;
+  let escaped = "";
+  for (const ch of arg) {
+    const code = ch.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      control = true;
+      escaped += `\\x${code.toString(16).padStart(2, "0")}`;
+    } else if (ch === "\\" || ch === "'") {
+      escaped += `\\${ch}`;
+    } else {
+      escaped += ch;
+    }
+  }
+  return control ? `$'${escaped}'` : `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
 /** The `devpit-node mcp allow` arguments for a command, quoted so the operator can read and paste them. */

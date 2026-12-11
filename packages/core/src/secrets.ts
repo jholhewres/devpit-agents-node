@@ -42,6 +42,14 @@ export class SecretStore {
   }
 
   private async write(all: Record<string, Entry>): Promise<void> {
+    // Never write a file read() would refuse: that would lock out `secrets rm`.
+    for (const [name, value] of Object.entries(all)) {
+      if (!entry.safeParse(value).success) {
+        throw new Error(
+          `The secret ${name} is too large: at most 16384 characters and 32 origins.`,
+        );
+      }
+    }
     await writePrivateFile(this.path, `${JSON.stringify(all, null, 2)}\n`);
   }
 

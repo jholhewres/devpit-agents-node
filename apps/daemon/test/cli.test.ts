@@ -332,6 +332,17 @@ describe("secrets origins", () => {
 });
 
 describe("mcp", () => {
+  test("mcp cli-servers is off until the operator allows it; relative commands are refused", () => {
+    expect(cli(["mcp", "cli-servers"]).out).toContain("may not load");
+    expect(cli(["mcp", "cli-servers", "allow"]).out).toContain("may load");
+    expect(cli(["mcp", "list"]).out).toContain("may load the CLI's own MCP servers");
+    expect(cli(["mcp", "cli-servers", "deny"]).out).toContain("may not load");
+    expect(cli(["mcp", "cli-servers", "maybe"]).code).toBe(2);
+    const relative = cli(["mcp", "allow", "--", "./server"]);
+    expect(relative.code).toBe(1);
+    expect(relative.err).toContain("absolute path");
+  });
+
   test("mcp allow, list and remove keep exact stdio command lines on the node", async () => {
     expect(cli(["mcp", "list"]).out).toContain("No stdio MCP commands");
     expect(cli(["mcp", "allow", "--", "npx", "-y", "@scope/server", "--root", "/a b"]).code).toBe(

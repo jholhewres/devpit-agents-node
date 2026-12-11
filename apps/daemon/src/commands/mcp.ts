@@ -1,8 +1,8 @@
-import { commandLine, McpCommands, type StdioCommand } from "@devpit/node-core";
+import { commandLine, McpCommands, runnableCommand, type StdioCommand } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 
 const USAGE =
-  "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...]>";
+  "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...] | cli-servers [allow|deny]>";
 
 /** Parses `[--env KEY=VALUE]... -- COMMAND [ARGS...]`; undefined when malformed. */
 function parseCommand(args: string[]): StdioCommand | undefined {
@@ -30,11 +30,31 @@ export const mcpCommand: Command = async (args, ctx) => {
       const all = await store.list();
       if (!all.length) ctx.out("No stdio MCP commands are allowed on this node.");
       for (const c of all) ctx.out(commandLine(c));
+      if (await store.cliServersAllowed()) ctx.out("Profiles may load the CLI's own MCP servers.");
+      return 0;
+    }
+    case "cli-servers": {
+      const [choice] = rest;
+      if (choice === "allow" || choice === "deny") {
+        await store.setCliServers(choice === "allow");
+      } else if (choice !== undefined) {
+        break;
+      }
+      const allowed = await store.cliServersAllowed();
+      ctx.out(
+        allowed
+          ? "Profiles may load the CLI's own MCP servers on this node."
+          : "Profiles may not load the CLI's own MCP servers on this node.",
+      );
       return 0;
     }
     case "allow": {
       const command = parseCommand(rest);
       if (!command) break;
+      if (!runnableCommand(command.argv[0] ?? "")) {
+        ctx.err("A command is an absolute path or a name on PATH, never a relative path.");
+        return 1;
+      }
       await store.allow(command);
       ctx.out(`Allowed: ${commandLine(command)}`);
       return 0;

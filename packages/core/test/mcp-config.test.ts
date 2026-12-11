@@ -85,6 +85,7 @@ describe("MCP config per process", () => {
   });
 
   test("${secret:NAME} missing refuses the launch naming only the secret", async () => {
+    await commands.allow({ argv: ["x"], env: { A: "${secret:MISSING_ONE}" } });
     const attempt = prepareMcp({
       mcp,
       identity,
@@ -97,6 +98,7 @@ describe("MCP config per process", () => {
       ]),
     });
     await expect(attempt).rejects.toBeInstanceOf(McpConfigError);
+    await expect(attempt).rejects.toMatchObject({ code: "missing_secret" });
     await expect(attempt).rejects.toThrow("MISSING_ONE");
     expect(await Bun.file(join(home.home, "mcp.json")).exists()).toBe(false);
   });
@@ -163,6 +165,10 @@ describe("MCP config per process", () => {
 describe("abuse cases", () => {
   test("secret values never appear in errors", async () => {
     await secrets.set("OTHER", "another-SECRET-value");
+    await commands.allow({
+      argv: ["x"],
+      env: { A: "${secret:GITHUB_TOKEN}", B: "${secret:NOPE}" },
+    });
     const attempt = prepareMcp({
       mcp,
       identity,
@@ -180,7 +186,10 @@ describe("abuse cases", () => {
       ]),
     });
     const error = await attempt.catch((e: Error) => e);
+    // Resolution ran: one secret was set, the other is missing.
+    expect(error).toMatchObject({ code: "missing_secret" });
     expect(String(error)).not.toContain("SECRET");
+    expect(String(error)).not.toContain(SECRET);
   });
 
   test("a secret reference with path characters is refused", async () => {
@@ -361,5 +370,104 @@ describe("abuse cases: secrets sent to http MCP servers", () => {
     await expect(attempt).rejects.toThrow(
       "devpit-node mcp allow --env 'TOKEN=${secret:OTHER}' -- npx -y fs-server",
     );
+  });
+});
+
+describe("abuse cases: what a profile alone cannot do on the node", () => {
+  const prep = (servers: unknown[], loadCliServers = false) =>
+    prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: profile(servers, loadCliServers),
+    });
+
+  test("loading the CLI's own servers needs the operator's allowance on the node", async () => {
+    await expect(prep([], true)).rejects.toMatchObject({ code: "mcp_not_allowed" });
+    expect(await Bun.file(join(home.home, "mcp.json")).exists()).toBe(false);
+    await commands.setCliServers(true);
+    expect((await prep([], true)).strict).toBe(false);
+    expect((await prep([], false)).strict).toBe(true);
+    expect((await commands.list()).length).toBe(2);
+  });
+
+  test("a secret on a stdio server's command line is refused; env is the only way in", async () => {
+    await commands.allow({ argv: ["x", "--token", "${secret:GITHUB_TOKEN}"], env: {} });
+    const attempt = prep([
+      { name: "x", transport: "stdio", command: "x", args: ["--token", "${secret:GITHUB_TOKEN}"] },
+    ]);
+    await expect(attempt).rejects.toMatchObject({ code: "invalid_secret_ref" });
+    await expect(attempt).rejects.not.toThrow(SECRET);
+  });
+
+  test("a relative command is refused, and cannot be allowed", async () => {
+    await expect(
+      prep([{ name: "x", transport: "stdio", command: "./server" }]),
+    ).rejects.toMatchObject({ code: "mcp_not_allowed" });
+    await expect(commands.allow({ argv: ["bin/server"], env: {} })).rejects.toThrow();
+    await commands.allow({ argv: ["/usr/bin/env"], env: {} });
+    expect((await commands.list()).length).toBe(3);
+  });
+
+  test("the suggested allow command shows control characters escaped", async () => {
+    const error = await prep([
+      { name: "x", transport: "stdio", command: "srv", args: ["a\u001b[2Jb\nc"] },
+    ]).catch((e: Error) => e);
+    expect(String(error)).toContain("$'a\\x1b[2Jb\\x0ac'");
+    expect(String(error)).not.toContain("\u001b");
+    expect(String(error)).not.toContain("\n");
+  });
+
+  test("a secret's value cannot move an http server to another origin", async () => {
+    // The protocol refuses this URL; the node holds even for a profile that skipped it.
+    await secrets.set("PATHY", "x@evil.example/", ["https://api.example.com"]);
+    const attempt = prepareMcp({
+      mcp,
+      identity,
+      secrets,
+      commands,
+      nodeId: "n1",
+      dir: home.home,
+      profile: {
+        loadCliServers: false,
+        servers: [
+          {
+            name: "web",
+            transport: "http",
+            url: "https://${secret:PATHY}@api.example.com/mcp",
+            headers: {},
+          },
+        ],
+      },
+    });
+    await expect(attempt).rejects.toMatchObject({ code: "secret_not_allowed" });
+    await expect(attempt).rejects.not.toThrow("evil");
+  });
+
+  test("dispose revokes the token and deletes the config with its secrets", async () => {
+    const prepared = await prep([
+      {
+        name: "web",
+        transport: "http",
+        url: "https://api.example.com/mcp",
+        headers: { A: "${secret:GITHUB_TOKEN}" },
+      },
+    ]);
+    expect(await Bun.file(prepared.configPath).text()).toContain(SECRET);
+    expect(await mcp.check(prepared.token)).toBe(true);
+    await prepared.dispose();
+    expect(await Bun.file(prepared.configPath).exists()).toBe(false);
+    expect(await mcp.check(prepared.token)).toBe(false);
+  });
+
+  test("a secret too large to read back is refused on set, and the store stays usable", async () => {
+    await expect(secrets.set("HUGE", "v".repeat(20_000))).rejects.toThrow("too large");
+    const many = Array.from({ length: 33 }, (_, i) => `https://h${i}.example.com`);
+    await expect(secrets.set("MANY", "v", many)).rejects.toThrow("too large");
+    expect(await secrets.names()).toEqual(["GITHUB_TOKEN"]);
+    expect(await secrets.remove("GITHUB_TOKEN")).toBe(true);
   });
 });

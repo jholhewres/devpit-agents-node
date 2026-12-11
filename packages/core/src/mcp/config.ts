@@ -6,7 +6,7 @@ import {
 import { writePrivateFile } from "../files.ts";
 import type { SecretStore } from "../secrets.ts";
 import { originOf, SECRET_NAME } from "../secrets.ts";
-import { commandLine, type McpCommands } from "./commands.ts";
+import { commandLine, type McpCommands, runnableCommand } from "./commands.ts";
 
 /** Why a process could not be given its MCP config. Messages name secrets, never their values. */
 export class McpConfigError extends Error {
@@ -31,6 +31,17 @@ export type McpConfig = { mcpServers: Record<string, ClaudeServer> };
 
 const REF = /\$\{secret:([^}]*)\}/g;
 
+/** The secret names a value references; refuses one that is not a valid name. */
+function secretRefs(value: string): string[] {
+  const names = [...value.matchAll(REF)].map((m) => m[1] ?? "");
+  for (const name of names) {
+    if (!SECRET_NAME.test(name)) {
+      throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
+    }
+  }
+  return names;
+}
+
 /** Names only the secret, never a value. */
 function missingSecret(name: string): McpConfigError {
   return new McpConfigError(
@@ -40,12 +51,8 @@ function missingSecret(name: string): McpConfigError {
 }
 
 async function resolve(value: string, secrets: SecretStore): Promise<string> {
-  const names = [...value.matchAll(REF)].map((m) => m[1] ?? "");
   let out = value;
-  for (const name of names) {
-    if (!SECRET_NAME.test(name)) {
-      throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
-    }
+  for (const name of secretRefs(value)) {
     const secret = await secrets.get(name);
     if (secret === undefined) throw missingSecret(name);
     out = out.split(`\${secret:${name}}`).join(secret);
@@ -64,15 +71,10 @@ async function checkSecretOrigins(
   server: Extract<ProfileServer, { transport: "http" }>,
   secrets: SecretStore,
 ) {
-  const refs = [server.url, ...Object.values(server.headers)].flatMap((v) =>
-    [...v.matchAll(REF)].map((m) => m[1] ?? ""),
-  );
+  const refs = [server.url, ...Object.values(server.headers)].flatMap(secretRefs);
   if (!refs.length) return;
   const origin = originOf(server.url);
   for (const name of new Set(refs)) {
-    if (!SECRET_NAME.test(name)) {
-      throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
-    }
     // A secret not set at all is missing, whatever its origins would be.
     if (!(await secrets.names()).includes(name)) throw missingSecret(name);
     if (!origin || !(await secrets.origins(name)).includes(origin)) {
@@ -87,18 +89,27 @@ async function checkSecretOrigins(
 async function toClaude(server: ProfileServer, secrets: SecretStore): Promise<ClaudeServer> {
   if (server.transport === "http") {
     await checkSecretOrigins(server, secrets);
-    return {
-      type: "http",
-      url: await resolve(server.url, secrets),
-      headers: await resolveRecord(server.headers, secrets),
-    };
+    const url = await resolve(server.url, secrets);
+    // The origin checked is the one written: a secret's value may not move it.
+    if (originOf(url) !== originOf(server.url)) {
+      throw new McpConfigError(
+        `A secret in the URL of the MCP server ${server.name} changes where it points.`,
+        "secret_not_allowed",
+      );
+    }
+    return { type: "http", url, headers: await resolveRecord(server.headers, secrets) };
   }
-  const args: string[] = [];
-  for (const arg of server.args) args.push(await resolve(arg, secrets));
+  // Other local accounts can read a command line, never a process's environment.
+  if ([server.command, ...server.args].some((v) => secretRefs(v).length)) {
+    throw new McpConfigError(
+      `The MCP server ${server.name} puts a secret on its command line; a stdio server gets secrets only through env.`,
+      "invalid_secret_ref",
+    );
+  }
   return {
     type: "stdio",
-    command: await resolve(server.command, secrets),
-    args,
+    command: server.command,
+    args: server.args,
     env: await resolveRecord(server.env, secrets),
   };
 }
@@ -131,6 +142,12 @@ export async function buildMcpConfig(input: {
     if (Object.hasOwn(servers, server.name)) continue;
     if (server.transport === "stdio") {
       const command = { argv: [server.command, ...server.args], env: server.env };
+      if (!runnableCommand(server.command)) {
+        throw new McpConfigError(
+          `The MCP server ${server.name} runs a relative path, which would depend on the folder it starts in; a command is an absolute path or a name on PATH.`,
+          "mcp_not_allowed",
+        );
+      }
       if (!(await input.commands?.allowed(command))) {
         throw new McpConfigError(
           `The MCP server ${server.name} runs a command this node has not allowed. If you trust it, run: devpit-node mcp allow ${commandLine(command)}`,

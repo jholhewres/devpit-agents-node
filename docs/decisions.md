@@ -270,8 +270,20 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · Each process gets its own `mcp.json` (0600) with the devpit
   Agents MCP first, checked healthy before the CLI starts; the CLI runs with
   `--strict-mcp-config` unless the profile asks to load the CLI's own servers.
-<<<<<<< HEAD
-=======
 - 2026-12-11 · Approved stdio MCP commands live in `mcp-commands.json`
   (0600), set with `devpit-node mcp allow [--env KEY=VALUE]... -- CMD ARGS`.
->>>>>>> 937a87c (feat(node): run a profile's stdio MCP servers and send its secrets only as the operator allowed)
+- 2026-12-11 · Item 11 review:
+  - A profile's `loadCliServers` drops `--strict-mcp-config` only when the
+    operator ran `devpit-node mcp cli-servers allow`; otherwise the launch is
+    refused with the existing `mcp_not_allowed` code (no new wire code).
+    Safest: the operator's own CLI servers skip the node's MCP approvals.
+  - A stdio server gets secrets only through env, never on its command line,
+    which other local accounts can read; its command is an absolute path or a
+    name on PATH, so an approval never depends on the folder it starts in.
+  - An http server's origin is checked again after its secrets are filled in.
+  - `PreparedMcp.dispose()` revokes the token and deletes `mcp.json`, which
+    holds resolved secrets; turns and sessions call it when they end.
+  - The secrets store refuses to write a file it could not read back.
+  - Suggested `mcp allow` lines show control characters escaped (`$'\x1b'`).
+  - Accepted: refused launches are logged by the turn or session that asked,
+    not by `prepareMcp`.

@@ -38,5 +38,10 @@ on the machine or where its secrets go (ADR-0003). So:
   A secret is resolved into an http server only for an origin the operator
   allowed it for (`devpit-node secrets set NAME --for ORIGIN`, or
   `secrets allow NAME ORIGIN`); otherwise `secret_not_allowed`.
+- A stdio command is an absolute path or a name on `PATH`, and secrets reach
+  it only through env: a command line is readable by other local accounts.
+- "Also load my CLI's own MCP servers" skips these approvals, so it holds only
+  when the operator allowed it on the node (`devpit-node mcp cli-servers
+  allow`); otherwise the launch is refused with `mcp_not_allowed`.
 - Server names are unique, and none may be the devpit Agents MCP's.
 
