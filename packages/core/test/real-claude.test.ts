@@ -118,3 +118,40 @@ test.if(enabled)(
   },
   180_000,
 );
+
+test.if(enabled)(
+  "a real headless Claude turn reads the project's learned profile from its input",
+  async () => {
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "real2",
+      agent: {
+        id: "assistant1",
+        type: "assistant",
+        name: "Main",
+        prompt: "Answer in one short line.",
+        cli: "claude",
+        model: "haiku",
+      },
+      input: {
+        source: "operator",
+        text: "Without using any tool, reply with only this project's test command, from its profile.",
+      },
+      project: { id: "prj1", name: "Shop" },
+      projectProfile: {
+        summary: "A small shop.",
+        stack: ["bun"],
+        commands: { test: "bun test --tag zebra-42" },
+        structure: "src/",
+        conventions: [],
+        keyPaths: [],
+      },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const done = await cloud.waitFor("turn.done", (d) => d.turnId === "real2", 120_000);
+    expect(done.status).toBe("ok");
+    expect(done.result).toContain("zebra-42");
+  },
+  180_000,
+);

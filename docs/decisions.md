@@ -585,3 +585,11 @@ ADRs in `docs/adr/`. Newest last.
   node is back. A close is queued only for a stream that is open or opening,
   once, and backlog refusals are logged on the node (item 16 attack h1, h4,
   h5).
+- 2026-12-11 · A session's `report` with status done, in a project, becomes a
+  summary memory of that project.
+- 2026-12-11 · The node refuses `project_profile_save` from any session that
+  is not a learn session, before it reaches the cloud.
+- 2026-12-11 · A project's learned profile (`projectProfile` on turn.start
+  and session.start, protocol 1.1) reaches a turn in its input and a session
+  in its `brief` tool answer, rendered as text and fenced as data; never in a
+  system prompt, and never typed into the pane.
