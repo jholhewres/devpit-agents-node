@@ -1,0 +1,24 @@
+# ADR-0010: Optional features, devflow first
+
+Status: Accepted (2026-12-11).
+
+## Decision
+- A **feature** is an optional capability the operator switches on per account,
+  agent or project (folder). Off by default.
+- A feature is declared by a manifest in the cloud: id, name, description,
+  settings schema, what it needs on the node (binaries, versions) and what it
+  adds to a process: MCP servers, CLI plugins or skills, hooks, prompt
+  additions, extra devpit Agents MCP tools, and UI panels in the web.
+- The node installs and checks what a feature needs (`devpit-node doctor`
+  reports it) and wires it into the processes where it is on. The cloud shows
+  the feature's state in the task timeline.
+- **devflow** (`github.com/jholhewres/devflow`, the operator's evidence-gated
+  engineering flow: briefing → context → plan → execution → review → attack →
+  completion) is the first feature. When on for a technical agent or a project:
+  - sessions there get the devflow MCP and skills;
+  - the brief follows devflow's stages;
+  - a session's `report(done)` is accepted only with a passing devflow gate,
+    and the gate's evidence is attached to the report;
+  - the web shows the work item, its stage and its gate.
+- Features never weaken the core rules: the devpit Agents MCP stays mandatory,
+  the allow-list and approvals still apply.

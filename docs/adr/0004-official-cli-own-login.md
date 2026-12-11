@@ -1,0 +1,18 @@
+# ADR-0004: Official CLIs with the operator's own login
+
+Status: Accepted (2026-12-10).
+
+## Decision
+- Agents and sessions run the operator's installed `claude` and `codex`
+  binaries, logged in with the operator's own account, on the operator's node.
+- The node never reads, copies, uploads or proxies CLI credentials. It may ask
+  a CLI whether it is logged in (its own status command) and reports yes/no.
+- Agent turns run headless (`claude -p` stream-json, `codex app-server`);
+  sessions run the interactive CLI in tmux.
+- An API-key mode (Agent SDK with the operator's key) can be added later as an
+  explicit choice; it is not the default.
+
+## Why
+Subscription terms allow the operator to use their own CLI on their own
+computer; they do not allow a third-party service to use their login.
+Review the terms again before opening to other accounts (M4).
