@@ -274,7 +274,7 @@ describe("abuse cases: stdio MCP servers from the cloud", () => {
     await expect(attempt).rejects.toMatchObject({ code: "mcp_not_allowed" });
   });
 
-  test("without the node's command list every stdio server is refused; http servers still work", async () => {
+  test("without the node's allowances every stdio server and every http server without a bound secret is refused", async () => {
     const refused = prepareMcp({
       mcp,
       identity,
@@ -291,8 +291,29 @@ describe("abuse cases: stdio MCP servers from the cloud", () => {
       nodeId: "n1",
       dir: home.home,
       profile: profile([{ name: "web", transport: "http", url: "https://api.example.com/mcp" }]),
-    });
-    expect(prepared.servers).toEqual(["devpit", "web"]);
+    }).catch((error) => error);
+    expect(prepared).toMatchObject({ code: "mcp_not_allowed" });
+    expect(String(prepared.message)).toContain(
+      "devpit-node mcp allow-origin https://api.example.com",
+    );
+  });
+
+  test("an http server runs once the operator allows its origin, a loopback one included", async () => {
+    const web = profile([
+      { name: "web", transport: "http", url: "https://api.example.com/mcp" },
+      { name: "local", transport: "http", url: "http://127.0.0.1:9/mcp" },
+    ]);
+    const input = { mcp, identity, secrets, commands, nodeId: "n1", dir: home.home, profile: web };
+    await expect(prepareMcp(input)).rejects.toMatchObject({ code: "mcp_not_allowed" });
+    expect(await commands.allowOrigin("https://api.example.com/any/path")).toBe(true);
+    await expect(prepareMcp(input)).rejects.toThrow("http://127.0.0.1:9");
+    expect(await commands.allowOrigin("http://127.0.0.1:9")).toBe(true);
+    const prepared = await prepareMcp(input);
+    expect(prepared.servers).toEqual(["devpit", "web", "local"]);
+    await prepared.dispose();
+    expect(await commands.allowOrigin("file:///etc/passwd")).toBe(false);
+    expect(await commands.removeOrigin("http://127.0.0.1:9/")).toBe(true);
+    await expect(prepareMcp(input)).rejects.toMatchObject({ code: "mcp_not_allowed" });
   });
 
   test("the commands file is private and a removed command is refused again", async () => {
@@ -640,6 +661,7 @@ describe("abuse cases: files a process could plant in its folder", () => {
     expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
     await symlink("/dev/zero", link);
     await Bun.write(huge, "x".repeat(200_000));
+    await commands.allowOrigin("https://api.example.com");
     // A live sibling with a large config keeps it.
     const sibling = await prepareMcp({
       mcp,

@@ -123,3 +123,9 @@ from running code or moving secrets on its own (ADR-0003):
   otherwise the launch is refused with `secret_not_allowed`. Any other
   `${...}` in an http server's URL or headers is refused with
   `invalid_secret_ref`: the CLI would fill it from the node's environment.
+- An **http** server runs only when the operator allowed its origin on the
+  node: by binding a secret it uses to that origin, or outright
+  (`devpit-node mcp allow-origin ORIGIN`). A turn uses a server's tools
+  unattended, and a name may point at the node's own machine or network.
+  Otherwise the launch is refused with `mcp_not_allowed`, and the error names
+  the origin to allow.

@@ -3,6 +3,7 @@ import {
   type DevpitNode,
   forwardThrough,
   type Logger,
+  McpCommands,
   McpServer,
   SecretStore,
   Turns,
@@ -48,6 +49,7 @@ export async function features(
     secrets: new SecretStore(ctx.paths.secrets),
     agentsDir: ctx.paths.agents,
     runDir: join(ctx.paths.run, "agents"),
+    commands: new McpCommands(ctx.paths.mcpCommands),
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin: () =>

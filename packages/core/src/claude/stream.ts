@@ -15,7 +15,9 @@ export type StreamResult = {
 export type StreamItem =
   | { kind: "event"; event: TurnEvent }
   | { kind: "result"; result: StreamResult }
-  | { kind: "mcp"; servers: { name: string; status: string }[] };
+  | { kind: "mcp"; servers: { name: string; status: string }[] }
+  /** What the CLI says it started with: its tools and permission mode. */
+  | { kind: "setup"; tools?: string[]; permissionMode?: string };
 
 function obj(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -74,6 +76,12 @@ export function parseStreamLine(line: string): StreamItem[] {
         .map((s) => ({ name: str(s.name) ?? "", status: str(s.status) ?? "" }));
       items.push({ kind: "mcp", servers });
     }
+    const permissionMode = str(value.permissionMode);
+    items.push({
+      kind: "setup",
+      ...(Array.isArray(value.tools) ? { tools: value.tools.map((t) => String(t)) } : {}),
+      ...(permissionMode ? { permissionMode } : {}),
+    });
     return items;
   }
 

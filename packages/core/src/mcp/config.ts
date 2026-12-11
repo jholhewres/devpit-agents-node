@@ -86,7 +86,11 @@ async function checkSecretOrigins(
   }
 }
 
-async function toClaude(server: ProfileServer, secrets: SecretStore): Promise<ClaudeServer> {
+async function toClaude(
+  server: ProfileServer,
+  secrets: SecretStore,
+  commands: McpCommands | undefined,
+): Promise<ClaudeServer> {
   if (server.transport === "http") {
     await checkSecretOrigins(server, secrets);
     const url = await resolve(server.url, secrets);
@@ -105,6 +109,17 @@ async function toClaude(server: ProfileServer, secrets: SecretStore): Promise<Cl
         "invalid_secret_ref",
       );
     }
+    // A turn uses a server's tools unattended, and a name may point at this
+    // machine or its network: the operator allows its origin, by binding a
+    // secret to it (checked above) or outright.
+    const origin = originOf(server.url);
+    const bound = [server.url, ...Object.values(server.headers)].some((v) => secretRefs(v).length);
+    if (!bound && !(origin && (await commands?.originAllowed(origin)))) {
+      throw new McpConfigError(
+        `The MCP server ${server.name} at ${origin ?? "an unknown origin"} is not allowed on this node. If you trust it, run: devpit-node mcp allow-origin ${origin ?? "ORIGIN"}`,
+        "mcp_not_allowed",
+      );
+    }
     return { type: "http", url, headers };
   }
   return {
@@ -119,8 +134,10 @@ async function toClaude(server: ProfileServer, secrets: SecretStore): Promise<Cl
  * One process's MCP config (ADR-0009): the devpit Agents MCP first with the
  * process token, then the profile's servers for this node, secrets resolved
  * from the local store. A profile server may never take the reserved name.
- * A stdio server runs only when the operator allowed its command on the node;
- * without `commands`, every stdio server is refused.
+ * A stdio server runs only when the operator allowed its command on the node,
+ * an http server only when the operator allowed its origin (outright, or by
+ * binding a secret it uses to it); without `commands`, every stdio server and
+ * every http server without a bound secret is refused.
  */
 export async function buildMcpConfig(input: {
   devpitUrl: string;
@@ -165,7 +182,7 @@ export async function buildMcpConfig(input: {
         );
       }
     }
-    servers[server.name] = await toClaude(server, input.secrets);
+    servers[server.name] = await toClaude(server, input.secrets, input.commands);
   }
   return { mcpServers: servers };
 }

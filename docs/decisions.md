@@ -370,3 +370,17 @@ ADRs in `docs/adr/`. Newest last.
     session at once.
   - Names other parties write are quoted in prompts; memory text is fenced
     as data.
+- 2026-12-11 · Item 12 attack:
+  - A turn checks what its CLI reports at start: only `mcp__*` tools and the
+    `dontAsk` mode. A CLI that started otherwise (one that ignored
+    `--tools ""`) is stopped; the node's refusal is not overwritten by what
+    the CLI reports after.
+  - Cancelling a turn or losing its connection revokes its devpit MCP token
+    at once, before its CLI has exited.
+  - An http profile server needs its origin allowed on the node (a bound
+    secret or `mcp allow-origin`), like a stdio server's command: a turn
+    uses its tools unattended, and the cloud alone could otherwise point a
+    turn at a service on the node's machine or network. Checked by origin,
+    since a public name can resolve to a loopback address.
+  - Two turns never resume one CLI session at once, whatever their agents:
+    the second is refused as `busy`.

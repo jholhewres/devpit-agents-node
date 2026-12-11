@@ -11,6 +11,7 @@ import {
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Logger, silentLogger } from "./logger.ts";
+import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
@@ -67,6 +68,8 @@ export type TurnsOptions = {
   agentsDir: string;
   /** Where each agent's turn keeps its MCP config and prompt: outside every working folder. */
   runDir: string;
+  /** The operator's MCP allowances: stdio commands and http origins. */
+  commands?: McpCommands;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -79,6 +82,10 @@ export type TurnsOptions = {
 
 type Running = {
   agentId: string;
+  /** The CLI session it resumes, held so no other turn resumes it at once. */
+  resume?: string;
+  /** Its devpit MCP token, revoked the moment the turn is cancelled or lost. */
+  token?: string;
   proc?: ReturnType<typeof Bun.spawn>;
   cancelled: boolean;
   timedOut: boolean;
@@ -129,6 +136,7 @@ export function claudeTurnArgs(input: {
 export class Turns {
   private running = new Map<string, Running>();
   private agents = new Set<string>();
+  private resumed = new Set<string>();
   private readonly log: Logger;
 
   constructor(private readonly options: TurnsOptions) {
@@ -218,6 +226,13 @@ export class Turns {
       });
       return;
     }
+    // Two CLIs resuming one CLI session at once would interleave its history.
+    if (agent.cliSessionId && this.resumed.has(agent.cliSessionId)) {
+      this.done(turnId, "error", started, {
+        error: { code: "busy", message: "This CLI session is already in a turn." },
+      });
+      return;
+    }
     if (this.running.size >= this.options.node.settings.limits.maxTurns) {
       this.done(turnId, "error", started, {
         error: { code: "limit", message: "The node is running its maximum number of turns." },
@@ -241,8 +256,14 @@ export class Turns {
       return;
     }
 
-    const running: Running = { agentId: agent.id, cancelled: false, timedOut: false };
+    const running: Running = {
+      agentId: agent.id,
+      cancelled: false,
+      timedOut: false,
+      ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
+    };
     this.running.set(turnId, running);
+    if (running.resume) this.resumed.add(running.resume);
     this.log.info("turn started", { turnId, agentId: agent.id });
     this.agents.add(agent.id);
     let prepared: PreparedMcp | undefined;
@@ -276,7 +297,10 @@ export class Turns {
         root: this.options.runDir,
         systemPrompt: turnSystemPrompt(message, memory),
         logger: this.log,
+        ...(this.options.commands ? { commands: this.options.commands } : {}),
       });
+      running.token = prepared.token;
+      if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
       const cmd = claudeTurnArgs({
         bin,
@@ -340,6 +364,7 @@ export class Turns {
         delta = "";
       };
       let result: StreamResult | undefined;
+      let stopped: StreamResult | undefined;
       const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
       // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
       const drained = new AbortController();
@@ -354,7 +379,24 @@ export class Turns {
             flushDelta();
             sendEvent(item.event);
           } else if (item.kind === "result") {
-            result = item.result;
+            // A turn the node stopped stays stopped, whatever the CLI reports after.
+            if (!stopped) result = item.result;
+          } else if (item.kind === "setup") {
+            // The node's rule rests on these flags: a CLI that ignored them is stopped.
+            const builtIn = item.tools?.filter((t) => !t.startsWith("mcp__")) ?? ["(unreported)"];
+            if (builtIn.length || item.permissionMode !== "dontAsk") {
+              this.log.error("the CLI started with built-in tools or another permission mode", {
+                turnId,
+                tools: builtIn.slice(0, 10).join(","),
+                permissionMode: item.permissionMode ?? "(unreported)",
+              });
+              stopped = result = {
+                ok: false,
+                errorMessage:
+                  "The CLI started with built-in tools or another permission mode, so the node stopped it.",
+              };
+              this.stop(running);
+            }
           } else if (item.kind === "mcp") {
             const devpit = item.servers.find((s) => s.name === "devpit");
             if (!devpit || devpit.status === "failed") {
@@ -362,11 +404,11 @@ export class Turns {
                 turnId,
                 status: devpit?.status ?? "absent",
               });
-              result = {
+              stopped = result = {
                 ok: false,
                 errorMessage: "The CLI could not connect to the devpit Agents MCP.",
               };
-              this.kill(running);
+              this.stop(running);
             }
           }
         }
@@ -412,6 +454,7 @@ export class Turns {
       // The config holds resolved secrets: it lives only as long as the turn.
       await prepared?.dispose().catch(() => {});
       const lost = running.lost;
+      if (running.resume) this.resumed.delete(running.resume);
       this.running.delete(turnId);
       this.agents.delete(agent.id);
       if (!lost) finish?.();
@@ -422,21 +465,27 @@ export class Turns {
     const running = this.running.get(turnId);
     if (!running) return;
     running.cancelled = true;
-    this.kill(running);
+    this.stop(running);
   }
 
   private loseAll(): void {
     for (const [turnId, running] of this.running) {
       this.log.warn("connection lost: stopping a running turn", { turnId });
       running.lost = true;
-      this.kill(running);
+      this.stop(running);
     }
+  }
+
+  /** Ends a turn's access at once (its token), then its CLI. */
+  private stop(running: Running): void {
+    if (running.token) this.options.mcp.revoke(running.token);
+    this.kill(running);
   }
 
   stopAll(): void {
     for (const running of this.running.values()) {
       running.cancelled = true;
-      this.kill(running);
+      this.stop(running);
     }
   }
 

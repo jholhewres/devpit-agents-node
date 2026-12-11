@@ -38,6 +38,11 @@ on the machine or where its secrets go (ADR-0003). So:
   A secret is resolved into an http server only for an origin the operator
   allowed it for (`devpit-node secrets set NAME --for ORIGIN`, or
   `secrets allow NAME ORIGIN`); otherwise `secret_not_allowed`.
+- An **http** server runs only for an origin the operator allowed: one a
+  secret it uses is bound to, or one allowed outright (`devpit-node mcp
+  allow-origin ORIGIN`); otherwise `mcp_not_allowed`. Turns use a server's
+  tools without asking, and a hostname may resolve to the node's own
+  machine or network, so the check is on the origin, not the address.
 - A stdio command is an absolute path or a name on `PATH`, and secrets reach
   it only through env: a command line is readable by other local accounts.
 - The CLI fills `${VAR}` in an MCP config from its own environment, so an

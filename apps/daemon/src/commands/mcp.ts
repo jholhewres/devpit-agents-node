@@ -1,8 +1,14 @@
-import { commandLine, McpCommands, runnableCommand, type StdioCommand } from "@devpit/node-core";
+import {
+  commandLine,
+  httpOrigin,
+  McpCommands,
+  runnableCommand,
+  type StdioCommand,
+} from "@devpit/node-core";
 import type { Command } from "../context.ts";
 
 const USAGE =
-  "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...] | cli-servers [allow|deny]>";
+  "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...] | allow-origin ORIGIN | remove-origin ORIGIN | cli-servers [allow|deny]>";
 
 /** Parses `[--env KEY=VALUE]... -- COMMAND [ARGS...]`; undefined when malformed. */
 function parseCommand(args: string[]): StdioCommand | undefined {
@@ -30,6 +36,7 @@ export const mcpCommand: Command = async (args, ctx) => {
       const all = await store.list();
       if (!all.length) ctx.out("No stdio MCP commands are allowed on this node.");
       for (const c of all) ctx.out(commandLine(c));
+      for (const origin of await store.origins()) ctx.out(`http origin: ${origin}`);
       if (await store.cliServersAllowed()) ctx.out("Profiles may load the CLI's own MCP servers.");
       return 0;
     }
@@ -57,6 +64,27 @@ export const mcpCommand: Command = async (args, ctx) => {
       }
       await store.allow(command);
       ctx.out(`Allowed: ${commandLine(command)}`);
+      return 0;
+    }
+    case "allow-origin": {
+      const [origin] = rest;
+      if (!origin || rest.length !== 1) break;
+      if (!(await store.allowOrigin(origin))) {
+        ctx.err("An origin is http(s)://host[:port].");
+        return 1;
+      }
+      ctx.out(`Allowed: ${httpOrigin(origin)}`);
+      return 0;
+    }
+    case "remove-origin":
+    case "rm-origin": {
+      const [origin] = rest;
+      if (!origin || rest.length !== 1) break;
+      if (!(await store.removeOrigin(origin))) {
+        ctx.err("That origin is not allowed on this node.");
+        return 1;
+      }
+      ctx.out(`Removed: ${httpOrigin(origin)}`);
       return 0;
     }
     case "remove":

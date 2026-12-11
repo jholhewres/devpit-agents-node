@@ -343,6 +343,18 @@ describe("mcp", () => {
     expect(relative.err).toContain("absolute path");
   });
 
+  test("mcp allow-origin and remove-origin keep http MCP origins on the node", () => {
+    expect(cli(["mcp", "allow-origin", "http://127.0.0.1:8080/mcp"]).out).toContain(
+      "Allowed: http://127.0.0.1:8080",
+    );
+    expect(cli(["mcp", "list"]).out).toContain("http origin: http://127.0.0.1:8080");
+    expect(cli(["mcp", "allow-origin", "ftp://host"]).code).toBe(1);
+    expect(cli(["mcp", "allow-origin"]).code).toBe(2);
+    expect(cli(["mcp", "remove-origin", "http://127.0.0.1:8080"]).code).toBe(0);
+    expect(cli(["mcp", "remove-origin", "http://127.0.0.1:8080"]).code).toBe(1);
+    expect(cli(["mcp", "list"]).out).not.toContain("http origin");
+  });
+
   test("mcp allow, list and remove keep exact stdio command lines on the node", async () => {
     expect(cli(["mcp", "list"]).out).toContain("No stdio MCP commands");
     expect(cli(["mcp", "allow", "--", "npx", "-y", "@scope/server", "--root", "/a b"]).code).toBe(

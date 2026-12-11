@@ -21,7 +21,7 @@ if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
 if [ "$mode" = "early" ]; then exit 3; fi
 cat > "$log.stdin"
-echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","model":"claude-test","mcp_servers":[{"name":"devpit","status":"connected"}]}'
+echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
 case "$mode" in
   sleep) echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30;;
   garbage)
@@ -32,7 +32,7 @@ case "$mode" in
     echo '{"type":"result","subtype":"success","is_error":false,"result":"survived","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
   badresult) printf '%s\\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"line one\\u0007\\nline two","session_id":"not a valid id!"}'; exit 1;;
   fail) echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"cli-sess-1"}'; exit 1;;
-  nomcp) echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","mcp_servers":[{"name":"devpit","status":"failed"}]}'; sleep 30;;
+  nomcp) echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","permissionMode":"dontAsk","tools":[],"mcp_servers":[{"name":"devpit","status":"failed"}]}'; sleep 30;;
   burst)
     i=0
     while [ $i -lt 500 ]; do

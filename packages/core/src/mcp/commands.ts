@@ -19,7 +19,20 @@ const stored = z.object({
   commands: z.array(command).max(256),
   /** Whether a profile may turn on the CLI's own MCP servers (drop --strict-mcp-config). */
   cliServers: z.boolean().default(false),
+  /** http MCP origins a turn may use without a secret bound to them. */
+  origins: z.array(z.string().max(2048)).max(256).default([]),
 });
+
+/** An http(s) origin as `scheme://host[:port]`; undefined when the text is not one. */
+export function httpOrigin(text: string): string | undefined {
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
+}
 
 function same(a: StdioCommand, b: StdioCommand): boolean {
   const keys = Object.keys(a.env).sort();
@@ -43,7 +56,7 @@ export class McpCommands {
 
   private async read(): Promise<z.infer<typeof stored>> {
     const data = await readJson(this.path);
-    if (data === undefined) return { commands: [], cliServers: false };
+    if (data === undefined) return { commands: [], cliServers: false, origins: [] };
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid MCP commands file at ${this.path}`);
     return parsed.data;
@@ -65,6 +78,32 @@ export class McpCommands {
   async setCliServers(allowed: boolean): Promise<void> {
     const value = await this.read();
     await this.write({ ...value, cliServers: allowed });
+  }
+
+  async origins(): Promise<string[]> {
+    return (await this.read()).origins;
+  }
+
+  async originAllowed(origin: string): Promise<boolean> {
+    return (await this.read()).origins.includes(origin);
+  }
+
+  /** Allows an http MCP origin; false when the text is not an http(s) origin. */
+  async allowOrigin(text: string): Promise<boolean> {
+    const origin = httpOrigin(text);
+    if (!origin) return false;
+    const value = await this.read();
+    if (!value.origins.includes(origin))
+      await this.write({ ...value, origins: [...value.origins, origin] });
+    return true;
+  }
+
+  async removeOrigin(text: string): Promise<boolean> {
+    const origin = httpOrigin(text);
+    const value = await this.read();
+    if (!origin || !value.origins.includes(origin)) return false;
+    await this.write({ ...value, origins: value.origins.filter((o) => o !== origin) });
+    return true;
   }
 
   async allowed(candidate: StdioCommand): Promise<boolean> {
