@@ -182,3 +182,8 @@ ADRs in `docs/adr/`. Newest last.
   - A refused message is logged with its issue paths, and an unexpected
     key is named when it is a plain name. So a settings.set that tries the
     allow-list says so in the log (`settings.allowList:unrecognized_keys`).
+- 2026-12-11 · The allow-list lives in `allowlist.json` (0600) and is edited
+  only with `devpit-node folders add|remove`, which the running node picks up.
+  Every check resolves symlinks. The filesystem root, the home folder itself
+  and any folder holding or inside the node home are refused. `allowlist.set`
+  from the cloud is refused until device signatures land.

@@ -7,6 +7,7 @@ import {
   PROTOCOL_MAJOR,
   PROTOCOL_VERSION,
 } from "@devpit/protocol";
+import { AllowList } from "./allowlist.ts";
 import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
 import type { Credentials } from "./credentials.ts";
 import { type Detected, detect as defaultDetect } from "./detect.ts";
@@ -33,21 +34,24 @@ export type NodeOptions = {
   backoff?: { baseMs: number; maxMs: number };
 };
 
-/** The running node: one connection, its settings and the features. */
+/** The running node: one connection, its settings, its allow-list and the features. */
 export class DevpitNode {
   readonly settings: SettingsStore;
+  readonly allowList: AllowList;
   readonly connection: Connection;
   readonly log: Logger;
   private detected: Detected = { clis: [], tmux: { installed: false } };
   private handlers = new Map<string, MessageHandler>();
   private counters = { sessions: () => 0, turns: () => 0 };
   private healthTimer: ReturnType<typeof setInterval> | undefined;
+  private unwatch: (() => void) | undefined;
   private readonly startedAt = Date.now();
   private stateWrite: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
     this.settings = new SettingsStore(options.paths.settings);
+    this.allowList = new AllowList(options.paths.allowlist, options.paths.home);
     this.connection = new Connection({
       url: options.url,
       token: options.credentials.token,
@@ -67,11 +71,23 @@ export class DevpitNode {
       onMessage: (message) => this.dispatch(message),
     });
     this.on("settings.set", (m) => this.onSettingsSet(m));
+    this.on("allowlist.set", (m) => {
+      this.log.warn("refused an allow-list sent by the cloud");
+      this.sendError(
+        { code: "refused", message: "The allow-list is set on the node itself." },
+        m.id,
+      );
+    });
   }
 
   async start(): Promise<void> {
     await this.settings.load();
+    await this.allowList.load();
     this.detected = await (this.options.detect ?? (() => defaultDetect()))();
+    this.unwatch = this.allowList.watch(() => {
+      this.log.info("allow-list changed", { folders: this.allowList.list().length });
+      this.sendSettings();
+    });
     this.connection.start();
     const every = (this.options.healthEverySec ?? 60) * 1000;
     this.healthTimer = setInterval(() => this.sendHealth(), every);
@@ -79,6 +95,7 @@ export class DevpitNode {
 
   async stop(): Promise<void> {
     if (this.healthTimer) clearInterval(this.healthTimer);
+    this.unwatch?.();
     this.connection.stop();
     await this.stateWrite;
   }
@@ -121,7 +138,7 @@ export class DevpitNode {
       arch: this.options.arch,
       nodeVersion: this.options.version,
       detected: this.detected,
-      folders: [],
+      folders: this.allowList.list(),
     });
   }
 

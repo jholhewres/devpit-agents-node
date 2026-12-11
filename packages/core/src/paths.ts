@@ -8,6 +8,7 @@ export type NodePaths = {
   credentials: string;
   privateKey: string;
   settings: string;
+  allowlist: string;
   secrets: string;
   state: string;
   agents: string;
@@ -27,6 +28,7 @@ export function nodePaths(home: string): NodePaths {
     credentials: join(home, "credentials.json"),
     privateKey: join(home, "node-key.pem"),
     settings: join(home, "settings.json"),
+    allowlist: join(home, "allowlist.json"),
     secrets: join(home, "secrets.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),

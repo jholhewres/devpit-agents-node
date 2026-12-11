@@ -137,6 +137,7 @@ describe("abuse cases", () => {
     expect(cloud.messages("settings.state").some((m) => m.re === "evil")).toBe(false);
     expect(node.settings.version).toBe(0);
     expect(node.snapshot().name).toBe("studio");
+    expect(node.allowList.list()).toEqual([]);
     expect(await Bun.file(join(home.home, "settings.json")).exists()).toBe(false);
   });
 });
