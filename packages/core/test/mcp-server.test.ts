@@ -204,6 +204,20 @@ describe("devpit MCP", () => {
     expect((await pending).body.result.isError).toBe(false);
   });
 
+  test("a guard that throws is answered as a node error, not a dropped request", async () => {
+    mcp.guard("session_start", () => {
+      throw new Error("guard broke");
+    });
+    const token = mcp.grant(technical);
+    const answer = await rpc(token, "tools/call", {
+      name: "session_start",
+      arguments: { folder: "/work/app", brief: "x" },
+    });
+    expect(answer.status).toBe(200);
+    expect(answer.body.result.isError).toBe(true);
+    expect(cloud.messages("tool.call")).toEqual([]);
+  });
+
   test("a call while offline is refused at once, not queued for the cloud", async () => {
     conn.stop();
     const token = mcp.grant(technical);

@@ -314,10 +314,7 @@ export class McpServer {
       case "tools/call": {
         const name = typeof params.name === "string" ? params.name : "";
         if (!isToolName(name) || !mayCall(identity.category, name)) {
-          this.log.warn("refused a tool outside the process's category", {
-            tool: name.slice(0, 64),
-            category: identity.category,
-          });
+          this.refused(`tool ${name.slice(0, 64)} outside category ${identity.category}`);
           return rpcError(id, -32602, `Unknown tool: ${name.slice(0, 64)}`);
         }
         const outcome = await this.call(name, params.arguments, identity);
@@ -356,9 +353,12 @@ export class McpServer {
     if (!guard && NODE_CHECKED.has(name)) {
       return errorOutcome(`${name} is not available on this node.`, "unavailable");
     }
-    const refusal = guard?.(args, identity);
-    if (refusal) return errorOutcome(refusal, "refused");
     try {
+      const refusal = guard?.(args, identity);
+      if (refusal) {
+        this.refused(`${name} refused by the node`);
+        return errorOutcome(refusal, "refused");
+      }
       if (TOOLS[name].local) {
         const handler = this.local.get(name);
         if (!handler) return errorOutcome(`${name} is not available on this node.`, "unavailable");
