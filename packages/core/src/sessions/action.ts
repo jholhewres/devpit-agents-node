@@ -1,4 +1,13 @@
-import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  type Dirent,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
@@ -247,13 +256,26 @@ function instructionFiles(folder: string, userDir: string): string[] | undefined
  */
 function importsOf(file: string): string[] | undefined {
   let text: string;
+  let fd: number | undefined;
   try {
     const stat = statSync(file);
     if (stat.isDirectory()) return [];
-    if (stat.size > IMPORT_BYTES) return undefined;
-    text = readFileSync(file, "utf8");
+    // A FIFO or a device is never opened: reading one could block or never end.
+    if (!stat.isFile() || stat.size > IMPORT_BYTES) return undefined;
+    // Opened without blocking, and judged again on what was opened: it may have been swapped.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return undefined;
+    const buffer = Buffer.alloc(IMPORT_BYTES + 1);
+    let length = 0;
+    for (let n = 1; n > 0 && length < buffer.length; length += n)
+      n = readSync(fd, buffer, length, buffer.length - length, null);
+    if (length > IMPORT_BYTES) return undefined;
+    text = buffer.toString("utf8", 0, length);
   } catch (error) {
     return ABSENT.has((error as NodeJS.ErrnoException).code ?? "") ? [] : undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   const out = new Set<string>();
   for (const m of text.matchAll(/(?:^|[\s([{<'"`*_>|,;:])@((?:\\ |[^\s])+)/g)) {
@@ -285,19 +307,35 @@ function imported(folder: string, userDir: string): Imports | undefined {
   if (!roots) return undefined;
   const imports: Imports = { names: new Set(), ids: new Set() };
   /** Protects a file under each of its names and its identity; false when it cannot be resolved. */
+  /** Protects a file under each of its names and its identity; its real path, or undefined. */
   const protect = (path: string) => {
     const real = tryCanonical(path);
-    if (!real) return false;
+    if (!real) return undefined;
     imports.names.add(folded(path));
     imports.names.add(folded(real));
     const id = identity(real);
     if (id) imports.ids.add(id);
-    return true;
+    return real;
+  };
+  const followed = new Set<string>();
+  /**
+   * Queues a file to be read from the path that names it and from its real
+   * path: its relative imports may resolve from either.
+   */
+  const follow = (path: string, real: string, into: string[]) => {
+    for (const each of new Set([path, real])) {
+      if (followed.has(each)) continue;
+      followed.add(each);
+      into.push(each);
+    }
   };
   // An instruction file reached through a link steers at its real path too.
-  for (const root of roots) if (!protect(root)) return undefined;
-  const followed = new Set<string>();
-  let level = roots;
+  let level: string[] = [];
+  for (const root of roots) {
+    const real = protect(root);
+    if (!real) return undefined;
+    follow(root, real, level);
+  }
   let read = 0;
   for (let depth = 0; depth <= IMPORT_DEPTH && level.length; depth++) {
     const next: string[] = [];
@@ -306,14 +344,9 @@ function imported(folder: string, userDir: string): Imports | undefined {
       const targets = importsOf(file);
       if (!targets) return undefined;
       for (const target of targets) {
-        if (!protect(target)) return undefined;
-        // Followed from the path that names it and from its real path: its
-        // own relative imports may resolve from either.
-        for (const path of new Set([target, tryCanonical(target) ?? target])) {
-          if (followed.has(path)) continue;
-          followed.add(path);
-          next.push(path);
-        }
+        const real = protect(target);
+        if (!real) return undefined;
+        follow(target, real, next);
       }
     }
     level = next;

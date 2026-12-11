@@ -228,7 +228,24 @@ describe("what a permission request would let happen", () => {
     expect(read(write("lk/real/sibling.md")).approvable).toBe(false);
     expect(read(write("lk/via/sibling.md")).approvable).toBe(false);
     expect(read(write("lk/real/other.md")).approvable).toBe(true);
+    // An instruction file that is a link: its imports count from its real path too.
+    await mkdir(join(folder, "lk2", "real"), { recursive: true });
+    await writeFile(join(folder, "lk2", "real", "inner.md"), "@sib.md");
+    await symlink(join(folder, "lk2", "real", "inner.md"), join(folder, "lk2", "CLAUDE.md"));
+    expect(read(write("lk2/sib.md")).approvable).toBe(false);
+    expect(read(write("lk2/real/sib.md")).approvable).toBe(false);
+    expect(read(write("lk2/real/other.md")).approvable).toBe(true);
+    await rm(join(folder, "lk2"), { recursive: true, force: true });
     await rm(join(folder, "lk"), { recursive: true, force: true });
+  });
+
+  test("abuse case: an import that is a FIFO is never read, and clears no edit", async () => {
+    await mkdir(join(folder, "pipe"), { recursive: true });
+    expect(Bun.spawnSync(["mkfifo", join(folder, "pipe", "feed.md")]).exitCode).toBe(0);
+    await writeFile(join(folder, "pipe", "CLAUDE.md"), "@feed.md");
+    expect(read(write("src/a.ts")).approvable).toBe(false);
+    await rm(join(folder, "pipe"), { recursive: true, force: true });
+    expect(read(write("src/a.ts")).approvable).toBe(true);
   });
 
   test("abuse case: a folder the node cannot list clears no edit", async () => {
