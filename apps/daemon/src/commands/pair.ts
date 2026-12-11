@@ -51,9 +51,14 @@ export const pairCommand: Command = async (args, ctx) => {
       return 1;
     }
     if (values.name) {
-      const settings = new SettingsStore(ctx.paths.settings);
-      await settings.load();
-      await settings.setName(values.name);
+      // Pairing already succeeded: a settings file that cannot take the name only warns.
+      try {
+        const settings = new SettingsStore(ctx.paths.settings);
+        await settings.load();
+        await settings.setName(values.name);
+      } catch (error) {
+        ctx.err(`Paired, but the name was not saved: ${(error as Error).message}`);
+      }
     }
     ctx.out(`Paired as node ${result.credentials.nodeId}.`);
     ctx.out(

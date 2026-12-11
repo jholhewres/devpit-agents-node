@@ -161,3 +161,14 @@ ADRs in `docs/adr/`. Newest last.
   newer.
 - 2026-12-11 · The `--name` given to `devpit-node pair` is kept as the node's
   name; a later `settings.set` from the web still wins.
+- 2026-12-11 · Item 7 review:
+  - `exec` reads each output stream up to 1 MiB and kills the process past
+    it. It also stops waiting a short while after its timeout, even if a
+    child keeps the pipes open.
+  - Settings changes are applied one at a time, so two in flight cannot
+    leave the older version.
+  - Detection drops a value the wire would refuse instead of breaking
+    `settings.state`.
+  - Accepted: the CLI's absolute path goes to the cloud. It is the
+    operator's own account and helps them diagnose.
+  - Accepted: the protocol exports types for messages later items handle.

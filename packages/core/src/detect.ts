@@ -1,4 +1,4 @@
-import type { CliInfo, TmuxInfo } from "@devpit/protocol";
+import { type CliInfo, cliInfo, type TmuxInfo, tmuxInfo } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "./exec.ts";
 
 export type DetectOptions = {
@@ -31,6 +31,14 @@ export function parseLoggedIn(stdout: string): boolean | undefined {
   return undefined;
 }
 
+/** Keeps only values the wire accepts, so one odd path or version cannot stop settings.state. */
+function wireSafe(info: CliInfo): CliInfo {
+  if (cliInfo.safeParse(info).success) return info;
+  const { path: _path, version: _version, ...rest } = info;
+  const withVersion = { ...rest, ...(info.version ? { version: info.version } : {}) };
+  return cliInfo.safeParse(withVersion).success ? withVersion : rest;
+}
+
 export async function detectClaude(options: DetectOptions = {}): Promise<CliInfo> {
   const env = options.env ?? process.env;
   const run = options.exec ?? defaultExec;
@@ -47,7 +55,7 @@ export async function detectClaude(options: DetectOptions = {}): Promise<CliInfo
   } catch {
     // Installed but not runnable: leave version and login unknown.
   }
-  return info;
+  return wireSafe(info);
 }
 
 export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo> {
@@ -58,7 +66,8 @@ export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo>
   try {
     const result = await run([path, "-V"], { env, timeoutMs: 5000 });
     const match = result.code === 0 ? VERSION.exec(result.stdout) : null;
-    return match ? { installed: true, version: match[0] } : { installed: true };
+    const info: TmuxInfo = match ? { installed: true, version: match[0] } : { installed: true };
+    return tmuxInfo.safeParse(info).success ? info : { installed: true };
   } catch {
     return { installed: true };
   }

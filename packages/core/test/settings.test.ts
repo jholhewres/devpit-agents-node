@@ -6,6 +6,7 @@ import {
   type Logger,
   nodePaths,
   readRuntimeState,
+  SettingsStore,
 } from "@devpit/node-core";
 import { FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -96,6 +97,19 @@ describe("settings", () => {
       version: 3,
       name: "desk",
     });
+  });
+
+  test("two settings changes in flight at once: only the newer one stays", async () => {
+    const store = new SettingsStore(join(home.home, "settings.json"));
+    await store.load();
+    const [newer, older] = await Promise.all([
+      store.apply({ version: 3, settings: { name: "three" } }),
+      store.apply({ version: 2, settings: { name: "two" } }),
+    ]);
+    expect([newer, older]).toEqual([true, false]);
+    const again = new SettingsStore(join(home.home, "settings.json"));
+    await again.load();
+    expect([again.version, again.name]).toEqual([3, "three"]);
   });
 
   test("the node writes its state for status, without the token", async () => {

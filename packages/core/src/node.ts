@@ -166,6 +166,7 @@ export class DevpitNode {
     const applied = await this.settings.apply(message);
     this.log.info(applied ? "settings changed" : "ignored an older settings change", {
       version: message.version,
+      fields: Object.keys(message.settings).join(","),
     });
     this.sendSettings(message.id);
   }
@@ -199,6 +200,8 @@ export class DevpitNode {
     };
     this.stateWrite = this.stateWrite
       .then(() => writeRuntimeState(this.options.paths.state, value))
-      .catch(() => {});
+      .catch((error: Error) => {
+        this.log.warn("could not write the state file for status", { error: error.message });
+      });
   }
 }

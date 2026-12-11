@@ -20,6 +20,8 @@ type Stored = z.infer<typeof stored>;
 /** The node's editable settings, versioned; the web changes them with settings.set. */
 export class SettingsStore {
   private value: Stored = { version: 0 };
+  /** Changes run one at a time, so the version check and the write cannot interleave. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly path: string) {}
 
@@ -51,7 +53,13 @@ export class SettingsStore {
   }
 
   /** Applies a change only when its version is newer; returns whether it did. */
-  async apply(message: Pick<SettingsSet, "version" | "settings">): Promise<boolean> {
+  apply(message: Pick<SettingsSet, "version" | "settings">): Promise<boolean> {
+    const run = this.queue.then(() => this.applyNow(message));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async applyNow(message: Pick<SettingsSet, "version" | "settings">): Promise<boolean> {
     if (message.version <= this.value.version) return false;
     const change: EditableSettings = message.settings;
     const next: Stored = {

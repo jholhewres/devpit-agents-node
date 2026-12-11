@@ -38,6 +38,16 @@ esac`,
 }
 
 describe("detection", () => {
+  test("a version the wire would refuse is left out, so settings.state still goes", async () => {
+    const bin = join(dir.home, "bin");
+    await fakeBin(bin, "claude", `[ "$1" = "--version" ] && echo "2.1.0-${"a".repeat(100)}"`);
+    await fakeBin(bin, "tmux", `[ "$1" = "-V" ] && echo "tmux 3.4-${"b".repeat(100)}"`);
+    const found = await detect({ env: { PATH: `${bin}:/usr/bin:/bin` } });
+    expect(found.clis[0]?.version).toBeUndefined();
+    expect(found.clis[0]?.installed).toBe(true);
+    expect(found.tmux).toEqual({ installed: true });
+  });
+
   test("with fake claude/tmux binaries, detection reports versions and loggedIn", async () => {
     const env = await fakeTools();
     const found = await detect({ env });
