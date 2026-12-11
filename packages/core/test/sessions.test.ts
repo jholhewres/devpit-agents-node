@@ -810,8 +810,18 @@ describe.if(hasTmux)("abuse cases", () => {
     const where = ran.stdout.toString().trim();
     expect(where).not.toBe(work);
     expect(where).not.toBe("/");
-    // `server-filesystem .` there reaches nothing.
+    // `server-filesystem .` there reaches nothing, and no server can leave code there.
     expect(await readdir(where)).toEqual([]);
+    expect((await stat(where)).mode & 0o777).toBe(0o500);
+    expect(Bun.spawnSync(["sh", "-c", "echo x > planted"], { cwd: where }).exitCode).not.toBe(0);
+    // It is this process's own, and goes with it.
+    await sessions.stop("s1");
+    const gone = async () =>
+      !(await stat(where).then(
+        () => true,
+        () => false,
+      ));
+    await eventually(gone, 10_000);
   }, 30_000);
 
   test("a session never loads the CLI's own MCP servers, even with cli-servers allowed", async () => {

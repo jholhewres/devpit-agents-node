@@ -61,6 +61,8 @@ const meta = z.object({
 });
 
 type Live = {
+  /** Undoes what launching it prepared (config, start folder); absent on a restored session. */
+  dispose?: () => Promise<void>;
   start: SessionStart;
   name: string;
   token: string;
@@ -474,6 +476,7 @@ export class Sessions {
       if (!live.ending) return false;
       if (tmuxMade) await this.options.tmux.kill(name);
       if (token) this.options.mcp.revoke(token);
+      await live.dispose?.().catch(() => {});
       await rm(dir, { recursive: true, force: true }).catch(() => {});
       return true;
     };
@@ -506,6 +509,7 @@ export class Sessions {
       });
       token = prepared.token;
       live.token = token;
+      live.dispose = prepared.dispose;
       if (await abandoned(false)) return;
       // From `/`, never the repository: a runtime there could load the repository's files.
       const hook = `cd / && ${this.options.hookCommand.map(shellQuote).join(" ")}`;
@@ -597,6 +601,7 @@ export class Sessions {
     } catch (error) {
       this.live.delete(start.sessionId);
       if (token) this.options.mcp.revoke(token);
+      await live.dispose?.().catch(() => {});
       await rm(dir, { recursive: true, force: true }).catch(() => {});
       const code = error instanceof McpConfigError ? error.code : "start_failed";
       const message =
@@ -838,6 +843,7 @@ export class Sessions {
     }
     await this.options.tmux.kill(s.name);
     this.options.mcp.revoke(s.token);
+    await s.dispose?.().catch(() => {});
     this.live.delete(s.start.sessionId);
     for (const listener of this.endedListeners) listener(s.start.sessionId);
     this.options.node.send({

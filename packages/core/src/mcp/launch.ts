@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { McpProfile } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
@@ -24,10 +24,39 @@ async function removeStaleConfigs(dir: string, live: Set<string>): Promise<void>
   }
 }
 
-/** Sweeps `dir` and, with `root`, every real folder in it. */
+/** Where a process's stdio MCP servers start: beside the process folders, never inside one. */
+const startsDir = (dir: string, root: string | undefined) =>
+  join(root ?? dirname(dir), ".stdio-start");
+
+/** Removes a start folder, made writable again first if a server changed it. */
+async function removeStart(path: string): Promise<void> {
+  if (
+    await rm(path, { recursive: true, force: true }).then(
+      () => true,
+      () => false,
+    )
+  )
+    return;
+  // Only a real folder: chmod follows a link.
+  if (
+    !(await lstat(path).then(
+      (s) => s.isDirectory(),
+      () => false,
+    ))
+  )
+    return;
+  await chmod(path, 0o700).catch(() => {});
+  await rm(path, { recursive: true, force: true }).catch(() => {});
+}
+
+/** Sweeps `dir` and, with `root`, every real folder in it, and dead processes' start folders. */
 async function sweep(dir: string, root: string | undefined, mcp: McpServer): Promise<void> {
   const live = mcp.grantedDigests();
   await removeStaleConfigs(dir, live);
+  const starts = startsDir(dir, root);
+  for (const name of await readdir(starts).catch(() => [] as string[])) {
+    if (!live.has(name)) await removeStart(join(starts, name));
+  }
   if (!root) return;
   for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
     // Only real folders: a link could point the sweep outside the root.
@@ -59,7 +88,7 @@ export async function prepareMcp(input: {
   nodeId: string;
   dir: string;
   token?: string;
-  /** The stdio MCP commands allowed on the node; without it, stdio servers are refused. */
+  /** The operator's MCP allowances (stdio commands, http origins, cli-servers); without it, those are refused. */
   commands?: McpCommands;
   /** Where a refused launch is recorded; the MCP server's logger when left out. */
   logger?: Logger;
@@ -83,6 +112,7 @@ export async function prepareMcp(input: {
   channel?: { socket: string; server: (token: string) => ClaudeServer };
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
+  let stdioDir = "";
   try {
     // First, so a refused launch still clears what dead processes left behind.
     await sweep(input.dir, input.root, input.mcp);
@@ -106,10 +136,15 @@ export async function prepareMcp(input: {
         "mcp_unreachable",
       );
     }
-    // Empty and the node's own: where stdio servers start.
-    // Beside the process folders, never inside one.
-    const stdioDir = join(input.root ?? dirname(input.dir), ".stdio-start");
-    await mkdir(stdioDir, { recursive: true, mode: 0o700 });
+    // Where this process's stdio servers start: its own, empty and read-only, so
+    // no server can leave code there for another, and a relative argument reaches nothing.
+    stdioDir = join(startsDir(input.dir, input.root), tokenDigest(token));
+    if (input.profile.servers.some((s) => s.transport === "stdio")) {
+      await mkdir(dirname(stdioDir), { recursive: true, mode: 0o700 });
+      await removeStart(stdioDir);
+      await mkdir(stdioDir, { mode: 0o700 });
+      await chmod(stdioDir, 0o500);
+    }
     const config = await buildMcpConfig({
       stdioDir,
       devpitUrl: input.mcp.url,
@@ -143,10 +178,12 @@ export async function prepareMcp(input: {
         input.mcp.revoke(token);
         await rm(configPath, { force: true });
         if (promptPath) await rm(promptPath, { force: true });
+        await removeStart(stdioDir);
       },
     };
   } catch (error) {
     input.mcp.revoke(token);
+    if (stdioDir) await removeStart(stdioDir);
     if (error instanceof McpConfigError) {
       // The message names servers, commands and secret names, never a secret's value.
       (input.logger ?? input.mcp.logger).warn("refused to start a process: its MCP config", {

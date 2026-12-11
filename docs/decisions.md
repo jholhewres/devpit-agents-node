@@ -608,8 +608,10 @@ ADRs in `docs/adr/`. Newest last.
   forwarded only from a learn session bound to the project it learns
   (item 17 attack h1, h2). A report summary is logged as saved, with its
   memory id, only when the save succeeded (h4).
-- 2026-12-11 · Every stdio MCP server starts in an empty folder of the
-  node's (`.stdio-start` beside the process folders), never in the folder the
+- 2026-12-11 · Every stdio MCP server starts in an empty, read-only (0500)
+  folder of its own process (`.stdio-start/<token digest>` beside the process
+  folders, removed with the process and swept once it is dead, so no server
+  leaves code there for another), never in the folder the
   CLI runs in, so a repository cannot pick the code an allowed command runs
   (its .npmrc, a relative PATH entry), and a relative argument such as
   `server-filesystem .` reaches nothing rather than the repository or `/`. Sessions get the operator's allowed stdio commands,
