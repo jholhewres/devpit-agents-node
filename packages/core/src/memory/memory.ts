@@ -4,7 +4,7 @@ import type { MemoryCategory, MemoryScopeKind } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { markData } from "../mcp/data.ts";
+import { flatten, markData } from "../mcp/data.ts";
 import { errorOutcome, type McpServer, type ProcessIdentity, textOutcome } from "../mcp/server.ts";
 import type { MemoryBackend, MemoryHit } from "./backend.ts";
 
@@ -40,6 +40,14 @@ export function scopesFor(identity: ProcessIdentity): { read: Scope[]; write: Sc
 const index = z.record(z.string(), z.string());
 /** Memories one scope may hold: a looping process fills its own scopes, never another's. */
 const MAX_PER_SCOPE = 5_000;
+/** A shared scope (task, project, company) holds this many in all; each writer still MAX_PER_SCOPE. */
+const MAX_SHARED_SCOPE = 50_000;
+const SHARED: ReadonlySet<MemoryScopeKind> = new Set(["task", "project", "company"]);
+/** Index entries are `scope` or `scope|writer`: the scope owns the memory, the writer counts it. */
+const ownerOf = (entry: string | undefined) => entry?.split("|")[0];
+const writerOf = (identity: ProcessIdentity) =>
+  `${identity.category}:${identity.sessionId ?? identity.agentId ?? "-"}`;
+
 /** Hits asked of the backend per scope, before the node keeps only its own. */
 const FETCH_LIMIT = 50;
 const DENIED = "No memory with that id in a scope this process can write.";
@@ -188,7 +196,14 @@ export class Memory {
       return this.denied(identity, scopeKind, `This process cannot write the ${scopeKind} scope.`);
     const ids = await this.loadIds();
     const owner = key(scope);
-    if (Object.values(ids).filter((k) => k === owner).length >= MAX_PER_SCOPE) {
+    const entry = `${owner}|${writerOf(identity)}`;
+    const entries = Object.values(ids);
+    // One writer cannot fill a scope it shares with other processes.
+    const full = SHARED.has(scope.kind)
+      ? entries.filter((e) => e === entry).length >= MAX_PER_SCOPE ||
+        entries.filter((e) => ownerOf(e) === owner).length >= MAX_SHARED_SCOPE
+      : entries.filter((e) => ownerOf(e) === owner).length >= MAX_PER_SCOPE;
+    if (full) {
       return this.denied(
         identity,
         `full:${scopeKind}`,
@@ -200,21 +215,32 @@ export class Memory {
     const id = await this.options.backend.save(dir, content, category);
     // Anchored may merge a save into a memory it already has: one another scope
     // owns stays that scope's.
-    if (ids[id] !== undefined && ids[id] !== owner) {
+    if (ids[id] !== undefined && ownerOf(ids[id]) !== owner) {
       this.log.warn("memory save resolved to a memory of another scope; ownership kept", {
         scope: scopeKind,
       });
       return this.denied(identity, scopeKind, "This memory could not be saved.");
     }
-    ids[id] = owner;
+    ids[id] = entry;
     await this.saveIds();
     if (scope.kind === "operator")
       this.log.info("operator memory saved", { category: identity.category, id });
     return textOutcome(`Saved ${category} memory ${id} in the ${scopeKind} scope.`);
   }
 
+  /** Who changed which memory of which scope kind; never its content. */
+  private record(identity: ProcessIdentity, id: string) {
+    return {
+      id,
+      scope: ownerOf(this.ids?.[id])?.split(":")[0],
+      category: identity.category,
+      agentId: identity.agentId,
+      sessionId: identity.sessionId,
+    };
+  }
+
   private async writableId(identity: ProcessIdentity, id: string): Promise<boolean> {
-    const owner = (await this.loadIds())[id];
+    const owner = ownerOf((await this.loadIds())[id]);
     return owner !== undefined && scopesFor(identity).write.some((s) => key(s) === owner);
   }
 
@@ -233,6 +259,7 @@ export class Memory {
   ) {
     if (!(await this.writableId(identity, id))) return this.denied(identity, "update", DENIED);
     await this.options.backend.update(id, change);
+    this.log.info("memory updated", this.record(identity, id));
     return textOutcome(`Updated memory ${id}.`);
   }
 
@@ -243,6 +270,7 @@ export class Memory {
   private async forgetNow(identity: ProcessIdentity, id: string) {
     if (!(await this.writableId(identity, id))) return this.denied(identity, "forget", DENIED);
     await this.options.backend.forget(id);
+    this.log.info("memory forgotten", this.record(identity, id));
     const ids = await this.loadIds();
     delete ids[id];
     await this.saveIds();
@@ -261,7 +289,7 @@ export class Memory {
     );
     const limit = options.limit ?? 10;
     const found: (MemoryHit & { scope: MemoryScopeKind })[] = [];
-    const owners = new Set(Object.values(ids));
+    const owners = new Set(Object.values(ids).map(ownerOf));
     for (const scope of readable) {
       // A scope with nothing saved is not searched: an unprepared folder is no project.
       if (!owners.has(key(scope))) continue;
@@ -274,7 +302,7 @@ export class Memory {
         options.category,
       );
       for (const hit of hits)
-        if (ids[hit.id] === key(scope)) found.push({ ...hit, scope: scope.kind });
+        if (ownerOf(ids[hit.id]) === key(scope)) found.push({ ...hit, scope: scope.kind });
     }
     return found.sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, limit);
   }
@@ -291,7 +319,7 @@ export class Memory {
     let used = 0;
     const take = (hit: MemoryHit & { scope: MemoryScopeKind }) => {
       if (seen.has(hit.id)) return;
-      const line = `- [${hit.scope}/${hit.category}] ${hit.content.replace(/\s+/g, " ").trim()}`;
+      const line = `- [${hit.scope}/${hit.category}] ${flatten(hit.content)}`;
       if (used + line.length + 1 > budget) return;
       seen.add(hit.id);
       picked.push(line);
@@ -303,6 +331,12 @@ export class Memory {
       limit: 10,
     }).catch(() => []);
     for (const hit of preferences) take(hit);
+    // The operator's own memories on this subject come before what shared scopes hold.
+    const standing = await this.search(identity, query.slice(0, 2000) || "current task", {
+      scopes: ["operator"],
+      limit: 5,
+    }).catch(() => []);
+    for (const hit of standing) take(hit);
     const relevant = await this.search(identity, query.slice(0, 2000) || "current task", {
       limit: 20,
     }).catch(() => []);
@@ -361,7 +395,7 @@ export class Memory {
         });
         if (!hits.length) return textOutcome("No memories found.", true);
         return textOutcome(
-          hits.map((h) => `${h.id} [${h.scope}/${h.category}] ${h.content}`).join("\n"),
+          hits.map((h) => `${h.id} [${h.scope}/${h.category}] ${flatten(h.content)}`).join("\n"),
           true,
         );
       }),

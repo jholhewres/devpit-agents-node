@@ -28,3 +28,11 @@ function fence(tag: string, source: string, text: string, notice?: string): stri
     `</${tag} id="${nonce}">`,
   ].join("\n");
 }
+
+/** Text on one line: control, format and line-separator characters become spaces. */
+export function flatten(text: string): string {
+  return text
+    .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}

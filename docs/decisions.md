@@ -428,4 +428,14 @@ ADRs in `docs/adr/`. Newest last.
   - The per-scope cap stays per scope: one process of a task or project can
     fill that shared scope for the others (accepted for the MVP; it cannot
     touch the operator or another agent's scope).
+- 2026-12-11 · Item 13 second attack:
+  - Memory text is flattened to one line wherever the node lists it, so a
+    memory cannot forge an operator-labelled line in `memory_search`.
+  - Updates and forgets are logged (id, scope kind, who), never content.
+  - A turn's context takes the operator's own memories on its subject before
+    what shared scopes hold, so shared-scope notes cannot crowd them out.
+  - In shared scopes (task, project, company) each writer may hold 5 000
+    memories and the scope 50 000: one looping process cannot lock the
+    others out. The index records `scope|writer` for new memories; the
+    agent and operator scopes keep their 5 000 cap.
 
