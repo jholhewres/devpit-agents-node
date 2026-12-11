@@ -99,6 +99,26 @@ describe("boundaries", () => {
     }
   });
 
+  test("turn.done may say the turn began its CLI conversation again (since 1.2), naming a valid previous id", () => {
+    const base = messages.nodeToCloud["turn.done"];
+    for (const reason of ["not_found", "config_dir_changed"]) {
+      const ok = {
+        ...base,
+        restarted: { reason, previous: "3f1c2d7e-0000-4000-8000-000000000001" },
+      };
+      expect(decodeNodeToCloud(JSON.stringify(ok))).toMatchObject({ ok: true });
+    }
+    for (const restarted of [
+      { reason: "because", previous: "x1" },
+      { reason: "not_found", previous: "--resume" },
+      { reason: "not_found" },
+    ]) {
+      expect(decodeNodeToCloud(JSON.stringify({ ...base, restarted }))).toMatchObject({
+        ok: false,
+      });
+    }
+  });
+
   test("terminal input must be base64", () => {
     const fixture = { ...messages.cloudToNode["terminal.input"], data: "rm -rf /;" };
     expect(decodeCloudToNode(JSON.stringify(fixture))).toMatchObject({ ok: false });

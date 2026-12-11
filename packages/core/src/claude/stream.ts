@@ -10,6 +10,8 @@ export type StreamResult = {
   cliSessionId?: string;
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
   errorMessage?: string;
+  /** The CLI found no conversation with the id it was asked to resume. */
+  conversationMissing?: boolean;
 };
 
 export type StreamItem =
@@ -146,6 +148,10 @@ export function parseStreamLine(line: string): StreamItem[] {
     const isError = value.is_error === true || (str(value.subtype) ?? "success") !== "success";
     const result = str(value.result);
     const sessionId = str(value.session_id);
+    const errors = Array.isArray(value.errors)
+      ? value.errors.filter((e): e is string => typeof e === "string")
+      : [];
+    const missing = isError && errors.some((e) => e.startsWith("No conversation found"));
     items.push({
       kind: "result",
       result: {
@@ -164,11 +170,12 @@ export function parseStreamLine(line: string): StreamItem[] {
         ...(isError
           ? {
               errorMessage: clip(
-                result ?? str(value.subtype) ?? "The CLI reported an error.",
+                result ?? errors[0] ?? str(value.subtype) ?? "The CLI reported an error.",
                 2000,
               ),
             }
           : {}),
+        ...(missing ? { conversationMissing: true } : {}),
       },
     });
   }

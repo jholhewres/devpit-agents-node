@@ -4,6 +4,8 @@ import { fakeBin } from "./fake-bin.ts";
  * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
  * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, garbage, fail, nomcp, burst,
  * badresult (a result the protocol refuses as is) or early (exits before reading its input).
+ * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
+ * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
  */
 export function fakeClaude(dir: string): Promise<string> {
   return fakeBin(
@@ -11,7 +13,10 @@ export function fakeClaude(dir: string): Promise<string> {
     "claude",
     `log="\${FAKE_CLAUDE_LOG:-/dev/null}"
 printf '%s\\n' "$@" > "$log.argv"
+printf '%s\n' "$*" >> "$log.calls"
+resume=""
 prev=""; for a in "$@"; do
+  [ "$prev" = "--resume" ] && resume="$a"
   [ "$prev" = "--mcp-config" ] && cp "$a" "$log.mcp.json" 2>/dev/null
   [ "$prev" = "--append-system-prompt-file" ] && cp "$a" "$log.prompt" 2>/dev/null
   prev="$a"
@@ -21,6 +26,16 @@ if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
 if [ "$mode" = "early" ]; then exit 3; fi
 cat > "$log.stdin"
+if [ -n "$resume" ] && [ "$resume" = "\${FAKE_CLAUDE_MISSING:-}" ]; then
+  missing() {
+    echo '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"'"$resume"'","errors":["No conversation found with session ID: '"$resume"'"]}'
+    echo "No conversation found with session ID: $resume" >&2
+    exit 1
+  }
+  # In sleep mode it answers only when stopped, so a cancel always comes first.
+  if [ "$mode" = "sleep" ]; then trap missing TERM; sleep 30 & wait $!; fi
+  missing
+fi
 echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
 case "$mode" in
   sleep) echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30;;
@@ -46,7 +61,7 @@ case "$mode" in
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__devpit__agents_list","input":{}}]}}'
     echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"[]"}],"is_error":false}]}}'
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}'
-    echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","session_id":"cli-sess-1","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":2}}';;
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","session_id":"'"\${FAKE_CLAUDE_SESSION:-cli-sess-1}"'","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":2}}';;
 esac`,
   );
 }

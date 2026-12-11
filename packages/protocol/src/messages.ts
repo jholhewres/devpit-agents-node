@@ -300,6 +300,14 @@ export const turnDone = message("turn.done", {
   status: z.enum(["ok", "error", "cancelled"]),
   result: text(256_000).optional(),
   cliSessionId: cliToken.optional(),
+  /**
+   * Since 1.2: the CLI conversation the cloud named could not be resumed, so the
+   * turn began a new one (cliSessionId): it was not found under the node's config
+   * dir, or it was made under another one.
+   */
+  restarted: z
+    .object({ reason: z.enum(["not_found", "config_dir_changed"]), previous: cliToken })
+    .optional(),
   error: errorInfo.optional(),
   usage: z
     .object({

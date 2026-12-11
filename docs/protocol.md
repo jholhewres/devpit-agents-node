@@ -53,7 +53,7 @@ Node → cloud
 | `pong` | Keepalive answer. |
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only. |
 | `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns. |
-| `turn.event` / `turn.done` | Streamed events (`init`, `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. |
+| `turn.event` / `turn.done` | Streamed events (`init`, `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. |
 | `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. |
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`. |
 | `session.screen` | The screen asked for by `session.read`. |

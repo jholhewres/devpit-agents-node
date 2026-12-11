@@ -155,3 +155,32 @@ test.if(enabled)(
   },
   180_000,
 );
+
+test.if(enabled)(
+  "a real headless Claude turn whose conversation is gone begins a new one and ends ok",
+  async () => {
+    const gone = "0b0e4a3e-1111-4222-8333-444455556666";
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "real-gone",
+      agent: {
+        id: "assistant2",
+        type: "assistant",
+        name: "Main",
+        prompt: "Answer in one short line.",
+        cli: "claude",
+        model: "haiku",
+        cliSessionId: gone,
+      },
+      input: { source: "operator", text: "Reply with only the word ok." },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "real-gone", 120_000);
+    expect(done.status).toBe("ok");
+    expect(done.restarted).toEqual({ reason: "not_found", previous: gone });
+    expect(done.cliSessionId).toBeTruthy();
+    expect(done.cliSessionId).not.toBe(gone);
+  },
+  180_000,
+);

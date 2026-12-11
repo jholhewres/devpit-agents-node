@@ -624,3 +624,10 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · The stdio wrapper unsets the session's devpit variables (socket,
   session id, token, folder) before it runs a third-party server, and a
   `.stdio-start` that is not a real folder is removed, never followed.
+- 2026-12-11 · A turn whose `--resume` the CLI cannot find ("No conversation
+  found") runs once more without `--resume`; any other failure, a cancel or a
+  timeout is never retried. The node keeps, per agent (0600, beside the agent
+  homes), the config dir each conversation was made under and never resumes one
+  under another. turn.done says so with `restarted` (protocol 1.2, optional, so
+  a 1.1 cloud ignores it); protocol 1.2 stays open for the profile and
+  permission fields until it is released.

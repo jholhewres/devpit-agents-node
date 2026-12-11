@@ -8,6 +8,7 @@ import {
   type TurnEvent,
   type TurnStart,
 } from "@devpit/protocol";
+import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Logger, silentLogger } from "./logger.ts";
@@ -134,6 +135,9 @@ export function claudeTurnArgs(input: {
   return args;
 }
 
+/** Why a turn began a new CLI conversation instead of the one the cloud named. */
+type TurnRestart = { reason: "not_found" | "config_dir_changed"; previous: string };
+
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
   private running = new Map<string, Running>();
@@ -172,7 +176,7 @@ export class Turns {
     turnId: string,
     status: "ok" | "error" | "cancelled",
     started: number,
-    extra: Partial<StreamResult> & { error?: ErrorInfo } = {},
+    extra: Partial<StreamResult> & { error?: ErrorInfo; restarted?: TurnRestart } = {},
   ) {
     if (this.running.get(turnId)?.lost) return;
     const durationMs = Math.max(0, Date.now() - started);
@@ -191,6 +195,7 @@ export class Turns {
       ...(extra.cliSessionId && cliToken.safeParse(extra.cliSessionId).success
         ? { cliSessionId: extra.cliSessionId }
         : {}),
+      ...(extra.restarted ? { restarted: extra.restarted } : {}),
       ...(extra.usage ? { usage: extra.usage } : {}),
       ...(extra.error
         ? { error: { code: extra.error.code, message: oneLine(extra.error.message) } }
@@ -304,15 +309,28 @@ export class Turns {
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
-      const cmd = claudeTurnArgs({
-        bin,
-        configPath: prepared.configPath,
-        strict: prepared.strict,
-        allowedServers: prepared.servers,
-        promptPath: prepared.promptPath,
-        ...(agent.model ? { model: agent.model } : {}),
-        ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
-      });
+      const env = childEnv(this.options.env);
+      const configDir = claudeConfigDir(env);
+      const conversations = new Conversations(
+        join(this.options.agentsDir, ".conversations", `${agent.id}.json`),
+      );
+      let resume = agent.cliSessionId;
+      let restarted: TurnRestart | undefined;
+      // A conversation lives in the config dir it was made under: never resumed under another.
+      if (resume) {
+        const madeUnder = await conversations.configDirOf(resume).catch(() => undefined);
+        if (madeUnder !== undefined && madeUnder !== configDir) {
+          this.log.warn(
+            "the CLI conversation was made under another config dir: starting a new one",
+            {
+              turnId,
+              agentId: agent.id,
+            },
+          );
+          restarted = { reason: "config_dir_changed", previous: resume };
+          resume = undefined;
+        }
+      }
       if (running.cancelled) {
         finish = () => this.done(turnId, "cancelled", started);
         return;
@@ -321,14 +339,6 @@ export class Turns {
         this.log.warn("connection lost before the CLI started: not starting it", { turnId });
         return;
       }
-      const proc = Bun.spawn(cmd, {
-        cwd: dir,
-        env: childEnv(this.options.env),
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      running.proc = proc;
       timer = setTimeout(
         () => {
           running.timedOut = true;
@@ -360,9 +370,6 @@ export class Turns {
           ],
         },
       };
-      proc.stdin.write(`${JSON.stringify(user)}\n`);
-      await proc.stdin.end();
-
       let seq = 0;
       const sendEvent = (event: TurnEvent) => {
         if (running.lost) return;
@@ -384,73 +391,124 @@ export class Turns {
         if (delta) sendEvent({ kind: "text_delta", text: delta });
         delta = "";
       };
-      let result: StreamResult | undefined;
-      let stopped: StreamResult | undefined;
-      const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
-      // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
-      const drained = new AbortController();
-      proc.exited.then(() => setTimeout(() => drained.abort(), 500));
-      for await (const line of lines(proc.stdout, drained.signal)) {
-        for (const item of parseStreamLine(line)) {
-          if (item.kind === "event" && item.event.kind === "text_delta") {
-            if (delta.length + item.event.text.length > MAX_DELTA) flushDelta();
-            delta += item.event.text;
-            deltaTimer ??= setTimeout(flushDelta, DELTA_FLUSH_MS);
-          } else if (item.kind === "event") {
-            flushDelta();
-            sendEvent(item.event);
-          } else if (item.kind === "result") {
-            // A turn the node stopped stays stopped, whatever the CLI reports after.
-            if (!stopped) result = item.result;
-          } else if (item.kind === "setup") {
-            // The node's rule rests on these flags: a CLI that ignored them is stopped.
-            const builtIn = item.tools?.filter((t) => !t.startsWith("mcp__")) ?? ["(unreported)"];
-            if (builtIn.length || item.permissionMode !== "dontAsk") {
-              this.log.error("the CLI started with built-in tools or another permission mode", {
-                turnId,
-                tools: builtIn.slice(0, 10).join(","),
-                permissionMode: item.permissionMode ?? "(unreported)",
-              });
-              stopped = result = {
-                ok: false,
-                errorMessage:
-                  "The CLI started with built-in tools or another permission mode, so the node stopped it.",
-              };
-              this.stop(running);
-            }
-          } else if (item.kind === "mcp") {
-            const devpit = item.servers.find((s) => s.name === "devpit");
-            if (!devpit || devpit.status === "failed") {
-              this.log.error("the CLI did not connect to the devpit MCP", {
-                turnId,
-                status: devpit?.status ?? "absent",
-              });
-              stopped = result = {
-                ok: false,
-                errorMessage: "The CLI could not connect to the devpit Agents MCP.",
-              };
-              this.stop(running);
+      const promptPath = prepared.promptPath;
+      const configPath = prepared.configPath;
+      const strict = prepared.strict;
+      const servers = prepared.servers;
+      /** One run of the CLI: resuming `resumeId` when given. */
+      const attempt = async (resumeId: string | undefined) => {
+        const cmd = claudeTurnArgs({
+          bin,
+          configPath,
+          strict,
+          allowedServers: servers,
+          promptPath,
+          ...(agent.model ? { model: agent.model } : {}),
+          ...(resumeId ? { resume: resumeId } : {}),
+        });
+        const proc = Bun.spawn(cmd, {
+          cwd: dir,
+          env,
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        running.proc = proc;
+        proc.stdin.write(`${JSON.stringify(user)}\n`);
+        await proc.stdin.end();
+        let result: StreamResult | undefined;
+        let stopped: StreamResult | undefined;
+        const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
+        // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
+        const drained = new AbortController();
+        proc.exited.then(() => setTimeout(() => drained.abort(), 500));
+        for await (const line of lines(proc.stdout, drained.signal)) {
+          for (const item of parseStreamLine(line)) {
+            if (item.kind === "event" && item.event.kind === "text_delta") {
+              if (delta.length + item.event.text.length > MAX_DELTA) flushDelta();
+              delta += item.event.text;
+              deltaTimer ??= setTimeout(flushDelta, DELTA_FLUSH_MS);
+            } else if (item.kind === "event") {
+              flushDelta();
+              sendEvent(item.event);
+            } else if (item.kind === "result") {
+              // A turn the node stopped stays stopped, whatever the CLI reports after.
+              if (!stopped) result = item.result;
+            } else if (item.kind === "setup") {
+              // The node's rule rests on these flags: a CLI that ignored them is stopped.
+              const builtIn = item.tools?.filter((t) => !t.startsWith("mcp__")) ?? ["(unreported)"];
+              if (builtIn.length || item.permissionMode !== "dontAsk") {
+                this.log.error("the CLI started with built-in tools or another permission mode", {
+                  turnId,
+                  tools: builtIn.slice(0, 10).join(","),
+                  permissionMode: item.permissionMode ?? "(unreported)",
+                });
+                stopped = result = {
+                  ok: false,
+                  errorMessage:
+                    "The CLI started with built-in tools or another permission mode, so the node stopped it.",
+                };
+                this.stop(running);
+              }
+            } else if (item.kind === "mcp") {
+              const devpit = item.servers.find((s) => s.name === "devpit");
+              if (!devpit || devpit.status === "failed") {
+                this.log.error("the CLI did not connect to the devpit MCP", {
+                  turnId,
+                  status: devpit?.status ?? "absent",
+                });
+                stopped = result = {
+                  ok: false,
+                  errorMessage: "The CLI could not connect to the devpit Agents MCP.",
+                };
+                this.stop(running);
+              }
             }
           }
         }
+        flushDelta();
+        const code = await proc.exited;
+        const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
+        return { code, tail, result, stopped };
+      };
+      let run = await attempt(resume);
+      // Gone from this config dir (the node moved to another, or it was removed): begin again, once.
+      if (
+        resume &&
+        run.result?.conversationMissing &&
+        !run.stopped &&
+        !running.cancelled &&
+        !running.timedOut &&
+        !running.lost
+      ) {
+        this.log.warn("the CLI conversation was not found: starting a new one", {
+          turnId,
+          agentId: agent.id,
+        });
+        restarted = { reason: "not_found", previous: resume };
+        run = await attempt(undefined);
       }
-      flushDelta();
-      const code = await proc.exited;
-      const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
+      const { code, tail, result } = run;
+      if (result?.ok && result.cliSessionId) {
+        await conversations.remember(result.cliSessionId, configDir).catch(() => {});
+      }
+      const again = restarted ? { restarted } : {};
       if (running.cancelled) {
-        finish = () => this.done(turnId, "cancelled", started, result ?? {});
+        finish = () => this.done(turnId, "cancelled", started, { ...(result ?? {}), ...again });
       } else if (running.timedOut) {
         finish = () =>
           this.done(turnId, "error", started, {
+            ...again,
             error: { code: "timeout", message: "The turn took too long and was stopped." },
           });
       } else if (result?.ok) {
-        finish = () => this.done(turnId, "ok", started, result);
+        finish = () => this.done(turnId, "ok", started, { ...result, ...again });
       } else {
         if (tail) this.log.debug("CLI stderr", { turnId, tail });
         finish = () =>
           this.done(turnId, "error", started, {
             ...(result ?? {}),
+            ...again,
             error: {
               code: "cli_error",
               message: result?.errorMessage ?? `The CLI exited with code ${code}.`,
