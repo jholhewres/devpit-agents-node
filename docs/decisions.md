@@ -629,7 +629,8 @@ ADRs in `docs/adr/`. Newest last.
   timeout is never retried. The node keeps, per agent (0600, beside the agent
   homes), the config dir each conversation was made under and never resumes one
   under another (every id it reports is bound, whatever the turn's end, and only
-  a run that did nothing counts as not found). turn.done says so with `restarted` (protocol 1.2, optional, so
+  a run that streamed nothing and ran no turn counts as not found, so no input
+  is ever run twice). turn.done says so with `restarted` (protocol 1.2, optional, so
   a 1.1 cloud ignores it); protocol 1.2 stays open for the profile and
   permission fields until it is released.
 - 2026-12-11 · A session's transcripts are read only under its CLI's own config

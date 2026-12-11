@@ -426,6 +426,8 @@ export class Turns {
         proc.stdin.write(`${JSON.stringify(user)}\n`);
         await proc.stdin.end();
         let result: StreamResult | undefined;
+        // Whether the run streamed anything: one that did was found, whatever it claims after.
+        let streamed = false;
         let stopped: StreamResult | undefined;
         const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
         // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
@@ -433,6 +435,7 @@ export class Turns {
         proc.exited.then(() => setTimeout(() => drained.abort(), 500));
         for await (const line of lines(proc.stdout, drained.signal)) {
           for (const item of parseStreamLine(line)) {
+            if (item.kind === "event") streamed = true;
             if (item.kind === "event" && item.event.kind === "text_delta") {
               if (delta.length + item.event.text.length > MAX_DELTA) flushDelta();
               delta += item.event.text;
@@ -481,13 +484,14 @@ export class Turns {
         const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
         // Every id the cloud may store from this run, except one the CLI could not find.
         if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
-        return { code, tail, result, stopped };
+        return { code, tail, result, stopped, streamed };
       };
       let run = await attempt(resume);
       // Gone from this config dir (the node moved to another, or it was removed): begin again, once.
       if (
         resume &&
         run.result?.conversationMissing &&
+        !run.streamed &&
         !run.stopped &&
         !running.cancelled &&
         !running.timedOut &&
