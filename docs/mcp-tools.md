@@ -47,7 +47,7 @@ A session's context gets the project and company memory of its folder.
 | `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds and scope. A scoped caller may give no more than its own scope (`outside_scope`). |
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
 | `agent_archive` | Archive an agent (never delete its history). |
-| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, test, edit, commit) lets the Assistant answer those prompts in the task's sessions, from the operator's message. |
+| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
 | `task_get` | A task (by default the one in hand) with its origin and reports. |
 | `nodes_list` | Paired nodes, online state, CLIs. |
@@ -56,7 +56,7 @@ A session's context gets the project and company memory of its folder.
 | `projects_list` | The account's projects and companies, each project's folder and node. |
 | `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). The node refuses a project outside the caller's scope, and a company to a scoped caller (`outside_scope`). |
 | `asks_list` | Since 1.2: the permission prompts open in sessions of the Assistant's chains, with what each would let happen (`action`), its options and whether a rule covers it. Data. |
-| `session_answer` | Since 1.2: answer such a prompt for the operator, `yes` or `no`, with the reason; the cloud sends it only on the operator's chat message or a rule they set. The node answers only while the operator allowed it there (`devpit-node permissions assistant-answers allow`), and for `yes` only reads, tests, edits and local commits in scope; anything else is refused with `needs_operator` and goes to the operator in the web. |
+| `session_answer` | Since 1.2: answer such a prompt for the operator, `yes` or `no`, with the reason; the cloud sends it only on the operator's chat message or a rule they set. The node answers only while the operator allowed it there (`devpit-node permissions assistant-answers allow`), and for `yes` only reads and edits in the session's folder (not files that configure tools or steer agents: dot paths, `CLAUDE.md`, `AGENTS.md`; not git, whose repository config can run programs). Tests and commits run the session's own code and hooks, so they, and anything critical, are refused with `needs_operator` and go to the operator in the web. |
 
 ## `technical` — developer agents
 

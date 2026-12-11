@@ -223,9 +223,9 @@ export const TOOLS = {
       preapprove: z
         .object({
           kinds: z
-            .array(z.enum(["read", "test", "edit", "commit"]))
+            .array(z.enum(["read", "edit"]))
             .min(1)
-            .max(4),
+            .max(2),
         })
         .optional(),
     }),
@@ -407,7 +407,7 @@ export const TOOLS = {
   }),
   session_answer: tool({
     description:
-      "Answer a permission prompt in a session of your chain, for the operator: yes or no, with the reason. Allowed only on the operator's chat message or a rule they set; the node answers only reads, tests, edits and local commits in scope, and refuses the rest with needs_operator.",
+      "Answer a permission prompt in a session of your chain, for the operator: yes or no, with the reason. Allowed only on the operator's chat message or a rule they set; the node takes a yes only to reads and edits in the session's folder, and refuses the rest (tests, commits, anything critical) with needs_operator.",
     args: z.object({
       sessionId: entityId,
       askId: entityId,

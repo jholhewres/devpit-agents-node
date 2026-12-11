@@ -184,6 +184,23 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
   });
 });
 
+describe("the Assistant's answers to permission prompts (since 1.2)", () => {
+  test("delegate pre-approves only reads and edits; session_answer only yes or no, with a reason", () => {
+    const delegate = TOOLS.delegate.args;
+    const base = { agentId: "a1", request: "fix it" };
+    expect(delegate.safeParse({ ...base, preapprove: { kinds: ["read", "edit"] } }).success).toBe(
+      true,
+    );
+    for (const kinds of [[], ["test"], ["commit"], ["push"], ["read", "edit", "read"]])
+      expect(delegate.safeParse({ ...base, preapprove: { kinds } }).success).toBe(false);
+    const answer = TOOLS.session_answer.args;
+    const ok = { sessionId: "s1", askId: "ask-1", choice: "yes", reason: "the operator said so" };
+    expect(answer.safeParse(ok).success).toBe(true);
+    for (const bad of [{ choice: "yes_auto" }, { reason: "" }, { reason: "x".repeat(501) }])
+      expect(answer.safeParse({ ...ok, ...bad }).success).toBe(false);
+  });
+});
+
 describe("tool arg types", () => {
   test("ToolArgs keeps each tool's own fields", () => {
     const delegate: ToolArgs<"delegate"> = { agentId: "a1", request: "do it" };
