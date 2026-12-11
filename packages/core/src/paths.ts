@@ -18,6 +18,8 @@ export type NodePaths = {
   /** Which config dir each agent's CLI conversations were made under. */
   conversations: string;
   sessions: string;
+  /** The operator's permission levels for sessions: default and ceiling. */
+  permissions: string;
   memory: string;
   run: string;
 };
@@ -42,6 +44,7 @@ export function nodePaths(home: string): NodePaths {
     agents: join(home, "agents"),
     conversations: join(home, "conversations"),
     sessions: join(home, "sessions"),
+    permissions: join(home, "permissions.json"),
     memory: join(home, "memory"),
     run: join(home, "run"),
   };

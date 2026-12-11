@@ -4,6 +4,7 @@ import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
 import { pairCommand } from "./commands/pair.ts";
+import { permissionsCommand } from "./commands/permissions.ts";
 import { runCommand } from "./commands/run.ts";
 import { secretsCommand } from "./commands/secrets.ts";
 import { serviceCommand } from "./commands/service.ts";
@@ -29,6 +30,9 @@ Commands:
   mcp [list|allow -- CMD ARGS|remove -- CMD ARGS]
                                      stdio MCP commands cloud profiles may run here
   terminal input [allow|deny]        Whether the web may type in live terminals (off by default)
+  permissions [show|default LEVEL|ceiling LEVEL]
+                                     How far sessions may act without asking: read-only,
+                                     ask, default, auto or full (both default until changed)
   version                            Print the version
   help                               Show this help
 
@@ -50,6 +54,7 @@ const COMMANDS: Record<string, Command> = {
   secrets: secretsCommand,
   mcp: mcpCommand,
   terminal: terminalCommand,
+  permissions: permissionsCommand,
 };
 
 export async function main(argv: string[]): Promise<number> {

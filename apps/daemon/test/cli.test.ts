@@ -247,6 +247,30 @@ describe("folders", () => {
   });
 });
 
+describe("permissions", () => {
+  test("default and ceiling start at default, are set by the operator and kept 0600", async () => {
+    expect(cli(["permissions"]).out).toMatch(
+      /default\s+default \(acceptEdits\)\n.*ceiling\s+default/s,
+    );
+    expect(cli(["permissions", "ceiling", "full"]).code).toBe(0);
+    expect(cli(["permissions", "default", "auto"]).code).toBe(0);
+    expect(cli(["permissions", "show"]).out).toMatch(
+      /default\s+auto \(auto\)\n.*ceiling\s+full \(bypassPermissions\)/s,
+    );
+    expect((await stat(join(home, "permissions.json"))).mode & 0o777).toBe(0o600);
+  });
+
+  test("abuse case: an unknown level or a default above the ceiling is refused", () => {
+    expect(cli(["permissions", "ceiling", "bypassPermissions"]).code).toBe(2);
+    expect(cli(["permissions", "default", "root"]).code).toBe(2);
+    expect(cli(["permissions", "admin", "full"]).code).toBe(2);
+    const above = cli(["permissions", "default", "full"]);
+    expect(above.code).toBe(1);
+    expect(above.err).toContain("ceiling");
+    expect(cli(["permissions"]).out).toMatch(/default\s+default/);
+  });
+});
+
 describe("run", () => {
   test("run connects with the stored credentials and stops on SIGTERM", async () => {
     const cloud = new FakeCloud();

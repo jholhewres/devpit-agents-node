@@ -13,6 +13,7 @@ import {
   Tmux,
   tmuxSocketFor,
 } from "@devpit/node-core";
+import { PermissionPolicy } from "../../src/sessions/permissions.ts";
 import { fakeClaudeTui } from "../fake-claude-tui.ts";
 import { FakeCloud, until } from "../fake-cloud.ts";
 import { tempHome } from "../helpers.ts";
@@ -56,6 +57,7 @@ test.if(hasTmux)(
         tmux,
         secrets: new SecretStore(paths.secrets),
         sessionsDir: paths.sessions,
+        permissions: new PermissionPolicy(paths.permissions),
         accountId: "acc1",
         nodeId: "n1",
         claudeBin: () => bin,

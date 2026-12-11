@@ -10,13 +10,20 @@ import { join } from "node:path";
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
  * starting on "No, exit"; choosing No exits with 1. With FAKE_MENU=1 it then
  * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved);
- * FAKE_MENU=after-start shows it right after firing SessionStart.
+ * FAKE_MENU=after-start shows it right after firing SessionStart. `--help`
+ * lists the permission modes, $FAKE_MODES (comma separated) when set.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   const path = join(dir, "claude");
   const script = `#!${process.execPath}
 const argv = process.argv.slice(2);
+if (argv[0] === "--help") {
+  // As Claude Code 2.1 lists them; FAKE_MODES names others.
+  const modes = (process.env.FAKE_MODES ?? "acceptEdits,auto,bypassPermissions,manual,dontAsk,plan").split(",");
+  console.log("  --permission-mode <mode>  Permission mode to use for the session\\n      (choices: " + modes.map((m) => '"' + m + '"').join(", ") + ")");
+  process.exit(0);
+}
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".argv", argv.join("\\n"));
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".env", Object.keys(process.env).join("\\n"));
 const settingsPath = argv[argv.indexOf("--settings") + 1];

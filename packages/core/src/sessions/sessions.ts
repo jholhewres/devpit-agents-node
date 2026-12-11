@@ -3,7 +3,9 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import {
   DEVPIT_MCP_NAME,
+  type PermissionLevel,
   PROTOCOL_MAJOR,
+  permissionLevel,
   type SessionSend,
   type SessionStart,
   type SessionStateKind,
@@ -12,6 +14,7 @@ import {
 import { z } from "zod";
 import { canonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
+import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { McpCommands } from "../mcp/commands.ts";
@@ -30,6 +33,12 @@ import type { SecretStore } from "../secrets.ts";
 import { childEnv } from "../turns.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
+import {
+  CLI_MODE,
+  PermissionError,
+  type PermissionPolicy,
+  permissionModes,
+} from "./permissions.ts";
 import { stripControl, typedText } from "./text.ts";
 import type { Tmux } from "./tmux.ts";
 
@@ -60,9 +69,13 @@ const meta = z.object({
   transcript: z.string().optional(),
   /** The private socket its MCP proxy and hooks reach the node through. */
   channel: z.string().optional(),
+  /** The permission level it runs at. */
+  level: permissionLevel.optional(),
 });
 
 type Live = {
+  /** The permission level it runs at, once resolved. */
+  level?: PermissionLevel;
   /** Undoes what launching it prepared (config, start folder); absent on a restored session. */
   dispose?: () => Promise<void>;
   start: SessionStart;
@@ -108,6 +121,10 @@ export type SessionsOptions = {
   pollMs?: number;
   /** Paste the brief this long after start when no SessionStart hook came. */
   briefFallbackMs?: number;
+  /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
+  permissions: PermissionPolicy;
+  /** Runs `claude --help` for the permission modes the CLI offers. */
+  exec?: Exec;
   /** Where Claude Code keeps transcripts (its config dir's projects); paths outside it are ignored. */
   transcriptsRoot?: string;
 };
@@ -129,6 +146,7 @@ export class Sessions {
 
   private unwatchFolders: (() => void) | undefined;
   private detached = false;
+  private modes?: { bin: string; modes: Promise<string[]> };
   /** The devpit MCP and hooks for sessions, on a private socket. */
   readonly channel: SessionChannel;
 
@@ -245,6 +263,7 @@ export class Sessions {
         ? { question: markData(stripControl(question).slice(0, 3000), "devpit:screen") }
         : {}),
       ...(error ? { error } : {}),
+      ...(s.level ? { permission: s.level } : {}),
     });
   }
 
@@ -334,6 +353,7 @@ export class Sessions {
         briefed: last.briefed,
         queue: [],
         ...(data.data.transcript ? { transcript: data.data.transcript } : {}),
+        ...(data.data.level ? { level: data.data.level } : {}),
         ending: false,
         stopRequested: false,
         startedAt: Date.now(),
@@ -483,6 +503,12 @@ export class Sessions {
       return true;
     };
     try {
+      // The level comes first: one the node refuses starts nothing.
+      const level = await this.options.permissions.resolve(
+        start.permission,
+        await this.permissionModes(bin),
+      );
+      live.level = level;
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await this.channel.open();
       const proxy = this.options.proxyCommand;
@@ -530,6 +556,7 @@ export class Sessions {
           token,
           brief,
           channel: this.channel.path,
+          level,
         } satisfies z.infer<typeof meta>),
       );
       const command = [
@@ -544,7 +571,7 @@ export class Sessions {
         "--setting-sources",
         "",
         "--permission-mode",
-        "acceptEdits",
+        CLI_MODE[level],
         // Only devpit's own tools go unasked; another server's ask the person, as Bash does.
         "--allowedTools",
         `mcp__${DEVPIT_MCP_NAME}`,
@@ -606,11 +633,10 @@ export class Sessions {
       if (token) this.options.mcp.revoke(token);
       await live.dispose?.().catch(() => {});
       await rm(dir, { recursive: true, force: true }).catch(() => {});
-      const code = error instanceof McpConfigError ? error.code : "start_failed";
-      const message =
-        error instanceof McpConfigError ? error.message : "The node could not start the session.";
-      if (!(error instanceof McpConfigError))
-        this.log.error("session start failed", { error: (error as Error).message });
+      const known = error instanceof McpConfigError || error instanceof PermissionError;
+      const code = known ? error.code : "start_failed";
+      const message = known ? error.message : "The node could not start the session.";
+      if (!known) this.log.error("session start failed", { error: (error as Error).message });
       this.refuse(start, code, message);
     }
   }
@@ -696,6 +722,7 @@ export class Sessions {
           brief: s.brief,
           transcript,
           channel: this.channel.path,
+          ...(s.level ? { level: s.level } : {}),
         } satisfies z.infer<typeof meta>),
       ).catch(() => {});
     }
@@ -727,6 +754,26 @@ export class Sessions {
         return;
       }
     }
+  }
+
+  /** The permission modes the installed CLI lists, read once per binary. */
+  private async permissionModes(bin: string): Promise<string[]> {
+    if (this.modes?.bin !== bin) {
+      const run = this.options.exec ?? defaultExec;
+      const modes = run([bin, "--help"], {
+        timeoutMs: 15_000,
+        env: { ...childEnv(this.options.env), NO_COLOR: "1" },
+      }).then(
+        (r) => permissionModes(r.stdout),
+        () => {
+          // Read again next time; this start gets only acceptEdits.
+          this.modes = undefined;
+          return permissionModes("");
+        },
+      );
+      this.modes = { bin, modes };
+    }
+    return this.modes.modes;
   }
 
   private transcriptAllowed(path: string): boolean {

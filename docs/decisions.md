@@ -640,3 +640,13 @@ ADRs in `docs/adr/`. Newest last.
   <message> (<code>)", never as an empty result (Claude Code shows an empty
   error as "Unknown error"). Every error result is marked as data, whatever
   the tool: a refusal may quote what a peer or a person wrote.
+- 2026-12-11 · A session runs at a permission level (protocol 1.2,
+  `session.start.permission`): read-only, ask, default, auto, full, run as the
+  CLI's own plan, manual, acceptEdits, auto, bypassPermissions. The operator
+  keeps a default and a ceiling (`devpit-node permissions`, 0600, local, never
+  synced), both `default` until changed, so no cloud can raise a node past what
+  its operator allowed. A level past the ceiling, or whose mode the installed
+  CLI does not list in `--help`, is refused, never lowered: the cloud learns
+  why. An unreadable file reads as default/default. Turns stay MCP-only in
+  dontAsk; `--setting-sources ""` still keeps a repository's settings from
+  changing a session's mode.

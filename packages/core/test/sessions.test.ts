@@ -19,6 +19,7 @@ import {
   tmuxSocketFor,
 } from "@devpit/node-core";
 import type { SessionStart } from "@devpit/protocol";
+import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -78,6 +79,7 @@ beforeEach(async () => {
     tmux,
     secrets: new SecretStore(paths.secrets),
     sessionsDir: paths.sessions,
+    permissions: new PermissionPolicy(paths.permissions),
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
@@ -122,6 +124,7 @@ function restarted(
     tmux,
     secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
     sessionsDir: nodePaths(join(root, "node")).sessions,
+    permissions: new PermissionPolicy(nodePaths(join(root, "node")).permissions),
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
@@ -211,6 +214,51 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start({ folder: join(root, "outside") }));
     const refused = await cloud.waitFor("error", (m) => m.re === "req1");
     expect(refused.code).toBe("folder_not_allowed");
+    expect(await tmux.list()).toEqual([]);
+  });
+
+  test("a session starts in the CLI mode of the level it names, with none the node's default, and reports it", async () => {
+    const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+    const modeOf = async () => {
+      const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+      return argv[argv.indexOf("--permission-mode") + 1];
+    };
+    cloud.send(start());
+    let idle = await cloud.waitFor(
+      "session.state",
+      (m) => m.sessionId === "s1" && m.state === "idle",
+    );
+    expect(idle.permission).toBe("default");
+    expect(await modeOf()).toBe("acceptEdits");
+    await policy.set({ default: "read-only", ceiling: "full" });
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    idle = await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle");
+    expect(idle.permission).toBe("read-only");
+    expect(await modeOf()).toBe("plan");
+    cloud.send(start({ id: "req3", sessionId: "s3", permission: "full" }));
+    idle = await cloud.waitFor("session.state", (m) => m.sessionId === "s3" && m.state === "idle");
+    expect(idle.permission).toBe("full");
+    expect(await modeOf()).toBe("bypassPermissions");
+  }, 40_000);
+
+  test("abuse case: a level above the node's ceiling is refused with permission_mode_refused and starts nothing", async () => {
+    cloud.send(start({ permission: "full" }));
+    const refused = await cloud.waitFor("session.state", (m) => m.state === "error");
+    expect(refused.error?.code).toBe("permission_mode_refused");
+    expect(await tmux.list()).toEqual([]);
+    expect(await Bun.file(join(root, "claude.argv")).exists()).toBe(false);
+    expect(await readdir(join(root, "node", "sessions")).catch(() => [])).not.toContain("s1");
+  });
+
+  test("abuse case: a level the installed CLI does not list is refused with permission_mode_unsupported", async () => {
+    await new PermissionPolicy(nodePaths(join(root, "node")).permissions).set({
+      default: "default",
+      ceiling: "full",
+    });
+    sessionEnv.FAKE_MODES = "acceptEdits,plan";
+    cloud.send(start({ permission: "auto" }));
+    const refused = await cloud.waitFor("session.state", (m) => m.state === "error");
+    expect(refused.error?.code).toBe("permission_mode_unsupported");
     expect(await tmux.list()).toEqual([]);
   });
 
@@ -353,7 +401,12 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       body: "{}",
     });
     expect(answer.status).toBe(204);
-    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    const idle = await cloud.waitFor(
+      "session.state",
+      (m) => m.sessionId === "s1" && m.state === "idle" && m.permission !== undefined,
+    );
+    // A restored session reports the level it was started at.
+    expect(idle.permission).toBe("default");
   }, 40_000);
 
   test("a restored session that was idle types a send without waiting for a hook", async () => {
