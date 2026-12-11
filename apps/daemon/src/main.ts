@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { postHook } from "@devpit/node-core";
+import { postHook, runMcpProxy } from "@devpit/node-core";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
@@ -59,6 +59,12 @@ export async function main(argv: string[]): Promise<number> {
         rest[0] ?? "",
         await new Response(Bun.stdin.stream()).text().catch(() => ""),
       );
+      return 0;
+    case "mcp-proxy":
+      // A session's stdio MCP server, started by its Claude Code.
+      await runMcpProxy(process.env, Bun.stdin.stream(), (line) => {
+        process.stdout.write(`${line}\n`);
+      });
       return 0;
     case "--version":
     case "-v":

@@ -75,7 +75,7 @@ async function resolveSafely(
  * folder on the way must be safe from other accounts, the folder itself must
  * be this account's, and it is tightened to 0700. Checks come before any change.
  */
-async function privateDir(dir: string): Promise<string> {
+export async function privateDir(dir: string): Promise<string> {
   if (!process.getuid) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     return dir;

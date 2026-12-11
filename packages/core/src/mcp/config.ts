@@ -23,7 +23,7 @@ export class McpConfigError extends Error {
   }
 }
 
-type ClaudeServer =
+export type ClaudeServer =
   | { type: "http"; url: string; headers: Record<string, string> }
   | { type: "stdio"; command: string; args: string[]; env: Record<string, string> };
 
@@ -142,13 +142,15 @@ async function toClaude(
 export async function buildMcpConfig(input: {
   devpitUrl: string;
   token: string;
+  /** How the CLI reaches the devpit MCP instead of `devpitUrl` with the token. */
+  devpitServer?: ClaudeServer;
   profile: McpProfile;
   secrets: SecretStore;
   nodeId: string;
   commands?: McpCommands;
 }): Promise<McpConfig> {
   const servers: Record<string, ClaudeServer> = {
-    [DEVPIT_MCP_NAME]: {
+    [DEVPIT_MCP_NAME]: input.devpitServer ?? {
       type: "http",
       url: input.devpitUrl,
       headers: { Authorization: `Bearer ${input.token}` },

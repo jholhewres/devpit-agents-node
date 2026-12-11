@@ -200,11 +200,6 @@ export class McpServer {
     this.log.warn("refused a request to the devpit MCP", { reason: key, ...fields });
   }
 
-  /** Where sessions report their hooks: `${hooksUrl}/<sessionId>/<event>`. */
-  get hooksUrl(): string {
-    return `http://127.0.0.1:${this.port}/hooks`;
-  }
-
   onHook(handler: HookHandler): void {
     this.hookHandler = handler;
   }
@@ -248,7 +243,7 @@ export class McpServer {
         hostname: "127.0.0.1",
         port,
         maxRequestBodySize: MAX_BODY,
-        fetch: (req) => this.handle(req),
+        fetch: (req) => this.handle(req, "tcp"),
       });
     const preferred = this.options.port ?? 0;
     try {
@@ -267,9 +262,10 @@ export class McpServer {
   }
 
   /** Whether the server answers `initialize` for this token, as a process would see it. */
-  async check(token: string, timeoutMs = 3000): Promise<boolean> {
+  async check(token: string, timeoutMs = 3000, socket?: string): Promise<boolean> {
     try {
-      const response = await fetch(this.url, {
+      const response = await fetch(socket ? "http://localhost/mcp" : this.url, {
+        ...(socket ? { unix: socket } : {}),
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -296,7 +292,12 @@ export class McpServer {
     }
   }
 
-  private async handle(req: Request): Promise<Response> {
+  /**
+   * Answers one request. `via` is where it came in: a session's identity and
+   * its hooks are taken only over the node's private Unix socket, which other
+   * local accounts cannot bind or reach; loopback TCP serves turns only.
+   */
+  async handle(req: Request, via: "tcp" | "unix"): Promise<Response> {
     const url = new URL(req.url);
     const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
     if (!LOOPBACK_HOSTS.has(host)) {
@@ -316,16 +317,23 @@ export class McpServer {
         return new Response("forbidden origin", { status: 403 });
       }
     }
-    if (url.pathname.startsWith("/hooks/")) return this.hook(req, url.pathname);
+    if (url.pathname.startsWith("/hooks/")) {
+      if (via !== "unix") return new Response("not found", { status: 404 });
+      return this.hook(req, url.pathname);
+    }
     if (url.pathname !== "/mcp") return new Response("not found", { status: 404 });
     if (req.method !== "POST") {
       return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
     }
     const auth = req.headers.get("authorization") ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-    const identity = token ? this.grants.get(token) : undefined;
+    const granted = token ? this.grants.get(token) : undefined;
+    const identity =
+      granted && (granted.category === "session") === (via === "unix") ? granted : undefined;
     if (!identity) {
-      this.refused(token ? "unknown or revoked token" : "no token");
+      this.refused(
+        granted ? "token over the wrong channel" : token ? "unknown or revoked token" : "no token",
+      );
       return Response.json(
         { error: "unauthorized" },
         { status: 401, headers: { "www-authenticate": "Bearer" } },

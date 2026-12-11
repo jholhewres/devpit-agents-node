@@ -28,6 +28,8 @@ let home: Awaited<ReturnType<typeof tempHome>>;
 let cloud: FakeCloud;
 let node: DevpitNode;
 let mcp: McpServer;
+/** The session called the devpit `brief` tool: its MCP reached the node through the proxy. */
+let briefCalled = false;
 let tmux: Tmux;
 let sessions: Sessions;
 let work: string;
@@ -72,6 +74,9 @@ beforeAll(async () => {
   await node.allowList.add(work);
   mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
   mcp.start();
+  mcp.observe((call) => {
+    if (call.tool === "brief" && call.identity.sessionId === "real1") briefCalled = true;
+  });
   tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
   sessions = new Sessions({
     node,
@@ -83,6 +88,7 @@ beforeAll(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
     hookCommand: [process.execPath, daemonMain, "hook"],
+    proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     // The node's own environment, as in production: the CLI finds its own login.
     env: process.env,
   });
@@ -114,7 +120,8 @@ test.if(enabled)(
       cli: "claude",
       model: "haiku",
       purpose: "task",
-      brief: "Reply with exactly the word PONG and nothing else. Do not use any tools.",
+      brief:
+        "Call the devpit `brief` tool once. Then reply with exactly the word PONG and nothing else. Use no other tool.",
       mcp: { servers: [], loadCliServers: false },
     });
     // Idle after the brief made it busy: the Stop hook of the answered turn.
@@ -132,6 +139,7 @@ test.if(enabled)(
     }
     const screen = (await tmux.capture("dp-real1", 200)).join("\n");
     expect(screen).toContain("PONG");
+    expect(briefCalled).toBe(true);
     cloud.send({ v: 1, type: "session.stop", sessionId: "real1" });
     const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "real1", 30_000);
     expect(ended.sessionId).toBe("real1");

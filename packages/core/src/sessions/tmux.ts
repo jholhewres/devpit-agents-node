@@ -144,10 +144,13 @@ export class Tmux {
     const buffer = `${name}-in`;
     const loaded = await this.tmux(["load-buffer", "-b", buffer, "-"], 10_000, text);
     if (loaded.code !== 0) throw new Error("tmux load-buffer failed");
+    // -r keeps each LF: tmux would turn it into CR, an Enter that submits the line on its
+    // own whenever the CLI has not turned on bracketed paste yet. LF is a newline in the input.
     const result = await this.tmux([
       "paste-buffer",
       "-d",
       "-p",
+      "-r",
       "-b",
       buffer,
       "-t",

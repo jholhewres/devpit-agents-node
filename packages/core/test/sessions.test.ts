@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, realpath, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, realpath, stat, symlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   type Credentials,
   DevpitNode,
@@ -74,6 +74,7 @@ beforeEach(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
     hookCommand: [process.execPath, daemonMain, "hook"],
+    proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
@@ -104,6 +105,7 @@ function restarted(on: { node?: DevpitNode; mcp?: McpServer } = {}): Sessions {
     nodeId: "n1",
     claudeBin: () => bin,
     hookCommand: [process.execPath, daemonMain, "hook"],
+    proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
@@ -239,7 +241,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     const lost = await cloud.waitFor("session.ended", (m) => m.sessionId === "s2");
     expect(lost.reason).toBe("lost");
     // The restored session's hooks still reach the node with its token.
-    const answer = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+    const answer = await fetch(`http://localhost/hooks/s1/Stop`, {
+      unix: sessions.channel.path,
       method: "POST",
       headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
       body: "{}",
@@ -270,12 +273,12 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await sessions.detach();
     const dir = join(root, "node", "sessions", "s1");
     const meta = await Bun.file(join(dir, "meta.json")).json();
-    const hooksUrl = mcp.hooksUrl;
+    const socket = sessions.channel.path;
     // The CLI fires Notification while no node serves the session.
     const { postHook } = await import("../src/sessions/hook-client.ts");
     await postHook(
       {
-        DEVPIT_HOOK_URL: hooksUrl,
+        DEVPIT_NODE_SOCKET: socket,
         DEVPIT_SESSION_ID: "s1",
         DEVPIT_SESSION_TOKEN: meta.token,
         DEVPIT_SESSION_DIR: dir,
@@ -311,7 +314,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await again.restore();
     expect(again.tmuxName("s1")).toBeUndefined();
     expect(await tmux.list()).toEqual([]);
-    const answer = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+    const answer = await fetch(`http://localhost/hooks/s1/Stop`, {
+      unix: sessions.channel.path,
       method: "POST",
       headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
       body: "{}",
@@ -358,28 +362,47 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await again.detach();
   }, 40_000);
 
-  test("a restart whose devpit MCP moved to another port ends the session and grants nothing", async () => {
+  test("a session reaches the devpit MCP and its hooks only through the node's private socket", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
-    await sessions.detach();
-    const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
-    const moved = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
-    moved.start();
-    try {
-      const again = restarted({ mcp: moved });
-      await again.restore();
-      const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s1");
-      expect(ended.reason).toBe("stopped");
-      expect(await tmux.list()).toEqual([]);
-      const answer = await fetch(`${moved.hooksUrl}/s1/Stop`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
-        body: "{}",
-      });
-      expect(answer.status).toBe(401);
-    } finally {
-      moved.stop();
-    }
+    const dir = join(root, "node", "sessions", "s1");
+    const meta = await Bun.file(join(dir, "meta.json")).json();
+    expect(meta.channel).toBe(sessions.channel.path);
+    expect((await stat(sessions.channel.path)).mode & 0o777).toBe(0o600);
+    expect((await stat(dirname(sessions.channel.path))).mode & 0o077).toBe(0);
+    // Its MCP config runs the node's stdio proxy: no URL, no port.
+    const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    const config = await Bun.file(argv[argv.indexOf("--mcp-config") + 1] ?? "").json();
+    expect(config.mcpServers.devpit.type).toBe("stdio");
+    expect(JSON.stringify(config)).not.toContain("127.0.0.1");
+    // Over loopback TCP its token is refused and there are no hooks.
+    const rpc = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const tcp = await fetch(mcp.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
+      body: rpc,
+    });
+    expect(tcp.status).toBe(401);
+    const tcpHook = await fetch(mcp.url.replace(/\/mcp$/, "/hooks/s1/Stop"), {
+      method: "POST",
+      headers: { authorization: `Bearer ${meta.token}` },
+      body: "{}",
+    });
+    expect(tcpHook.status).toBe(404);
+    // Through the proxy, as the CLI runs it, the same token lists the tools.
+    const proxy = Bun.spawn([process.execPath, daemonMain, "mcp-proxy"], {
+      env: {
+        PATH: process.env.PATH,
+        DEVPIT_NODE_SOCKET: meta.channel,
+        DEVPIT_SESSION_TOKEN: meta.token,
+      },
+      stdin: new TextEncoder().encode(`${rpc}\n`),
+      stdout: "pipe",
+    });
+    const out = await new Response(proxy.stdout).text();
+    const answer = JSON.parse(out.trim()) as { id: number; result: { tools: { name: string }[] } };
+    expect(answer.id).toBe(1);
+    expect(answer.result.tools.map((t) => t.name)).toContain("brief");
   }, 40_000);
 
   test("the brief waits while a startup menu shows, and the node never answers it", async () => {
@@ -427,7 +450,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       expect(await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).exists()).toBe(
         false,
       );
-      const answer = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+      const answer = await fetch(`http://localhost/hooks/s1/Stop`, {
+        unix: sessions.channel.path,
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: "{}",
@@ -447,7 +471,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       5000,
     );
     const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
-    const answer = await fetch(`${mcp.hooksUrl}/s2/Stop`, {
+    const answer = await fetch(`http://localhost/hooks/s2/Stop`, {
+      unix: sessions.channel.path,
       method: "POST",
       headers: { authorization: `Bearer ${meta.token}`, "content-type": "application/json" },
       body: "{}",
@@ -572,10 +597,15 @@ describe.if(hasTmux)("abuse cases", () => {
   test("the hook endpoint refuses calls without the session's token", async () => {
     cloud.send(start());
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);
-    const none = await fetch(`${mcp.hooksUrl}/s1/Stop`, { method: "POST", body: "{}" });
+    const none = await fetch(`http://localhost/hooks/s1/Stop`, {
+      unix: sessions.channel.path,
+      method: "POST",
+      body: "{}",
+    });
     expect(none.status).toBe(401);
     const turnToken = mcp.grant({ category: "technical", accountId: "acc1", agentId: "tech1" });
-    const wrongKind = await fetch(`${mcp.hooksUrl}/s1/Stop`, {
+    const wrongKind = await fetch(`http://localhost/hooks/s1/Stop`, {
+      unix: sessions.channel.path,
       method: "POST",
       headers: { authorization: `Bearer ${turnToken}` },
       body: "{}",

@@ -22,6 +22,7 @@ export * from "./pairing.ts";
 export * from "./paths.ts";
 export * from "./secrets.ts";
 export * from "./sessions/briefs.ts";
+export * from "./sessions/channel.ts";
 export * from "./sessions/hook-client.ts";
 export * from "./sessions/sessions.ts";
 export * from "./sessions/text.ts";

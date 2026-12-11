@@ -26,6 +26,7 @@ import type { DevpitNode } from "../node.ts";
 import type { SecretStore } from "../secrets.ts";
 import { childEnv } from "../turns.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
+import { SessionChannel } from "./channel.ts";
 import { stripControl, typedText } from "./text.ts";
 import type { Tmux } from "./tmux.ts";
 
@@ -53,8 +54,8 @@ const meta = z.object({
   token: z.string(),
   brief: z.string(),
   transcript: z.string().optional(),
-  /** Where its hooks report; a node on another port cannot take the session back. */
-  hooksUrl: z.string().optional(),
+  /** The private socket its MCP proxy and hooks reach the node through. */
+  channel: z.string().optional(),
 });
 
 type Live = {
@@ -92,6 +93,8 @@ export type SessionsOptions = {
   claudeBin: () => string | undefined;
   /** How a session's hooks call the node: argv of `devpit-node hook`. */
   hookCommand: string[];
+  /** The node's stdio MCP proxy (`devpit-node mcp-proxy`), the session's way to the devpit MCP. */
+  proxyCommand: string[];
   logger?: Logger;
   env?: Record<string, string | undefined>;
   pollMs?: number;
@@ -112,8 +115,12 @@ export class Sessions {
   private readonly log: Logger;
 
   private unwatchFolders: (() => void) | undefined;
+  /** The devpit MCP and hooks for sessions, on a private socket. */
+  readonly channel: SessionChannel;
 
   constructor(private readonly options: SessionsOptions) {
+    // Not a session id (those have no dot), so restore never takes it for one.
+    this.channel = new SessionChannel(join(options.sessionsDir, ".node.sock"), options.mcp);
     this.log = options.logger ?? silentLogger;
     const { node, mcp } = options;
     // Every change, not only `removed`: an in-process edit has already updated the list.
@@ -243,6 +250,7 @@ export class Sessions {
   async restore(): Promise<void> {
     // The allow-list decides which sessions come back: it must be read first.
     await this.options.node.load();
+    await this.channel.open();
     let ids: string[] = [];
     try {
       ids = await readdir(this.options.sessionsDir);
@@ -262,13 +270,13 @@ export class Sessions {
         continue;
       }
       const allowed = this.options.node.allowList.check(start.data.folder).ok;
-      // Its MCP config and hooks name the old port: whoever holds that port now would get its token.
-      const reachable = data.data.hooksUrl === this.options.mcp.hooksUrl;
+      // Its MCP proxy and hooks reach only the socket it was started with.
+      const reachable = data.data.channel === this.channel.path;
       if (!running.has(name) || !allowed || !reachable) {
         if (running.has(name)) {
           this.log.warn(
             allowed
-              ? "session's devpit MCP moved to another port; ended"
+              ? "session's devpit MCP channel moved; ended"
               : "session folder no longer allowed; ended",
             { sessionId: id },
           );
@@ -434,6 +442,8 @@ export class Sessions {
     };
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
+      await this.channel.open();
+      const proxy = this.options.proxyCommand;
       const prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity: this.identity(start),
@@ -443,6 +453,15 @@ export class Sessions {
         dir,
         root: this.options.sessionsDir,
         logger: this.log,
+        channel: {
+          socket: this.channel.path,
+          server: (token) => ({
+            type: "stdio",
+            command: proxy[0] ?? "",
+            args: proxy.slice(1),
+            env: { DEVPIT_NODE_SOCKET: this.channel.path, DEVPIT_SESSION_TOKEN: token },
+          }),
+        },
       });
       token = prepared.token;
       live.token = token;
@@ -462,7 +481,7 @@ export class Sessions {
           start,
           token,
           brief,
-          hooksUrl: this.options.mcp.hooksUrl,
+          channel: this.channel.path,
         } satisfies z.infer<typeof meta>),
       );
       const command = [
@@ -487,7 +506,7 @@ export class Sessions {
       // The CLI gets exactly the node's child environment plus the session's own variables.
       const env = {
         ...childEnv(this.options.env),
-        DEVPIT_HOOK_URL: this.options.mcp.hooksUrl,
+        DEVPIT_NODE_SOCKET: this.channel.path,
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
         DEVPIT_SESSION_DIR: dir,
@@ -627,7 +646,7 @@ export class Sessions {
           token: s.token,
           brief: s.brief,
           transcript,
-          hooksUrl: this.options.mcp.hooksUrl,
+          channel: this.channel.path,
         } satisfies z.infer<typeof meta>),
       ).catch(() => {});
     }
@@ -808,6 +827,7 @@ export class Sessions {
   async detach(): Promise<void> {
     this.unwatchFolders?.();
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);
+    this.channel.close();
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }

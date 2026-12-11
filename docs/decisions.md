@@ -533,3 +533,20 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · A session held behind a startup menu other than the trust menu
   reports `waiting` after 3 s with a fixed question, so the web shows that
   the operator must answer it in the terminal.
+- 2026-12-11 · Supersedes the "known limit" and "reuses its last port"
+  entries above (found by the item 14 attack, h1): sessions reach the devpit
+  MCP and the hook endpoint only through the node's private Unix socket
+  (`sessions/.node.sock`, 0600 in a 0700 folder), which no other local
+  account can bind or reach. The CLI runs the devpit MCP as a stdio server,
+  `devpit-node mcp-proxy`, that relays each JSON-RPC line to the socket with
+  the session's token, which it gets through the 0600 MCP config's env. On
+  loopback TCP a session token is refused and `/hooks` does not exist; TCP
+  serves turns only, which never outlive the node. The MCP port is no longer
+  kept across restarts. Checked with a real Claude Code: the model called the
+  devpit `brief` tool through the proxy.
+- 2026-12-11 · Briefs and messages are pasted with `paste-buffer -r` (found
+  by the item 14 attack, h2): tmux otherwise turns each LF into CR, an Enter
+  that submits every line on its own while the CLI has not turned on
+  bracketed paste, so a brief line starting with `!` could run as a shell
+  command. An LF is a newline in Claude Code's input; the node's own Enter is
+  the only submit.

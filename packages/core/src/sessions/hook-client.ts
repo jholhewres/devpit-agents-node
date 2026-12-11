@@ -1,8 +1,6 @@
 import { isAbsolute, join } from "node:path";
 import { writePrivateFile } from "../files.ts";
 
-const LOCAL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/hooks$/;
-
 /**
  * What `devpit-node hook <event>` does inside a session: forwards the hook's
  * input (only the fields the node uses) to the node with the session token.
@@ -13,11 +11,12 @@ export async function postHook(
   event: string,
   input: string,
 ): Promise<void> {
-  const url = env.DEVPIT_HOOK_URL ?? "";
+  // The node's private socket: a hook never sends the token over TCP.
+  const socket = env.DEVPIT_NODE_SOCKET ?? "";
   const id = env.DEVPIT_SESSION_ID ?? "";
   const token = env.DEVPIT_SESSION_TOKEN ?? "";
   if (
-    !LOCAL.test(url) ||
+    !isAbsolute(socket) ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
     !token ||
     !/^[A-Za-z]{1,32}$/.test(event)
@@ -33,7 +32,8 @@ export async function postHook(
     body = {};
   }
   try {
-    const response = await fetch(`${url}/${id}/${event}`, {
+    const response = await fetch(`http://localhost/hooks/${id}/${event}`, {
+      unix: socket,
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify(body),

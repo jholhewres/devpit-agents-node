@@ -5,7 +5,7 @@ import { writePrivateFile } from "../files.ts";
 import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
-import { buildMcpConfig, McpConfigError, writeMcpConfig } from "./config.ts";
+import { buildMcpConfig, type ClaudeServer, McpConfigError, writeMcpConfig } from "./config.ts";
 import { type McpServer, type ProcessIdentity, tokenDigest } from "./server.ts";
 
 /** A process's private files: its MCP config and its system prompt, named by its token's digest. */
@@ -71,6 +71,11 @@ export async function prepareMcp(input: {
   root?: string;
   /** The process's system prompt, written 0600 beside its config. */
   systemPrompt?: string;
+  /**
+   * The node's private socket a session reaches the devpit MCP through, and the
+   * server entry that does it; without it, loopback TCP with the token.
+   */
+  channel?: { socket: string; server: (token: string) => ClaudeServer };
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   try {
@@ -84,7 +89,7 @@ export async function prepareMcp(input: {
         "mcp_not_allowed",
       );
     }
-    if (!(await input.mcp.check(token))) {
+    if (!(await input.mcp.check(token, 3000, input.channel?.socket))) {
       throw new McpConfigError(
         "The devpit Agents MCP is not reachable; the process was not started.",
         "mcp_unreachable",
@@ -93,6 +98,7 @@ export async function prepareMcp(input: {
     const config = await buildMcpConfig({
       devpitUrl: input.mcp.url,
       token,
+      ...(input.channel ? { devpitServer: input.channel.server(token) } : {}),
       profile: input.profile,
       secrets: input.secrets,
       nodeId: input.nodeId,

@@ -43,8 +43,9 @@ async function rpc(
   method: string,
   params: Record<string, unknown> = {},
   headers: Record<string, string> = {},
+  via: "tcp" | "unix" = "tcp",
 ) {
-  const response = await fetch(mcp.url, {
+  const init = {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -53,7 +54,18 @@ async function rpc(
       ...headers,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
-  });
+  };
+  // A session's requests come in on the node's private socket, as its proxy sends them.
+  const response =
+    via === "unix"
+      ? await mcp.handle(
+          new Request("http://localhost/mcp", {
+            ...init,
+            headers: { ...init.headers, host: "localhost" },
+          }),
+          "unix",
+        )
+      : await fetch(mcp.url, init);
   return {
     status: response.status,
     body: (await response.json().catch(() => undefined)) as Record<string, any>,
@@ -69,6 +81,15 @@ const technical: ProcessIdentity = {
 };
 
 describe("devpit MCP", () => {
+  test("a session token works only on the private socket, every other token only on TCP", async () => {
+    const session = mcp.grant({ category: "session", accountId: "acc1", sessionId: "s1" });
+    const turn = mcp.grant(technical);
+    expect((await rpc(session, "tools/list")).status).toBe(401);
+    expect((await rpc(session, "tools/list", {}, {}, "unix")).status).toBe(200);
+    expect((await rpc(turn, "tools/list", {}, {}, "unix")).status).toBe(401);
+    expect((await rpc(turn, "tools/list")).status).toBe(200);
+  });
+
   test("a request with no token or an unknown or revoked token is refused 401", async () => {
     expect((await rpc(undefined, "tools/list")).status).toBe(401);
     expect((await rpc("nope", "tools/list")).status).toBe(401);
@@ -94,7 +115,7 @@ describe("devpit MCP", () => {
   for (const category of toolCategory.options) {
     test(`tools/list for ${category} equals the catalog's list`, async () => {
       const token = mcp.grant({ category, accountId: "acc1" });
-      const list = await rpc(token, "tools/list");
+      const list = await rpc(token, "tools/list", {}, {}, category === "session" ? "unix" : "tcp");
       const names = list.body.result.tools.map((t: { name: string }) => t.name);
       expect(names).toEqual(toolsFor(category));
       for (const tool of list.body.result.tools) expect(tool.inputSchema.type).toBe("object");
@@ -184,7 +205,8 @@ describe("devpit MCP", () => {
       conventions: [],
       keyPaths: [],
     };
-    const call = () => rpc(token, "tools/call", { name: "project_profile_save", arguments: args });
+    const call = () =>
+      rpc(token, "tools/call", { name: "project_profile_save", arguments: args }, {}, "unix");
     const unchecked = (await call()).body.result;
     expect(unchecked.isError).toBe(true);
     expect(unchecked.content[0].text).toContain("not available on this node");
