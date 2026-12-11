@@ -83,7 +83,8 @@ if (process.env.FAKE_MENU === "1") await menu();
 let paste = null;
 async function handle(text) {
   console.log("GOT<<" + text + ">>");
-  if (text.includes("please-exit")) process.exit(3);
+  // process.exit drops writes still queued: a long answer would lose its end.
+  if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
   await hook("Stop");
 }
