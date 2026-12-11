@@ -216,3 +216,7 @@ ADRs in `docs/adr/`. Newest last.
   - A name that cannot be checked for any reason other than "not there"
     (a folder the node cannot search) is refused.
   - A failing change callback cannot stop later reloads.
+- 2026-12-11 · `devpit-node service install` writes a user service (a systemd
+  user unit with `Restart=always`, or a launchd agent on macOS); nothing needs
+  sudo. Starting at boot without a login needs `loginctl enable-linger`, which
+  only the operator runs.

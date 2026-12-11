@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
+import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { pairCommand } from "./commands/pair.ts";
+import { runCommand } from "./commands/run.ts";
+import { serviceCommand } from "./commands/service.ts";
+import { statusCommand } from "./commands/status.ts";
 import { type Command, createContext } from "./context.ts";
 import { VERSION } from "./version.ts";
 
@@ -9,8 +13,12 @@ const USAGE = `Usage: devpit-node <command> [options]
 Commands:
   pair [--cloud URL] [--name NAME] [--force]
                                      Pair this computer with devpit Agents
+  run [--debug]                      Run the node in the foreground
+  status                             Paired, running and connected
+  doctor                             Check tmux, Claude Code and its login
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
+  service <install|uninstall>        Run the node as a user service
   version                            Print the version
   help                               Show this help
 
@@ -24,7 +32,11 @@ devpit Agents server, --cloud ws://127.0.0.1:8787/node.
 
 const COMMANDS: Record<string, Command> = {
   pair: pairCommand,
+  run: runCommand,
+  status: statusCommand,
+  doctor: doctorCommand,
   folders: foldersCommand,
+  service: serviceCommand,
 };
 
 export async function main(argv: string[]): Promise<number> {

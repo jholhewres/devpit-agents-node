@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
+import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
+
+const main = new URL("../src/main.ts", import.meta.url).pathname;
+let dir: string;
+let home: string;
+let bin: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "devpit-cli-"));
+  home = join(dir, "node");
+  bin = join(dir, "bin");
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+function cli(args: string[], env: Record<string, string> = {}) {
+  const proc = Bun.spawnSync([process.execPath, main, ...args], {
+    env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...env },
+  });
+  return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+}
+
+async function pairedHome(cloud = "ws://127.0.0.1:9/node") {
+  // 0600, as pairing writes it: the node refuses a credentials file others could change.
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(home, "credentials.json"),
+    JSON.stringify({
+      nodeId: "n1",
+      accountId: "acc1",
+      token: "t".repeat(43),
+      cloud,
+      pairedAt: "2026-12-11T00:00:00.000Z",
+    }),
+    { mode: 0o600 },
+  );
+}
+
+describe("service", () => {
+  test("service install writes a unit that runs <binary> run with Restart=always and calls systemctl --user", async () => {
+    const calls = join(dir, "calls.log");
+    await fakeBin(bin, "systemctl", `echo "$@" >> ${calls}`);
+    const r = cli(["service", "install"], {
+      XDG_CONFIG_HOME: join(dir, "config"),
+      DEVPIT_NODE_PLATFORM: "linux",
+    });
+    expect(r.code).toBe(0);
+    const unit = await readFile(
+      join(dir, "config", "systemd", "user", "devpit-node.service"),
+      "utf8",
+    );
+    expect(unit).toContain(`ExecStart="${process.execPath}" "${main}" "run"`);
+    expect(unit).toContain("Restart=always");
+    expect(unit).toContain(`Environment="DEVPIT_NODE_HOME=${home}"`);
+    expect(await readFile(calls, "utf8")).toBe(
+      "--user daemon-reload\n--user enable --now devpit-node.service\n",
+    );
+  });
+
+  test("service uninstall disables and removes the unit", async () => {
+    await fakeBin(bin, "systemctl", "exit 0");
+    const env = { XDG_CONFIG_HOME: join(dir, "config"), DEVPIT_NODE_PLATFORM: "linux" };
+    cli(["service", "install"], env);
+    expect(cli(["service", "uninstall"], env).code).toBe(0);
+    expect(
+      await Bun.file(join(dir, "config", "systemd", "user", "devpit-node.service")).exists(),
+    ).toBe(false);
+  });
+});
+
+describe("status", () => {
+  test("status reports paired and connected from the node's state file", async () => {
+    await pairedHome();
+    await writeFile(
+      join(home, "state.json"),
+      JSON.stringify({
+        pid: process.pid,
+        startedAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:00:01.000Z",
+        connection: "online",
+        nodeId: "n1",
+        sessions: 2,
+        turns: 1,
+      }),
+      { mode: 0o600 },
+    );
+    const r = cli(["status"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Paired:     yes (node n1)");
+    expect(r.out).toContain(`Running:    yes (pid ${process.pid}`);
+    expect(r.out).toContain("Connected:  yes");
+    expect(r.out).toContain("Sessions:   2");
+  });
+
+  test("status of an unpaired node says so and exits non-zero", () => {
+    const r = cli(["status"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("Paired:     no");
+    expect(r.out).toContain("Running:    no");
+  });
+});
+
+describe("doctor", () => {
+  test("doctor exits non-zero when tmux or claude is missing and lists each check", async () => {
+    const r = cli(["doctor"], { PATH: join(dir, "empty") });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/FAIL\s+tmux/);
+    expect(r.out).toMatch(/FAIL\s+claude /);
+    expect(r.out).toMatch(/FAIL\s+claude login/);
+    expect(r.out).toMatch(/warn\s+paired/);
+    expect(r.out).toMatch(/warn\s+folders/);
+  });
+
+  test("doctor passes with tmux and a logged-in claude", async () => {
+    await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
+    await fakeBin(
+      bin,
+      "claude",
+      `[ "$1" = "--version" ] && echo "2.1.345 (Claude Code)" || echo '{"loggedIn":true,"email":"a@b.c"}'`,
+    );
+    const r = cli(["doctor"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/ok\s+claude login\s+logged in/);
+    expect(r.out).not.toContain("a@b.c");
+  });
+});
+
+describe("folders", () => {
+  test("folders add, list and remove", async () => {
+    const work = join(dir, "work");
+    await Bun.write(join(work, "README"), "x");
+    expect(cli(["folders", "add", work]).code).toBe(0);
+    expect(cli(["folders", "list"]).out.trim()).toBe(work);
+    expect(cli(["folders", "add", "/"]).code).toBe(1);
+    expect(cli(["folders", "remove", work]).code).toBe(0);
+  });
+});
+
+describe("run", () => {
+  test("run connects with the stored credentials and stops on SIGTERM", async () => {
+    const cloud = new FakeCloud();
+    try {
+      await pairedHome(cloud.url);
+      await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
+      const proc = Bun.spawn([process.execPath, main, "run"], {
+        env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+        stderr: "pipe",
+      });
+      await cloud.waitFor("settings.state", () => true, 10_000);
+      expect(cloud.authorizations).toEqual([`Bearer ${"t".repeat(43)}`]);
+      await until(() => cli(["status"]).out.includes("Connected:  yes"), 5000, 100);
+      proc.kill("SIGTERM");
+      expect(await proc.exited).toBe(0);
+      const log = await new Response(proc.stderr).text();
+      expect(log).toContain("connected");
+      expect(log).not.toContain("t".repeat(43));
+    } finally {
+      cloud.stop();
+    }
+  });
+
+  test("run refuses when not paired", () => {
+    const r = cli(["run"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("not paired");
+  });
+
+  test("abuse case: run never sends the token to a cloud other than the paired one", async () => {
+    const other = new FakeCloud();
+    try {
+      await pairedHome("ws://127.0.0.1:9/node");
+      const r = cli(["run"], { DEVPIT_NODE_CLOUD: other.url });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("paired with ws://127.0.0.1:9/node");
+      expect(other.authorizations).toEqual([]);
+      expect(cli(["run", "--cloud", other.url]).code).toBe(1);
+      expect(other.authorizations).toEqual([]);
+    } finally {
+      other.stop();
+    }
+  });
+});
