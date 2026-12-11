@@ -20,6 +20,7 @@ import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
+import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -230,6 +231,16 @@ export class Turns {
       return;
     }
     if (this.running.has(turnId)) return;
+    // A project outside the agent's scope gets none of its memory or profile.
+    if (message.project && !projectRefInScope(agent.scope, message.project)) {
+      this.done(turnId, "error", started, {
+        error: {
+          code: OUTSIDE_SCOPE,
+          message: outsideScope(`project ${message.project.id}`).reason,
+        },
+      });
+      return;
+    }
     if (this.agents.has(agent.id)) {
       this.done(turnId, "error", started, {
         error: { code: "busy", message: "This agent is already in a turn." },

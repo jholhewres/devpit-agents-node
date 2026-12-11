@@ -40,6 +40,36 @@ export function scopedFolders(
   return [...seen].sort();
 }
 
+/** Whether a project, by its id or its folder on this node, lies inside the scope. */
+export function projectRefInScope(
+  scope: AgentScope | undefined,
+  project: { id: string; folder?: string | undefined },
+): boolean {
+  return (
+    projectInScope(scope, project.id) ||
+    (project.folder !== undefined && inScope(scope, project.folder))
+  );
+}
+
+/**
+ * Whether a scope another agent is given stays inside the caller's own: a
+ * scoped caller never hands out `free`, nor a folder or project outside its scope.
+ */
+export function scopeWithin(
+  caller: AgentScope | undefined,
+  given: { kind: string; folders?: string[]; projectIds?: string[] } | undefined,
+  projectIds: string[] = [],
+): boolean {
+  if (!caller || caller.kind === "free") return true;
+  if (given?.kind === "free") return false;
+  const folders = given?.folders ?? [];
+  const projects = [...(given?.projectIds ?? []), ...projectIds];
+  return (
+    folders.every((folder) => inScope(caller, folder)) &&
+    projects.every((id) => projectInScope(caller, id))
+  );
+}
+
 /** The refusal text for a path or project outside the scope, with its code. */
 export const outsideScope = (what: string) => ({
   reason: `Outside this agent's scope: ${what} (${OUTSIDE_SCOPE})`,

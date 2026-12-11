@@ -12,10 +12,12 @@ import {
   Memory,
   outsideScope,
   PermissionPolicy,
+  type ProcessIdentity,
   projectInScope,
   SecretStore,
   Sessions,
   scopedFolders,
+  scopeWithin,
   TerminalInputConsent,
   Terminals,
   Tmux,
@@ -26,6 +28,16 @@ import {
 import { selfCommand } from "./commands/service.ts";
 import type { CommandContext } from "./context.ts";
 import { VERSION } from "./version.ts";
+
+/** A project or company named in a call, refused when outside the caller's scope. */
+function projectsOutside(args: Record<string, unknown>, identity: ProcessIdentity) {
+  if (typeof args.projectId === "string" && !projectInScope(identity.scope, args.projectId))
+    return outsideScope(`project ${args.projectId}`);
+  // A company spans projects a scoped agent may not reach.
+  if (typeof args.companyId === "string" && identity.scope?.kind === "folders")
+    return outsideScope(`company ${args.companyId}`);
+  return undefined;
+}
 
 /** The node's own answers and checks on the devpit MCP. */
 export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowList">): void {
@@ -39,14 +51,20 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
   mcp.guard("session_start", (args, identity) => {
     const check = node.allowList.check(String(args.folder));
     if (!check.ok) return check.reason;
-    return inScope(identity.scope, check.path) ? undefined : outsideScope(String(args.folder));
+    if (!inScope(identity.scope, check.path)) return outsideScope(String(args.folder));
+    return projectsOutside(args, identity);
   });
-  // A delegated task's project must be one the caller's scope names; the target keeps its own.
-  mcp.guard("delegate", (args, identity) =>
-    typeof args.projectId === "string" && !projectInScope(identity.scope, args.projectId)
-      ? outsideScope(`project ${args.projectId}`)
-      : undefined,
-  );
+  // A delegated or learned project must be one the caller's scope names; the target keeps its own.
+  mcp.guard("delegate", projectsOutside);
+  mcp.guard("project_learn", projectsOutside);
+  // A scoped caller never gives an agent more than its own scope.
+  const settings = (args: Record<string, unknown>, identity: ProcessIdentity) => {
+    const given = args.scope as Parameters<typeof scopeWithin>[1];
+    const ids = Array.isArray(args.projectIds) ? args.projectIds.map(String) : [];
+    return scopeWithin(identity.scope, given, ids) ? undefined : outsideScope("an agent's scope");
+  };
+  mcp.guard("agent_create", settings);
+  mcp.guard("agent_update", settings);
 }
 
 function anchoredBin(ctx: CommandContext): string | undefined {

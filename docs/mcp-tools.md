@@ -44,7 +44,7 @@ A session's context gets the project and company memory of its folder.
 | Tool | What it does |
 |---|---|
 | `agents_list` | The account's agents, their type, node and state. |
-| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`) and projectIds. |
+| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds and scope. A scoped caller may give no more than its own scope (`outside_scope`). |
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
 | `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. |
@@ -54,7 +54,7 @@ A session's context gets the project and company memory of its folder.
 | `reply` | Answer on the current task's origin channel. |
 | `message_agent` | Send information to an agent without creating a task. |
 | `projects_list` | The account's projects and companies, each project's folder and node. |
-| `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). |
+| `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). The node refuses a project outside the caller's scope, and a company to a scoped caller (`outside_scope`). |
 
 ## `technical` — developer agents
 

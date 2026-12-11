@@ -169,4 +169,54 @@ describe("an agent's scope", () => {
     expect(refused.content[0]?.text).toContain("outside_scope");
     expect(forwarded).toEqual([]);
   });
+
+  test("abuse case: a learn or a session naming a project or company outside the scope is refused", async () => {
+    await list.add(join(root, "work"));
+    const learn = await call(
+      "project_learn",
+      { projectId: "p9" },
+      { ...scoped(), category: "assistant" },
+    );
+    expect(learn.content[0]?.text).toContain("outside_scope");
+    const company = await call(
+      "project_learn",
+      { companyId: "c1" },
+      { ...scoped(), category: "assistant" },
+    );
+    expect(company.content[0]?.text).toContain("outside_scope");
+    const session = await call(
+      "session_start",
+      { folder: join(root, "work", "app"), purpose: "learn", projectId: "p9" },
+      scoped(),
+    );
+    expect(session.content[0]?.text).toContain("outside_scope");
+    expect(forwarded).toEqual([]);
+    await call("project_learn", { projectId: "p1" }, { ...scoped(), category: "assistant" });
+    expect(forwarded).toEqual(["project_learn"]);
+  });
+
+  test("abuse case: a scoped caller never gives an agent more than its own scope", async () => {
+    const assistant: ProcessIdentity = { ...scoped(), category: "assistant" };
+    for (const args of [
+      { agentId: "a2", scope: { kind: "free" } },
+      { agentId: "a2", scope: { kind: "folders", folders: [join(root, "work", "api")] } },
+      { agentId: "a2", scope: { kind: "folders", projectIds: ["p9"] } },
+      { agentId: "a2", projectIds: ["p9"] },
+    ]) {
+      const refused = await call("agent_update", args, assistant);
+      expect(refused.content[0]?.text).toContain("outside_scope");
+    }
+    expect(forwarded).toEqual([]);
+    await call(
+      "agent_update",
+      { agentId: "a2", scope: { kind: "folders", folders: [join(root, "work", "app", "src")] } },
+      assistant,
+    );
+    await call(
+      "agent_create",
+      { type: "technical", name: "dev", prompt: "x", scope: { kind: "free" } },
+      { ...technical, category: "assistant", scope: { kind: "free" } },
+    );
+    expect(forwarded).toEqual(["agent_update", "agent_create"]);
+  });
 });

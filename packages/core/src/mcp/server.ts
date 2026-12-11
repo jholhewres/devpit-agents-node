@@ -119,6 +119,11 @@ export const textOutcome = (text: string, data = false): ToolOutcome => ({
 const NODE_CHECKED: ReadonlySet<ToolName> = new Set<ToolName>([
   "session_start",
   "project_profile_save",
+  // Held to the caller's scope.
+  "delegate",
+  "project_learn",
+  "agent_create",
+  "agent_update",
 ]);
 /** Who a process is, for the node's log: ids only, set by the node's grant. */
 function caller(identity: ProcessIdentity): Record<string, string> {

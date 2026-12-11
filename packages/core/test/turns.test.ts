@@ -144,6 +144,28 @@ describe("turns", () => {
     expect(granted[0]).toMatchObject({ agentId: "ag1", scope, workspaceId: "acc1" });
   });
 
+  test("abuse case: a turn about a project outside the agent's scope is refused with outside_scope", async () => {
+    const scope = { kind: "folders" as const, folders: ["/srv/app"] };
+    const agent = {
+      id: "ag1",
+      type: "technical" as const,
+      name: "Dev",
+      prompt: "x",
+      cli: "claude" as const,
+      scope,
+    };
+    cloud.send({ ...start({ agent }), project: { id: "p9", name: "Other", folder: "/srv/other" } });
+    const done = await cloud.waitFor("turn.done");
+    expect(done.status).toBe("error");
+    expect(done.error?.code).toBe("outside_scope");
+    expect(existsSync(join(home.home, "claude.calls"))).toBe(false);
+    cloud.send({
+      ...start({ agent, turnId: "turn2" }),
+      project: { id: "p1", name: "App", folder: "/srv/app" },
+    });
+    expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).status).toBe("ok");
+  });
+
   test("turn.event messages stream in order and turn.done carries the result and CLI session id", async () => {
     cloud.send(start());
     const done = await cloud.waitFor("turn.done");

@@ -672,5 +672,10 @@ ADRs in `docs/adr/`. Newest last.
   `outside_scope` before anything starts or reaches the cloud, and
   `folders_list` shows only allowed folders inside the scope. Paths are
   compared resolved, so a link in a scope folder cannot lead out of it. No
-  scope (an older cloud) is free, as before.
+  scope (an older cloud) is free, as before. The same holds for
+  `project_learn` and a session's `projectId` (a company spans projects, so
+  a scoped caller may not name one), for a turn whose project lies outside
+  its agent's scope, and for `agent_create` / `agent_update`: a scoped
+  caller never gives an agent more than its own scope. These tools are
+  refused on a host that sets no guard for them.
 
