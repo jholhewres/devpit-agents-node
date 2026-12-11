@@ -82,5 +82,7 @@ No code is typed from the web into the node.
 
 Allow-lists and approvals are WebAuthn assertions made by a device over a
 canonical JSON of the payload plus a nonce. The node verifies them against the
-device public keys it received at pairing (and later device additions, which
-must themselves be signed by an existing device).
+public keys of devices enrolled on the node through a flow it verifies itself
+(ADR-0003, amendment), never against keys from the pairing answer. Later
+device additions must be signed by an already enrolled device. In the MVP no
+device is enrolled, so signed allow-lists and approvals are refused.

@@ -31,6 +31,16 @@ ADRs in `docs/adr/`. Newest last.
   enrolment, for signed allow-lists and approvals, is a later flow verified on
   the node.
 - 2026-12-11 · One-line peer text (names, versions, refusal and error
-  messages, verification URLs) refuses control and bidi characters; a
+  messages, verification URLs) refuses control, format (bidi, zero-width,
+  tags) and line/paragraph separator characters; a
   verification URL on plain http is accepted only for a loopback host; a
   decode error echoes an unknown `type` only when it looks like a type name.
+- 2026-12-11 · ADR-0003 amended: device keys come only from an enrolment flow
+  the node verifies, never from the pairing answer (review of item 3).
+- 2026-12-11 · A verification URL is at most 2048 characters, and an
+  unparseable one is refused like any invalid field (it never throws).
+- 2026-12-11 · Remote device-code phishing (anyone can start a grant, name it
+  like the victim's machine and send the pre-filled link) is accepted for the
+  MVP, with two requirements on the cloud: the approval page shows the node's
+  name, OS, architecture, request IP and time, with a warning to approve only
+  a code shown on your own machine; and grant creation is rate-limited per IP.
