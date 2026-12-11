@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  type AgentScope,
   DEVPIT_MCP_NAME,
   type ErrorInfo,
   isToolName,
@@ -24,6 +25,9 @@ export type ProcessIdentity = {
   projectId?: string;
   companyId?: string;
   folder?: string;
+  /** Where its agent may work, from the turn or session the node holds; never from tool args. */
+  scope?: AgentScope;
+  workspaceId?: string;
 };
 
 export type ToolText = { type: "text"; text: string };
@@ -32,7 +36,7 @@ export type ToolOutcome = { ok: boolean; content: ToolText[]; data?: boolean; er
 export type ToolGuard = (
   args: Record<string, unknown>,
   identity: ProcessIdentity,
-) => string | undefined;
+) => string | { reason: string; code: string } | undefined;
 export type LocalTool = (
   args: Record<string, unknown>,
   identity: ProcessIdentity,
@@ -509,14 +513,16 @@ export class McpServer {
     try {
       const refusal = guard?.(args, identity);
       if (refusal) {
+        const { reason, code } =
+          typeof refusal === "string" ? { reason: refusal, code: "refused" } : refusal;
         // Keyed by tool and process, both set by the node: one record per caller.
         const who = caller(identity);
         this.refused(`${name} refused for ${Object.values(who).join(":")}`, {
           tool: name,
           ...who,
-          why: refusal.slice(0, 300),
+          why: reason.slice(0, 300),
         });
-        return errorOutcome(refusal, "refused");
+        return errorOutcome(reason, code);
       }
       if (TOOLS[name].local) {
         const handler = this.local.get(name);

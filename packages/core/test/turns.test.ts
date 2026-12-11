@@ -9,6 +9,7 @@ import {
   McpCommands,
   McpServer,
   nodePaths,
+  type ProcessIdentity,
   SecretStore,
   Turns,
   turnInput,
@@ -125,6 +126,24 @@ function start(
 }
 
 describe("turns", () => {
+  test("a turn's process carries the agent's scope and the workspace the cloud named", async () => {
+    const granted: ProcessIdentity[] = [];
+    const grant = mcp.grant.bind(mcp);
+    mcp.grant = (identity, token) => {
+      granted.push(identity);
+      return grant(identity, token);
+    };
+    const scope = { kind: "folders" as const, folders: ["/srv/app"] };
+    cloud.send({
+      ...start({
+        agent: { id: "ag1", type: "technical", name: "Dev", prompt: "x", cli: "claude", scope },
+      }),
+      workspace: { id: "acc1", name: "Main" },
+    });
+    await cloud.waitFor("turn.done");
+    expect(granted[0]).toMatchObject({ agentId: "ag1", scope, workspaceId: "acc1" });
+  });
+
   test("turn.event messages stream in order and turn.done carries the result and CLI session id", async () => {
     cloud.send(start());
     const done = await cloud.waitFor("turn.done");

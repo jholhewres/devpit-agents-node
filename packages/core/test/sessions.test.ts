@@ -310,6 +310,23 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     );
   }, 30_000);
 
+  test("abuse case: a session.start whose folder is outside its scope is refused with outside_scope and starts nothing", async () => {
+    cloud.send(start({ scope: { kind: "folders", folders: [join(root, "elsewhere")] } }));
+    const refused = await cloud.waitFor("session.state", (m) => m.state === "error");
+    expect(refused.error?.code).toBe("outside_scope");
+    expect(await tmux.list()).toEqual([]);
+    expect(await Bun.file(join(root, "claude.argv")).exists()).toBe(false);
+    cloud.send(
+      start({
+        id: "req2",
+        sessionId: "s2",
+        scope: { kind: "folders", folders: [work] },
+        workspace: { id: "acc1", name: "Main" },
+      }),
+    );
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle");
+  }, 30_000);
+
   test("the brief reaches the pane verbatim through a paste buffer", async () => {
     const brief = "Line one with 'quotes' and \"double\"\n\tLine two: $HOME `id` $(whoami)";
     cloud.send(start({ brief }));

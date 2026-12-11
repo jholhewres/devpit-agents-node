@@ -5,13 +5,17 @@ import {
   type DevpitNode,
   forwardThrough,
   InMemoryBackend,
+  inScope,
   type Logger,
   McpCommands,
   McpServer,
   Memory,
+  outsideScope,
   PermissionPolicy,
+  projectInScope,
   SecretStore,
   Sessions,
+  scopedFolders,
   TerminalInputConsent,
   Terminals,
   Tmux,
@@ -25,17 +29,24 @@ import { VERSION } from "./version.ts";
 
 /** The node's own answers and checks on the devpit MCP. */
 export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowList">): void {
-  mcp.register("folders_list", async () => {
-    const folders = node.allowList.list();
+  mcp.register("folders_list", async (_args, identity) => {
+    const folders = scopedFolders(identity.scope, node.allowList);
     return textOutcome(
       folders.length ? folders.join("\n") : "No folders are allowed on this node yet.",
     );
   });
   // Refused here before the cloud is asked: the node has the final word (ADR-0003).
-  mcp.guard("session_start", (args) => {
+  mcp.guard("session_start", (args, identity) => {
     const check = node.allowList.check(String(args.folder));
-    return check.ok ? undefined : check.reason;
+    if (!check.ok) return check.reason;
+    return inScope(identity.scope, check.path) ? undefined : outsideScope(String(args.folder));
   });
+  // A delegated task's project must be one the caller's scope names; the target keeps its own.
+  mcp.guard("delegate", (args, identity) =>
+    typeof args.projectId === "string" && !projectInScope(identity.scope, args.projectId)
+      ? outsideScope(`project ${args.projectId}`)
+      : undefined,
+  );
 }
 
 function anchoredBin(ctx: CommandContext): string | undefined {

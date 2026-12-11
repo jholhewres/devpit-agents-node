@@ -29,6 +29,7 @@ import {
   textOutcome,
 } from "../mcp/server.ts";
 import type { DevpitNode } from "../node.ts";
+import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { childEnv } from "../turns.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
@@ -454,6 +455,8 @@ export class Sessions {
       folder: start.folder,
       ...(project ? { projectId: project.id } : {}),
       ...(company ? { companyId: company.id } : {}),
+      ...(start.scope ? { scope: start.scope } : {}),
+      ...(start.workspace ? { workspaceId: start.workspace.id } : {}),
     };
   }
 
@@ -465,6 +468,10 @@ export class Sessions {
       return this.refuse(start, "exists", "A session with that id is running.");
     const folder = this.options.node.allowList.check(start.folder);
     if (!folder.ok) return this.refuse(start, "folder_not_allowed", folder.reason);
+    if (!inScope(start.scope, folder.path)) {
+      const { reason, code } = outsideScope(start.folder);
+      return this.refuse(start, code, reason);
+    }
     if (this.live.size >= this.options.node.settings.limits.maxSessions) {
       return this.refuse(start, "limit", "The node is running its maximum number of sessions.");
     }

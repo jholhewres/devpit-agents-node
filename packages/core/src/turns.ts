@@ -293,6 +293,8 @@ export class Turns {
         ...(message.taskId ? { taskId: message.taskId } : {}),
         ...(message.project ? { projectId: message.project.id } : {}),
         ...(message.company ? { companyId: message.company.id } : {}),
+        ...(agent.scope ? { scope: agent.scope } : {}),
+        ...(message.workspace ? { workspaceId: message.workspace.id } : {}),
       };
       const memory = await this.options
         .memory?.(identity, message.input.text)

@@ -21,7 +21,7 @@ export type AllowListChange = { added: string[]; removed: string[]; refused: str
 /** The file changed between our read and our write (another `devpit-node folders`). */
 class Conflict extends Error {}
 
-function within(child: string, parent: string): boolean {
+export function within(child: string, parent: string): boolean {
   if (child === parent) return true;
   const base = parent.endsWith(sep) ? parent : parent + sep;
   return child.startsWith(base);
@@ -86,7 +86,7 @@ function resolveOrWhy(path: string): { real: string } | { why: string } {
 }
 
 /** A canonical path, or undefined when it cannot be resolved. */
-function tryCanonical(path: string): string | undefined {
+export function tryCanonical(path: string): string | undefined {
   const result = resolveOrWhy(path);
   return "real" in result ? result.real : undefined;
 }

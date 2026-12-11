@@ -664,3 +664,13 @@ ADRs in `docs/adr/`. Newest last.
   `default` at most and `agent_update` only keep or lower one, since the
   Assistant's input may carry text from repositories; the operator raises a
   level in the web.
+- 2026-12-11 · Workspace and scope (protocol 1.2, agreed with the cloud): turns
+  and sessions carry the `workspace` and the agent's `scope`. The node holds
+  the scope with the process it granted, never from tool arguments, and checks
+  it beside the allow-list, never instead of it: a session.start, a
+  `session_start` and a delegated project outside the scope are refused with
+  `outside_scope` before anything starts or reaches the cloud, and
+  `folders_list` shows only allowed folders inside the scope. Paths are
+  compared resolved, so a link in a scope folder cannot lead out of it. No
+  scope (an older cloud) is free, as before.
+

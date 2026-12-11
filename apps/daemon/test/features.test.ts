@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, McpServer, type ProcessIdentity, textOutcome } from "@devpit/node-core";
@@ -36,12 +36,16 @@ afterEach(async () => {
   await tmp.cleanup();
 });
 
-async function call(name: string, args: Record<string, unknown>) {
+async function call(
+  name: string,
+  args: Record<string, unknown>,
+  identity: ProcessIdentity = technical,
+) {
   const response = await fetch(mcp.url, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${mcp.grant(technical)}`,
+      authorization: `Bearer ${mcp.grant(identity)}`,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -77,4 +81,92 @@ test("folders_list answers with the allowed folders", async () => {
   );
   await list.add(join(root, "work", "app"));
   expect((await call("folders_list", {})).content[0]?.text).toBe(join(root, "work", "app"));
+});
+
+describe("an agent's scope", () => {
+  const scoped = (): ProcessIdentity => ({
+    ...technical,
+    scope: {
+      kind: "folders",
+      folders: [join(root, "work", "app")],
+      projects: [{ id: "p1", name: "App", folder: join(root, "work", "app") }],
+    },
+  });
+
+  test("session_start outside the process's scope is refused with outside_scope before it reaches the cloud", async () => {
+    await mkdir(join(root, "work", "api"), { recursive: true });
+    await list.add(join(root, "work"));
+    const outside = await call(
+      "session_start",
+      { folder: join(root, "work", "api"), brief: "x" },
+      scoped(),
+    );
+    expect(outside.isError).toBe(true);
+    expect(outside.content[0]?.text).toContain("outside_scope");
+    expect(forwarded).toEqual([]);
+    const inside = await call(
+      "session_start",
+      { folder: join(root, "work", "app", "src"), brief: "x" },
+      scoped(),
+    );
+    expect(inside.isError).toBe(false);
+    // A free agent may start anywhere the node allows.
+    const free = await call(
+      "session_start",
+      { folder: join(root, "work", "api"), brief: "x" },
+      { ...technical, scope: { kind: "free" } },
+    );
+    expect(free.isError).toBe(false);
+    expect(forwarded).toEqual(["session_start", "session_start"]);
+  });
+
+  test("abuse case: a scope never lets a folder outside the allow-list through", async () => {
+    await list.add(join(root, "work", "app"));
+    const identity: ProcessIdentity = {
+      ...technical,
+      scope: { kind: "folders", folders: [root] },
+    };
+    await mkdir(join(root, "elsewhere"), { recursive: true });
+    const refused = await call(
+      "session_start",
+      { folder: join(root, "elsewhere"), brief: "x" },
+      identity,
+    );
+    expect(refused.content[0]?.text).toContain("Not in the node's allow-list");
+    expect(forwarded).toEqual([]);
+  });
+
+  test("delegate naming a project outside the caller's scope is refused; folders_list shows only the scope", async () => {
+    const assistant: ProcessIdentity = { ...scoped(), category: "assistant" };
+    const refused = await call(
+      "delegate",
+      { agentId: "a2", request: "x", projectId: "p9" },
+      assistant,
+    );
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]?.text).toContain("outside_scope");
+    expect(forwarded).toEqual([]);
+    await call("delegate", { agentId: "a2", request: "x", projectId: "p1" }, assistant);
+    await call("delegate", { agentId: "a2", request: "x" }, assistant);
+    expect(forwarded).toEqual(["delegate", "delegate"]);
+
+    await list.add(join(root, "work"));
+    expect((await call("folders_list", {}, scoped())).content[0]?.text).toBe(
+      join(root, "work", "app"),
+    );
+    expect((await call("folders_list", {})).content[0]?.text).toBe(join(root, "work"));
+  });
+
+  test("abuse case: a scope in the tool arguments is ignored; only the node's grant counts", async () => {
+    await mkdir(join(root, "work", "api"), { recursive: true });
+    await list.add(join(root, "work"));
+    const refused = await call(
+      "session_start",
+      { folder: join(root, "work", "api"), brief: "x", scope: { kind: "free" } },
+      scoped(),
+    );
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]?.text).toContain("outside_scope");
+    expect(forwarded).toEqual([]);
+  });
 });
