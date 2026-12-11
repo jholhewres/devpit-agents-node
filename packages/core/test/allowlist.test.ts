@@ -109,6 +109,14 @@ describe("resolution and reload", () => {
     expect(list.check(`${root}/work/app/src/../src`).ok).toBe(true);
   });
 
+  test("`..` after a missing name is refused: links past it are not known yet", async () => {
+    await list.add(join(root, "work", "app"));
+    await symlink(join(root, "secret"), join(root, "work", "app", "escape"));
+    // Once "missing" exists, the kernel reaches app/escape and follows it to secret.
+    expect(list.check(`${root}/work/app/missing/../escape`).ok).toBe(false);
+    expect(list.check(`${root}/work/app/missing/new-file`).ok).toBe(true);
+  });
+
   test("a symlink loop is refused, not followed forever", async () => {
     await list.add(join(root, "work", "app"));
     await symlink(join(root, "work", "app", "b"), join(root, "work", "app", "a"));
@@ -138,8 +146,31 @@ describe("resolution and reload", () => {
       }),
       { mode: 0o600 },
     );
-    await list.load();
+    const refused = await list.load();
     expect(list.list()).toEqual([join(root, "work", "app")]);
+    expect(refused.length).toBe(4);
+  });
+
+  test("without change events, the poll alone delivers a removal", async () => {
+    await list.add(join(root, "work", "app"));
+    await list.add(join(root, "work", "app-evil"));
+    const stop = list.watch(
+      () => {},
+      () => {},
+      { events: false, pollMs: 100 },
+    );
+    try {
+      const other = new AllowList(
+        join(nodeHome, "allowlist.json"),
+        nodeHome,
+        join(root, "user-home"),
+      );
+      await other.remove(join(root, "work", "app-evil"));
+      await until(() => list.list().length === 1, 3000);
+      expect(list.check(join(root, "work", "app-evil")).ok).toBe(false);
+    } finally {
+      stop();
+    }
   });
 
   test("a removal from another process reaches the running list, and an unreadable file empties it", async () => {

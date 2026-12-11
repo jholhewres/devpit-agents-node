@@ -26,7 +26,8 @@ const parts = (path: string) => path.split("/").filter((part) => part && part !=
  * Resolves a path the way the kernel would: one name at a time, following
  * every symlink, including a dangling one, and applying `..` to the folder
  * reached so far. The part past the first missing name is kept as written.
- * Throws past 40 links.
+ * Throws past 40 links, and on a `..` after a missing name: the kernel could
+ * resolve that only once the name exists, through links not known now.
  */
 export function canonical(path: string): string {
   const pending = parts(isAbsolute(path) ? path : `${process.cwd()}/${path}`);
@@ -36,6 +37,7 @@ export function canonical(path: string): string {
   while (pending.length) {
     const name = pending.shift() as string;
     if (name === "..") {
+      if (missing) throw new Error("A `..` after a missing folder cannot be resolved.");
       real = dirname(real);
       continue;
     }
@@ -87,16 +89,18 @@ export class AllowList {
     private readonly home: string = homedir(),
   ) {}
 
-  async load(): Promise<void> {
+  /** Reads the file; returns the entries it refused (written by hand, not by `folders add`). */
+  async load(): Promise<string[]> {
     const data = await readJson(this.path);
     if (data === undefined) {
       this.folders = [];
-      return;
+      return [];
     }
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid allow-list at ${this.path}`);
     // An entry written by hand gets the same refusals as `folders add`, minus existence.
     this.folders = parsed.data.folders.filter((f) => this.refusal(f) === undefined);
+    return parsed.data.folders.filter((f) => !this.folders.includes(f));
   }
 
   list(): string[] {
@@ -105,10 +109,10 @@ export class AllowList {
 
   /** Why an already resolved folder may not be on the list, if it may not. */
   private refusal(real: string): string | undefined {
+    if (real === sep) return "The filesystem root cannot be allowed.";
     if (!absolutePath.safeParse(real).success || resolve(real) !== real) {
       return `Not a plain absolute path: ${real}`;
     }
-    if (real === sep) return "The filesystem root cannot be allowed.";
     if (real === tryCanonical(this.home)) {
       return "The home folder itself cannot be allowed; allow a folder inside it.";
     }
@@ -182,18 +186,26 @@ export class AllowList {
    * another process). Change events are backed by a poll, so a removal always
    * arrives. A file that can no longer be read empties the list: it fails closed.
    */
-  watch(onChange: () => void, onError: (error: Error) => void = () => {}): () => void {
+  watch(
+    onChange: (refused: string[]) => void,
+    onError: (error: Error, emptied: boolean) => void = () => {},
+    options: { events?: boolean; pollMs?: number } = {},
+  ): () => void {
     const dir = dirname(this.path);
     const name = basename(this.path);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let watcher: ReturnType<typeof watch> | undefined;
     let seen = this.fingerprint();
+    // Reloads run one at a time, so an older read can never land after a newer one.
+    let chain: Promise<void> = Promise.resolve();
     const reload = () => {
-      seen = this.fingerprint();
-      this.load().then(onChange, (error: Error) => {
-        this.folders = [];
-        onError(error);
-        onChange();
+      chain = chain.then(() => {
+        seen = this.fingerprint();
+        return this.load().then(onChange, (error: Error) => {
+          this.folders = [];
+          onError(error, true);
+          onChange([]);
+        });
       });
     };
     const soon = () => {
@@ -201,15 +213,18 @@ export class AllowList {
       timer = setTimeout(reload, 50);
     };
     try {
-      watcher = watch(dir, (_event, file) => {
-        if (!file || file === name) soon();
-      });
+      if (options.events !== false) {
+        watcher = watch(dir, (_event, file) => {
+          if (!file || file === name) soon();
+        });
+      }
     } catch (error) {
-      onError(error as Error);
+      // Not fatal: the poll below still picks up every change.
+      onError(error as Error, false);
     }
     const poll = setInterval(() => {
       if (this.fingerprint() !== seen) soon();
-    }, POLL_MS);
+    }, options.pollMs ?? POLL_MS);
     return () => {
       if (timer) clearTimeout(timer);
       clearInterval(poll);

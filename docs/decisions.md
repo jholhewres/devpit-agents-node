@@ -198,3 +198,12 @@ ADRs in `docs/adr/`. Newest last.
   - The running node re-reads the file on change events and on a 2 s poll.
     A file it cannot read empties the list (fail closed) and is logged.
   - A refusal names the path as asked, not where its links lead.
+- 2026-12-11 · Allow-list, delta review:
+  - A `..` after a missing name is refused. The kernel would resolve it
+    only once the name exists, through links not known now.
+  - Reloads run one at a time.
+  - Hand-written entries that are refused are logged.
+  - A failed watch start falls back to the poll and says so.
+  - Accepted: `canonical()` has its own walk instead of the one in
+    files.ts. That walk enforces node-file ownership rules, which do not
+    apply to project folders.

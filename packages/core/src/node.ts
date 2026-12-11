@@ -82,17 +82,23 @@ export class DevpitNode {
 
   async start(): Promise<void> {
     await this.settings.load();
-    await this.allowList.load();
+    const refused = await this.allowList.load();
+    if (refused.length) this.log.warn("ignored allow-list entries", { refused: refused.length });
     this.detected = await (this.options.detect ?? (() => defaultDetect()))();
     this.unwatch = this.allowList.watch(
-      () => {
+      (refused) => {
         this.log.info("allow-list changed", { folders: this.allowList.list().length });
+        if (refused.length)
+          this.log.warn("ignored allow-list entries", { refused: refused.length });
         this.sendSettings();
       },
-      (error) => {
-        this.log.warn("could not read the allow-list; no folder is allowed until it is fixed", {
-          error: error.message,
-        });
+      (error, emptied) => {
+        this.log.warn(
+          emptied
+            ? "could not read the allow-list; no folder is allowed until it is fixed"
+            : "cannot watch the allow-list for changes; checking it every 2 s",
+          { error: error.message },
+        );
       },
     );
     this.connection.start();
