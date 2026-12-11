@@ -636,3 +636,6 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · A session's transcripts are read only under its CLI's own config
   dir (`$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` of the node's
   HOME), so a node run with another config dir still reads its sessions' replies.
+- 2026-12-11 · A tool error with no text reaches the CLI as "<tool> failed:
+  <message> (<code>)", never as an empty result (Claude Code shows an empty
+  error as "Unknown error"); a data tool's refusal stays marked as data.

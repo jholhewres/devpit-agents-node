@@ -89,6 +89,13 @@ const rpcError = (id: RpcId, code: number, message: string) => ({
 });
 const rpcResult = (id: RpcId, result: unknown) => ({ jsonrpc: "2.0" as const, id, result });
 
+/** The text of an error that came without one: its code and message, never empty. */
+function refusalText(tool: string, error: ErrorInfo | undefined): string {
+  return error
+    ? `${tool} failed: ${error.message} (${error.code})`
+    : `${tool} failed, and devpit Agents gave no reason.`;
+}
+
 export const errorOutcome = (message: string, code = "tool_error"): ToolOutcome => ({
   ok: false,
   content: [{ type: "text", text: message }],
@@ -458,8 +465,13 @@ export class McpServer {
           }
         }
         const data = outcome.data || TOOLS[name].data;
+        // An error with no text reads as "Unknown error" to the CLI: its reason goes in the text.
+        const content =
+          !outcome.ok && !outcome.content.some((c) => c.text.trim())
+            ? [{ type: "text" as const, text: refusalText(name, outcome.error) }]
+            : outcome.content;
         return rpcResult(id, {
-          content: outcome.content.map((c) => ({
+          content: content.map((c) => ({
             type: "text",
             // An error from a data tool may still carry its text: marked either way.
             text: data ? markData(c.text, `devpit:${name}`) : c.text,
