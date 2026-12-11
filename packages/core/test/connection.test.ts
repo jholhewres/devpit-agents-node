@@ -20,9 +20,14 @@ afterEach(() => {
   lines.length = 0;
 });
 
-function connect(c: FakeCloud, onMessage: (m: CloudToNode) => void = () => {}) {
+function connect(
+  c: FakeCloud,
+  onMessage: (m: CloudToNode) => void = () => {},
+  extra: Partial<ConstructorParameters<typeof Connection>[0]> = {},
+) {
   const states: ConnectionState[] = [];
   conn = new Connection({
+    ...extra,
     url: c.url,
     token: TOKEN,
     hello: () => ({
@@ -134,6 +139,116 @@ describe("connection", () => {
       data: false,
     });
     expect(await answer).toMatchObject({ type: "tool.result", re: call.id, ok: true });
+  });
+});
+
+describe("queue and timers", () => {
+  const welcome = (re?: string): CloudToNode => ({
+    v: 1,
+    type: "welcome",
+    ...(re ? { re } : {}),
+    nodeId: "n1",
+    accountId: "acc1",
+    heartbeatSec: 30,
+  });
+  const event = (seq: number) => ({
+    v: 1 as const,
+    type: "turn.event" as const,
+    turnId: "t1",
+    seq,
+    event: { kind: "text_delta" as const, text: `m${seq}` },
+  });
+  const delivered = () =>
+    (cloud?.received ?? [])
+      .map((r) => r.message)
+      .filter((m) => m.type === "turn.event")
+      .map((m) => (m.type === "turn.event" ? m.seq : -1));
+
+  test("past the queue limit the oldest messages are dropped, the rest flush in order", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h) => {
+        hello = h.id;
+        return undefined;
+      },
+    });
+    connect(cloud, () => {}, { queueLimit: 2 });
+    await until(() => hello !== undefined);
+    for (const seq of [0, 1, 2]) conn?.send(event(seq));
+    cloud.send(welcome(hello));
+    await until(() => delivered().length === 2);
+    expect(delivered()).toEqual([1, 2]);
+  });
+
+  test("the offline queue is also bounded by size", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h) => {
+        hello = h.id;
+        return undefined;
+      },
+    });
+    connect(cloud, () => {}, { queueBytes: 300 });
+    await until(() => hello !== undefined);
+    for (const seq of [0, 1, 2, 3, 4]) conn?.send(event(seq));
+    cloud.send(welcome(hello));
+    await until(() => delivered().length > 0);
+    await sleep(50);
+    expect(delivered().length).toBeLessThan(5);
+    expect(delivered().at(-1)).toBe(4);
+  });
+
+  test("a request that timed out while offline is not sent after the welcome", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h) => {
+        hello = h.id;
+        return undefined;
+      },
+    });
+    connect(cloud);
+    await until(() => hello !== undefined);
+    const call = {
+      v: 1 as const,
+      type: "tool.call" as const,
+      process: { category: "assistant" as const, agentId: "a1" },
+      tool: "agents_list",
+      args: {},
+    };
+    await expect(conn?.request(call, 20)).rejects.toThrow("timeout");
+    cloud.send(welcome(hello));
+    conn?.send(event(0));
+    await until(() => delivered().length === 1);
+    expect(cloud.received.some((r) => r.message.type === "tool.call")).toBe(false);
+  });
+
+  test("a refused node connects again when started again", async () => {
+    let refuse = true;
+    cloud = new FakeCloud({
+      onHello: (h) =>
+        refuse
+          ? { v: 1, type: "refused", ...(h.id ? { re: h.id } : {}), reason: "revoked" }
+          : welcome(h.id),
+    });
+    connect(cloud);
+    await until(() => conn?.current.kind === "refused");
+    refuse = false;
+    conn?.start();
+    await until(() => conn?.online === true);
+    expect(cloud.connections).toBe(2);
+  });
+
+  test("a ping before the welcome does not stretch the welcome deadline", async () => {
+    cloud = new FakeCloud({
+      onHello: (_h, c) => {
+        setTimeout(() => c.send({ v: 1, type: "ping", id: "p1" }), 10);
+        return undefined;
+      },
+    });
+    connect(cloud, () => {}, { welcomeTimeoutMs: 150 });
+    await cloud.waitFor("pong");
+    // The node gives up on the silent cloud at its welcome deadline and dials again.
+    await until(() => cloud !== undefined && cloud.connections >= 2, 2000);
   });
 });
 

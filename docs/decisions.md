@@ -137,3 +137,13 @@ ADRs in `docs/adr/`. Newest last.
   s up to 30 s). Messages sent while offline wait in a bounded queue until the
   next `welcome`; messages from a replaced socket are ignored; a `refused`
   stops reconnecting until the node is started again.
+- 2026-12-11 · Connection hardening from the item 6 review:
+  - the offline queue is bounded by 1000 messages and by 8 Mi characters of
+    encoded JSON, dropping the oldest first;
+  - a request that timed out leaves the queue;
+  - a refused connection starts again only when asked;
+  - before welcome, only the welcome deadline counts;
+  - message ids come from `crypto.randomUUID()`, so the core keeps no module
+    state.
+  The token goes only to the cloud the node was paired with; `run` enforces
+  that (item 9).

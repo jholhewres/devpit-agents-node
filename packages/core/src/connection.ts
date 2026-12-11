@@ -41,6 +41,8 @@ export type ConnectionOptions = {
   random?: () => number;
   /** Most messages kept while offline; the oldest are dropped past it. */
   queueLimit?: number;
+  /** Ceiling of the offline queue in characters of encoded JSON (default 8 Mi). */
+  queueBytes?: number;
   /** How long to wait for the first message (welcome) after the socket opens. */
   welcomeTimeoutMs?: number;
   createSocket?: SocketFactory;
@@ -50,8 +52,9 @@ const defaultFactory: SocketFactory = (url, headers) =>
   // Bun's WebSocket client accepts headers on the upgrade request.
   new WebSocket(url, { headers } as unknown as string[]);
 
-let counter = 0;
-const nextId = () => `n${Date.now().toString(36)}${(counter++).toString(36)}`;
+const nextId = () => `n${crypto.randomUUID().replaceAll("-", "")}`;
+
+const QUEUE_BYTES = 8 * 1024 * 1024;
 
 /**
  * The node's outbound WebSocket to the cloud: hello on open, welcome or
@@ -61,7 +64,9 @@ const nextId = () => `n${Date.now().toString(36)}${(counter++).toString(36)}`;
 export class Connection {
   private socket: WebSocket | undefined;
   private state: ConnectionState = { kind: "idle" };
-  private queue: Outgoing[] = [];
+  /** Encoded while offline, so the byte ceiling counts what will be sent. */
+  private queue: { id?: string; data: string }[] = [];
+  private queuedBytes = 0;
   private pending = new Map<string, Pending>();
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,7 +87,8 @@ export class Connection {
   }
 
   start(): void {
-    if (this.state.kind !== "idle" && this.state.kind !== "stopped") return;
+    // A refused node starts again only when asked, e.g. after pairing again.
+    if (!["idle", "stopped", "refused"].includes(this.state.kind)) return;
     this.connect();
   }
 
@@ -104,12 +110,17 @@ export class Connection {
       this.write(message);
       return;
     }
-    this.queue.push(message);
+    const data = encodeNodeToCloud(message);
+    this.queue.push({ ...(message.id ? { id: message.id } : {}), data });
+    this.queuedBytes += data.length;
     const limit = this.options.queueLimit ?? 1000;
-    if (this.queue.length > limit) {
-      const dropped = this.queue.splice(0, this.queue.length - limit);
-      this.log.warn("send queue full, dropped oldest messages", { dropped: dropped.length });
+    const byteLimit = this.options.queueBytes ?? QUEUE_BYTES;
+    let dropped = 0;
+    while (this.queue.length > limit || (this.queuedBytes > byteLimit && this.queue.length > 1)) {
+      this.queuedBytes -= (this.queue.shift() as { data: string }).data.length;
+      dropped++;
     }
+    if (dropped) this.log.warn("send queue full, dropped oldest messages", { dropped });
   }
 
   /** Sends a request and resolves with the cloud message whose `re` is its id. */
@@ -118,11 +129,20 @@ export class Connection {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        // A request nobody waits for any more is not sent after a reconnect.
+        this.dropQueued(id);
         reject(new Error("timeout"));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.send({ ...message, id } as Outgoing);
     });
+  }
+
+  private dropQueued(id: string): void {
+    const index = this.queue.findIndex((q) => q.id === id);
+    if (index === -1) return;
+    this.queuedBytes -= this.queue[index]?.data.length ?? 0;
+    this.queue.splice(index, 1);
   }
 
   private setState(state: ConnectionState): void {
@@ -157,6 +177,7 @@ export class Connection {
     let welcomed = false;
 
     socket.onopen = () => {
+      if (socket !== this.socket) return;
       this.armDeadTimer(this.options.welcomeTimeoutMs ?? 15_000);
       socket.send(
         encodeNodeToCloud({
@@ -179,7 +200,8 @@ export class Connection {
         return;
       }
       const message = decoded.message;
-      this.armDeadTimer(this.heartbeatMs * 2.5);
+      // Before welcome only the welcome deadline counts; a ping cannot stretch it.
+      if (welcomed) this.armDeadTimer(this.heartbeatMs * 2.5);
       switch (message.type) {
         case "welcome":
           welcomed = true;
@@ -257,7 +279,8 @@ export class Connection {
   private flush(): void {
     const queued = this.queue;
     this.queue = [];
-    for (const message of queued) this.write(message);
+    this.queuedBytes = 0;
+    for (const { data } of queued) this.socket?.send(data);
   }
 
   private scheduleReconnect(): void {
