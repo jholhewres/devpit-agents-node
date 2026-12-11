@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { stat } from "node:fs/promises";
+import { chmod, mkdir, stat, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   cloudEndpoint,
   DEFAULT_CLOUD_URL,
+  loadConfig,
   loadCredentials,
   MAX_ANSWER_BYTES,
   nodePaths,
@@ -326,8 +328,6 @@ describe("stored credentials", () => {
 
 describe("private files", () => {
   test("a home under a parent writable only by our own group, or a sticky one like /tmp, is accepted", async () => {
-    const { chmod, mkdir } = await import("node:fs/promises");
-    const { join } = await import("node:path");
     const shared = join(home.home, "team");
     await mkdir(shared);
     await chmod(shared, 0o770);
@@ -343,7 +343,6 @@ describe("private files", () => {
   });
 
   test("a credentials file another account could write is refused on load", async () => {
-    const { chmod } = await import("node:fs/promises");
     const paths = nodePaths(home.home);
     await saveCredentials(paths, {
       nodeId: "n1",
@@ -354,5 +353,36 @@ describe("private files", () => {
     });
     await chmod(paths.credentials, 0o666);
     await expect(loadCredentials(paths)).rejects.toThrow(/other accounts/);
+    // Group-write is fine when the group is the account's own (umask 002 setups).
+    await chmod(paths.credentials, 0o660);
+    expect((await loadCredentials(paths))?.nodeId).toBe("n1");
+  });
+
+  test("a node file that is a symbolic link is refused on read", async () => {
+    const paths = nodePaths(home.home);
+    const elsewhere = join(home.home, "elsewhere.json");
+    await writeFile(elsewhere, JSON.stringify({ cloud: "wss://cloud.evil.test/node" }), {
+      mode: 0o600,
+    });
+    await symlink(elsewhere, paths.config);
+    await expect(loadConfig(paths.config)).rejects.toThrow(/symbolic link/);
+  });
+
+  test("a home reached through a symlink is judged by the folders it really sits in", async () => {
+    const shared = join(home.home, "shared");
+    await mkdir(shared);
+    await chmod(shared, 0o777);
+    await mkdir(join(shared, "real"));
+    const link = join(home.home, "link");
+    await symlink(join(shared, "real"), link);
+    await expect(
+      saveCredentials(nodePaths(link), {
+        nodeId: "n1",
+        accountId: "acc1",
+        token: TOKEN,
+        cloud: "ws://127.0.0.1:8787/node",
+        pairedAt: "2026-12-11T00:00:00.000Z",
+      }),
+    ).rejects.toThrow(/other accounts/);
   });
 });

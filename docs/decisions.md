@@ -115,3 +115,9 @@ ADRs in `docs/adr/`. Newest last.
     when private files are written. Allowed parents: sticky ones such as
     `/tmp`, and group-writable ones whose group is the account's own;
   - grant and poll requests go only to the base the paired cloud names.
+- 2026-12-11 · Node files are read through one open with `O_NOFOLLOW`, and
+  the checked handle is the one read. A symlinked node file is refused. The
+  parent-folder check walks the home's real path. A group-writable file or
+  folder is accepted when its group is the account's primary group (umask 002
+  setups). Accepted risk: on systems without user-private groups, that group
+  may be shared.

@@ -1,15 +1,15 @@
-import type { Stats } from "node:fs";
-import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { chmod, mkdir, open, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /**
- * Whether another account could replace what a directory holds: it is owned
- * by someone other than this account or root, or writable by others without
- * the sticky bit (a group-writable one is fine when the group is our own).
+ * Whether another account could change a file or directory: it is owned by
+ * someone other than this account or root, or writable by others (a sticky
+ * directory such as /tmp is fine, and so is group-write when the group is our own).
  */
 function openToOthers(info: Stats, uid: number, gid: number): boolean {
   if (info.uid !== uid && info.uid !== 0) return true;
-  if (info.mode & 0o1000) return false;
+  if (info.isDirectory() && info.mode & 0o1000) return false;
   if (info.mode & 0o002) return true;
   return (info.mode & 0o020) !== 0 && info.gid !== gid;
 }
@@ -33,7 +33,8 @@ async function privateDir(dir: string): Promise<void> {
     }
     await chmod(dir, 0o700);
   }
-  for (let parent = dirname(dir); ; parent = dirname(parent)) {
+  // The real path: a symlinked or relative home is judged by the folders it really sits in.
+  for (let parent = dirname(await realpath(dir)); ; parent = dirname(parent)) {
     if (openToOthers(await stat(parent), uid, gid)) {
       throw new Error(
         `${parent} can be changed by other accounts; refusing to keep private files under it.`,
@@ -59,16 +60,25 @@ export async function writePrivateFile(path: string, data: string): Promise<void
 export async function readJson(path: string): Promise<unknown | undefined> {
   let text: string;
   try {
-    const info = await stat(path);
-    if (
-      process.getuid &&
-      ((info.uid !== process.getuid() && info.uid !== 0) || info.mode & 0o022)
-    ) {
-      throw new Error(`${path} can be changed by other accounts; refusing to read it`);
+    // One open, no symlink: the file checked is the file read.
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const info = await handle.stat();
+      if (
+        process.getuid &&
+        process.getgid &&
+        openToOthers(info, process.getuid(), process.getgid())
+      ) {
+        throw new Error(`${path} can be changed by other accounts; refusing to read it`);
+      }
+      text = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
     }
-    text = await readFile(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    if (code === "ELOOP") throw new Error(`${path} is a symbolic link; refusing to read it`);
     throw error;
   }
   try {
