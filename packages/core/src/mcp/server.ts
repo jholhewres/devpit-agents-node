@@ -70,7 +70,8 @@ export type McpServerOptions = {
 };
 
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const MAX_BODY = 1024 * 1024;
+/** The largest request body either listener takes. */
+export const MAX_BODY = 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 const rpcRequest = z.object({

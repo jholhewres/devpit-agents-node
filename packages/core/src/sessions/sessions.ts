@@ -329,7 +329,7 @@ export class Sessions {
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, now.question);
       // Held behind a startup menu when the node stopped: the brief still waits to go.
-      if (!live.briefed) this.briefWhenReady(live).catch(() => {});
+      if (!live.briefed) setTimeout(() => this.briefWhenReady(live).catch(() => {}), 1000).unref();
     }
     this.watch();
   }

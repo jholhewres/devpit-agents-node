@@ -1,7 +1,7 @@
 import { chmod, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { privateDir } from "../files.ts";
-import type { McpServer } from "../mcp/server.ts";
+import { MAX_BODY, type McpServer } from "../mcp/server.ts";
 
 /**
  * The node's private Unix socket for sessions: their devpit MCP and hooks.
@@ -34,7 +34,7 @@ export class SessionChannel {
     await rm(path, { force: true });
     this.server = Bun.serve({
       unix: path,
-      maxRequestBodySize: 1024 * 1024,
+      maxRequestBodySize: MAX_BODY,
       fetch: (req) => this.mcp.handle(req, "unix"),
     });
     await chmod(path, 0o600);
