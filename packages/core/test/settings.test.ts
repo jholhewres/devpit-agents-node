@@ -118,8 +118,9 @@ describe("settings", () => {
   });
 
   test("the node writes its state for status, without the token", async () => {
-    await until(() => Bun.file(nodePaths(home.home).state).size > 0);
-    const state = await readRuntimeState(nodePaths(home.home).state);
+    const { state: path } = nodePaths(home.home);
+    await eventually(async () => (await readRuntimeState(path))?.connection === "online");
+    const state = await readRuntimeState(path);
     expect(state).toMatchObject({ pid: process.pid, connection: "online", nodeId: "n1" });
     expect(await Bun.file(nodePaths(home.home).state).text()).not.toContain("SECRET");
   });

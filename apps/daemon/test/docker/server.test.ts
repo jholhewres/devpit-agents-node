@@ -18,6 +18,8 @@ import { fakeClaudeE2e } from "../fake-claude-e2e.ts";
  */
 const enabled = process.env.DEVPIT_TEST_DOCKER === "1";
 const from = process.env.DEVPIT_TEST_FROM;
+/** A folder with the published files of this version, to try those and not a build of the code here. */
+const published = process.env.DEVPIT_TEST_RELEASE;
 const first = from ? readFileSync(join(from, "VERSION"), "utf8").trim() : pkg.version;
 const next = from ? pkg.version : "99.0.0";
 const root = new URL("../../../../", import.meta.url).pathname;
@@ -84,9 +86,16 @@ beforeAll(async () => {
       join(dir, out),
       ...version,
     ]);
-  if (from) local(["cp", "-rL", from, join(dir, "first")]);
-  else release("first");
-  release("next", ["--version", next]);
+  // Of this version, what was published when it is given.
+  const own = (out: string) =>
+    published ? void local(["cp", "-rL", published, join(dir, out)]) : void release(out);
+  if (from) {
+    local(["cp", "-rL", from, join(dir, "first")]);
+    own("next");
+  } else {
+    own("first");
+    release("next", ["--version", next]);
+  }
   // A release that installs and says its version, but whose node does not stay up.
   await mkdir(join(dir, "broken"));
   const broken = `#!/bin/sh\n[ "$1" = --version ] && echo 99.0.1 && exit 0\nexit 1\n`;
@@ -193,6 +202,8 @@ describe.if(enabled)("a clean Ubuntu server", () => {
       cli: "claude",
       purpose: "task",
       brief: "Say hello",
+      // An agent's would wait while the computer these containers share is loaded.
+      priority: "operator",
       mcp: { servers: [], loadCliServers: false },
     });
     await eventually(async () => (await idle()) > 0, 30_000, 500);

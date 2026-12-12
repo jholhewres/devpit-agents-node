@@ -978,10 +978,12 @@ describe.if(hasTmux)("looking after sessions", () => {
     await until(() => lastState() === "idle", 10_000);
     await sessions.detach();
     sessions = newSessions();
-    const told = cloud.messages("session.state").length;
+    const told = states().length;
     await sessions.restore();
-    await until(() => cloud.messages("session.state").length > told);
-    expect(lastState()).toBe("idle");
+    // Its turn may still have been running when the node stopped: it is told busy, then idle.
+    const since = () => states().slice(told);
+    await until(() => since().at(-1)?.state === "idle", 10_000);
+    expect(since().map((m) => m.state)).not.toContain("waiting");
   }, 40_000);
 
   test("a message tmux may still type is not typed again: the operator is told", async () => {

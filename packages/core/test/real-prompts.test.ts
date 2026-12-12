@@ -143,7 +143,8 @@ STEPS.push({
 });
 STEPS.push(
   {
-    ask: "Read, the file OUTSIDE/info.txt",
+    // Named as the CLI's own: an MCP server of the operator's may have one that reads too.
+    ask: "Read, your own tool for files and none of an MCP server's, on the file OUTSIDE/info.txt",
     told: { tool: "Read", file: "OUTSIDE/info.txt", why: { level: "ask", rule: "outside_folder" } },
     kind: "read",
   },
