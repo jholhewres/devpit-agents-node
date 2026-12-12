@@ -64,6 +64,7 @@ import {
   closeSurely,
   keepRoot,
   paneRoot,
+  RECORD,
   SESSION_DIR,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn } from "./closed.ts";
@@ -80,6 +81,8 @@ import { stripControl, typedText } from "./text.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** Whether a name in the sessions' folder may be a session's: programs can put others there. */
+export const isSessionId = (name: string): boolean => ID.test(name);
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
 const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
@@ -304,8 +307,10 @@ export class Sessions {
   private detached = false;
   /** Sessions a starting node closes, which it never had as its own. */
   private readonly leaving = new Set<string>();
-  /** Sessions a starting node may take back, once tmux answers. */
+  /** Sessions of the node before this one, until each is taken back or being ended. */
   private readonly unsettled = new Set<string>();
+  /** The conversations of sessions that are neither live nor kept as closed yet. */
+  private readonly held = new Map<string, string>();
   /** Sessions being closed, which takes the CLI some seconds. */
   private readonly closing = new Set<Promise<void>>();
   private modes?: { bin: string; modes: Promise<string[]> };
@@ -492,25 +497,30 @@ export class Sessions {
   async restore(): Promise<void> {
     // The allow-list decides which sessions come back: it must be read first.
     await this.options.node.load();
-    try {
-      await this.channel.open();
-    } catch (error) {
-      // Sessions cannot run without it; the rest of the node still does.
-      this.log.error("cannot open the sessions' private socket; no session runs", {
-        error: (error as Error).message,
-      });
-      return;
-    }
-    let ids: string[] = [];
-    try {
-      ids = await readdir(this.options.sessionsDir);
-    } catch {
-      return;
-    }
+    const channel = await this.channel.open().then(
+      () => true,
+      (error: Error) => {
+        // Sessions cannot run without it; those no longer allowed still end.
+        this.log.error("cannot open the sessions' private socket; no session runs", {
+          error: error.message,
+        });
+        return false;
+      },
+    );
+    const known = (id: string) => ID.test(id) && !this.live.has(id) && !this.leaving.has(id);
+    const folders = await readdir(this.options.sessionsDir).catch(() => [] as string[]);
+    const ids = new Set(folders.filter(known));
+    // Held from here on: no start may take the id of one that may still run.
+    for (const id of ids) this.unsettled.add(id);
     const running = await this.options.tmux.panes();
-    if (!running) {
+    // One that lost its folder is still a session that runs.
+    for (const name of running?.keys() ?? [])
+      if (known(name.slice("dp-".length))) ids.add(name.slice("dp-".length));
+    for (const id of ids) this.unsettled.add(id);
+    if (running) for (const id of this.unsettled) if (!ids.has(id)) this.unsettled.delete(id);
+    if (!running) this.log.error("tmux does not answer; the sessions are taken back once it does");
+    if (!running || !channel) {
       // Its silence does not make a session lost: their files stay as they are until it answers.
-      this.log.error("tmux does not answer; the sessions are taken back once it does");
       this.clock.after(30_000, () => {
         if (!this.detached)
           this.restore().catch((error: Error) =>
@@ -518,17 +528,23 @@ export class Sessions {
           );
       });
     }
-    this.unsettled.clear();
     const { ceiling } = await this.options.permissions.get();
     this.noteCeiling(ceiling);
+    const records = new Map<string, z.infer<typeof meta>>();
+    for (const id of ids) {
+      const path = join(this.options.sessionsDir, id, RECORD);
+      const data = meta.safeParse(await readJson(path).catch(() => undefined));
+      if (!data.success) continue;
+      records.set(id, data.data);
+      // All of them before any session may speak, so none names another's.
+      if (data.data.transcript) this.held.set(id, data.data.transcript);
+    }
     // Ended side by side: one that will not go holds up no other.
     const ending: Promise<unknown>[] = [];
     for (const id of ids) {
-      if (!ID.test(id) || this.live.has(id) || this.leaving.has(id)) continue;
-      const dir = join(this.options.sessionsDir, id);
       const name = `dp-${id}`;
-      const data = meta.safeParse(await readJson(join(dir, "meta.json")).catch(() => undefined));
-      const start = data.success ? sessionStartSchema.safeParse(data.data.start) : undefined;
+      const data = records.get(id);
+      const start = data && sessionStartSchema.safeParse(data.start);
       const pane = running?.get(name);
       const open = !running || pane !== undefined;
       const ended = (reason: EndReason) =>
@@ -539,27 +555,26 @@ export class Sessions {
           reason,
           tail: "",
         });
-      if (!data.success || !start?.success) {
+      if (!data || !start?.success) {
         // What a late hook or state write left behind after its session ended, or one
         // whose record was spoiled: nothing says it is allowed, so it is not.
-        if (pane) this.log.warn("session's record cannot be read; ended", { sessionId: id });
+        if (open) this.log.warn("session's record cannot be read; ended", { sessionId: id });
         ending.push(
           this.endLeft(id, pane, true, async () => {
-            if (pane) ended("stopped");
+            if (open) ended("stopped");
           }),
         );
         continue;
       }
       const allowed = this.options.node.allowList.check(start.data.folder).ok;
       // Its MCP proxy and hooks reach only the socket it was started with.
-      const reachable = data.data.channel === this.channel.path;
+      const reachable = data.channel === this.channel.path;
       // One started before levels ran at default.
-      const permitted = !above(data.data.level ?? "default", ceiling);
+      const permitted = !above(data.level ?? "default", ceiling);
       // Paired again with another account: what the first one opened is not the second's.
-      const foreign = (data.data.accountId ?? this.options.accountId) !== this.options.accountId;
+      const foreign = (data.accountId ?? this.options.accountId) !== this.options.accountId;
       const revoked = foreign || !allowed || !permitted;
-      const transcript =
-        data.data.transcript && (await this.conversationFile(data.data.transcript, id));
+      const transcript = data.transcript && (await this.conversationFile(data.transcript, id));
       if (revoked || (running && (!pane || !reachable))) {
         this.log.warn(
           foreign
@@ -575,25 +590,22 @@ export class Sessions {
         );
         ending.push(
           this.endLeft(id, pane, revoked, async () => {
-            if (foreign) return;
-            await this.keepClosed(start.data, transcript);
-            ended(open ? "stopped" : "lost");
+            // Kept as the other account's: so nobody's here, and no session's to take.
+            await this.keepClosed(start.data, transcript, data.accountId);
+            if (!foreign) ended(open ? "stopped" : "lost");
           }),
         );
         continue;
       }
-      // What may go on waits for tmux to answer.
-      if (!running) {
-        this.unsettled.add(id);
-        continue;
-      }
+      // What may go on waits for tmux to answer, and for the socket it talks through.
+      if (!running || !channel) continue;
       const last = await this.lastState(id);
       this.live.set(id, {
         work: this.supervisor.adopt("session", id, start.data.agentId),
         start: start.data,
         name,
-        token: data.data.token,
-        brief: data.data.brief,
+        token: data.token,
+        brief: data.brief,
         state: last.state,
         ...(last.question ? { question: last.question } : {}),
         // The idle clock starts again: what the operator typed before is not known.
@@ -604,7 +616,7 @@ export class Sessions {
         requests: new PermissionRequests(),
         ...(transcript ? { transcript } : {}),
         // One started before levels ran at default.
-        level: data.data.level ?? "default",
+        level: data.level ?? "default",
         ending: false,
         stopRequested: false,
         startedAt: Date.now(),
@@ -612,8 +624,10 @@ export class Sessions {
         typing: Promise.resolve(),
         saving: Promise.resolve(),
       });
+      this.unsettled.delete(id);
+      this.held.delete(id);
       // Granted once it is tracked, so no hook it sends is lost; one sent before is kept on disk.
-      this.options.mcp.grant(this.identity(start.data), data.data.token);
+      this.options.mcp.grant(this.identity(start.data), data.token);
       const late = await this.missedHook(id);
       const now = late ?? last;
       const live = this.live.get(id) as Live;
@@ -647,9 +661,11 @@ export class Sessions {
       if (!done) return;
       this.logLeft(sessionId, done, revoked);
       await closed();
-      await rm(dir, { recursive: true, force: true });
+      this.held.delete(sessionId);
+      await this.discard(sessionId, done, revoked);
     };
     this.leaving.add(sessionId);
+    this.unsettled.delete(sessionId);
     const run = end()
       .catch((error: Error) =>
         this.log.error("session end failed", { sessionId, error: error.message }),
@@ -660,6 +676,18 @@ export class Sessions {
       });
     this.closing.add(run);
     return run;
+  }
+
+  /**
+   * Removes what the node kept of a closed session. While a process of one no
+   * longer allowed still runs, its empty folder stays: the next node to start
+   * finds no record in it, and ends what is left.
+   */
+  private async discard(sessionId: string, closed: Closed, revoked: boolean): Promise<void> {
+    const dir = join(this.options.sessionsDir, sessionId);
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (revoked && (closed.stuck.length || closed.left.length))
+      await mkdir(dir, { recursive: true, mode: 0o700 }).catch(() => {});
   }
 
   /** Says which processes of a closed session still run, and whether they should. */
@@ -943,7 +971,7 @@ export class Sessions {
         ),
       );
       await writePrivateFile(
-        join(dir, "meta.json"),
+        join(dir, RECORD),
         JSON.stringify({
           start,
           token,
@@ -1141,7 +1169,7 @@ export class Sessions {
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
     if (transcript && transcript !== s.transcript && (await this.takeTranscript(s, transcript))) {
       await writePrivateFile(
-        join(this.options.sessionsDir, s.start.sessionId, "meta.json"),
+        join(this.options.sessionsDir, s.start.sessionId, RECORD),
         JSON.stringify({
           start: s.start,
           token: s.token,
@@ -1439,10 +1467,11 @@ export class Sessions {
     const others = (await this.options.closed?.others(sessionId)) ?? [];
     for (const s of this.live.values())
       if (s.start.sessionId !== sessionId && s.transcript) others.push(s.transcript);
+    for (const [id, transcript] of this.held) if (id !== sessionId) others.push(transcript);
     const conversation = conversationIn(real);
     let taken = others.some((other) => conversationIn(other) === conversation);
     const file = await stat(real).catch(() => undefined);
-    if (!taken && file && file.nlink > 1) {
+    if (!taken && file) {
       const files = await Promise.all(others.map((other) => stat(other).catch(() => undefined)));
       taken = files.some((other) => other?.ino === file.ino && other.dev === file.dev);
     }
@@ -1574,11 +1603,15 @@ export class Sessions {
   }
 
   /** Keeps what opening it again needs, once it ended; nothing when the CLI never said. */
-  private async keepClosed(start: SessionStart, transcript: string | undefined): Promise<void> {
+  private async keepClosed(
+    start: SessionStart,
+    transcript: string | undefined,
+    accountId = this.options.accountId,
+  ): Promise<void> {
     if (!transcript) return;
     await this.options.closed
       ?.keep(start.sessionId, {
-        accountId: this.options.accountId,
+        accountId,
         agentId: start.agentId,
         folder: tryCanonical(start.folder) ?? start.folder,
         cliSessionId: basename(transcript, ".jsonl"),
@@ -1812,7 +1845,7 @@ export class Sessions {
       ...(exitCode !== undefined ? { exitCode } : {}),
       tail: tail ? markData(tail, "devpit:screen") : "",
     });
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await this.discard(s.start.sessionId, closed, how.revoked === true);
     await rm(join(this.endedDir, s.start.sessionId), { force: true }).catch(() => {});
     if (!this.live.size) this.rest();
     this.log.info("session ended", { sessionId: s.start.sessionId, reason });

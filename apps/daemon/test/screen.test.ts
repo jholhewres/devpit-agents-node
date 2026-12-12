@@ -667,6 +667,8 @@ describe("unpair", () => {
       const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
       const folder = join(ctx.paths.sessions, "lost");
       await mkdir(folder, { recursive: true, mode: 0o700 });
+      // Not a session's: any program of one can make it.
+      await mkdir(join(ctx.paths.sessions, "x y"));
       const env = { ...process.env, DEVPIT_SESSION_DIR: folder };
       const lost = Bun.spawn(["sleep", "60"], { env, detached: true });
       const stranger = Bun.spawn(["sleep", "60"], { detached: true });
@@ -679,7 +681,7 @@ describe("unpair", () => {
         expect(await lost.exited).not.toBe(0);
         expect(stranger.killed).toBe(false);
         expect(() => process.kill(stranger.pid, 0)).not.toThrow();
-        expect(await readdir(ctx.paths.sessions)).toEqual([]);
+        expect(await readdir(ctx.paths.sessions)).toEqual(["x y"]);
       } finally {
         panes.mockRestore();
         stranger.kill();

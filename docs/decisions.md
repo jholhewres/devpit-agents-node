@@ -1043,11 +1043,21 @@ ADRs in `docs/adr/`. Newest last.
     node that starts then ends what is no longer allowed and leaves the rest as
     it is; an unpair says how many it is not sure of and keeps their folders.
   - A session's first process (pid, start time, boot id) is written down in its
-    folder as soon as it opens. That, and only a pane still alive, says what may
-    be signalled: a dead pane's pid may be any program's by now.
+    folder as soon as it opens, and read only as a hint: any program of the
+    session can write there. It counts while that process runs with the folder in
+    its own environment (Linux). Else only a pane still alive says what may be
+    signalled: a dead pane's pid may be any program's by now.
+  - What left a revoked session's tree is asked to end once. Whatever is found
+    after that is stopped (SIGSTOP) until a look finds no other, then killed, so
+    none gets away by starting itself again.
   - A starting node ends every session it may not keep, also one tmux no longer
-    lists and one whose record cannot be read, and logs the processes that would
-    not end. An unpair goes by the folders too, and names them.
+    lists, one whose record cannot be read and one that lost its folder, and does
+    so without its socket too. It logs the processes that would not end and keeps
+    the session's folder, empty, for the next start to try again. An unpair goes
+    by the folders too, and names them.
+  - Limit accepted: programs of a session run as the operator, so one can copy a
+    conversation's file, clear its own environment or write in the node's folder.
+    These checks keep mistakes and simple tricks out; they are no sandbox.
   - A request's token is looked at again once its body was read: one sent before
     a revocation and finished after it does nothing.
   - Which conversation a session is in comes from its hooks, which any program

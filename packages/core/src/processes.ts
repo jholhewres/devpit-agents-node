@@ -176,7 +176,7 @@ export async function gone<T extends Root>(list: T[], ms: number): Promise<T[]> 
   return alive(list);
 }
 
-function signal(list: Root[], name: "SIGTERM" | "SIGKILL"): void {
+function signal(list: Root[], name: "SIGTERM" | "SIGSTOP" | "SIGKILL"): void {
   for (const p of alive(list)) {
     if (spared(p.pid)) continue;
     try {
@@ -205,6 +205,23 @@ export async function endProcesses(
   if (!more.size) return [];
   signal([...more.values()], "SIGKILL");
   return gone([...more.values()], 2000);
+}
+
+/**
+ * Ends processes that would only start again if asked to: each one found is
+ * held still, until a look finds no other, and then all go at once. Answers
+ * the ones that run even so.
+ */
+export async function endHeld(look: () => Promise<Proc[]>): Promise<Proc[]> {
+  const held = new Map<string, Proc>();
+  for (let looks = 0; looks < 50; looks++) {
+    const more = (await look()).filter((p) => !held.has(`${p.pid} ${p.started}`));
+    if (!more.length) break;
+    signal(more, "SIGSTOP");
+    for (const p of more) held.set(`${p.pid} ${p.started}`, p);
+  }
+  signal([...held.values()], "SIGKILL");
+  return gone([...held.values()], 2000);
 }
 
 /** This start of the computer: pids and start times of another mean nothing now. */

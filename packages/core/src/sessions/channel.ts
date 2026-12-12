@@ -30,8 +30,8 @@ export class SessionChannel {
   private async listen(): Promise<void> {
     const dir = await privateDir(dirname(this.path));
     const path = join(dir, basename(this.path));
-    // A socket a node left when it did not stop cleanly; the folder is the node's own.
-    await rm(path, { force: true });
+    // A socket a node left when it did not stop cleanly, or whatever a session put there.
+    await rm(path, { recursive: true, force: true });
     this.server = Bun.serve({
       unix: path,
       maxRequestBodySize: MAX_BODY,

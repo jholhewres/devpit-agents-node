@@ -6,6 +6,7 @@ import { readJson, writePrivateFile } from "../files.ts";
 import {
   alive,
   bootId,
+  endHeld,
   endProcesses,
   gone,
   matching,
@@ -55,6 +56,9 @@ export function leftBy(dir: string): Promise<Proc[]> {
   return matching("environ", (entries) => entries.includes(`${SESSION_DIR}=${dir}`));
 }
 
+/** In a session's folder: what it was started with, for the next node. */
+export const RECORD = "meta.json";
+
 /** What closed sessions of this node left running. */
 export async function leftRunning(sessionsDir: string): Promise<Proc[]> {
   const start = `${SESSION_DIR}=${join(sessionsDir, "/")}`;
@@ -65,9 +69,9 @@ export async function leftRunning(sessionsDir: string): Promise<Proc[]> {
     return entry !== undefined;
   });
   const left: Proc[] = [];
-  // A session's folder goes when it ends.
+  // A session's record goes when it ends.
   for (const p of found)
-    if (!(await stat(dirs.get(p.pid) ?? "").catch(() => undefined))) left.push(p);
+    if (!(await stat(join(dirs.get(p.pid) ?? "", RECORD)).catch(() => undefined))) left.push(p);
   return left;
 }
 
@@ -102,13 +106,18 @@ export function keepRoot(dir: string, { pid, started }: Root): Promise<void> {
   return writePrivateFile(join(dir, ROOT), JSON.stringify({ pid, started, boot: bootId() }));
 }
 
-/** The one written down: its start time tells it from a later process with its pid. */
+/**
+ * The one written down, only a hint: any program of the session can write
+ * there. It counts while that very process runs with this folder in its own
+ * environment, so on Linux alone.
+ */
 async function rootKept(dir: string | undefined): Promise<Root[]> {
   if (!dir) return [];
   const kept = keptRoot.safeParse(await readJson(join(dir, ROOT)).catch(() => undefined));
   // A pid from before the computer restarted says nothing about this one.
   if (!kept.success || !kept.data.boot || kept.data.boot !== bootId()) return [];
-  return [{ pid: kept.data.pid, started: kept.data.started }];
+  const { pid, started } = kept.data;
+  return (await leftBy(dir)).filter((p) => p.pid === pid && p.started === started);
 }
 
 /** A pane's process, while it runs: a dead pane's pid may be any other program's by now. */
@@ -177,18 +186,19 @@ export async function closePane(
   }
   // Not while its panes are unknown: what runs in the others would be lost with them.
   const silent = panes === undefined || !(await tmux.kill(name));
-  if (!options.dir) return { silent, stuck, left: [] };
-  let left = await leftBy(options.dir);
-  // Again, as one may start another while it is ended.
-  let deaf: Proc[] = [];
-  for (let round = 0; options.revoked && left.length && round < 3; round++) {
+  const { dir } = options;
+  if (!dir) return { silent, stuck, left: [] };
+  if (!options.revoked) return { silent, stuck, left: await leftBy(dir) };
+  // With what they started and their terminal sessions, where one may have hidden the folder.
+  const trees = async () => {
+    const left = await leftBy(dir);
     const all = processes();
-    // With what they started and their terminal sessions, where one may have hidden the folder.
-    const trees = new Map(left.flatMap((p) => treeOf(p, all)).map((p) => [p.pid, p]));
-    deaf = await endProcesses([...trees.values()], options.termMs ?? 5000);
-    left = await leftBy(options.dir);
-  }
-  return { silent, stuck: [...stuck, ...deaf], left };
+    return [...new Map(left.flatMap((p) => treeOf(p, all)).map((p) => [p.pid, p])).values()];
+  };
+  await endProcesses(await trees(), options.termMs ?? 5000);
+  // Asked once: one that answered by starting again is not asked twice.
+  const deaf = await endHeld(trees);
+  return { silent, stuck: [...stuck, ...deaf], left: await leftBy(dir) };
 }
 
 export type CloseLoop = {

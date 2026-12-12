@@ -2,6 +2,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   closeSurely,
+  isSessionId,
   loadCredentials,
   nameOf,
   namesOf,
@@ -43,9 +44,7 @@ async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
   const panes = (await tmux.panes()) ?? new Map<string, never>();
   // Those with a folder too: tmux may not answer, or have lost one that still runs.
-  const folders = (await readdir(ctx.paths.sessions).catch(() => [])).filter(
-    (id) => !id.startsWith("."),
-  );
+  const folders = (await readdir(ctx.paths.sessions).catch(() => [])).filter(isSessionId);
   const ids = new Set([...folders, ...[...panes.keys()].map((name) => name.slice("dp-".length))]);
   const still: string[] = [];
   const closed = await Promise.all(
