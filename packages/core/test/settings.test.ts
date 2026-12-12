@@ -131,7 +131,8 @@ describe("what runs, in the state file", () => {
     const path = nodePaths(home.home).state;
     let turns = 0;
     node.count("turns", () => turns);
-    await until(() => Bun.file(path).size > 0);
+    // It is written while the node still connects, too.
+    await eventually(async () => (await readRuntimeState(path))?.connection === "online");
     const first = await readRuntimeState(path);
     expect(first).toMatchObject({ connection: "online", turns: 0 });
     node.recount();
