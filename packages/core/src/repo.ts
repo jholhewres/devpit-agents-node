@@ -1,4 +1,4 @@
-import { lstat, readdir, stat } from "node:fs/promises";
+import { lstat, opendir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   PROTOCOL_MAJOR,
@@ -51,6 +51,7 @@ const FILTER = /^filter\.(.*)\.(?:clean|smudge|process|required)$/is;
 /** What git opens in a repository's own folder to answer what is asked here. */
 const OPENED = [
   "HEAD",
+  "branches",
   "commondir",
   "config",
   "config.worktree",
@@ -60,8 +61,14 @@ const OPENED = [
   "packed-refs",
   "refs",
   "reftable",
+  "remotes",
   "shallow",
 ];
+/** What git keeps in the folder of its objects: at most 256 folders, and two more. */
+const OBJECTS = /^(?:[0-9a-f]{2}|info|pack)$/;
+/** More than this in there is not git's own. */
+const MAX_OBJECTS = 2000;
+
 /** Refusals logged about one folder at most this often. */
 const LOG_MS = 60_000;
 /** And about this many folders in that time. */
@@ -299,7 +306,13 @@ export class Repositories {
   /** Which file each thing git opens is, and when it last changed, the folders of the objects too. */
   private async stood(gitDir: string, common: string): Promise<string[]> {
     const objects = join(common, "objects");
-    const inside = await readdir(objects).catch(() => []);
+    const inside: string[] = [];
+    let seen = 0;
+    // Read bit by bit: a session may have put millions of files there.
+    for await (const { name } of (await opendir(objects).catch(() => undefined)) ?? []) {
+      if (++seen > MAX_OBJECTS) throw new Error("too much among the repository's objects");
+      if (OBJECTS.test(name)) inside.push(name);
+    }
     const paths = [gitDir, common, ...openedOf(gitDir, common)];
     const all = [...paths, ...inside.map((name) => join(objects, name))].map(async (path) => {
       const is = await lstat(path).catch(() => undefined);
@@ -366,11 +379,26 @@ export class Repositories {
     return commits;
   }
 
+  /**
+   * Its remote, as its own config says: no file that one includes, and none of
+   * the older places git also looks in, which may be another repository's. The
+   * operator's short names for addresses (`insteadOf`) still count.
+   */
   private async remote(place: Place): Promise<RepoRemote | undefined> {
-    const names = (await this.git(place, ["remote"])).stdout.split("\n").filter(Boolean);
-    const name = names.includes("origin") ? "origin" : names[0];
-    if (!name) return undefined;
-    const address = await this.run(place, ["remote", "get-url", "--", name]);
+    const keys = [
+      "config",
+      "--no-includes",
+      "--local",
+      "-z",
+      "--get-regexp",
+      "^remote\\..*\\.url$",
+    ];
+    const said = (await this.git(place, keys, [0, 1])).stdout.split("\0").filter(Boolean);
+    const named = said.find((entry) => entry.startsWith("remote.origin.url\n")) ?? said[0];
+    const url = named?.slice(named.indexOf("\n") + 1).trim();
+    if (!url) return undefined;
+    // Outside the repository, where only the operator's config is read.
+    const address = await this.run("/", ["ls-remote", "--get-url", "--", url]);
     return address.code === 0 ? remoteOf(address.stdout.trim()) : undefined;
   }
 

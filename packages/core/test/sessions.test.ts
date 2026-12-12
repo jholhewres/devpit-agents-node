@@ -557,6 +557,67 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       }, 40_000);
     });
 
+    test("abuse case: one the screen showed before its report came is a new prompt once it does", async () => {
+      const command = "echo one\necho two";
+      sessionEnv.FAKE_COMMAND = command;
+      cloud.send(start({ brief: "please-permission" }));
+      const first = await asked();
+      await cloud.waitFor(
+        "session.state",
+        (m) => /echo two/.test(m.ask?.action?.summary ?? ""),
+        10_000,
+      );
+      // Another takes its place, drawn with one more empty line, and is looked at before its report.
+      const real = Tmux.prototype.screen;
+      const drawn = spyOn(Tmux.prototype, "screen").mockImplementation(async function (
+        this: Tmux,
+        name: string,
+      ) {
+        const lines = await real.call(this, name);
+        const at = lines.findIndex((l) => l.includes("echo two"));
+        return at < 0 ? lines : [...lines.slice(0, at), "", ...lines.slice(at)];
+      });
+      try {
+        await sleep(7000);
+        const { token } = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+        await fetch(`http://localhost/hooks/s1/PermissionRequest`, {
+          unix: sessions.channel.path,
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            tool_name: "Bash",
+            tool_input: { command: "echo one\n\necho two" },
+            cwd: work,
+          }),
+        });
+        await sleep(3000);
+        cloud.send(answer(first.id, "yes"));
+        expect((await cloud.waitFor("error", (m) => m.re === "a1", 5000)).code).toBe("ask_closed");
+        expect(await chose().catch(() => "none")).toBe("none");
+      } finally {
+        drawn.mockRestore();
+      }
+    }, 40_000);
+
+    test("an answer tmux did not take leaves the prompt open to another", async () => {
+      cloud.send(start({ brief: "please-permission" }));
+      const first = await asked();
+      const keys = spyOn(Tmux.prototype, "keys").mockRejectedValueOnce(new Error("tmux is gone"));
+      try {
+        cloud.send(answer(first.id, "no"));
+        expect((await cloud.waitFor("error", (m) => m.re === "a1", 5000)).code).toBe("ask_closed");
+      } finally {
+        keys.mockRestore();
+      }
+      const next = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask !== undefined && m.ask.id !== first.id,
+        10_000,
+      );
+      cloud.send(answer(next.ask?.id ?? "", "no", "a2"));
+      await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+    }, 40_000);
+
     test("a dialog read twice at once keeps one id, so an answer to it is never late", async () => {
       // The screen poll and the Notification hook both read it while the policy is slow to answer.
       const slow = spyOn(PermissionPolicy.prototype, "get").mockImplementation(async () => {

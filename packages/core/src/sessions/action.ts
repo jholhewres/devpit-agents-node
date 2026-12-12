@@ -246,6 +246,7 @@ export function unboundReading(ask: ParsedAsk): AskReading {
 
 /** A dialog the node has open: how it was read, from which request, and the last report by then. */
 export type OpenAsk = {
+  /** As it was drawn when its request was read from it: a later drawing is held against this one. */
   parsed: ParsedAsk;
   reading: AskReading;
   /** The request the dialog shows; until one does, it reads as `other`. */
@@ -309,12 +310,9 @@ export class PermissionRequests {
     if (newer.length && (now.cut || own === "partly")) return false;
     if (now.fingerprint === open.parsed.fingerprint) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
-    if (open.request && !EDITS.has(open.request.tool)) return own !== undefined;
-    // An edit is told by what it changes, which only its drawing says.
-    return (
-      (own !== undefined || !this.reports.some((report) => couldBe(now, report))) &&
-      flat(now) === flat(open.parsed)
-    );
+    // An edit is told by what it changes, which only its drawing says, and not at every width alike.
+    if (open.request) return own !== undefined && !EDITS.has(open.request.tool);
+    return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
   }
 
   /** Whether `now` shows all that tells the request `open` was read from: no other looks the same. */

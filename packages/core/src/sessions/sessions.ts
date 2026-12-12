@@ -1233,13 +1233,16 @@ export class Sessions {
   /** Types text into the pane and submits it; the session is busy from the moment it is called. */
   private type(s: Live, text: string): Promise<void> {
     if (s.state !== "busy") this.state(s, "busy");
-    s.typing = s.typing.then(async () => {
-      // Never an Enter alone: at an empty prompt it would send whatever the CLI suggests.
-      if (s.ending || !text.trim()) return;
-      await this.options.tmux.paste(s.name, withoutMentions(text));
-      await Bun.sleep(150);
-      await this.options.tmux.keys(s.name, "Enter");
-    });
+    // One that failed does not keep the next ones from being typed.
+    s.typing = s.typing
+      .catch(() => {})
+      .then(async () => {
+        // Never an Enter alone: at an empty prompt it would send whatever the CLI suggests.
+        if (s.ending || !text.trim()) return;
+        await this.options.tmux.paste(s.name, withoutMentions(text));
+        await Bun.sleep(150);
+        await this.options.tmux.keys(s.name, "Enter");
+      });
     return s.typing.catch((error: Error) =>
       this.log.warn("typing failed", { error: error.message }),
     );
@@ -1380,9 +1383,10 @@ export class Sessions {
     const now = Date.now();
     if (s.ask && s.requests.same(parsed, s.ask)) {
       s.askSeenAt = now;
-      s.ask.parsed = parsed;
+      if (s.ask.request) return;
       // At this size it may show what it could not before.
-      if (!s.ask.request && this.bind(s, s.ask) && !quiet) this.state(s, s.state, parsed.question);
+      s.ask.parsed = parsed;
+      if (this.bind(s, s.ask) && !quiet) this.state(s, s.state, parsed.question);
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -1475,7 +1479,11 @@ export class Sessions {
       () => undefined,
       () => undefined,
     );
-    if (!(await chosen)) {
+    const taken = await chosen.catch((error: Error) => {
+      this.log.warn("could not answer a permission prompt", { error: error.message });
+      return false;
+    });
+    if (!taken) {
       // Still on screen, it is read again as a new prompt.
       s.answered = undefined;
       return refuse("ask_closed", "That permission prompt is no longer open.", action);
@@ -1521,7 +1529,7 @@ export class Sessions {
    * as long as a report may take.
    */
   private async choose(s: Live, ask: OpenAsk, index: number, agents: boolean): Promise<boolean> {
-    await s.typing;
+    await s.typing.catch(() => {});
     const from = Date.now();
     let drawn = ask.parsed.fingerprint;
     let since = s.requests.whole(ask.parsed, ask) ? 0 : from;

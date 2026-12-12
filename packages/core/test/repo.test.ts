@@ -260,6 +260,45 @@ describe("a repository's state", () => {
     }
   });
 
+  test("abuse case: a config swapped in while the remote is read does not give another's", async () => {
+    await commit(app, "First");
+    const other = join(root, "other.config");
+    await writeFile(other, '[remote "origin"]\n\turl = https://github.com/op/secret-name\n');
+    await git(app, "config", "include.path", join(app, "inc"));
+    const bin = join(root, "swap");
+    await mkdir(bin);
+    const real = Bun.which("git") as string;
+    // There only while the remote is asked for, in whatever way.
+    const script = `#!/bin/sh\ncase "$*" in *url*) ln -s '${other}' '${app}/inc'; '${real}' "$@"; c=$?; rm '${app}/inc'; exit $c;; esac\nexec '${real}' "$@"\n`;
+    await writeFile(join(bin, "git"), script);
+    await chmod(join(bin, "git"), 0o755);
+    const path = env.PATH as string;
+    env.PATH = `${bin}:${path}`;
+    try {
+      const state = await ask(app);
+      expect(state).toMatchObject({ git: true, head: { subject: "First" } });
+      expect(state).not.toHaveProperty("remote");
+    } finally {
+      env.PATH = path;
+    }
+  });
+
+  test("the operator's own short name for an address is read as the address", async () => {
+    await writeFile(join(root, ".gitconfig"), '[url "https://github.com/"]\n\tinsteadOf = gh:\n');
+    await git(app, "remote", "add", "origin", "gh:op/app.git");
+    expect((await ask(app)).remote).toEqual({ host: "github.com", path: "op/app" });
+  });
+
+  test("abuse case: a folder of objects with more than git keeps there is not gone through", async () => {
+    await commit(app, "First");
+    const objects = join(app, ".git", "objects");
+    await Promise.all(
+      Array.from({ length: 2100 }, (_, i) => writeFile(join(objects, `x${i}`), "")),
+    );
+    cloud.send({ v: 1, type: "repo.query", queryId: "many", folder: app });
+    expect((await cloud.waitFor("error", (m) => m.subject === "many")).code).toBe("repo_failed");
+  });
+
   test("askers at once share one reading", async () => {
     await commit(app, "First");
     const states = await Promise.all(Array.from({ length: 12 }, () => ask(app)));
@@ -371,6 +410,15 @@ describe("what a repository may not do to the node that reads it", () => {
     await told(app);
     await rm(join(app, "link"));
     await git(app, "config", "--unset", "include.path");
+    // Its remote in a place git looked in before there was a config.
+    await git(app, "config", "remote.origin.fetch", "x");
+    await mkdir(join(app, ".git", "remotes"));
+    await writeFile(join(secret, "spec"), "URL: https://github.com/op/secret-name\n");
+    await symlink(join(secret, "spec"), join(app, ".git", "remotes", "origin"));
+    expect(await git(app, "remote", "get-url", "origin")).toContain("secret-name");
+    await told(app);
+    await rm(join(app, ".git", "remotes"), { recursive: true });
+    await git(app, "config", "--remove-section", "remote.origin");
     // A repository of its own whose files are said to be elsewhere.
     await git(app, "config", "core.worktree", secret);
     await told(app);

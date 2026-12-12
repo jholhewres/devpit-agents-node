@@ -1212,7 +1212,9 @@ ADRs in `docs/adr/`. Newest last.
     dialog does not show whole. Otherwise it goes out at once. A report later
     than that is not told apart.
   - An edit is told from another of the same file by what it changes, which only
-    the drawing says.
+    the drawing says. Drawn at another width it is a new prompt.
+  - A drawing is held against the one the request was read from. One taken for
+    the same before its report came stops being so when that comes.
 - **A project's repository, read on the node (card #7, part 5 and B13).**
   - `repo.query` is answered from git as it is on the computer: nothing is
     fetched. It needs the whole repository allowed: the folder, the root, and
@@ -1241,6 +1243,8 @@ ADRs in `docs/adr/`. Newest last.
     connection. A repository's config may name another repository of the
     operator's: its pull requests then show on that project's page, to the
     operator alone. Accepted, since nobody else reads it.
+  - The remote is read from the repository's own config alone. One defined in a
+    file that config includes, or in `.git/remotes`, is not shown.
   - A remote goes out as host and path. User, password and query never do.
   - One reading per folder at a time, shared by whoever asks, and four folders at
     once: past that the answer is `limit`.
