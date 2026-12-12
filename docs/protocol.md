@@ -157,6 +157,8 @@ announced `nanobots` to.
 every other one is refused, the CLI's own included. Each kind is a capability of
 its own, announced by a node where it works.
 
+- `nanobots.web` and `nanobots.services`, below, are announced by no released
+  node yet.
 - `nanobots.web`: `tools.web` lets the run search the web and open pages.
   `since` asks for what was published from then on. A page is opened by the
   node, over http(s), never at an address of the computer or of a private
