@@ -848,8 +848,11 @@ describe.if(Bun.which("tmux") !== null)("a session with connections", () => {
 
   test("the level guard lets the node's own check decide, for its servers only", async () => {
     await open(servers());
-    const settings = await Bun.file(join(paths().sessions, "s1", "settings.json")).json();
-    expect(settings.hooks.PreToolUse[0].hooks[0].command).toEndWith(` '${work()}' 'composio'`);
+    const dir = join(paths().sessions, "s1");
+    const settings = await Bun.file(join(dir, "settings.json")).json();
+    expect(settings.hooks.PreToolUse[0].hooks[0].command).toEndWith(
+      ` '${work()}' '--folders=${join(dir, "folders.json")}' 'composio'`,
+    );
     const decide = (tool: string, connections?: string[]) =>
       guardHook(
         "default",
