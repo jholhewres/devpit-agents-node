@@ -1450,17 +1450,22 @@ describe.if(hasTmux)("abuse cases", () => {
     await mkdir(folder);
     cloud.send(start({ folder }));
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);
-    const shown = Bun.spawnSync([
-      "tmux",
-      "-L",
-      tmuxSocketFor(join(root, "node")),
-      "display",
-      "-p",
-      "-t",
-      "dp-s1",
-      "#{pane_current_path}",
-    ]);
-    expect(shown.stdout.toString().trim()).toBe(await realpath(folder));
+    const shown = () =>
+      Bun.spawnSync([
+        "tmux",
+        "-L",
+        tmuxSocketFor(join(root, "node")),
+        "display",
+        "-p",
+        "-t",
+        "dp-s1",
+        "#{pane_current_path}",
+      ])
+        .stdout.toString()
+        .trim();
+    // Just started, the pane's process may not have entered its folder yet.
+    const folderIs = await realpath(folder);
+    await eventually(async () => shown() === folderIs, 5000);
   }, 30_000);
 
   test("a screen tail past the limit is cut to its last part and fenced as data", async () => {
