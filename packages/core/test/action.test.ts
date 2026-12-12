@@ -392,6 +392,7 @@ describe("which request a dialog is", () => {
     expect(requests.approvable(shown, ask, folder)).toBe(true);
     const narrow = dialog(bashDialog("│ cat a.ts", "│  b.ts"));
     expect(requests.same(narrow, ask)).toBe(true);
+    expect([requests.whole(shown, ask), requests.whole(narrow, ask)]).toEqual([true, false]);
     expect(requests.approvable(narrow, ask, folder)).toBe(false);
     // The same again in the folder changes nothing; in another, it is another file.
     requests.add(read, 11);

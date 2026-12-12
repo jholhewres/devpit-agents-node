@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Credentials, DevpitNode, nodePaths, streamLogger } from "@devpit/node-core";
 import type { RepoState } from "@devpit/protocol";
@@ -161,6 +161,9 @@ describe("a repository's state", () => {
       const { v: _v, type: _type, re: _re, queryId: _id, ...said } = await ask(folder);
       expect(said).toEqual({ refused: "not_allowed" });
     }
+    // What was refused is kept on the node, once a minute for each folder.
+    await ask("/etc");
+    expect(logged.join("\n").match(/code="not_allowed" folder="\/etc"/g)).toHaveLength(1);
   });
 
   test("the pull requests the operator's own gh lists, for GitHub alone", async () => {
@@ -216,6 +219,20 @@ describe("a repository's state", () => {
     expect(await Bun.file(`${root}/gh.log`).exists()).toBe(false);
   });
 
+  test("a worktree whose main checkout is allowed too", async () => {
+    await commit(app, "First");
+    const tree = join(root, "work", "tree");
+    await git(app, "worktree", "add", "-q", "-b", "side", tree);
+    await node.allowList.add(tree);
+    expect(await ask(tree)).toMatchObject({
+      git: true,
+      branch: "side",
+      head: { subject: "First" },
+    });
+    await node.allowList.remove(app);
+    expect(await ask(tree)).toMatchObject({ git: false });
+  });
+
   test("askers at once share one reading", async () => {
     await commit(app, "First");
     const states = await Promise.all(Array.from({ length: 12 }, () => ask(app)));
@@ -238,26 +255,32 @@ describe("what a repository may not do to the node that reads it", () => {
     await writeFile(join(app, "a.txt"), "other");
     expect(await ask(app)).toMatchObject({ git: true, dirty: 1 });
     expect(await trapped()).toBe(false);
-    // What no flag puts aside leaves the count out.
-    const tricks = [
-      ["filter.x.clean", program],
-      ["filter.x.process", program],
-      ["lfs.extension.x.clean", program],
+    // Content filters, of its own config, of a file that one includes, and of the operator's.
+    await writeFile(join(app, ".gitattributes"), "* filter=x\n");
+    await git(app, "config", "filter.x.clean", program);
+    await git(app, "config", "filter.x.process", program);
+    await git(app, "config", "filter.x.required", "true");
+    expect(await ask(app)).toMatchObject({ git: true, dirty: 2 });
+    await git(app, "config", "--remove-section", "filter.x");
+    await writeFile(join(app, ".git", "more"), `[filter "x"]\n\tclean = ${program}\n`);
+    await git(app, "config", "include.path", "more");
+    expect(await ask(app)).toMatchObject({ git: true, dirty: 2 });
+    await git(app, "config", "--unset", "include.path");
+    await writeFile(join(root, ".gitconfig"), `[filter "x"]\n\tclean = ${program}\n`);
+    expect(await ask(app)).toMatchObject({ git: true, dirty: 2 });
+    expect(await trapped()).toBe(false);
+    // One whose name no flag can carry, and a partial clone, leave the count out.
+    for (const [key, value] of [
+      ["filter.x=y.clean", program],
       ["remote.origin.promisor", "true"],
       ["extensions.partialClone", "origin"],
-    ] as const;
-    await writeFile(join(app, ".gitattributes"), "* filter=x\n");
-    for (const [key, value] of tricks) {
+    ] as const) {
       await git(app, "config", key, value);
       const state = await ask(app);
       expect(state).toMatchObject({ git: true, branch: "main" });
       expect(state).not.toHaveProperty("dirty");
       await git(app, "config", "--unset", key);
     }
-    // The same from a file its config includes.
-    await writeFile(join(app, ".git", "more"), `[filter "x"]\n\tclean = ${program}\n`);
-    await git(app, "config", "include.path", "more");
-    expect(await ask(app)).not.toHaveProperty("dirty");
     expect(await trapped()).toBe(false);
     // The trap works: git itself would have run it.
     await git(app, "status");
@@ -282,8 +305,40 @@ describe("what a repository may not do to the node that reads it", () => {
     await symlink(join(secret, ".git"), join(app, ".git"));
     await told(app);
     await rm(join(app, ".git"));
-    // A repository of its own whose files are said to be elsewhere.
+    // One of links, as git's own git-new-workdir makes it, and one that borrows another's objects.
+    const parts = ["objects", "refs", "packed-refs"];
+    await git(secret, "pack-refs", "--all");
+    const own = join(app, ".git");
+    const bare = async () => {
+      await rm(own, { recursive: true, force: true });
+      await mkdir(own);
+      await writeFile(join(own, "HEAD"), "ref: refs/heads/hidden\n");
+    };
+    await bare();
+    for (const part of parts) await symlink(join(secret, ".git", part), join(own, part));
+    expect(await git(app, "log", "--format=%s")).toBe("Secret work");
+    await told(app);
+    await bare();
+    await git(app, "init", "-q");
+    for (const part of await readdir(join(secret, ".git", "objects"))) {
+      await rm(join(own, "objects", part), { recursive: true, force: true });
+      await symlink(join(secret, ".git", "objects", part), join(own, "objects", part));
+    }
+    await git(app, "update-ref", "refs/heads/hidden", await git(secret, "rev-parse", "HEAD"));
+    expect(await git(app, "log", "--format=%s")).toBe("Secret work");
+    await told(app);
+    await rm(own, { recursive: true });
+    await git(root, "clone", "-q", "--shared", secret, app);
+    await told(app);
+    await rm(own, { recursive: true });
+    // Its config, read from a file that is not allowed.
     await git(app, "init", "-q", "-b", "main");
+    expect(await ask(app)).toMatchObject({ git: true });
+    await git(secret, "remote", "add", "origin", "https://github.com/op/secret-name");
+    await git(app, "config", "include.path", join(secret, ".git", "config"));
+    await told(app);
+    await git(app, "config", "--unset", "include.path");
+    // A repository of its own whose files are said to be elsewhere.
     await git(app, "config", "core.worktree", secret);
     await told(app);
     // An allowed folder inside one that is not.
@@ -297,7 +352,8 @@ describe("what a repository may not do to the node that reads it", () => {
     await node.allowList.add(plain);
     await git(plain, "clone", "-q", "--bare", secret, "planted");
     await told(join(plain, "planted"));
-    expect(cloud.raw.join("\n")).not.toContain("Secret work");
+    expect(cloud.raw.join("\n")).not.toMatch(/Secret work|secret-name/);
+    expect(logged.join("\n")).toContain(`did not read a repository code="outside" folder="${app}"`);
   });
 
   test("abuse case: what it writes reaches the cloud as plain text of a bounded length", async () => {
@@ -332,6 +388,9 @@ describe("a remote's address", () => {
       "../app",
       "file:///home/op/app",
       "ext::sh -c 'touch /tmp/x'",
+      // Typed without its scheme, or with half of it: the password would pass for a path.
+      "x-access-token:s3cret@github.com/op/app.git",
+      "https:/s3cret@github.com/op/app",
       "C:\\work\\app",
       "https://github.com",
       "https://github.com/a\u0007b c",

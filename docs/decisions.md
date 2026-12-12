@@ -1189,7 +1189,7 @@ ADRs in `docs/adr/`. Newest last.
   - Every `@` that may begin a mention goes out as `\@` (`withoutMentions`): turn
     inputs with their memory and profile, and what is typed into a session. One
     after a letter or a common sign (`a@b.com`, a quoted `@scope/name`) is left
-    alone, measured never to attach. A zero-width space was tried first: headless
+    alone, measured never to attach; `real-claude` is run again for each new CLI. A zero-width space was tried first: headless
     it works, and the interactive CLI takes it out and attaches the file.
   - NanoBots' items and answers carry `@` as its JSON escape, and their CLI runs
     with `CLAUDE_CODE_DISABLE_ATTACHMENTS`. That variable is not used elsewhere:
@@ -1206,20 +1206,33 @@ ADRs in `docs/adr/`. Newest last.
   - An agent's yes is checked again on the screen read right before Enter: all of
     the request must show, and any other request of that turn the dialog could be
     about must be one an agent may approve too.
+  - A report may come just after its dialog. An answer to a dialog that does not
+    show whole waits a second and reads the screen again before Enter, so a like
+    one drawn in its place is told apart by then.
 - **A project's repository, read on the node (card #7, part 5 and B13).**
   - `repo.query` is answered from git as it is on the computer: nothing is
     fetched. It needs the whole repository allowed: the folder, the root, and
     where the history is, which a `.git` file or `core.worktree` may say is
     elsewhere. A worktree whose main checkout is not allowed shows as no
-    repository. git never looks for one above the allowed folder.
+    repository, and so does one with a link inside its `.git`, with objects
+    borrowed from another (`git clone --shared`), or with config included from a
+    file that is not allowed: each is a way to show another repository's history.
+    git never looks for one above the allowed folder.
+  - It is found again after it was read, and the answer dropped when it changed
+    meanwhile: a session may write there.
+  - What is refused is logged on the node, once a minute for each folder.
   - A repository's config may name programs, and a session writes that config.
     Those git lets a flag put aside are (file monitor, hooks, signature check).
-    With a content filter or a partial clone in it, `git status` is not run and
-    the changed paths are left out; the operator's own filters (Git LFS) are fine.
+    Content filters are turned off one by one, the operator's own too: Git LFS
+    writes what it reads where the repository's config says. A file under a filter
+    counts as changed once its date or size does. With a partial clone the
+    changed paths are left out, since git may fetch to count them.
   - Pull requests come from the operator's own `gh`, for github.com alone: a
     remote is text in a file, and no other host gets a request in their name.
     When `gh` is missing or signed out the list is absent, and the cloud uses its
-    connection.
+    connection. A repository's config may name another repository of the
+    operator's: its pull requests then show on that project's page, to the
+    operator alone. Accepted, since nobody else reads it.
   - A remote goes out as host and path. User, password and query never do.
   - One reading per folder at a time, shared by whoever asks, and four folders at
     once: past that the answer is `limit`.

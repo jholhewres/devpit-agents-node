@@ -48,8 +48,10 @@ describe("learn sessions", () => {
       learn: { ...learn, instructions: "How are jobs retried?" },
     });
     expect(brief.startsWith(plain)).toBe(true);
-    expect(brief.slice(plain.length)).toBe(
-      "\n\nAsked to be looked at too, which changes none of the steps above:\n\nHow are jobs retried?",
+    const added = brief.slice(plain.length);
+    expect(added).toContain("change none of the steps above");
+    expect(added).toMatch(
+      /<relayed source="devpit:learn-topics" id="(\w+)">\nHow are jobs retried\?\n<\/relayed id="\1">$/,
     );
   });
 

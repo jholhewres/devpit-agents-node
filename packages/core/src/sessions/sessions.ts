@@ -272,6 +272,9 @@ export type SessionsOptions = {
   transcriptsRoot?: string;
 };
 
+/** How long after its dialog a request's report may come. */
+const REPORT_MS = 1000;
+
 const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
 
 function shellQuote(arg: string): string {
@@ -1463,9 +1466,16 @@ export class Sessions {
    */
   private async choose(s: Live, ask: OpenAsk, index: number, agents: boolean): Promise<boolean> {
     await s.typing;
+    let waited = false;
     for (let step = 0; step < 8; step++) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
       if (!shown || !s.requests.same(shown, ask) || shown.selected === undefined) return false;
+      if (!waited && !s.requests.whole(shown, ask)) {
+        // Showing only in part, it may be another's, whose report is still on its way.
+        waited = true;
+        await Bun.sleep(REPORT_MS);
+        continue;
+      }
       if (agents && !s.requests.approvable(shown, ask, folderOf(s))) return false;
       if (shown.selected === index) {
         await this.options.tmux.keys(s.name, "Enter");

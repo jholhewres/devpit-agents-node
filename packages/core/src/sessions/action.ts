@@ -313,6 +313,11 @@ export class PermissionRequests {
     return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
   }
 
+  /** Whether all of the request `open` was read from shows, as it was written. */
+  whole(now: ParsedAsk, open: OpenAsk): boolean {
+    return open.request !== undefined && renders(now, open.request) === "exact";
+  }
+
   /**
    * Whether an agent may say yes to `now`: all of the request it was read from
    * shows, and so it would be for every other request of this turn it could be
@@ -322,8 +327,7 @@ export class PermissionRequests {
     return (
       !this.lost &&
       open.reading.approvable &&
-      open.request !== undefined &&
-      renders(now, open.request) === "exact" &&
+      this.whole(now, open) &&
       this.reports
         .filter((report) => couldBe(now, report))
         .every(({ request }) => request && classifyRequest(request, folder).approvable)

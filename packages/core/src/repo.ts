@@ -1,5 +1,5 @@
-import { stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat, stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import {
   PROTOCOL_MAJOR,
   type RepoQuery,
@@ -44,13 +44,29 @@ const INERT = [
   "-c",
   "safe.bareRepository=explicit",
 ];
-/**
- * Settings no flag puts aside, which make `git status` run a program: content
- * filters, and a partial clone, whose missing objects are fetched by a command
- * the repository names. With one of them the changed paths are not counted.
- */
-const RUNS =
-  /^(?:filter\..*\.(?:clean|smudge|process)|lfs\.extension\..*|extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))$/i;
+/** A partial clone: to count changes git may fetch what is missing, with a command the repository names. */
+const FETCHES = /^(?:extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))$/i;
+/** A content filter, which `git status` runs on files that changed. */
+const FILTER = /^filter\.(.*)\.(?:clean|smudge|process|required)$/is;
+/** What git opens in a repository's own folder to answer what is asked here. */
+const OPENED = [
+  "HEAD",
+  "commondir",
+  "config",
+  "config.worktree",
+  "index",
+  "info",
+  "objects",
+  "packed-refs",
+  "refs",
+  "reftable",
+  "shallow",
+];
+/** Refusals logged about one folder at most this often. */
+const LOG_MS = 60_000;
+
+/** A repository all of which is allowed: its files, where git keeps it, and its filters' names. */
+type Place = { root: string; gitDir: string; filters: string[]; fetches: boolean };
 
 /** One line of text the wire takes, whatever the repository wrote. */
 const line = (text: string, max: number) => flatten(text).slice(0, max).toWellFormed().trim();
@@ -80,7 +96,8 @@ export function remoteOf(address: string): RepoRemote | undefined {
     host: host?.toLowerCase(),
     path: path?.replace(/^\/+|\/+$/g, "").replace(/\.git$/, ""),
   });
-  return parsed.success ? parsed.data : undefined;
+  // Written without its scheme, an address has its password where a path would be.
+  return parsed.success && !parsed.data.path.includes("@") ? parsed.data : undefined;
 }
 
 type Check = { status?: string; conclusion?: string; state?: string };
@@ -118,6 +135,7 @@ export class Repositories {
   private readonly log: Logger;
   private readonly reading = new Map<string, Promise<Repository>>();
   private readonly told = new Set<string>();
+  private readonly logged = new Map<string, number>();
 
   constructor(private readonly options: RepositoriesOptions) {
     this.log = options.logger ?? silentLogger;
@@ -126,8 +144,10 @@ export class Repositories {
 
   private async answer({ id, queryId, folder }: RepoQuery): Promise<void> {
     const { node } = this.options;
-    const refuse = (code: string, message: string) =>
+    const refuse = (code: string, message: string) => {
+      this.refused(code, folder);
       node.sendError({ code, message }, id, queryId);
+    };
     const reply = (said: Repository | Pick<RepoState, "refused">) => {
       const state = repoState.safeParse({
         v: PROTOCOL_MAJOR,
@@ -140,7 +160,10 @@ export class Repositories {
       else refuse("repo_failed", "The repository could not be told.");
     };
     const check = node.allowList.check(folder);
-    if (!check.ok || !(await isFolder(check.path))) return reply({ refused: "not_allowed" });
+    if (!check.ok || !(await isFolder(check.path))) {
+      this.refused("not_allowed", folder);
+      return reply({ refused: "not_allowed" });
+    }
     let read = this.reading.get(check.path);
     if (!read) {
       if (this.reading.size >= AT_ONCE)
@@ -157,6 +180,16 @@ export class Repositories {
     }
   }
 
+  /** Keeps what was asked for and not answered, without flooding the log. */
+  private refused(code: string, folder: string): void {
+    const now = Date.now();
+    for (const [key, at] of this.logged) if (now - at >= LOG_MS) this.logged.delete(key);
+    const key = `${code} ${folder}`;
+    if (this.logged.has(key) || this.logged.size >= 256) return;
+    this.logged.set(key, now);
+    this.log.warn("did not read a repository", { code, folder });
+  }
+
   /** Tells the cloud of a folder a session works in, once while the node runs. */
   async seen(folder: string): Promise<void> {
     const { node } = this.options;
@@ -164,13 +197,13 @@ export class Repositories {
     if (!check.ok || this.told.has(check.path)) return;
     this.told.add(check.path);
     try {
-      const root = await this.rootOf(check.path);
-      const remote = root && (await this.remote(root));
+      const place = await this.find(check.path);
+      const remote = place && (await this.remote(place));
       node.send({
         v: PROTOCOL_MAJOR,
         type: "folder.seen",
         folder: check.path,
-        ...(root ? { repo: { root, ...(remote ? { remote } : {}) } } : {}),
+        ...(place ? { repo: { root: place.root, ...(remote ? { remote } : {}) } } : {}),
       });
     } catch (error) {
       this.told.delete(check.path);
@@ -179,20 +212,22 @@ export class Repositories {
   }
 
   async read(folder: string): Promise<Repository> {
-    const root = await this.rootOf(folder);
-    if (!root) return { git: false };
-    const [named, commits, remote, safe] = await Promise.all([
-      this.git(root, ["symbolic-ref", "-q", "--short", "HEAD"], [0, 1]),
-      this.commits(root),
-      this.remote(root),
-      this.inert(root),
+    const place = await this.find(folder);
+    if (!place) return { git: false };
+    const [named, commits, remote] = await Promise.all([
+      this.git(place, ["symbolic-ref", "-q", "--short", "HEAD"], [0, 1]),
+      this.commits(place),
+      this.remote(place),
     ]);
     const branch = named.code === 0 ? named.stdout.trimEnd() : undefined;
     const [upstream, dirty, prs] = await Promise.all([
-      branch && commits.length ? this.upstream(root, branch) : undefined,
-      safe ? this.dirty(root) : undefined,
+      branch && commits.length ? this.upstream(place, branch) : undefined,
+      this.dirty(place),
       remote ? this.pulls(remote) : undefined,
     ]);
+    // A session may change it meanwhile: what was read counts only if it is still the same one.
+    if (!Bun.deepEquals(await this.find(folder), place))
+      throw new Error("the repository changed while it was read");
     const [newest] = commits;
     return {
       git: true,
@@ -207,26 +242,75 @@ export class Repositories {
   }
 
   /**
-   * The root of the repository a folder is in, when all of it is allowed: the
-   * root, and where its history is, which a file in the folder may say is elsewhere.
+   * The repository a folder is in, when all git would open of it is allowed.
+   * A file or a link in an allowed folder may say that the files, the history
+   * or the config are elsewhere: then it is none, as far as the cloud knows.
    */
-  private async rootOf(folder: string): Promise<string | undefined> {
-    const at = ["--show-toplevel", "--git-common-dir", "--absolute-git-dir"];
-    const found = await this.run(folder, ["rev-parse", "--path-format=absolute", ...at]);
-    if (found.timedOut) throw new Error("git rev-parse took too long");
-    if (found.code !== 0) return undefined;
-    const paths = found.stdout.replace(/\n$/, "").split("\n");
-    const checks = paths.map((path) => this.options.node.allowList.check(path));
-    const [root] = checks;
-    if (checks.length !== at.length || checks.some((check) => !check.ok)) return undefined;
-    return root?.ok && within(folder, root.path) ? root.path : undefined;
+  private async find(folder: string): Promise<Place | undefined> {
+    const at = ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
+    const told = await this.run(folder, ["rev-parse", "--path-format=absolute", ...at]);
+    if (told.timedOut) throw new Error("git rev-parse took too long");
+    if (told.code !== 0) return undefined;
+    const paths = told.stdout.replace(/\n$/, "").split("\n");
+    const [root, gitDir, common] = paths.map((path) => this.allowed(path));
+    if (paths.length === at.length && root && gitDir && common && within(folder, root)) {
+      const config = await this.config({ root, gitDir });
+      if (config && (await this.ownHistory(gitDir, common))) return { root, gitDir, ...config };
+    }
+    this.refused("outside", folder);
+    return undefined;
   }
 
-  private async commits(root: string) {
-    const some = await this.git(root, ["rev-parse", "-q", "--verify", "HEAD^{commit}"], [0, 1]);
+  private allowed(path: string): string | undefined {
+    const check = this.options.node.allowList.check(path);
+    return check.ok ? check.path : undefined;
+  }
+
+  /** Whether what git opens there is there: no link, and no other repository's objects borrowed. */
+  private async ownHistory(gitDir: string, common: string): Promise<boolean> {
+    const opened: string[] = [];
+    for (const path of new Set([gitDir, common].flatMap((dir) => OPENED.map((o) => join(dir, o)))))
+      if (await lstat(path).catch(() => undefined)) opened.push(path);
+    for (const name of ["alternates", "http-alternates"])
+      if (await lstat(join(common, "objects", "info", name)).catch(() => undefined)) return false;
+    // With no path to look in, find would take the folder it runs in.
+    if (!opened.length) return false;
+    const find = Bun.which("find", { PATH: this.env().PATH ?? "" });
+    if (!find) throw new Error("find not found");
+    const links = await this.exec([find, ...opened, "-type", "l", "-print", "-quit"], {
+      cwd: "/",
+      timeoutMs: GIT_MS,
+      env: this.env(),
+    });
+    if (links.code !== 0) throw new Error("find failed");
+    return links.stdout === "";
+  }
+
+  /** What its config says that matters here; none when part of it is read from a file not allowed. */
+  private async config(
+    place: Pick<Place, "root" | "gitDir">,
+  ): Promise<Pick<Place, "filters" | "fetches"> | undefined> {
+    const list = ["config", "--show-scope", "--show-origin", "--name-only", "-z", "--list"];
+    const told = (await this.git(place, list)).stdout.split("\0");
+    const filters = new Set<string>();
+    let fetches = false;
+    for (let i = 0; i + 2 < told.length; i += 3) {
+      const [scope = "", origin = "", name = ""] = told.slice(i, i + 3);
+      const filter = FILTER.exec(name)?.[1];
+      if (filter !== undefined) filters.add(filter);
+      if (/^(?:system|global|command)$/.test(scope)) continue;
+      const file = resolve(place.root, origin.replace(/^file:/, ""));
+      if (!origin.startsWith("file:") || !this.allowed(file)) return undefined;
+      fetches ||= FETCHES.test(name);
+    }
+    return { filters: [...filters].sort(), fetches };
+  }
+
+  private async commits(place: Place) {
+    const some = await this.git(place, ["rev-parse", "-q", "--verify", "HEAD^{commit}"], [0, 1]);
     if (some.code !== 0) return [];
     const format = "--format=%H%x00%an%x00%ct%x00%s";
-    const told = await this.run(root, ["log", "-z", "-n", `${COMMITS}`, "--no-color", format]);
+    const told = await this.run(place, ["log", "-z", "-n", `${COMMITS}`, "--no-color", format]);
     // One with more text than is read ends early: the commits before that are whole.
     if (told.code !== 0 && !told.truncated) throw new Error("git log failed");
     const fields = told.stdout.split("\0").slice(0, told.truncated ? -1 : undefined);
@@ -238,36 +322,40 @@ export class Repositories {
     return commits;
   }
 
-  private async remote(root: string): Promise<RepoRemote | undefined> {
-    const names = (await this.git(root, ["remote"])).stdout.split("\n").filter(Boolean);
+  private async remote(place: Place): Promise<RepoRemote | undefined> {
+    const names = (await this.git(place, ["remote"])).stdout.split("\n").filter(Boolean);
     const name = names.includes("origin") ? "origin" : names[0];
     if (!name) return undefined;
-    const address = await this.run(root, ["remote", "get-url", "--", name]);
+    const address = await this.run(place, ["remote", "get-url", "--", name]);
     return address.code === 0 ? remoteOf(address.stdout.trim()) : undefined;
   }
 
-  /** Whether counting changes runs no program the repository itself names. */
-  private async inert(root: string): Promise<boolean> {
-    const list = ["config", "--show-scope", "--name-only", "-z", "--list"];
-    const told = (await this.git(root, list)).stdout.split("\0");
-    for (let i = 0; i + 1 < told.length; i += 2)
-      if (!/^(?:system|global|command)$/.test(told[i] ?? "") && RUNS.test(told[i + 1] ?? ""))
-        return false;
-    return true;
-  }
-
-  private async upstream(root: string, branch: string): Promise<RepoState["upstream"]> {
+  private async upstream(place: Place, branch: string): Promise<RepoState["upstream"]> {
     const format = "--format=%(upstream:short)%00%(upstream:track,nobracket)";
-    const told = await this.run(root, ["for-each-ref", format, `refs/heads/${branch}`]);
+    const told = await this.run(place, ["for-each-ref", format, `refs/heads/${branch}`]);
     const [name = "", track = ""] = told.stdout.trimEnd().split("\0");
     if (told.code !== 0 || !name || track === "gone") return undefined;
     const count = (word: string) => Number(new RegExp(`${word} (\\d+)`).exec(track)?.[1] ?? 0);
     return { name: line(name, 255), ahead: count("ahead"), behind: count("behind") };
   }
 
-  private async dirty(root: string): Promise<number | undefined> {
+  /**
+   * How many paths changed, with every content filter off, the operator's own
+   * too: git would run one on each changed file, and Git LFS writes what it reads
+   * where the repository says. Not counted when one cannot be turned off.
+   */
+  private async dirty(place: Place): Promise<number | undefined> {
+    const { filters, fetches } = place;
+    if (fetches || filters.length > 50 || filters.some((name) => !/^[\w.-]+$/.test(name)))
+      return undefined;
+    const off = filters.flatMap((name) =>
+      ["clean=", "smudge=", "process=", "required=false"].flatMap((set) => [
+        "-c",
+        `filter.${name}.${set}`,
+      ]),
+    );
     const flags = ["--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all"];
-    const told = await this.run(root, ["status", ...flags]);
+    const told = await this.run(place, [...off, "status", ...flags]);
     return told.code === 0 ? told.stdout.split("\0").length - 1 : undefined;
   }
 
@@ -314,8 +402,11 @@ export class Repositories {
     );
   }
 
-  /** Runs git in a folder, never looking for a repository above what is allowed. */
-  private run(cwd: string, args: string[]): Promise<ExecResult> {
+  /** Runs git in a repository that was found, or in a folder to find one, never above what is allowed. */
+  private run(where: string | Pick<Place, "root" | "gitDir">, args: string[]): Promise<ExecResult> {
+    const found = typeof where !== "string";
+    const cwd = found ? where.root : where;
+    const pinned = found ? [`--git-dir=${where.gitDir}`, `--work-tree=${where.root}`] : [];
     const env = this.env("GIT_");
     const git = Bun.which("git", { PATH: env.PATH ?? "" });
     if (!git) throw new Error("git not found");
@@ -323,7 +414,7 @@ export class Repositories {
       .list()
       .filter((allowed) => within(cwd, allowed))
       .sort((a, b) => a.length - b.length);
-    return this.exec([git, ...INERT, ...args], {
+    return this.exec([git, ...INERT, ...pinned, ...args], {
       cwd,
       timeoutMs: GIT_MS,
       env: {
@@ -340,8 +431,12 @@ export class Repositories {
   }
 
   /** The same, for a command that must end in one of these ways. */
-  private async git(cwd: string, args: string[], codes = [0]): Promise<ExecResult> {
-    const told = await this.run(cwd, args);
+  private async git(
+    where: Pick<Place, "root" | "gitDir">,
+    args: string[],
+    codes = [0],
+  ): Promise<ExecResult> {
+    const told = await this.run(where, args);
     if (told.timedOut || !codes.includes(told.code)) throw new Error(`git ${args[0]} failed`);
     return told;
   }
