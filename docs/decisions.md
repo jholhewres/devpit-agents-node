@@ -1526,6 +1526,9 @@ ADRs in `docs/adr/`. Newest last.
     differently the second time gains nothing. The same for each redirect. The
     networks this computer is on are closed too, also when their addresses are
     public ones. Only ports 80 and 443.
+  - A page is read 8 KB at a time, with the node free in between, up to 3 MB, 50,000
+    elements and 20,000 characters of text. Read in one go, a page made to be slow
+    held the node for 400 ms; now for 21 ms at most.
   - No proxy of the environment's is used, as the address would then be the
     proxy's to look up. Where the web is only reached through one, pages do not open.
   - A run has one MCP server, the node, under a token of its own that ends with

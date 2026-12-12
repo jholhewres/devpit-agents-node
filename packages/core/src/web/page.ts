@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
+import { pipeline } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { flatten } from "../mcp/data.ts";
 import { isPublicAddress } from "./address.ts";
@@ -11,6 +12,12 @@ const PAGE_MS = 20_000;
 /** Of a page as it is read, not as it travels: a small file may open into a huge one. */
 const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_TEXT = 20_000;
+/** Of the text with the blanks the page is laid out with. */
+const MAX_RAW = 400_000;
+/** Far more than a page to read has: past it the rest is left. */
+const MAX_ELEMENTS = 50_000;
+/** Read at once: what a page made to be slow may hold the node with. */
+const SLICE = 8 * 1024;
 const MAX_LINKS = 40;
 const MAX_URL = 2000;
 
@@ -141,77 +148,113 @@ function waited<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 async function read(url: URL, res: http.IncomingMessage, signal: AbortSignal): Promise<Page> {
   const kind = (res.headers["content-type"] ?? "text/html").toLowerCase();
   const html = /^(?:text\/html|application\/xhtml\+xml)\b/.test(kind);
-  if (!html && !/^text\/plain\b/.test(kind)) {
+  const open = unpacking(res.headers["content-encoding"]);
+  if ((!html && !/^text\/plain\b/.test(kind)) || open === null) {
     res.destroy();
-    throw new PageError("It is a file, not a page of text.");
+    throw new PageError(
+      open === null
+        ? "The page came packed in a way that is not read."
+        : "It is a file, not a page of text.",
+    );
   }
-  const { bytes, cut } = await body(res, signal);
-  const text = decoded(bytes, kind);
-  const page = html
-    ? await textOf(text, url)
-    : { title: "", text: text.replace(/\r\n?/g, "\n"), links: [] };
-  return {
-    url: url.href,
-    title: page.title,
-    ...("published" in page && page.published ? { published: page.published } : {}),
-    text: page.text.slice(0, MAX_TEXT),
-    links: page.links,
-    cut: cut || page.text.length > MAX_TEXT,
-  };
-}
-
-/** The body, opened when it came packed, up to what is read of a page. */
-async function body(
-  res: http.IncomingMessage,
-  signal: AbortSignal,
-): Promise<{ bytes: Uint8Array; cut: boolean }> {
-  const packed = (res.headers["content-encoding"] ?? "identity").toLowerCase().trim();
-  const open =
-    packed === "gzip" || packed === "x-gzip"
-      ? createGunzip()
-      : packed === "br"
-        ? createBrotliDecompress()
-        : packed === "deflate"
-          ? createInflate()
-          : packed === "identity"
-            ? undefined
-            : null;
-  if (open === null) {
-    res.destroy();
-    throw new PageError("The page came packed in a way that is not read.");
-  }
-  const from = open ? res.pipe(open) : res;
-  if (open) res.on("error", (error) => open.destroy(error));
-  const parts: Uint8Array[] = [];
-  let size = 0;
+  const body = new Body(res, open, signal);
   try {
-    for await (const part of from as AsyncIterable<Uint8Array>) {
-      if (signal.aborted) throw new PageError("The page took too long.");
-      parts.push(part.subarray(0, MAX_BYTES - size));
-      size += part.length;
-      if (size >= MAX_BYTES) break;
-    }
+    const texts = decoded(body.slices(), kind);
+    const page = html ? await textOf(texts, url) : await plainText(texts);
+    return {
+      ...page,
+      url: url.href,
+      text: page.text.slice(0, MAX_TEXT),
+      cut: page.cut || body.cut || page.text.length > MAX_TEXT,
+    };
   } finally {
-    open?.destroy();
-    res.destroy();
+    body.close();
   }
-  return { bytes: Buffer.concat(parts), cut: size >= MAX_BYTES };
 }
 
-/** In the character set its header names, else the page, else UTF-8. */
-function decoded(bytes: Uint8Array, kind: string): string {
-  const start = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
-  const named =
-    /charset=["']?([\w-]{2,40})/.exec(kind)?.[1] ??
-    /<meta[^>]{0,200}charset=["']?([\w-]{2,40})/i.exec(start)?.[1];
-  for (const label of [named, "utf-8"]) {
-    try {
-      if (label) return new TextDecoder(label as Bun.Encoding).decode(bytes);
-    } catch {
-      // A name no one knows.
+/** What opens a body packed this way; undefined for one that is not, null for a way not known. */
+function unpacking(encoding: string | undefined) {
+  switch ((encoding ?? "identity").toLowerCase().trim()) {
+    case "identity":
+      return undefined;
+    case "gzip":
+    case "x-gzip":
+      return createGunzip();
+    case "br":
+      return createBrotliDecompress();
+    case "deflate":
+      return createInflate();
+    default:
+      return null;
+  }
+}
+
+/** A page's bytes as they come, unpacked, up to what is read of one. */
+class Body {
+  /** It had more than is read. */
+  cut = false;
+
+  constructor(
+    private readonly res: http.IncomingMessage,
+    private readonly open: NonNullable<ReturnType<typeof unpacking>> | undefined,
+    private readonly signal: AbortSignal,
+  ) {}
+
+  /** A little at a time, with the node free to do other work in between. */
+  async *slices(): AsyncGenerator<Uint8Array> {
+    const { res, open, signal } = this;
+    // A body that stops halfway ends what unpacks it too, which would wait for the rest.
+    if (open) pipeline(res, open, () => {});
+    const from = (open ?? res) as AsyncIterable<Uint8Array>;
+    let size = 0;
+    for await (const part of from) {
+      for (let at = 0; at < part.length; at += SLICE) {
+        if (signal.aborted) throw new PageError("The page took too long.");
+        const slice = part.subarray(at, at + SLICE);
+        size += slice.length;
+        this.cut = size > MAX_BYTES;
+        if (this.cut) return;
+        yield slice;
+        await new Promise(setImmediate);
+      }
     }
   }
-  return "";
+
+  close(): void {
+    this.open?.destroy();
+    this.res.destroy();
+  }
+}
+
+/** Its text, in the character set its header names, else the page's start, else UTF-8. */
+async function* decoded(slices: AsyncIterable<Uint8Array>, kind: string): AsyncGenerator<string> {
+  let decoder: TextDecoder | undefined;
+  for await (const slice of slices) {
+    if (!decoder) {
+      const start = new TextDecoder("latin1").decode(slice.subarray(0, 2048));
+      const named =
+        /charset=["']?([\w-]{2,40})/.exec(kind)?.[1] ??
+        /<meta[^>]{0,200}charset=["']?([\w-]{2,40})/i.exec(start)?.[1];
+      try {
+        decoder = new TextDecoder((named ?? "utf-8") as Bun.Encoding);
+      } catch {
+        // A name no one knows.
+        decoder = new TextDecoder();
+      }
+    }
+    yield decoder.decode(slice, { stream: true });
+  }
+}
+
+type Read = Omit<Page, "url">;
+
+async function plainText(texts: AsyncIterable<string>): Promise<Read> {
+  let text = "";
+  for await (const more of texts) {
+    text += more;
+    if (text.length > MAX_TEXT * 2) break;
+  }
+  return { title: "", text: text.replace(/\r\n?/g, "\n"), links: [], cut: false };
 }
 
 const BLOCKS =
@@ -222,15 +265,13 @@ const DATES =
   'meta[property="article:published_time"],meta[name="date"],meta[name="dc.date"],meta[name="DC.date.issued"],meta[name="pubdate"],meta[name="publishdate"],meta[itemprop="datePublished"],meta[property="og:published_time"]';
 
 /** What a page says to who reads it, where its links go and when it was published. */
-async function textOf(
-  html: string,
-  url: URL,
-): Promise<Pick<Page, "title" | "published" | "text" | "links">> {
+async function textOf(html: AsyncIterable<string>, url: URL): Promise<Read> {
   let title = "";
   let titled = false;
   let heading = "";
   let text = "";
   let hidden = 0;
+  let elements = 0;
   let ld = "";
   let link: { text: string; url: string } | undefined;
   const dates: (string | undefined)[] = [];
@@ -245,6 +286,11 @@ async function textOf(
     }
   };
   const reader = new HTMLRewriter()
+    .on("*", {
+      element() {
+        elements++;
+      },
+    })
     .on("title", {
       text(t) {
         // The first one is the page's: a drawing in it may have its own.
@@ -320,18 +366,33 @@ async function textOf(
     // Of the document: a page need not write its `body`.
     .onDocument({
       text(t) {
-        if (hidden) return;
+        if (hidden || text.length > MAX_RAW) return;
         text += t.text;
         if (link && link.text.length < 400) link.text += t.text;
       },
     });
-  await reader.transform(new Response(html)).text();
+  const parts = html[Symbol.asyncIterator]();
+  const given = new ReadableStream({
+    async pull(controller) {
+      try {
+        const next = await parts.next();
+        if (next.done || elements > MAX_ELEMENTS) controller.close();
+        else controller.enqueue(new TextEncoder().encode(next.value));
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+  });
+  // Nothing of what it writes is wanted: only what its handlers saw.
+  const written = reader.transform(new Response(given)).body?.getReader();
+  while (written && !(await written.read()).done);
   const published = [...dates, ...datesOf(ld), ...times].map(day).find(Boolean);
   return {
     title: flatten(decodeEntities(title || heading)).slice(0, 300),
     ...(published ? { published } : {}),
     text: decodeEntities(text).split("\n").map(flatten).filter(Boolean).join("\n"),
     links: [...links].map(([at, said]) => ({ text: said, url: at })),
+    cut: elements > MAX_ELEMENTS || text.length > MAX_RAW,
   };
 }
 

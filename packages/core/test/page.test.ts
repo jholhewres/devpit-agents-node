@@ -54,6 +54,12 @@ beforeAll(() => {
             },
           }),
         );
+      if (pathname === "/tags") return html("<div>".repeat(200_000));
+      if (pathname === "/stuck") {
+        const start = gzipSync("<p>word</p>".repeat(20_000)).subarray(0, 200);
+        const body = new ReadableStream({ start: (controller) => controller.enqueue(start) });
+        return html(body, { "content-encoding": "gzip" });
+      }
       if (pathname === "/gone") return new Response("no", { status: 404 });
       return html(ARTICLE);
     },
@@ -199,11 +205,15 @@ describe("abuse cases: what is not opened", () => {
   test("a page larger than what is read is cut, packed or not, and one too slow is left", async () => {
     const big = await openPage(at("/big"), here);
     expect([big.cut, big.text.length]).toEqual([true, 20_000]);
+    expect((await openPage(at("/tags"), here)).cut).toBe(true);
     const from = performance.now();
     const bomb = await openPage(at("/bomb"), here);
     expect([bomb.cut, bomb.text.length]).toEqual([true, 20_000]);
     expect(performance.now() - from).toBeLessThan(3000);
     expect(await refused(at("/slow"), { ...here, timeoutMs: 700 })).toBe("The page took too long.");
+    expect(await refused(at("/stuck"), { ...here, timeoutMs: 300 })).toBe(
+      "The page took too long.",
+    );
     const never = { ...here, lookup: () => new Promise<never>(() => {}), timeoutMs: 200 };
     expect(await refused(at("/a"), never)).toBe("The page took too long.");
     const stop = AbortSignal.abort();
