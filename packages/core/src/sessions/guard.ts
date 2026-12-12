@@ -1,7 +1,8 @@
-import { isAbsolute, join } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type { PermissionLevel } from "@devpit/protocol";
 import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
-import { tryCanonical, within } from "../canonical.ts";
+import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
 
 /**
  * The levels the guard holds. At `auto` and `full` the CLI decides alone: the
@@ -54,41 +55,141 @@ const QUIET = new Set([
   "AskUserQuestion",
 ]);
 
-/** Commands that only read, when every path they name lies in the folder. */
-const READ_ONLY = new Set([
-  "ls",
-  "pwd",
-  "cat",
-  "head",
-  "tail",
-  "wc",
-  "grep",
-  "rg",
-  "tree",
-  "stat",
-  "file",
-  "du",
-  "echo",
-  "which",
-  "basename",
-  "dirname",
-  "realpath",
-  "find",
-  "git",
-]);
-const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame"]);
-/** Flags that make a read-only command write, run a command or read a file it names. */
-const WRITING_FLAGS =
-  /^(-exec|-execdir|-ok|-okdir|-delete|-fprint|-fprint0|-fprintf|-fls|--pre|--pre-glob|--output)(=|$)/;
 /**
- * Per command, flags that write a file or run a program, short ones also inside
- * a flag group (`tree -ao x` is `tree -a -o x`).
+ * Flags of a command that only change what it looks for or prints: none writes,
+ * runs a program, follows links or takes a file the guard would not see.
  */
-const COMMAND_WRITES: Record<string, RegExp> = {
-  rg: /^--(?:hostname-bin|pre|pre-glob)(?:=|$)/,
-  tree: /^-[^-]*[oR]|^--output(?:=|$)/,
-  file: /^-[^-]*C|^--compile$/,
+type Flags = {
+  /** Short ones, that may be joined: `-la`. */
+  short?: string;
+  /** Short ones that take a number, which may be joined to them: `-n5`. */
+  number?: string;
+  /** Short ones that take a text that is no path, which may be joined to them: `-tts`. */
+  text?: string;
+  /** Long ones, by their whole name: a program takes the start of a name for it, the guard does not. */
+  long?: string;
+  /** Those of a single dash and a whole word, as `find` has. */
+  word?: string;
+  /** It prints what it is given, also what starts with a dash. */
+  prints?: true;
 };
+
+/**
+ * Commands that only read, with the flags known here, when every path they name
+ * lies in the folder. Not `rg`: it opens each folder's ignore files, links too,
+ * and prints the lines it cannot read as a pattern.
+ */
+const READ_ONLY: Record<string, Flags> = {
+  ls: {
+    short: "1ABCFGNQRSUXabcdghiklmnopqrstuvxZ",
+    long: "all almost-all author classify color directory escape file-type format full-time group-directories-first hide-control-chars human-readable indicator-style inode literal no-group numeric-uid-gid quote-name recursive reverse show-control-chars si size sort time time-style width zero",
+  },
+  pwd: { short: "LP", long: "logical physical" },
+  cat: {
+    short: "AbeEnstTuv",
+    long: "number number-nonblank show-all show-ends show-nonprinting show-tabs squeeze-blank",
+  },
+  head: { short: "qvz", number: "nc", long: "bytes lines quiet silent verbose zero-terminated" },
+  // Not `-F` nor `--follow`, which open the name again later.
+  tail: { short: "fqvz", number: "nc", long: "bytes lines quiet silent verbose zero-terminated" },
+  wc: { short: "clLmw", long: "bytes chars lines max-line-length words" },
+  grep: {
+    short: "abcEFGhHiIlLnoPqrsTUvVwxyzZ",
+    number: "ABCm",
+    text: "e",
+    long: "after-context basic-regexp before-context binary binary-files byte-offset color colour context count exclude exclude-dir extended-regexp files-with-matches files-without-match fixed-strings ignore-case include initial-tab invert-match line-buffered line-number line-regexp max-count no-filename no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text with-filename word-regexp",
+  },
+  tree: {
+    // The value of `-P` and `-I` is the next word, never the rest of the group.
+    short: "aACdDfFghiIJnNpPqQrsStuUvxX",
+    number: "L",
+    long: "device dirsfirst du filesfirst ignore-case inodes matchdirs noreport prune si sort",
+  },
+  stat: { short: "ft", text: "c", long: "file-system format printf terse" },
+  file: {
+    short: "0bhiknNrv",
+    long: "brief extension keep-going mime mime-encoding mime-type no-dereference no-pad print0 raw version",
+  },
+  du: {
+    short: "0abchkmsSx",
+    number: "d",
+    long: "all apparent-size block-size bytes exclude human-readable inodes max-depth null one-file-system separate-dirs si summarize time total",
+  },
+  echo: { prints: true },
+  which: { short: "a", long: "all" },
+  basename: { short: "az", text: "s", long: "multiple suffix zero" },
+  dirname: { short: "z", long: "zero" },
+  realpath: {
+    short: "eLmPqsz",
+    long: "canonicalize-existing canonicalize-missing logical no-symlinks physical quiet relative-base relative-to strip zero",
+  },
+  find: {
+    word: "a amin and atime cmin ctime depth empty executable false group iname inum ipath iregex links ls maxdepth mindepth mmin mount mtime name newer nogroup not nouser o or path perm print print0 printf prune quit readable regex regextype size true type user wholename writable xdev",
+  },
+};
+
+const DIFF = {
+  short: "bpRsuwWz",
+  number: "BCMU",
+  text: "GS",
+  long: "cached check color diff-algorithm diff-filter exit-code find-renames function-context ignore-all-space ignore-space-change merge-base name-only name-status no-color no-ext-diff no-patch no-renames no-textconv numstat patch quiet raw shortstat staged stat summary unified word-diff",
+};
+const LOG = {
+  short: `${DIFF.short}cgi`,
+  number: `${DIFF.number}n`,
+  text: DIFF.text,
+  long: `${DIFF.long} abbrev-commit after all author before branches date date-order decorate first-parent follow format graph grep left-right max-count merges no-decorate no-merges oneline pretty remotes reverse since skip tags topo-order until`,
+};
+/**
+ * The git commands that only read, each with its own flags: a letter means
+ * another thing in another one. Only those in use: git opens more than it is
+ * given. `blame` is out: it reads the file `blame.ignoreRevsFile` names, links
+ * followed, and prints a line of it.
+ */
+const GIT_READS: Record<string, Flags> = {
+  status: {
+    short: "bsz",
+    text: "u",
+    long: "branch ignored long porcelain short untracked-files",
+  },
+  log: LOG,
+  show: LOG,
+  diff: DIFF,
+  // Not `show-superproject-working-tree`: it reads the repository above this one.
+  "rev-parse": {
+    long: "abbrev-ref absolute-git-dir git-common-dir git-dir is-inside-work-tree quiet short show-prefix show-toplevel symbolic-full-name verify",
+  },
+  "ls-files": {
+    short: "cdmosuz",
+    long: "cached deleted directory error-unmatch exclude-standard full-name modified others stage unmerged",
+  },
+};
+const has = (names: string | undefined, name: string) => names?.split(" ").includes(name) ?? false;
+
+/** Whether `arg` is nothing but flags its command is known by; a long one's value is judged as a path. */
+function knownFlag(flags: Flags, arg: string, value: (path: string) => boolean): boolean {
+  if (flags.prints) return value(arg);
+  if (arg.startsWith("--")) {
+    const [, name = "", , held] = /^--([a-z0-9-]+)(=(.*))?$/.exec(arg) ?? [];
+    return has(flags.long, name) && (held === undefined || value(held));
+  }
+  if (flags.word) return has(flags.word, arg.slice(1));
+  // `-20`, as `head` and `git log` take it.
+  if (flags.number && /^-\d+$/.test(arg)) return true;
+  for (let i = 1; i < arg.length; i++) {
+    const letter = arg[i] as string;
+    if (flags.text?.includes(letter)) return true;
+    if (flags.number?.includes(letter)) return /^[-+]?\d*$/.test(arg.slice(i + 1));
+    if (!flags.short?.includes(letter)) return false;
+  }
+  return true;
+}
+
+/** Past this a command is asked about: each word is a path to resolve, and the CLI does not wait for ever. */
+const MAX_COMMAND = 16_384;
+
+/** Control characters, those not seen, and any space but the plain one, taken out before. */
+const ODD = /[\p{Cc}\p{Cf}\p{Z}]/u;
 /** Anything that chains, substitutes, redirects or expands: such a command is never read-only here. */
 const SHELL = /[;&|`$<>(){}\\~\n\r*?[\]!#]/;
 
@@ -98,11 +199,67 @@ const outside = (what: string): GuardDecision => ({
   reason: `devpit Agents: ${what} reaches outside the session's folder, so the agent's level asks.`,
 });
 
-/** Whether `path` (relative to `cwd`) resolves inside `folder`, links followed. */
-export function inside(path: string, cwd: string, folder: string): boolean {
-  if (path.startsWith("~")) return false;
-  const real = tryCanonical(isAbsolute(path) ? path : join(cwd, path));
-  return real !== undefined && within(real, folder);
+/**
+ * Whether `path` (relative to `cwd`) resolves inside `folder`, links followed.
+ * A `..` after a link is another place to a program, which follows the link
+ * first, than to one that tidies the path before: both have to be inside. Nor
+ * is it one the CLI may open under another name: it trims what it is given.
+ */
+export function inside(path: string, cwd: string, folder: string, budget?: Budget): boolean {
+  if (path.startsWith("~") || path !== path.trim() || path !== path.normalize("NFC")) return false;
+  if (ODD.test(path.replaceAll(" ", ""))) return false;
+  const full = isAbsolute(path) ? path : `${cwd}/${path}`;
+  return [...new Set([full, normalize(full)])].every((way) => {
+    const real = tryCanonical(way, budget);
+    return real !== undefined && within(real, folder);
+  });
+}
+
+const kindOf = (path: string) => {
+  const found = lstatSync(path, { throwIfNoEntry: false });
+  return found?.isDirectory() ? "folder" : found?.isFile() ? "file" : found ? "other" : undefined;
+};
+
+/** What a short file of git's says, with no line break at its end; a link or anything else says nothing. */
+const told = (path: string) =>
+  kindOf(path) === "file" && lstatSync(path).size < 4096
+    ? readFileSync(path, "utf8").replace(/\r?\n$/, "")
+    : "";
+
+/**
+ * Whether the repository git would find from `cwd` is one a `.git` makes inside
+ * `folder`, or a worktree there. In one that starts above it, git shows files
+ * of the rest; and git takes any folder that looks like one for a repository,
+ * with the programs its `config` names, which a clone can bring. A `.git` that
+ * git would pass over, or that leads to another repository, is none.
+ */
+function repositoryInside(cwd: string, folder: string): boolean {
+  try {
+    let at = tryCanonical(cwd);
+    for (; at !== undefined && within(at, folder); at = dirname(at)) {
+      const git = join(at, ".git");
+      const kind = kindOf(git);
+      if (kind === "folder")
+        return (
+          /^(?:ref: refs\/.+|[0-9a-f]{40,64})$/.test(told(join(git, "HEAD"))) &&
+          ["objects", "refs"].every((name) => kindOf(join(git, name)) === "folder") &&
+          kindOf(join(git, "commondir")) === undefined
+        );
+      if (kind) {
+        // A worktree's is in its repository's `worktrees`, and names the `.git` it is of.
+        const led = /^gitdir: (.+)$/.exec(told(git))?.[1];
+        const own = led && tryCanonical(resolve(at, led));
+        const common = own && /^(.+)\/worktrees\/[^/]+$/.exec(own)?.[1];
+        const says = (name: string) =>
+          own && told(join(own, name)) && tryCanonical(resolve(own, told(join(own, name))));
+        return common !== undefined && says("commondir") === common && says("gitdir") === git;
+      }
+      if (kindOf(join(at, "HEAD")) || at === dirname(at)) return false;
+    }
+  } catch {
+    // Not to be read: git may still read it.
+  }
+  return false;
 }
 
 /** The folder part of a glob pattern: its segments before the first one with a wildcard. */
@@ -114,13 +271,26 @@ function globBase(pattern: string): string {
 }
 
 /**
+ * Whether a glob pattern may lead out of its base: a way up anywhere, or braces
+ * and brackets that could spell one (`.{.,x}`) or a path from the root.
+ */
+const leavesBase = (pattern: string) =>
+  pattern.split("/").includes("..") ||
+  (/[{[]/.test(pattern) &&
+    /[/{,]\.\.(?:$|[/},])|[{,]\s*[/~]|(?:^|[/{,[])\.[.{}[\],]|[{,][,}]/.test(pattern));
+
+/**
  * The words of a plain command line, as the shell joins them: quoted and bare
  * pieces with no space between are one word (`'-'exec` is `-exec`). Anything
  * shell-like is refused, and so is a line break or any other control
- * character: a second line is a second command.
+ * character: a second line is a second command. A space of another kind, or a
+ * character that is not seen, belongs to a name in some shells: refused too.
  */
-export function words(command: string): string[] | undefined {
-  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(command.replaceAll("\t", " "))) return undefined;
+export function words(line: string): string[] | undefined {
+  const command = line.replace(/^[ \t\n]+/, "").replace(/(?<![ \t\n])[ \t\n]+$/, "");
+  if (ODD.test(command.replace(/[ \t]/g, ""))) return undefined;
+  // zsh may be set to read `''` inside quotes as one quote.
+  if (/[^ \t]''|''[^ \t]/.test(command)) return undefined;
   const out: string[] = [];
   const piece = /([ \t]+)|'([^']*)'|"([^"]*)"|([^ \t'"]+)/y;
   let word: string | undefined;
@@ -136,32 +306,41 @@ export function words(command: string): string[] | undefined {
     }
     if (m[3] !== undefined && /[$`\\]/.test(m[3])) return undefined;
     if (m[4] !== undefined && SHELL.test(m[4])) return undefined;
+    // zsh: `=name` is the path of that program, and `^` another wildcard.
+    if (m[4] !== undefined && ((word === undefined && m[4].startsWith("=")) || m[4].includes("^")))
+      return undefined;
     word = (word ?? "") + (m[2] ?? m[3] ?? m[4] ?? "");
   }
   if (word !== undefined) out.push(word);
   return out.length ? out : undefined;
 }
 
-/** Whether a command only reads inside the folder, as far as a plain reading can tell. */
+/**
+ * Whether a command only reads inside the folder, as far as a plain reading can
+ * tell. What it does not know, a command or a flag, is never a plain read.
+ */
 export function readsInside(command: string, cwd: string, folder: string): boolean {
-  if (!inside(".", cwd, folder)) return false;
-  const argv = words(command.trim());
-  const [name, ...args] = argv ?? [];
-  if (!name || !READ_ONLY.has(name)) return false;
-  if (name === "git" && !GIT_READS.has(args.shift() ?? "")) return false;
-  const writes = COMMAND_WRITES[name];
-  if (writes && args.some((a) => writes.test(a))) return false;
-  for (const arg of args) {
-    if (arg.startsWith("-")) {
-      if (WRITING_FLAGS.test(arg)) return false;
-      const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "";
-      // A short flag with its value attached (-f/etc/x) is not read apart.
-      if (value ? !inside(value, cwd, folder) : arg.includes("/")) return false;
-      continue;
-    }
-    if (!inside(arg, cwd, folder)) return false;
+  if (command.length > MAX_COMMAND || !inside(".", cwd, folder)) return false;
+  const [name = "", ...args] = words(command) ?? [];
+  let flags = Object.hasOwn(READ_ONLY, name) ? READ_ONLY[name] : undefined;
+  if (name === "git") {
+    const read = args.shift() ?? "";
+    flags = Object.hasOwn(GIT_READS, read) ? GIT_READS[read] : undefined;
+    // `%G?` and its like run the program that checks a signature.
+    if (args.some((arg) => /%[-+ ]*G/.test(arg)) || !repositoryInside(cwd, folder)) return false;
   }
-  return true;
+  if (!flags) return false;
+  const known = flags;
+  const budget = newBudget();
+  const named = (path: string) => inside(path, cwd, folder, budget);
+  return [...new Set(args)].every((arg) => {
+    // It ends the flags only where no flag takes it as a value, and `find` reads on after it:
+    // so a word that begins with a dash is judged as a flag past it too.
+    if (arg === "--") return name === "git";
+    // It is a name as well: some programs take no flag after the first name (macOS's do not).
+    const flag = arg.startsWith("-") && arg !== "-";
+    return (!flag || knownFlag(known, arg, named)) && named(arg);
+  });
 }
 
 /**
@@ -199,7 +378,14 @@ export function guard(input: GuardInput): GuardDecision | undefined {
       (p): p is string => p !== undefined,
     );
     const pattern = text("pattern");
-    if (tool === "Glob" && pattern !== undefined) paths.push(globBase(pattern));
+    if (tool === "Glob" && pattern !== undefined) {
+      // Judged before a folder goes in front of it: the CLI may expand or trim it.
+      if (leavesBase(pattern) || pattern.startsWith("~") || pattern !== pattern.trim())
+        return outside(tool);
+      const base = globBase(pattern);
+      const under = text("path");
+      paths.push(under === undefined || isAbsolute(base) ? base : `${under}/${base}`);
+    }
     if (!paths.length) paths.push(".");
     return paths.every((p) => inside(p, cwd, folder)) ? undefined : outside(`${tool}`);
   }

@@ -42,6 +42,14 @@
 - Security: text that names a file with `@`, in a message, a mail or a memory, no
   longer makes Claude Code read that file. It did so in turns and sessions, for
   any file of yours and without asking.
+- Security: a read that follows a repository's links out of the session's folder
+  (`grep -R`, `rg -L`, `cat link/../file`), or takes a file name joined to a flag,
+  is asked about. It could run unasked under an allow rule of yours, or with an
+  agent's yes. `rg` is asked about too: it prints what a repository's linked
+  `.ignore` leads to. A `git` read is asked about when its repository starts above the
+  session's folder.
+- Security: an Assistant held to some folders can no longer create an agent that
+  works in all of them.
 - Security: an agent's yes to a permission prompt can no longer land on another
   command made of the same words.
 - A project's page shows its repository: branch, latest commits, how many paths

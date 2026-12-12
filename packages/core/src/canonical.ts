@@ -2,6 +2,10 @@ import { lstatSync, readlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 
 const MAX_LINKS = 40;
+/** Names that may still be looked at, for one path or for several judged together. */
+export type Budget = { names: number };
+/** Far more than any real path has, its links' own names included. */
+export const newBudget = (): Budget => ({ names: 4096 });
 
 export function within(child: string, parent: string): boolean {
   if (child === parent) return true;
@@ -15,16 +19,17 @@ const parts = (path: string) => path.split("/").filter((part) => part && part !=
  * Resolves a path the way the kernel would: one name at a time, following
  * every symlink, including a dangling one, and applying `..` to the folder
  * reached so far. The part past the first missing name is kept as written.
- * Throws past 40 links, and on a `..` after a missing name: the kernel could
+ * Throws past 40 links or the budget of names, and on a `..` after a missing name: the kernel could
  * resolve that only once the name exists, through links not known now.
  */
-export function canonical(path: string): string {
+export function canonical(path: string, budget = newBudget()): string {
   const pending = parts(isAbsolute(path) ? path : `${process.cwd()}/${path}`);
   let real: string = sep;
   let missing = false;
   let links = 0;
   while (pending.length) {
     const name = pending.shift() as string;
+    if (--budget.names < 0) throw new Error("The path is too long to resolve.");
     if (name === "..") {
       if (missing) throw new Error("A `..` after a missing folder cannot be resolved.");
       real = dirname(real);
@@ -59,16 +64,16 @@ export function canonical(path: string): string {
 }
 
 /** A canonical path, or why it cannot be resolved. */
-export function resolveOrWhy(path: string): { real: string } | { why: string } {
+export function resolveOrWhy(path: string, budget?: Budget): { real: string } | { why: string } {
   try {
-    return { real: canonical(path) };
+    return { real: canonical(path, budget) };
   } catch (error) {
     return { why: (error as Error).message };
   }
 }
 
 /** A canonical path, or undefined when it cannot be resolved. */
-export function tryCanonical(path: string): string | undefined {
-  const result = resolveOrWhy(path);
+export function tryCanonical(path: string, budget?: Budget): string | undefined {
+  const result = resolveOrWhy(path, budget);
   return "real" in result ? result.real : undefined;
 }

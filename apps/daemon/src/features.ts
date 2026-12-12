@@ -86,7 +86,12 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
     const ids = Array.isArray(args.projectIds) ? args.projectIds.map(String) : [];
     return scopeWithin(identity.scope, given, ids) ? undefined : outsideScope("an agent's scope");
   };
-  mcp.guard("agent_create", settings);
+  mcp.guard("agent_create", (args, identity) =>
+    // One with no scope works in every folder of this computer.
+    (args.scope ?? undefined) === undefined && identity.scope?.kind === "folders"
+      ? outsideScope("an agent with no scope; name the folders or projects it may work in")
+      : settings(args, identity),
+  );
   mcp.guard("agent_update", settings);
 }
 

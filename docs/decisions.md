@@ -1362,3 +1362,52 @@ ADRs in `docs/adr/`. Newest last.
 - **A release is tested from the one before it.** `DEVPIT_TEST_FROM` gives the
   server test a published release's files: it installs that one, opens a session
   and updates to this version.
+- **Attack on what a hostile cloud, a repository or an agent reaches (#16).**
+  - The level guard knew the flags that make a read dangerous. It missed those
+    that follow links (`grep -R`, `rg -L`), a file joined to a short flag
+    (`grep -flist`) and the start of a long one (`file --compil`), so a link in a
+    repository could lead a "plain read" to the operator's files under their own
+    allow rule, or with an agent's yes. The list is turned around: each command,
+    and each reading command of git, has the flags the guard knows, by their
+    whole name, and any other is asked. A word with a dash is judged as a flag
+    also after `--`, which may be another flag's value (`grep -e -- -R`) or
+    mean nothing to the program (`find -- . -delete`). Checked by running,
+    in a temporary folder, what it lets through out of every flag alone, in
+    pairs, joined to a name and after `--`: nothing showed a file from outside,
+    wrote or ran a program. Also with the `grep` and `find` that Claude Code
+    puts in their place in its shell (ugrep and bfs, 2.1.346).
+  - `rg` is no plain read any more. It opens the ignore files of every folder,
+    links too, and prints the lines it cannot read: a repository with `.ignore`
+    linked to a JSON file outside showed that file.
+  - git is read by the flags in use, no more: `git blame` follows the file
+    `blame.ignoreRevsFile` names, a link too, and prints a line of it, and
+    `rev-parse --show-superproject-working-tree` reads the repository above.
+    `tail -F` is out as well: it opens the name again after it was judged.
+  - A `..` after a link was tidied before the link was followed, so with a link
+    `docs` in the repository `cat docs/../.ssh/key` was judged as a file of the
+    folder. Both readings have to be inside: a program follows the link first,
+    and the CLI may tidy the path.
+  - A path with a space around it, with a space of another kind, or not in NFC,
+    is asked about: the CLI may open another one, and `trim` cut off a no-break
+    space that the shell keeps in a file's name. So is a glob with a way up past its first wildcard.
+  - A git read is plain only when its repository starts, with a `.git`, inside
+    the session's folder. One that starts above shows files of the rest, and a
+    folder that only looks like a repository comes with a clone, its `config`
+    and the programs that names included. A session in one folder of a larger
+    repository is so asked about `git status` too. A `.git` that git would pass
+    over, or that leads to a repository that does not name it back as its
+    worktree, is none.
+  - A word with a dash is judged as a name too: macOS's programs take no flag
+    after the first name, so a link called `-n` is a file to them. `=name` and
+    `^`, which zsh expands, are asked about.
+  - A command over 16,384 characters is asked about, and so is one whose paths
+    take more than 4,096 names to resolve, links' own included: the hook has 10
+    seconds to answer.
+  - An Assistant held to some folders cannot create an agent with no scope, which
+    works in all of them.
+  - The name of a project or company is in quotes in a brief.
+  - Still open: a git read runs the programs the repository's own `.git/config`
+    names. It takes a folder whose `.git` someone else wrote; a clone brings none.
+- In a container with fewer processors than the computer, the load was held
+  against the container's own (`availableParallelism` gives those), so agents'
+  work waited on a busy computer. It is spread over all the computer has.

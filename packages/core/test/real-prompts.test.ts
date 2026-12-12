@@ -199,8 +199,10 @@ test.if(enabled)(
     };
     for (const [i, step] of STEPS.entries()) {
       await until(() => asks().length > i, 90_000);
-      // A request may reach the node a moment after its dialog.
+      // A request may reach the node a moment after its dialog, later when the computer is busy.
       await sleep(1500);
+      const { told } = step;
+      if (told) await until(() => asks().at(-1)?.request !== undefined, 15_000).catch(() => {});
       await show();
       const ask = asks().at(-1) as SessionAsk;
       if (process.env.SHOW) console.log(JSON.stringify(ask, null, 1));

@@ -1,5 +1,6 @@
 import { basename, isAbsolute, join } from "node:path";
 import type { AskAction } from "@devpit/protocol";
+import { newBudget } from "../canonical.ts";
 import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, readsInside, words } from "./guard.ts";
@@ -127,12 +128,16 @@ export function commandKind(command: string): AskAction["kind"] {
 
 /** Whether every word of a plain command that names a path lies in the folder. */
 function argsInside(command: string, cwd: string, folder: string): boolean {
-  const argv = words(command.trim());
+  const argv = words(command);
   if (!argv || !inside(".", cwd, folder)) return false;
-  return argv.slice(1).every((a) => {
-    if (!a.startsWith("-")) return inside(a, cwd, folder);
+  const budget = newBudget();
+  return [...new Set(argv.slice(1))].every((a) => {
+    if (!inside(a, cwd, folder, budget)) return false;
+    if (!a.startsWith("-")) return true;
     // A flag's value is a path too; one attached without `=` is not read apart.
-    return a.includes("=") ? inside(a.slice(a.indexOf("=") + 1), cwd, folder) : !a.includes("/");
+    return a.includes("=")
+      ? inside(a.slice(a.indexOf("=") + 1), cwd, folder, budget)
+      : !a.includes("/");
   });
 }
 
@@ -158,7 +163,7 @@ export function classifyRequest(
     let kind = commandKind(command);
     if (kind === "other" && readsInside(command, cwd, folder)) kind = "read";
     const inScope = argsInside(command, cwd, folder);
-    const program = words(command.trim())?.[0];
+    const program = words(command)?.[0];
     const told = tellCommand(command, mask);
     return {
       action: {
@@ -175,8 +180,7 @@ export function classifyRequest(
   }
   const path = input.file_path ?? input.notebook_path ?? input.path ?? "";
   if (EDITS.has(tool) || READS.has(tool)) {
-    const resolved = path && (isAbsolute(path) ? path : join(cwd, path));
-    const inScope = resolved !== "" && inside(resolved, cwd, folder);
+    const inScope = path !== "" && inside(path, cwd, folder);
     const kind = EDITS.has(tool) ? "edit" : "read";
     // A search reaches past its path through its pattern: never cleared here.
     const search = tool === "Glob" || tool === "Grep";

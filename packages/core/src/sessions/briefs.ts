@@ -21,6 +21,9 @@ export function sessionSystemPrompt(start: SessionStart, withProfile: boolean): 
     .join("\n");
 }
 
+/** A name in quotes: whoever gave it writes no sentence of a brief with it. */
+const named = (name: string) => JSON.stringify(name);
+
 /** The fixed learn brief, filled with the project or company and the folder. */
 export function learnBrief(start: SessionStart): string {
   const target = start.learn;
@@ -28,8 +31,8 @@ export function learnBrief(start: SessionStart): string {
   const company = target?.company ?? start.company;
   const what =
     target?.kind === "company" && company
-      ? `the project ${project ? `${project.name} (${project.id})` : "in this folder"} of the company ${company.name} (${company.id})`
-      : `the project ${project ? `${project.name} (${project.id})` : "in this folder"}`;
+      ? `the project ${project ? `${named(project.name)} (${project.id})` : "in this folder"} of the company ${named(company.name)} (${company.id})`
+      : `the project ${project ? `${named(project.name)} (${project.id})` : "in this folder"}`;
   const steps = [
     `Learn ${what}, in ${start.folder}. Read; do not change any file.`,
     "1. Read the README, the manifests and lockfiles, the build, test and lint configuration, the CI files and the top-level structure. Open the main entry points and a few representative modules and tests.",
@@ -38,7 +41,7 @@ export function learnBrief(start: SessionStart): string {
   ];
   if (target?.kind === "company" && company) {
     steps.push(
-      `4. Save one \`summary\` memory in the \`company\` scope: what this project is within ${company.name} and how it relates to the company's other projects, if you can tell.`,
+      `4. Save one \`summary\` memory in the \`company\` scope: what this project is within ${named(company.name)} and how it relates to the company's other projects, if you can tell.`,
     );
   }
   steps.push(
@@ -57,8 +60,8 @@ export function learnBrief(start: SessionStart): string {
 export function briefText(start: SessionStart, brief: string, withProfile: boolean): string {
   return [
     `Session ${start.sessionId} of task ${start.taskId}, in ${start.folder}.`,
-    start.project ? `Project: ${start.project.name} (${start.project.id}).` : "",
-    start.company ? `Company: ${start.company.name} (${start.company.id}).` : "",
+    start.project ? `Project: ${named(start.project.name)} (${start.project.id}).` : "",
+    start.company ? `Company: ${named(start.company.name)} (${start.company.id}).` : "",
     "",
     brief,
     "",

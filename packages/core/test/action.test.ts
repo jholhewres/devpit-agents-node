@@ -22,6 +22,10 @@ beforeAll(async () => {
   await mkdir(join(folder, "src"), { recursive: true });
   await mkdir(join(folder, ".git"), { recursive: true });
   await writeFile(join(folder, ".git", "config"), "");
+  await writeFile(join(folder, ".git", "HEAD"), "ref: refs/heads/main\n");
+  for (const name of ["objects", "refs"]) await mkdir(join(folder, ".git", name));
+  await symlink(join(folder, ".."), join(folder, "-n"));
+  await symlink(join(folder, ".."), join(folder, "up"));
   await writeFile(join(folder, "AGENTS.md"), "");
   await symlink(join(folder, ".git", "config"), join(folder, "notes.txt"));
   await symlink(join(folder, "AGENTS.md"), join(folder, "src", "readme.md"));
@@ -166,6 +170,17 @@ describe("what a permission request would let happen", () => {
     });
     expect(read(bash("grep -r x --include=/etc/passwd"))).toMatchObject({ approvable: false });
     expect(read(bash("cat -f/etc/passwd"))).toMatchObject({ approvable: false });
+    for (const command of [
+      "find -- . -maxdepth 0 -exec sh -c 'id > pwned' ';'",
+      "rg -e -- --pre=sh x.sh",
+      "grep -R x .",
+      "tree -Po x CLAUDE.md",
+      "cat up/../x",
+      "ls src -n",
+      "cat AGENTS.md\u00a0",
+      "cat AGENTS.md\r",
+    ])
+      expect(read(bash(command)).approvable).toBe(false);
     expect(read(write(join(folder, "..", "outside.ts")))).toMatchObject({
       action: { inScope: false },
       approvable: false,
@@ -198,8 +213,11 @@ describe("what a permission request would let happen", () => {
       "a command shown only in the session: it is too long",
     );
     expect(read(bash("cat a.txt")).approvable).toBe(true);
-    for (const command of ["cat password=h8Zk2pQ9", long])
-      expect(read(bash(command))).toMatchObject({ action: { kind: "read" }, approvable: false });
+    expect(read(bash("cat password=h8Zk2pQ9"))).toMatchObject({
+      action: { kind: "read" },
+      approvable: false,
+    });
+    expect(read(bash(long)).approvable).toBe(false);
   });
 
   test("other tools are other, and the summary is bounded with no control character", () => {

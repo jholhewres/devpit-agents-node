@@ -220,6 +220,13 @@ describe("an agent's scope", () => {
       const refused = await call("agent_update", args, assistant);
       expect(refused.content[0]?.text).toContain("outside_scope");
     }
+    // One left out means every folder.
+    const none = await call(
+      "agent_create",
+      { type: "technical", name: "dev", prompt: "x" },
+      assistant,
+    );
+    expect(none.content[0]?.text).toContain("outside_scope");
     expect(forwarded).toEqual([]);
     await call(
       "agent_update",
