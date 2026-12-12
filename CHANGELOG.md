@@ -32,6 +32,11 @@
   answer its question, or propose one for you to confirm.
 - A permission prompt for a command of several lines, or a long one, reaches the
   web with that command. It only asked "Do you want to proceed?".
+- Security: text that names a file with `@`, in a message, a mail or a memory, no
+  longer makes Claude Code read that file. It did so in turns and sessions, for
+  any file of yours and without asking.
+- Security: an agent's yes to a permission prompt can no longer land on another
+  command made of the same words.
 - `devpit-node approvals`: the key your approvals are signed with, and
   `trust-key` to take a new one.
 - Looking after idle sessions costs one question to tmux every 5 seconds,

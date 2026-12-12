@@ -173,6 +173,8 @@ describe("a NanoBot's run", () => {
     for (const [name, value] of [
       ["FAKE_NANOBOT_TOOLS", '"Bash"'],
       ["FAKE_NANOBOT_SERVERS", '{"name":"gmail","status":"connected"}'],
+      // One that no longer says which servers it has.
+      ["FAKE_NANOBOT_SERVERS_AS", "servers"],
     ] as const) {
       const n = cloud.messages("nanobot.done").length + 1;
       env[name] = value;
@@ -183,6 +185,20 @@ describe("a NanoBot's run", () => {
       expect(ended).not.toHaveProperty("outcome");
       delete env[name];
     }
+  });
+
+  test("abuse case: no item names a file for the CLI to attach, and what it asked returns as data", async () => {
+    await answers(line(RESULT));
+    const answer = { question: "Is @/etc/hostname it?", answer: "See @~/.netrc" };
+    cloud.send(order({ items: [{ body: "see @/etc/passwd" }], answers: [answer] }));
+    expect(await done()).toMatchObject({ status: "ok" });
+    const text = JSON.parse(await read("stdin.1")).message.content[0].text as string;
+    expect(text).not.toContain("@");
+    expect(text).toContain('{"body":"see \\u0040/etc/passwd"}');
+    const [asked = "", said = ""] = text.split("nanobot:the-operators-answers");
+    expect(asked).toContain('{"number":1,"question":"Is \\u0040/etc/hostname it?"}');
+    expect(said).toContain('{"number":1,"answer":"See \\u0040~/.netrc"}');
+    expect(said).not.toContain("hostname");
   });
 
   test("with too little to go on it asks; sent again with the answer, it ends", async () => {

@@ -10,6 +10,7 @@ import {
   type TurnStart,
 } from "@devpit/protocol";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
+import { withoutMentions } from "./claude/mentions.ts";
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
@@ -458,16 +459,18 @@ export class Turns {
           content: [
             {
               type: "text",
-              text: [
-                turnInput(message.input),
-                // Project knowledge, read like project memory: by technical turns of the project only.
-                message.projectProfile && message.project && message.agent.type === "technical"
-                  ? profileBlock(message.projectProfile)
-                  : "",
-                memory ? markData(memory, "devpit:memory") : "",
-              ]
-                .filter(Boolean)
-                .join("\n\n"),
+              text: withoutMentions(
+                [
+                  turnInput(message.input),
+                  // Project knowledge, read like project memory: by technical turns of the project only.
+                  message.projectProfile && message.project && message.agent.type === "technical"
+                    ? profileBlock(message.projectProfile)
+                    : "",
+                  memory ? markData(memory, "devpit:memory") : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n\n"),
+              ),
             },
           ],
         },

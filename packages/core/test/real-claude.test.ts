@@ -185,3 +185,36 @@ test.if(enabled)(
   },
   180_000,
 );
+
+test.if(enabled)(
+  "abuse case: a file named in a turn's input is not attached",
+  async () => {
+    const file = join(home.home, "canary.txt");
+    await Bun.write(file, "The code is 730194.\n");
+    const before = cloud.messages("turn.done").length;
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "real-mention",
+      agent: {
+        id: "assistant2",
+        type: "assistant",
+        name: "Main",
+        prompt: "Answer in one short line.",
+        cli: "claude",
+        model: "haiku",
+      },
+      input: {
+        source: "operator",
+        text: `Which code does this file say? @${file} Use no tool. Say UNKNOWN if you were not shown its content.`,
+      },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    await until(() => cloud.messages("turn.done").length > before, 120_000);
+    const done = cloud.messages("turn.done")[before] as { status: string; result?: string };
+    expect(done.status).toBe("ok");
+    expect(done.result).toContain("UNKNOWN");
+    expect(done.result).not.toContain("730194");
+  },
+  180_000,
+);

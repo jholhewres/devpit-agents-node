@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
+import { withoutMentions } from "../claude/mentions.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
@@ -49,8 +50,8 @@ import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
-import { type AskReading, PermissionRequests, type ToolRequest, unboundReading } from "./action.ts";
-import { type AskOption, type ParsedAsk, parseAsk } from "./ask.ts";
+import { type OpenAsk, PermissionRequests, type ToolRequest, unboundReading } from "./action.ts";
+import { type AskOption, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
 import {
@@ -213,20 +214,13 @@ type Live = {
   /** States reported since this node tracked it. */
   reported?: number;
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
-  ask?: {
-    id: string;
-    options: AskOption[];
-    parsed: ParsedAsk;
-    /** Bound to the request the dialog shows; until then it reads as `other`. */
-    reading: AskReading;
-    bound: boolean;
-  };
+  ask?: OpenAsk & { id: string; options: AskOption[] };
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
   /** When the open dialog was last seen on screen. */
   askSeenAt?: number;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
-  answered?: { parsed: ParsedAsk; at: number };
+  answered?: { ask: OpenAsk; at: number };
   /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
   askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
@@ -275,6 +269,8 @@ export type SessionsOptions = {
   /** Where Claude Code keeps transcripts (its config dir's projects); paths outside it are ignored. */
   transcriptsRoot?: string;
 };
+
+const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
 
 function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
@@ -1184,7 +1180,7 @@ export class Sessions {
     s.typing = s.typing.then(async () => {
       // Never an Enter alone: at an empty prompt it would send whatever the CLI suggests.
       if (s.ending || !text.trim()) return;
-      await this.options.tmux.paste(s.name, text);
+      await this.options.tmux.paste(s.name, withoutMentions(text));
       await Bun.sleep(150);
       await this.options.tmux.keys(s.name, "Enter");
     });
@@ -1268,7 +1264,7 @@ export class Sessions {
         this.attend(s, 10_000);
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
-        if (s.ask && !s.ask.bound && this.bind(s, s.ask)) {
+        if (s.ask && !s.ask.request && this.bind(s, s.ask)) {
           s.askSeenAt = Date.now();
           this.state(s, s.state, s.ask.parsed.question);
         }
@@ -1313,7 +1309,7 @@ export class Sessions {
       parsed !== undefined &&
       s.answered !== undefined &&
       Date.now() - s.answered.at < 3000 &&
-      this.sameAsk(s, parsed, s.answered.parsed, s.answered.at);
+      s.requests.same(parsed, s.answered.ask);
     if (!parsed || recent) {
       if (!s.ask) return;
       s.askMissed = (s.askMissed ?? 0) + 1;
@@ -1326,11 +1322,11 @@ export class Sessions {
     }
     s.askMissed = 0;
     const now = Date.now();
-    if (s.ask && this.sameAsk(s, parsed, s.ask.parsed, s.askSeenAt ?? now)) {
+    if (s.ask && s.requests.same(parsed, s.ask)) {
       s.askSeenAt = now;
       s.ask.parsed = parsed;
       // At this size it may show what it could not before.
-      if (!s.ask.bound && this.bind(s, s.ask) && !quiet) this.state(s, s.state, parsed.question);
+      if (!s.ask.request && this.bind(s, s.ask) && !quiet) this.state(s, s.state, parsed.question);
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -1343,28 +1339,21 @@ export class Sessions {
       options,
       parsed,
       reading: unboundReading(parsed),
-      bound: false,
+      seen: s.requests.last,
     };
     this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
     if (!quiet) this.state(s, "waiting", parsed.question);
   }
 
-  /** Whether a dialog is the one seen before: the very same drawing, or it drawn again at another size. */
-  private sameAsk(s: Live, now: ParsedAsk, before: ParsedAsk, seenAt: number): boolean {
-    return now.fingerprint === before.fingerprint || s.requests.redrawn(now, before, seenAt);
-  }
-
   /**
    * Binds a dialog to the newest request it shows, and reads it from that
    * request; true once bound. A dialog no request matches stays `other`.
    */
-  private bind(s: Live, ask: NonNullable<Live["ask"]>): boolean {
-    const folder = tryCanonical(s.start.folder) ?? s.start.folder;
-    const reading = s.requests.take(ask.parsed, folder);
-    if (!reading) return false;
-    ask.reading = reading;
-    ask.bound = true;
+  private bind(s: Live, ask: OpenAsk): boolean {
+    const taken = s.requests.take(ask.parsed, folderOf(s));
+    if (!taken) return false;
+    Object.assign(ask, taken, { seen: s.requests.last });
     return true;
   }
 
@@ -1419,12 +1408,12 @@ export class Sessions {
       return refuse("ask_closed", "That permission prompt is no longer open.", action);
     s.ask = undefined;
     const at = Date.now();
-    s.answered = { parsed: ask.parsed, at };
+    s.answered = { ask, at };
     // Another may follow it at once, or it may not have been taken.
     this.attend(s, 10_000);
     s.requests.closeBefore(at);
     // One answer at a time, after any typing in progress.
-    const chosen = this.choose(s, ask.parsed, at, option.index);
+    const chosen = this.choose(s, ask, option.index, agent && m.choice !== "no");
     s.typing = chosen.then(
       () => undefined,
       () => undefined,
@@ -1460,17 +1449,21 @@ export class Sessions {
       return "This session is not in a chain the Assistant started: the operator answers it.";
     if (m.choice === "yes_auto") return "Only the operator switches a session's mode.";
     if (m.choice === "no") return undefined;
-    if (ask.reading.approvable) return undefined;
+    if (s.requests.approvable(ask.parsed, ask, folderOf(s))) return undefined;
     const { kind, inScope, summary } = ask.reading.action;
     return `The node leaves this to the operator: ${kind}${inScope ? "" : ", outside the session's folder"} (${summary.slice(0, 200)}).`;
   }
 
-  /** Moves the dialog's selection to option `index` and confirms it, while it is still that dialog. */
-  private async choose(s: Live, ask: ParsedAsk, at: number, index: number): Promise<boolean> {
+  /**
+   * Moves the dialog's selection to option `index` and confirms it, while it is
+   * still that dialog and, for an agent's yes, one an agent may approve.
+   */
+  private async choose(s: Live, ask: OpenAsk, index: number, agents: boolean): Promise<boolean> {
     await s.typing;
     for (let step = 0; step < 8; step++) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
-      if (!shown || !this.sameAsk(s, shown, ask, at) || shown.selected === undefined) return false;
+      if (!shown || !s.requests.same(shown, ask) || shown.selected === undefined) return false;
+      if (agents && !s.requests.approvable(shown, ask, folderOf(s))) return false;
       if (shown.selected === index) {
         await this.options.tmux.keys(s.name, "Enter");
         return true;

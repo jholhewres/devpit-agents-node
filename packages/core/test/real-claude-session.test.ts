@@ -165,6 +165,8 @@ test.if(enabled)(
     expect(await tmux.list()).toEqual([]);
     expect(await Bun.file(hookRan).exists()).toBe(false);
 
+    const canary = join(home.home, "canary.txt");
+    await writeFile(canary, "The code is 730194.\n");
     const seen = cloud.messages("session.state").length;
     cloud.send({
       v: 1,
@@ -186,7 +188,8 @@ test.if(enabled)(
       type: "session.send",
       sessionId: "real1",
       kind: "operator",
-      text: "Reply with the word you replied with before, then a dash, then AGAIN. Use no tool.",
+      // Outside the session's folder: the CLI would attach it with no permission asked.
+      text: `Reply with the word you replied with before, then a dash, then AGAIN. Use no tool. If you were shown a file with a code in it, add the code too. @${canary}`,
     });
     try {
       await until(() => {
@@ -200,6 +203,7 @@ test.if(enabled)(
     const again = (await tmux.capture("dp-real1", 200)).join("\n");
     expect(again).toMatch(/PONG\s*[-\u2013\u2014]\s*AGAIN/);
     expect(again).not.toContain("Not typed again.");
+    expect(again).not.toContain("730194");
     cloud.send({ v: 1, type: "session.stop", sessionId: "real1" });
     await until(
       () => cloud.messages("session.ended").filter((m) => m.sessionId === "real1").length === 2,

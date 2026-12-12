@@ -1,6 +1,7 @@
 export * from "./allowlist.ts";
 export * from "./approvals.ts";
 export * from "./claude/conversations.ts";
+export * from "./claude/mentions.ts";
 export * from "./claude/nanobot.ts";
 export * from "./claude/prompts.ts";
 export * from "./claude/servers.ts";

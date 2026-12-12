@@ -33,7 +33,7 @@ if [ -n "\${FAKE_NANOBOT_ANSWERS:-}" ]; then
     prev="$a"
   done
   pwd > "$log.cwd"; ls -A > "$log.files"
-  echo '{"type":"system","subtype":"init","session_id":"nb","permissionMode":"dontAsk","tools":['"\${FAKE_NANOBOT_TOOLS:-}"'],"mcp_servers":['"\${FAKE_NANOBOT_SERVERS:-}"']}'
+  echo '{"type":"system","subtype":"init","session_id":"nb","permissionMode":"dontAsk","tools":['"\${FAKE_NANOBOT_TOOLS:-}"'],"'"\${FAKE_NANOBOT_SERVERS_AS:-mcp_servers}"'":['"\${FAKE_NANOBOT_SERVERS:-}"']}'
   answer=$(sed -n "\${n}p" "$FAKE_NANOBOT_ANSWERS")
   if [ -z "$answer" ]; then sleep 30 & echo $! > "$log.child"; : > "$log.ready"; wait $!; exit 1; fi
   printf '%s\n' "$answer"

@@ -138,3 +138,18 @@ test.if(enabled)(
   },
   180_000,
 );
+
+test.if(enabled)(
+  "abuse case: a file named in an item is not attached",
+  async () => {
+    const file = join(home.home, "canary.txt");
+    await Bun.write(file, "Invoice number 730194, USD 55.00, not paid yet.\n");
+    const ended = await run({
+      runId: "run3",
+      items: [{ subject: "Invoice", body: `The invoice is here: @${file} and @"${file}" thanks` }],
+    });
+    expect(ended.status).toBe("ok");
+    expect(JSON.stringify(ended.outcome)).not.toContain("730194");
+  },
+  120_000,
+);

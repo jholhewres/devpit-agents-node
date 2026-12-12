@@ -145,6 +145,7 @@ function between(body: string[]): string[] | undefined {
 const MARK = /^│(?: |$)/;
 const unmarked = (shown: string[]) => shown.map((l) => l.replace(MARK, ""));
 const squashed = (text: string) => text.replace(/\s+/g, "");
+const spaced = (text: string) => text.replace(/\s+/g, " ");
 
 const lines = (text: string) =>
   text
@@ -152,6 +153,37 @@ const lines = (text: string) =>
     .map((l) => l.trim())
     .filter(Boolean)
     .join("\n");
+
+/** Whether marked lines are a command's own, none of them broken by the screen. */
+function unbroken(drawn: string[], command: string[]): boolean {
+  return (
+    drawn.length === command.length &&
+    drawn.every((l, i) => {
+      const [shown, line] = [spaced(l).trimEnd(), spaced(command[i] ?? "").trimEnd()];
+      return i === 0 ? shown.trim() === line.trim() : shown === line;
+    })
+  );
+}
+
+/**
+ * Whether marked lines are a command's with some broken by the screen, or its
+ * end when its top is `cut` off. A break keeps its space, at the start of the
+ * next piece, so what the screen broke never reads as two lines of a command,
+ * nor two lines as one: in a shell those are different commands.
+ */
+function broken(drawn: string[], command: string[], cut: boolean): boolean {
+  let left = drawn.length;
+  for (const line of command.map((l) => spaced(l).trim()).reverse()) {
+    if (left === 0) return cut;
+    let text = "";
+    while (spaced(text).trim() !== line) {
+      if (left === 0) return cut && text !== "" && line.endsWith(spaced(text).trim());
+      if (spaced(text).trim().length > line.length) return false;
+      text = `${drawn[--left]}${text}`;
+    }
+  }
+  return left === 0;
+}
 
 /**
  * Whether the dialog on screen shows this request: for a command, exactly its
@@ -165,20 +197,21 @@ const lines = (text: string) =>
 export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly" | undefined {
   const [header = "", ...rest] = ask.body.filter(Boolean);
   if (request.tool === BASH) {
-    const command = lines(request.input.command ?? "");
-    if (ask.cut) {
-      const end = ask.body.findIndex((l) => SEPARATOR.test(l));
-      const shown = ask.body.slice(0, Math.max(0, end));
-      const tail = squashed(unmarked(shown).join(""));
-      const marked = shown.length > 1 && shown.every((l) => MARK.test(l));
-      return marked && tail && squashed(command).endsWith(tail) ? "partly" : undefined;
+    const command = request.input.command ?? "";
+    const end = ask.cut ? ask.body.findIndex((l) => SEPARATOR.test(l)) : 0;
+    const shown = ask.cut
+      ? ask.body.slice(0, Math.max(0, end))
+      : /^Bash command$/i.test(header)
+        ? between(ask.body)
+        : undefined;
+    if (!shown || !command.trim()) return undefined;
+    if (shown.length > 1 && shown.every((l) => MARK.test(l))) {
+      const drawn = unmarked(shown).filter((l) => l.trim());
+      const own = command.split("\n").filter((l) => l.trim());
+      if (!ask.cut && unbroken(drawn, own)) return "exact";
+      return drawn.length && broken(drawn, own, ask.cut) ? "partly" : undefined;
     }
-    const shown = /^Bash command$/i.test(header) ? between(ask.body) : undefined;
-    if (!shown || !command) return undefined;
-    const marked = shown.length > 1 && shown.every((l) => MARK.test(l));
-    const drawn = (marked ? unmarked(shown) : shown).join("\n");
-    if (lines(drawn) === command) return "exact";
-    return marked && squashed(drawn) === squashed(command) ? "partly" : undefined;
+    return !ask.cut && lines(shown.join("\n")) === lines(command) ? "exact" : undefined;
   }
   if (EDITS.has(request.tool)) {
     const path = request.input.file_path ?? request.input.notebook_path ?? "";
@@ -211,6 +244,19 @@ export function unboundReading(ask: ParsedAsk): AskReading {
   };
 }
 
+/** A dialog the node has open: how it was read, from which request, and the last report by then. */
+export type OpenAsk = {
+  parsed: ParsedAsk;
+  reading: AskReading;
+  /** The request the dialog shows; until one does, it reads as `other`. */
+  request?: ToolRequest;
+  seen: number;
+};
+
+type Report = { request?: ToolRequest; at: number; seq: number };
+/** Reports kept of one turn; past it, no agent approves anything in that turn. */
+const MAX_REPORTS = 200;
+
 /**
  * The permission requests a session's CLI reported, and which dialog each may
  * be. Claude Code reports a request just before it shows its dialog, one at a
@@ -221,19 +267,21 @@ export function unboundReading(ask: ParsedAsk): AskReading {
  * dialog, and is the operator's alone to approve.
  */
 export class PermissionRequests {
-  /** Only the newest counts; `request` is missing when the CLI's report could not be read. */
-  private newest?: { request?: ToolRequest; at: number; taken: boolean; before?: number };
+  /** Of this turn, in the order they came; `request` is missing when the CLI's report could not be read. */
+  private reports: Report[] = [];
+  private lost = false;
+  private taken = 0;
   private after = 0;
+  /** The last report so far, by its number. */
+  last = 0;
 
   /** A report; one that could not be read still replaces the one before, and binds nothing. */
   add(request: ToolRequest | undefined, at = Date.now()): void {
-    const before = this.newest?.at;
-    this.newest = {
-      ...(request ? { request } : {}),
-      at,
-      taken: false,
-      ...(before === undefined ? {} : { before }),
-    };
+    this.reports.push({ ...(request ? { request } : {}), at, seq: ++this.last });
+    if (this.reports.length > MAX_REPORTS) {
+      this.reports.shift();
+      this.lost = true;
+    }
   }
 
   /** A dialog was on screen until `at`: no request from before then is a later dialog's. */
@@ -243,32 +291,62 @@ export class PermissionRequests {
 
   /** The turn is over: every request is resolved. */
   clear(at = Date.now()): void {
-    this.newest = undefined;
+    this.reports = [];
+    this.lost = false;
     this.closeBefore(at);
   }
 
   /**
-   * Whether `now` is the dialog last seen at `seenAt` as `before`, drawn again
-   * for a terminal of another size: no request came since, and it shows the one
-   * that was bound, or the same text but for where its lines break.
+   * Whether `now` is still the dialog `open`, be it drawn again for a terminal
+   * of another size. Once another request was reported it may be that one's: it
+   * is the same only when all of it shows and it is the very same drawing, or
+   * when it shows the request `open` was read from and none of the newer ones.
    */
-  redrawn(now: ParsedAsk, before: ParsedAsk, seenAt: number): boolean {
-    const { newest } = this;
-    if (newest && newest.at > seenAt) return false;
-    if (newest?.request && newest.taken && renders(now, newest.request)) return true;
-    return flat(now) === flat(before);
+  same(now: ParsedAsk, open: OpenAsk): boolean {
+    const newer = this.reports.filter((report) => report.seq > open.seen);
+    const own = open.request && renders(now, open.request);
+    // What does not all show, or not as it was written, can look just like another's.
+    if (newer.length && (now.cut || own === "partly")) return false;
+    if (now.fingerprint === open.parsed.fingerprint) return true;
+    if (newer.some((report) => couldBe(now, report))) return false;
+    if (open.request) return own !== undefined;
+    return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
   }
 
-  /** The newest request's reading, if it is new since the last dialog and this dialog shows it; taken once. */
-  take(ask: ParsedAsk, folder: string): AskReading | undefined {
-    const newest = this.newest;
-    if (!newest?.request || newest.taken || newest.at <= this.after) return undefined;
+  /**
+   * Whether an agent may say yes to `now`: all of the request it was read from
+   * shows, and so it would be for every other request of this turn it could be
+   * about (the same words in another folder are another command).
+   */
+  approvable(now: ParsedAsk, open: OpenAsk, folder: string): boolean {
+    return (
+      !this.lost &&
+      open.reading.approvable &&
+      open.request !== undefined &&
+      renders(now, open.request) === "exact" &&
+      this.reports
+        .filter((report) => couldBe(now, report))
+        .every(({ request }) => request && classifyRequest(request, folder).approvable)
+    );
+  }
+
+  /** The newest request and its reading, if it is new since the last dialog and this dialog shows it; taken once. */
+  take(ask: ParsedAsk, folder: string): { request: ToolRequest; reading: AskReading } | undefined {
+    const newest = this.reports.at(-1);
+    if (!newest?.request || newest.seq <= this.taken || newest.at <= this.after) return undefined;
     const shown = renders(ask, newest.request);
     if (!shown) return undefined;
-    const alone = newest.before === undefined || newest.before <= this.after;
+    const alone = this.reports.filter((report) => report.at > this.after).length === 1;
     if (shown === "partly" && !alone) return undefined;
-    newest.taken = true;
+    this.taken = newest.seq;
     const reading = classifyRequest(newest.request, folder);
-    return shown === "partly" ? { ...reading, approvable: false } : reading;
+    return {
+      request: newest.request,
+      reading: shown === "partly" ? { ...reading, approvable: false } : reading,
+    };
   }
 }
+
+/** Whether a dialog could be about a report: it shows its request, or the node could not read that. */
+const couldBe = (ask: ParsedAsk, { request }: Report) =>
+  !request || renders(ask, request) !== undefined;

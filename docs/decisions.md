@@ -1178,3 +1178,31 @@ ADRs in `docs/adr/`. Newest last.
     fields, so the outcome stays data for the cloud and the agents.
   - Two at once and 20 waiting, behind the agents' turns: a simple limit until
     the queue of card #10.
+  - What the NanoBot asked goes back to it as data, apart from the operator's
+    answers: it wrote that with outside items before it.
+- **No text the node hands the CLI may name a file for it to attach.** Claude
+  Code (2.1.346) reads the file an `@path` names into the conversation, wherever
+  it is on the computer, with no tool call and no permission asked, in turns, in
+  sessions and with every tool off. A mail with `@~/.netrc` in it was enough for a
+  NanoBot, and so was a message from the cloud for a turn or a session. Measured
+  with a file no one else named: attached before, not attached after.
+  - Every `@` that may begin a mention goes out as `\@` (`withoutMentions`): turn
+    inputs with their memory and profile, and what is typed into a session. One
+    after a letter or a common sign (`a@b.com`, a quoted `@scope/name`) is left
+    alone, measured never to attach. A zero-width space was tried first: headless
+    it works, and the interactive CLI takes it out and attaches the file.
+  - NanoBots' items and answers carry `@` as its JSON escape, and their CLI runs
+    with `CLAUDE_CODE_DISABLE_ATTACHMENTS`. That variable is not used elsewhere:
+    it may turn off more than mentions.
+  - The operator still names files with `@` when typing at the terminal.
+- **An open permission prompt is tied to its own request.** It was told from the
+  next one by its text without spaces, so `echo x curl ...` (a read) and the same
+  words on two lines (an upload) passed for one prompt drawn again, and an
+  agent's yes to the first could press Enter on the second.
+  - A drawn command is compared line by line. What the screen breaks keeps its
+    space, so a break never reads as a new line of the command, nor the reverse.
+  - Once another request is reported, a dialog that shows only in part is a new
+    prompt with its own id.
+  - An agent's yes is checked again on the screen read right before Enter: all of
+    the request must show, and any other request of that turn the dialog could be
+    about must be one an agent may approve too.

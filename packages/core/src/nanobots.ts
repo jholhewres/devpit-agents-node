@@ -173,7 +173,11 @@ export class Nanobots {
     cwd: string,
     text: string,
   ): Promise<StreamResult | undefined> {
-    const proc = await work.spawn(cmd, { cwd, env: childEnv(this.options.env) });
+    const proc = await work.spawn(cmd, {
+      cwd,
+      // No file is attached to what it reads, whatever an item names.
+      env: { ...childEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
+    });
     // Stopped while it started: nothing had its processes to end yet.
     if (run.stopped) await work.stop();
     else {
@@ -185,20 +189,28 @@ export class Nanobots {
     proc.stderr.pipeTo(new WritableStream()).catch(() => {});
     const drained = new AbortController();
     proc.exited.then(() => setTimeout(() => drained.abort(), 500));
-    let alone = false;
+    /** What the CLI said it started with: no tool and no server, each said. */
+    let bare = false;
+    let serverless = false;
     let result: StreamResult | undefined;
     for await (const line of lines(proc.stdout, drained.signal)) {
       for (const item of parseStreamLine(line)) {
         if (item.kind === "setup")
-          alone = item.tools?.length === 0 && item.permissionMode === "dontAsk";
+          bare = item.tools?.length === 0 && item.permissionMode === "dontAsk";
+        if (item.kind === "mcp") serverless = item.servers.length === 0;
         const more =
-          (item.kind === "setup" && !alone) ||
-          (item.kind === "mcp" && item.servers.length > 0) ||
+          (item.kind === "setup" && !bare) ||
+          (item.kind === "mcp" && !serverless) ||
           (item.kind === "event" && item.event.kind === "tool_use") ||
           // An answer from a CLI that never said what it started with.
-          (item.kind === "result" && item.result.ok && !alone);
+          (item.kind === "result" && item.result.ok && !(bare && serverless));
         if (more && !run.stopped) {
-          this.log.error("the CLI gave a nanobot more than its job", { runId: run.order.runId });
+          this.log.error("the CLI gave a nanobot more than its job", {
+            runId: run.order.runId,
+            said: item.kind,
+            bare,
+            serverless,
+          });
           this.stop(run, "not_isolated");
         }
         if (item.kind === "result") result = item.result;
