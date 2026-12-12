@@ -147,7 +147,7 @@ const ofConnections = (name: string) => name.toLowerCase().startsWith(CONNECTION
 /**
  * A connections server's own name: letters and digits alone. Claude Code writes
  * any other character of a server's name as `_` in its tools' names, so no other
- * server of the operator's can pass for one named like this.
+ * server of the operator's comes to have the very same tools' names.
  */
 const connectionName = z
   .string()

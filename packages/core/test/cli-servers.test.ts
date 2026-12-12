@@ -173,7 +173,8 @@ describe("the CLI's own MCP servers", () => {
     // Checked with Claude Code: the rule `mcp__my_mail` lets `my.mail`'s tools run too.
     expect(passesFor("claude.ai Mail", ["devpit", "claude_ai_Mail"])).toBe(true);
     expect(passesFor("plugin:docs:search", ["plugin_docs_search"])).toBe(true);
-    expect(passesFor("a..b", ["a"])).toBe(false);
+    for (const longer of ["a..b", "a__b", "a_", "a."]) expect(passesFor(longer, ["a"])).toBe(true);
+    expect(passesFor("a_b", ["a"])).toBe(false);
     // The very same name is the given one's: the CLI starts that one alone.
     expect(passesFor("github", ["github"])).toBe(false);
     expect(passesFor("github", ["devpit", "git", "GitHub"])).toBe(false);

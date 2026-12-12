@@ -65,7 +65,8 @@ describe("the level guard", () => {
         connections: ["composio"],
       })?.decision;
     expect(tool("mcp__composio__GMAIL_FETCH_EMAILS")).toBeUndefined();
-    for (const name of ["devpit__x", "composio__x", "composio_x"])
+    // `devpit.` and `composio.` are written `devpit_` and `composio_`.
+    for (const name of ["devpit__x", "devpit_", "composio__x", "composio_", "composio_x"])
       expect(tool(`mcp__${name}__ping`)).toBe("ask");
   });
 

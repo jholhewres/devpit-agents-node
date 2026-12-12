@@ -1135,7 +1135,11 @@ ADRs in `docs/adr/`. Newest last.
     CLI's own could pass for loads none of those, and one whose CLI reports such
     a pair, or a server it was to do without, is stopped. In a session only
     devpit's and the connections' tools run unasked: a connection's name is
-    letters and digits alone, which no other server's name turns into.
+    letters and digits alone, so no other server's becomes the same. Measured
+    with Claude Code 2.1.346: the rule `mcp__composio` allows the tools of
+    `composio` and none of `composio_`, `composio.` or `composio__x`. The guard
+    asks about those three too, and a turn loads none of the CLI's own servers
+    when one of them is named so, whatever a later version does.
   - With the setting sources `all`, a folder may enable plugins of its own: the
     names of every installed plugin's servers are denied there too. What a folder
     itself brings (its `.mcp.json`, servers added for it alone) is not in the

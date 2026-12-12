@@ -234,7 +234,8 @@ describe("a connection's tools", () => {
     service.result = { content: [{ type: "text", text: url, [service.token]: { [url]: 1 } }] };
     const said = JSON.stringify(await ask(process_(), "tools/call", { name: "GMAIL_FETCH" }));
     expect(said).toContain("[hidden]");
-    for (const secret of [service.token, "/relay/"]) expect(said).not.toContain(secret);
+    for (const secret of [service.token, "/relay/", new URL(url).host])
+      expect(said).not.toContain(secret);
   });
 
   test("a slow answer is not cut short, over either listener", async () => {

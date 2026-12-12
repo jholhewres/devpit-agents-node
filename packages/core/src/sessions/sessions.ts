@@ -1009,7 +1009,8 @@ export class Sessions {
       const own = await ownServers({
         off: start.mcp.cliServersOff,
         given: prepared.servers,
-        // Only devpit's and the connections' run unasked, and no other server can have their names.
+        // Only devpit's and the connections' run unasked: the CLI's rule and the guard
+        // both tell them from any other server's, one the folder brings included.
         unasked: [],
         own: this.options.cliServers,
         folder: sources === "all" ? folder.path : undefined,
