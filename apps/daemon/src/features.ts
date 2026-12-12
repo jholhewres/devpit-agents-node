@@ -3,6 +3,8 @@ import { join } from "node:path";
 import {
   AnchoredBackend,
   AssistantAnswers,
+  Clock,
+  ClosedSessions,
   type DevpitNode,
   forwardThrough,
   InMemoryBackend,
@@ -18,6 +20,7 @@ import {
   SecretStore,
   Sessions,
   SettingSources,
+  Supervisor,
   scopedFolders,
   scopeWithin,
   TerminalInputConsent,
@@ -26,6 +29,7 @@ import {
   Turns,
   textOutcome,
   tmuxSocketFor,
+  turnOf,
 } from "@devpit/node-core";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
@@ -153,6 +157,18 @@ export async function features(
   const claudeBin = () =>
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
   const sources = new SettingSources(ctx.paths.sources);
+  const clock = new Clock(undefined, (error) =>
+    logger.error("a timer failed", { error: error.message }),
+  );
+  const supervisor = new Supervisor({
+    path: ctx.paths.owned,
+    limit: (kind) =>
+      kind === "session" ? node.settings.limits.maxSessions : node.settings.limits.maxTurns,
+    logger,
+  });
+  const turnsDir = join(ctx.paths.run, "agents");
+  // Nobody reads what the turns of a node that died still say.
+  await supervisor.reconcile(turnOf(turnsDir));
   const turns = new Turns({
     node,
     mcp,
@@ -160,7 +176,9 @@ export async function features(
     commands,
     agentsDir: ctx.paths.agents,
     conversationsDir: ctx.paths.conversations,
-    runDir: join(ctx.paths.run, "agents"),
+    runDir: turnsDir,
+    supervisor,
+    clock,
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin,
@@ -179,6 +197,9 @@ export async function features(
     secrets,
     commands,
     sessionsDir: ctx.paths.sessions,
+    supervisor,
+    clock,
+    closed: new ClosedSessions(ctx.paths.closedSessions),
     permissions: new PermissionPolicy(ctx.paths.permissions),
     assistantAnswers: new AssistantAnswers(ctx.paths.assistantAnswers),
     sources,
@@ -210,7 +231,8 @@ export async function features(
     stopReporting();
     await terminals.closeAll();
     await sessions.detach();
-    turns.stopAll();
+    await turns.stopAll();
+    clock.stop();
     mcp.stop();
     memory.close();
   };

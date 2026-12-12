@@ -102,8 +102,9 @@ parent ended is only found by having been seen.
 
 **What left the tree** by then, with a session of its own and no parent in it,
 may be a daemon the operator started (a tmux server, a gpg agent) or something
-an agent detached; the node cannot tell. It carries the session's id in its
-environment, so on Linux the node finds it, and why the session ends decides:
+an agent detached; the node cannot tell. It carries the session's folder
+(`DEVPIT_SESSION_DIR`) in its environment, so on Linux the node finds it, and
+why the session ends decides:
 
 - closed as done, idle or by the operator: it is left running, and the log and
   `devpit-node status` name it;
@@ -111,7 +112,8 @@ environment, so on Linux the node finds it, and why the session ends decides:
   ceiling lowered, another account, unpaired): it is ended too.
 
 macOS shows no other process's environment, so there only what was seen in the
-tree is known.
+tree is known. Nor is one found that cleared its environment: this ends what
+was left behind, and is no wall against a program that hides.
 
 **Whom a signal reaches.** A pid is never signalled on its number alone: its
 start time must match. A group outlives its leader, and the system gives no new
@@ -125,17 +127,17 @@ SIGKILL. The node never signals itself or pid 1.
 `kill -9` on the node leaves tmux and its sessions, and the CLIs of turns.
 
 - **Sessions** are taken back from tmux at the next start (built).
-- **Turns, extractions and services** are ended at the next start, since nobody
-  reads their output any more. The supervisor writes each group's pid and start
+- **Turns** (and extractions and services, once they run through it) are ended
+  at the next start, since nobody reads their output any more. The supervisor writes each group's pid and start
   time to `run/owned.json` (0600) before the CLI gets its input, with the id of
   this boot: after a restart of the computer the file says nothing.
 - **Between the start of a CLI and that write** there is a moment. For it, the
-  CLIs of turns and extractions, never sessions or tmux, carry an id of the
-  node's home and of this run in their environment. On Linux, start looks once
-  for one with the same home and another run, and ends its group only if it
-  leads that group and is the CLI the node starts: what merely inherited the
-  id is left alone. The home matters, so the dev node never ends production's
-  turns. macOS has the file only.
+  CLI's own arguments are enough: it is started with a config file in this
+  node's home (`--mcp-config <home>/run/agents/…`), as no other program is. On
+  Linux, start looks once for one that leads its own group, before any turn
+  runs; what it started is in the group, and nothing inherits arguments. The
+  home is in the path, so the dev node never ends production's turns. macOS has
+  the file only.
 - **What they left on disk** (MCP configs with tokens, terminal pipes, hook
   files) is removed at start (partly built).
 
@@ -219,10 +221,11 @@ within each:
 | What | Today | Design |
 |---|---|---|
 | A pane ended | `tmux list-panes` per session, every second | The pane's shell leaves a file in one watched folder. It is a hint: tmux is asked, and only its answer ends a session. The sweep is the safety net |
-| A permission prompt | `capture-pane` per working session, every second | The hook says so and the screen is read then; again each second only while it waits, as it may be answered at the terminal |
-| A prompt no hook announced | The same poll | The sweep shows a working session whose screen stood still for 3 s: it is read once |
-| The folder trust menu | The same poll | Read while starting only, until the first hook, at most 60 s |
-| Session idle or stalled too long | (card #3) | One date per record in the clock |
+| A permission prompt | `capture-pane` per working session, every second | The hook says so and the screen is read then; again each second for a minute, as it may be answered at the terminal, and after that when the sweep shows it changed |
+| A prompt no hook announced | The same poll | The sweep shows a working session whose screen stood still for 3 s: it is read once. One that never stands still is read every 30 s |
+| The folder trust menu | The same poll | Read while starting only, at most 60 s |
+| A session idle too long | (card #3) | The sweep compares its date; tmux is asked more only once it is past |
+| A turn that went quiet | (card #3) | One date per turn in the clock |
 | Allow-list, permission ceiling | A `stat` every 2 s; a read every second | A file watch, and a `stat` of both every 2 s: a revocation always arrives |
 | Choices only shown on the web | 8 files read every 5 s | The file watch, and a read every 60 s |
 | Typing and Assistant answers allowed | Read on every use | The same: never from memory |
@@ -235,10 +238,10 @@ sessions, today's polls cost 13%.
 **When tmux does not answer.** All questions to it go through one lane, in this
 order: ending a session, typing, the node's own reads, then reads for the cloud.
 A sweep still waiting is not asked again, and a session has one `session.read`
-waiting at most; another gets `busy`. A question gives up after 10 s. From then on reads fail at once and the lane
-tries one question every 5 s until tmux answers; health says `tmux` is stuck
-meanwhile. No session is called lost because tmux was silent: today an
-unanswered question ends it.
+waiting at most; another gets `busy`. A question gives up after 10 s. From then
+on reads fail at once and the lane tries one question every 5 s until tmux
+answers; health says `tmux` is stuck meanwhile. No session is called lost
+because tmux was silent.
 
 If the lane ever costs too much, one client in control mode answers the same
 questions about 30 times cheaper. It is not used now: it adds a protocol to
@@ -327,9 +330,9 @@ vary.
 
 ## Order of work
 
-1. **With card #3:** the supervisor (records, limits, ending, `owned.json`), the
-   clock, the sweep in place of the per-session poll, and the session's life on
-   top of them.
+1. **With card #3 (built):** the supervisor (records, limits, ending,
+   `owned.json`), the clock, the sweep in place of the per-session poll, and the
+   session's life on top of them.
 2. **Card #10, the rest:** the lean entry, the queue and memory floor with their
    messages, the tmux lane, incremental transcripts, `runtime` in health, the
    load tests and their budgets in CI.

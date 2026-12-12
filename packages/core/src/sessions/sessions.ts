@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { type FSWatcher, watch as watchFolder } from "node:fs";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
   DEVPIT_MCP_NAME,
@@ -8,14 +9,17 @@ import {
   PROTOCOL_MAJOR,
   permissionLevel,
   type SessionAnswer,
+  type SessionEnded,
   type SessionSend,
   type SessionStart,
   type SessionStateKind,
+  type SessionStop,
   sessionStart as sessionStartSchema,
 } from "@devpit/protocol";
 import { z } from "zod";
 import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
+import { type Alarm, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
@@ -30,9 +34,20 @@ import {
   type ProcessIdentity,
   textOutcome,
 } from "../mcp/server.ts";
-import type { DevpitNode } from "../node.ts";
+import type { DevpitNode, SessionUse } from "../node.ts";
+import {
+  lookProcesses,
+  nameOf,
+  type Root,
+  rootOf,
+  type Sample,
+  sampleOf,
+  treeOf,
+  useOf,
+} from "../processes.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
+import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
 import {
   type AskReading,
@@ -44,6 +59,8 @@ import {
 import { type AskOption, type ParsedAsk, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
+import { closePane, SESSION_DIR } from "./close.ts";
+import type { ClosedSessions } from "./closed.ts";
 import { GUARDED } from "./guard.ts";
 import {
   above,
@@ -54,7 +71,7 @@ import {
 } from "./permissions.ts";
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
-import type { Tmux } from "./tmux.ts";
+import type { Pane, Tmux } from "./tmux.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const TAIL_LINES = 60;
@@ -62,6 +79,17 @@ const TAIL_CHARS = 16_000;
 const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
 /** A Claude Code select menu: Enter would choose its highlighted option. */
 const MENU = /enter to confirm/i;
+const MINUTE_MS = 60_000;
+/** How often a screen that matters is read; the sweep of all sessions comes every fifth time. */
+const GLANCE_MS = 1000;
+/** A prompt that waits is read this closely at first, then only when its screen changes. */
+const WAITING_MS = MINUTE_MS;
+/** A working session is read this often even if its screen never stands still. */
+const READ_ANYWAY_MS = 30_000;
+/** Minutes a session may sit idle at its prompt when the cloud names no limit. */
+const IDLE_MINUTES = 30;
+/** A session the cloud no longer needs stays open this long after the operator last typed in it. */
+const JUST_TYPED_MS = 2 * MINUTE_MS;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
 /**
@@ -72,6 +100,17 @@ const MAX_QUEUE = 32;
  * and the node's settings, which outrank the operator's, set both.
  */
 const NO_SUGGESTION = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } as const;
+
+/**
+ * Past an age and a size, Claude Code asks at `--resume` whether to go on from
+ * a summary instead, in a menu the message that opened the session would wait
+ * behind. The session goes on whole, as it would had it stayed open. Not
+ * documented; without effect, the menu shows and the session reports `waiting`.
+ */
+const RESUME_WHOLE = {
+  CLAUDE_CODE_RESUME_THRESHOLD_MINUTES: "52560000",
+  CLAUDE_CODE_RESUME_TOKEN_THRESHOLD: "1000000000",
+} as const;
 
 /** A PermissionRequest hook's body as the hook client sent it, if whole. */
 function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
@@ -87,6 +126,7 @@ const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
   briefed: z.boolean().optional(),
+  background: z.number().int().min(0).optional(),
 });
 /** The session's state as the hook it last fired says, for one the node did not see. */
 const HOOK_STATE: Record<string, SessionStateKind> = {
@@ -94,6 +134,21 @@ const HOOK_STATE: Record<string, SessionStateKind> = {
   Notification: "waiting",
   UserPromptSubmit: "busy",
 };
+
+type EndReason = SessionEnded["reason"];
+type Ending = {
+  exitCode?: number | undefined;
+  /** The node no longer allows it, so nothing it started stays. */
+  revoked?: boolean;
+};
+
+/** A closed session the node cannot open again with its conversation. */
+class ConversationMissing extends Error {
+  readonly code = "conversation_missing";
+  constructor() {
+    super("This node no longer has that session's conversation.");
+  }
+}
 
 const meta = z.object({
   start: z.unknown(),
@@ -118,6 +173,25 @@ type Live = {
   token: string;
   brief: string;
   state: SessionStateKind;
+  /** What it waits on, as last reported. */
+  question?: string;
+  /** When it came into its state. */
+  since: number;
+  /** Tasks and timers the CLI runs in the background, as its last turn ended. */
+  background: number;
+  /** When the operator last typed in its live terminal. */
+  typedAt?: number;
+  /** Past its idle limit but in use: when to look again. */
+  lookAgainAt?: number;
+  /** Its place among what the node runs. */
+  work: Work;
+  /** The first process of its pane. */
+  root?: Root;
+  /** When its screen was last read for a prompt, and until when it is read closely. */
+  readAt?: number;
+  attendUntil?: number;
+  /** What its processes had used at the last health report. */
+  sample?: Sample | undefined;
   briefed: boolean;
   queue: string[];
   transcript?: string;
@@ -162,6 +236,8 @@ export type SessionsOptions = {
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
   sessionsDir: string;
+  /** What opening a closed session again needs; without it, none can be. */
+  closed?: ClosedSessions;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -171,7 +247,14 @@ export type SessionsOptions = {
   proxyCommand: string[];
   logger?: Logger;
   env?: Record<string, string | undefined>;
+  /** What the node runs and how much of it; its own when not given. */
+  supervisor?: Supervisor;
+  clock?: Clock;
+  /** How often a screen that matters is read (tests). */
   pollMs?: number;
+  /** How long a minute of a limit lasts, and how long a closing CLI gets per step (tests). */
+  minuteMs?: number;
+  closeMs?: number;
   /** Paste the brief this long after start when no SessionStart hook came. */
   briefFallbackMs?: number;
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
@@ -198,11 +281,21 @@ function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean
 
 export class Sessions {
   private live = new Map<string, Live>();
-  private timer: ReturnType<typeof setInterval> | undefined;
   private readonly log: Logger;
+  private readonly clock: Clock;
+  private readonly supervisor: Supervisor;
+  /** What looks after the sessions, while there are any. */
+  private alarms: Alarm[] = [];
+  private glancing: Alarm | undefined;
+  private hint: Alarm | undefined;
+  private endings: FSWatcher | undefined;
+  /** Where each pane's shell leaves its CLI's exit code; not a session id, as those have no dot. */
+  private readonly endedDir: string;
 
   private unwatchFolders: (() => void) | undefined;
   private detached = false;
+  /** Sessions being closed, which takes the CLI some seconds. */
+  private readonly closing = new Set<Promise<void>>();
   private modes?: { bin: string; modes: Promise<string[]> };
   /** The ceiling last read, so a change made while the node runs is logged. */
   private ceilingSeen?: PermissionLevel;
@@ -214,12 +307,16 @@ export class Sessions {
     this.channel = new SessionChannel(join(options.sessionsDir, ".node.sock"), options.mcp);
     this.log = options.logger ?? silentLogger;
     const { node, mcp } = options;
+    this.clock = options.clock ?? new Clock();
+    this.supervisor =
+      options.supervisor ?? new Supervisor({ limit: () => node.settings.limits.maxSessions });
+    this.endedDir = join(options.sessionsDir, ".ended");
     // Every change, not only `removed`: an in-process edit has already updated the list.
     this.unwatchFolders = node.onAllowListChange(() => {
       this.endDisallowed().catch(() => {});
     });
     node.on("session.start", (m) => this.start(m));
-    node.on("session.stop", (m) => this.stop(m.sessionId));
+    node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
     node.on("session.send", (m) => this.send(m));
     node.on("session.answer", (m) => {
       this.answer(m).catch((error: Error) => {
@@ -251,6 +348,7 @@ export class Sessions {
       });
     });
     node.count("sessions", () => this.live.size);
+    node.measure(() => this.use());
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
     mcp.guard("project_profile_save", (_args, identity) => {
       const s = this.sessionOf(identity);
@@ -305,12 +403,16 @@ export class Sessions {
     question?: string,
     error?: { code: string; message: string },
   ): void {
+    if (s.state !== state) s.since = Date.now();
     s.state = state;
+    if (state === "waiting") this.attend(s, WAITING_MS);
+    s.question = question;
     s.reported = (s.reported ?? 0) + 1;
     // Kept for a node restart: an idle session fires no hook to say so again.
     const saved = JSON.stringify({
       state,
       briefed: s.briefed,
+      ...(s.background ? { background: s.background } : {}),
       ...(question ? { question: question.slice(0, 4000) } : {}),
     });
     s.saving = s.saving
@@ -323,11 +425,17 @@ export class Sessions {
             ),
       )
       .catch(() => {});
+    this.report(s, error);
+  }
+
+  /** Sends a session's state as it stands. */
+  private report(s: Live, error?: { code: string; message: string }): void {
+    const { question } = s;
     this.options.node.send({
       v: PROTOCOL_MAJOR,
       type: "session.state",
       sessionId: s.start.sessionId,
-      state,
+      state: s.state,
       ...(question
         ? { question: markData(stripControl(question).slice(0, 3000), "devpit:screen") }
         : {}),
@@ -410,7 +518,7 @@ export class Sessions {
       const foreign = (data.data.accountId ?? this.options.accountId) !== this.options.accountId;
       if (foreign) {
         this.log.warn("session was opened by another account; ended", { sessionId: id });
-        await this.options.tmux.kill(name);
+        await closePane(this.options.tmux, name, { dir, revoked: true });
         await rm(dir, { recursive: true, force: true });
         continue;
       }
@@ -424,8 +532,9 @@ export class Sessions {
                 : "session's devpit MCP channel moved; ended",
             { sessionId: id },
           );
-          await this.options.tmux.kill(name);
+          await closePane(this.options.tmux, name, { dir, revoked: !allowed || !permitted });
         }
+        await this.keepClosed(start.data, data.data.transcript);
         this.options.node.send({
           v: PROTOCOL_MAJOR,
           type: "session.ended",
@@ -438,11 +547,16 @@ export class Sessions {
       }
       const last = await this.lastState(id);
       this.live.set(id, {
+        work: this.supervisor.adopt("session", id, start.data.agentId),
         start: start.data,
         name,
         token: data.data.token,
         brief: data.data.brief,
         state: last.state,
+        ...(last.question ? { question: last.question } : {}),
+        // The idle clock starts again: what the operator typed before is not known.
+        since: Date.now(),
+        background: last.background,
         briefed: last.briefed,
         queue: [],
         requests: new PermissionRequests(),
@@ -461,11 +575,15 @@ export class Sessions {
       const late = await this.missedHook(id);
       const now = late ?? last;
       const live = this.live.get(id) as Live;
+      if (late) live.background = late.background;
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, now.question);
+      if (live.state === "starting") this.attend(live, MINUTE_MS);
       // Held behind a startup menu when the node stopped: the brief still waits to go.
-      if (!live.briefed) setTimeout(() => this.briefWhenReady(live).catch(() => {}), 1000).unref();
+      if (!live.briefed) this.clock.after(1000, () => this.briefWhenReady(live).catch(() => {}));
     }
+    if (!this.live.size) return;
+    await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
     this.watch();
   }
 
@@ -473,9 +591,12 @@ export class Sessions {
    * Where a taken-back session stands: the last hook that reached no node
    * (the hook client keeps it), else the last state the node reported.
    */
-  private async lastState(
-    id: string,
-  ): Promise<{ state: SessionStateKind; question?: string; briefed: boolean }> {
+  private async lastState(id: string): Promise<{
+    state: SessionStateKind;
+    question?: string;
+    briefed: boolean;
+    background: number;
+  }> {
     const dir = join(this.options.sessionsDir, id);
     const saved = savedState.safeParse(
       await readJson(join(dir, "state.json")).catch(() => undefined),
@@ -484,29 +605,37 @@ export class Sessions {
     const briefed = !saved.success || saved.data.briefed !== false;
     const missed = await this.missedHook(id);
     if (missed) return { ...missed, briefed };
-    if (!saved.success || saved.data.state === "error") return { state: "busy", briefed };
-    if (saved.data.state === "starting") return { state: briefed ? "busy" : "starting", briefed };
+    const background = (saved.success && saved.data.background) || 0;
+    if (!saved.success || saved.data.state === "error")
+      return { state: "busy", briefed, background };
+    if (saved.data.state === "starting")
+      return { state: briefed ? "busy" : "starting", briefed, background };
     return saved.data.question
-      ? { state: saved.data.state, question: saved.data.question, briefed }
-      : { state: saved.data.state, briefed };
+      ? { state: saved.data.state, question: saved.data.question, briefed, background }
+      : { state: saved.data.state, briefed, background };
   }
 
   /** The state the last hook no node took says, once: the file is removed. */
   private async missedHook(
     id: string,
-  ): Promise<{ state: SessionStateKind; question?: string } | undefined> {
+  ): Promise<{ state: SessionStateKind; question?: string; background: number } | undefined> {
     const path = join(this.options.sessionsDir, id, "hook-missed.json");
     const missed = await readJson(path).catch(() => undefined);
     if (missed === undefined) return undefined;
     await rm(path, { force: true }).catch(() => {});
     const hook = z
-      .object({ event: z.string(), message: z.string().max(4000).optional() })
+      .object({
+        event: z.string(),
+        message: z.string().max(4000).optional(),
+        background: z.number().int().min(0).optional(),
+      })
       .safeParse(missed);
     const state = hook.success ? HOOK_STATE[hook.data.event] : undefined;
     if (!state || !hook.success) return undefined;
+    const background = hook.data.background ?? 0;
     return state === "waiting" && hook.data.message
-      ? { state, question: hook.data.message }
-      : { state };
+      ? { state, question: hook.data.message, background }
+      : { state, background };
   }
 
   /** Ends the sessions whose folder the operator took off the allow-list. */
@@ -516,7 +645,7 @@ export class Sessions {
       this.log.warn("session folder no longer allowed; ending it", {
         sessionId: s.start.sessionId,
       });
-      await this.end(s, "stopped");
+      await this.end(s, "stopped", { revoked: true });
     }
   }
 
@@ -556,9 +685,6 @@ export class Sessions {
       const { reason, code } = outsideScope(start.folder);
       return this.refuse(start, code, reason);
     }
-    if (this.live.size >= this.options.node.settings.limits.maxSessions) {
-      return this.refuse(start, "limit", "The node is running its maximum number of sessions.");
-    }
     if (!this.options.node.detection.tmux.installed)
       return this.refuse(start, "tmux_missing", "tmux is not installed on this node.");
     if (start.cli !== "claude")
@@ -573,16 +699,23 @@ export class Sessions {
     if (start.purpose === "task" && !start.brief)
       return this.refuse(start, "no_brief", "A task session needs a brief.");
 
+    const work = this.supervisor.open("session", start.sessionId, start.agentId);
+    if (!work)
+      return this.refuse(start, "limit", "The node is running its maximum number of sessions.");
+
     const dir = join(this.options.sessionsDir, start.sessionId);
     const name = `dp-${start.sessionId}`;
     const brief = start.purpose === "learn" ? learnBrief(start) : (start.brief ?? "");
     // Registered before the async work, so messages sent right after the start queue up.
     const live: Live = {
+      work,
       start,
       name,
       token: "",
       brief,
       state: "starting",
+      since: Date.now(),
+      background: 0,
       briefed: false,
       queue: [],
       requests: new PermissionRequests(),
@@ -612,7 +745,9 @@ export class Sessions {
         await this.permissionModes(bin),
       );
       live.level = level;
+      const resume = start.resume ? await this.conversationOf(start, folder.path) : undefined;
       await mkdir(dir, { recursive: true, mode: 0o700 });
+      await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
       await this.channel.open();
       const proxy = this.options.proxyCommand;
       const identity = this.identity(start);
@@ -719,15 +854,17 @@ export class Sessions {
         "--append-system-prompt",
         sessionSystemPrompt(start, boundToProject(start, identity)),
         ...(start.model ? ["--model", start.model] : []),
+        ...(resume ? ["--resume", resume] : []),
       ];
       // The CLI gets exactly the node's child environment plus the session's own variables.
       const env = {
         ...childEnv(this.options.env),
         ...NO_SUGGESTION,
+        ...(resume ? RESUME_WHOLE : {}),
         DEVPIT_NODE_SOCKET: this.channel.path,
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
-        DEVPIT_SESSION_DIR: dir,
+        [SESSION_DIR]: dir,
       };
       // Values never go on a command line, which other local accounts can read:
       // a private file holds them, and the wrapper loads and removes it.
@@ -741,7 +878,9 @@ export class Sessions {
       );
       // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
       // `env -i` drops what the long-lived tmux server inherited: the CLI gets env.sh and the terminal type only.
-      const exitFile = join(dir, "exit-code");
+      const exitFile = join(this.endedDir, start.sessionId);
+      // One that was opened before under this id left its own.
+      await rm(exitFile, { force: true });
       const inner =
         '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"';
       const wrapper = [
@@ -760,6 +899,8 @@ export class Sessions {
       if (await abandoned(true)) return;
       live.ready = true;
       this.state(live, "starting");
+      // Until its first hook, the folder trust menu may show.
+      this.attend(live, MINUTE_MS);
       this.log.info("session started", {
         sessionId: start.sessionId,
         agentId: start.agentId,
@@ -767,16 +908,19 @@ export class Sessions {
         permission: level,
       });
       this.watch();
-      setTimeout(
-        () => this.briefWhenReady(live).catch(() => {}),
-        this.options.briefFallbackMs ?? 20_000,
-      ).unref();
+      this.clock.after(this.options.briefFallbackMs ?? 20_000, () =>
+        this.briefWhenReady(live).catch(() => {}),
+      );
     } catch (error) {
       this.live.delete(start.sessionId);
+      await work.close();
       if (token) this.options.mcp.revoke(token);
       await live.dispose?.().catch(() => {});
       await rm(dir, { recursive: true, force: true }).catch(() => {});
-      const known = error instanceof McpConfigError || error instanceof PermissionError;
+      const known =
+        error instanceof McpConfigError ||
+        error instanceof PermissionError ||
+        error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
       const message = known ? error.message : "The node could not start the session.";
       if (!known) this.log.error("session start failed", { error: (error as Error).message });
@@ -799,7 +943,11 @@ export class Sessions {
         if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
           this.state(s, "waiting", "Claude Code shows a menu in the session's terminal.");
       }
-      setTimeout(() => this.briefWhenReady(s).catch(() => {}), 1000).unref();
+      // One the operator leaves open is looked at less and less closely.
+      const open = Date.now() - (s.menuSince ?? Date.now());
+      this.clock.after(open < MINUTE_MS ? 1000 : 5000, () =>
+        this.briefWhenReady(s).catch(() => {}),
+      );
       return;
     }
     await this.deliverBrief(s);
@@ -808,7 +956,11 @@ export class Sessions {
   private async deliverBrief(s: Live): Promise<void> {
     if (s.briefed) return;
     s.briefed = true;
-    await this.type(s, briefPrompt(s.start, s.brief));
+    if (!s.start.resume) return this.type(s, briefPrompt(s.start, s.brief));
+    // Opened again: it had its brief in this very conversation.
+    const next = s.queue.shift();
+    if (next !== undefined) await this.type(s, next);
+    else this.state(s, "idle");
   }
 
   /** Types text into the pane and submits it; the session is busy from the moment it is called. */
@@ -828,7 +980,8 @@ export class Sessions {
 
   async send(message: SessionSend): Promise<void> {
     const s = this.live.get(message.sessionId);
-    if (!s) {
+    // One that is closing takes nothing more: the cloud opens it again for this message.
+    if (!s || s.ending) {
       this.options.node.sendError(
         { code: "unknown_session", message: "No such session on this node." },
         message.id,
@@ -888,6 +1041,7 @@ export class Sessions {
         }
         return;
       case "UserPromptSubmit":
+        s.background = 0;
         s.ask = undefined;
         s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy");
@@ -896,6 +1050,8 @@ export class Sessions {
         // An unreadable report still counts as the newest: the one before it binds nothing now.
         const request = requestOf(body);
         s.requests.add(request);
+        // Its dialog shows next, or a rule answers it and none does.
+        this.attend(s, 10_000);
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
         if (s.ask && !s.ask.bound && this.bind(s, s.ask))
@@ -912,6 +1068,7 @@ export class Sessions {
         return;
       }
       case "Stop": {
+        s.background = typeof body.background === "number" ? body.background : 0;
         s.ask = undefined;
         s.requests.clear();
         const next = s.queue.shift();
@@ -933,7 +1090,9 @@ export class Sessions {
     // Nothing is awaited past here: the screen poll and a hook may read one dialog at once,
     // and it must keep the id the first of them gave it.
     const { ceiling } = await this.options.permissions.get();
+    const readAt = Date.now();
     const parsed = parseAsk(await this.options.tmux.screen(s.name));
+    s.readAt = readAt;
     const recent =
       parsed !== undefined &&
       s.answered?.fingerprint === parsed.fingerprint &&
@@ -941,7 +1100,7 @@ export class Sessions {
     if (!parsed || recent) {
       if (!s.ask) return;
       s.askMissed = (s.askMissed ?? 0) + 1;
-      if (s.askMissed < 2) return;
+      if (s.askMissed < 2) return this.attend(s, 5000);
       s.ask = undefined;
       s.requests.closeBefore(s.askSeenAt ?? Date.now());
       // Answered at the terminal: the CLI has moved on.
@@ -968,6 +1127,7 @@ export class Sessions {
       bound: false,
     };
     this.bind(s, s.ask);
+    this.attend(s, WAITING_MS);
     if (!quiet) this.state(s, "waiting", parsed.question);
   }
 
@@ -1034,6 +1194,8 @@ export class Sessions {
       return refuse("ask_closed", "That permission prompt is no longer open.", action);
     s.ask = undefined;
     s.answered = { fingerprint: ask.fingerprint, at: Date.now() };
+    // Another may follow it at once, or it may not have been taken.
+    this.attend(s, 10_000);
     s.requests.closeBefore(Date.now());
     // One answer at a time, after any typing in progress.
     const chosen = this.choose(s, ask.fingerprint, option.index);
@@ -1155,106 +1317,317 @@ export class Sessions {
     return out.reverse();
   }
 
-  async stop(sessionId: string): Promise<void> {
+  async stop(sessionId: string, reason?: SessionStop["reason"]): Promise<void> {
     const s = this.live.get(sessionId);
-    if (!s) return;
+    if (!s || s.ending) return;
+    if (reason === "done" || reason === "idle") {
+      const use = await this.inUse(s, JUST_TYPED_MS);
+      if (use) {
+        this.log.info("session kept open: it is in use", { sessionId, reason, use });
+        this.report(s);
+        return;
+      }
+    }
     s.stopRequested = true;
     await this.end(s, "stopped");
   }
 
-  /** Polls each session: a dead pane ends it; the CLI's trust prompt is accepted for an allowed folder. */
-  private watch(): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.poll().catch((error: Error) =>
-        this.log.error("session poll failed", { error: error.message }),
+  /** The operator typed in the session's live terminal. */
+  typed(sessionId: string): void {
+    const s = this.live.get(sessionId);
+    if (s) s.typedAt = Date.now();
+  }
+
+  /**
+   * Why a session is not to be closed for lack of use, if it is in use: it
+   * works, waits on an answer, holds a message, left work in the background,
+   * or the operator typed in it, from the web or at the computer, within `quietMs`.
+   */
+  private async inUse(s: Live, quietMs: number): Promise<string | undefined> {
+    if (s.state !== "idle" || !s.ready || !s.briefed)
+      return s.state === "idle" ? "starting" : s.state;
+    if (s.ask) return "permission prompt";
+    if (s.background) return "background work";
+    s.typedAt = Math.max(s.typedAt ?? 0, await this.options.tmux.lastInput(s.name));
+    if (Date.now() - s.typedAt < quietMs) return "the operator typed";
+    const screen = await this.options.tmux.screen(s.name);
+    const text = screen.join("\n");
+    if (parseAsk(screen) || MENU.test(text) || TRUST_PROMPT.test(text)) return "a menu is open";
+    // Something may have come in while the node looked.
+    return s.state !== "idle" || s.queue.length || s.ending ? "a message came in" : undefined;
+  }
+
+  /** Closes a session that sat idle past its limit, unless it is in use after all. */
+  private async closeIdle(s: Live): Promise<void> {
+    const minutes = s.start.limits?.idleMinutes;
+    if (s.state !== "idle" || minutes === null) return;
+    const limit = (minutes ?? IDLE_MINUTES) * (this.options.minuteMs ?? MINUTE_MS);
+    const now = Date.now();
+    if (now - Math.max(s.since, s.typedAt ?? 0) < limit || now < (s.lookAgainAt ?? 0)) return;
+    const use = await this.inUse(s, limit);
+    if (use) {
+      s.lookAgainAt = now + limit / 10;
+      return;
+    }
+    this.log.info("session idle past its limit; closing it", {
+      sessionId: s.start.sessionId,
+      minutes: minutes ?? IDLE_MINUTES,
+    });
+    this.endSoon(s, "idle");
+  }
+
+  /** Ends a session without holding up the others' poll for the seconds it takes. */
+  private endSoon(s: Live, reason: EndReason, how: Ending = {}): void {
+    this.end(s, reason, how).catch((error: Error) =>
+      this.log.error("session end failed", { error: error.message }),
+    );
+  }
+
+  /** What each session's processes use, since the last time it was asked. */
+  private async use(): Promise<SessionUse[]> {
+    const measured = [...this.live.values()].filter((s) => s.root && !s.ending);
+    if (!measured.length) return [];
+    const all = await lookProcesses();
+    const out: SessionUse[] = [];
+    for (const s of measured) {
+      if (!s.root) continue;
+      const running = treeOf(s.root, all);
+      const before = s.sample;
+      s.sample = sampleOf(running);
+      // The first look only says where the count starts.
+      if (before) out.push({ sessionId: s.start.sessionId, ...useOf(running, before) });
+    }
+    return out;
+  }
+
+  /** Keeps what opening it again needs, once it ended; nothing when the CLI never said. */
+  private async keepClosed(start: SessionStart, transcript: string | undefined): Promise<void> {
+    if (!transcript) return;
+    await this.options.closed
+      ?.keep(start.sessionId, {
+        accountId: this.options.accountId,
+        agentId: start.agentId,
+        folder: tryCanonical(start.folder) ?? start.folder,
+        cliSessionId: basename(transcript, ".jsonl"),
+        transcript,
+      })
+      .catch((error: Error) =>
+        this.log.warn("could not keep a closed session's conversation", { error: error.message }),
       );
-    }, this.options.pollMs ?? 1000);
   }
 
-  private polling = false;
+  /** The CLI conversation of a closed session, when it can go on in this folder. */
+  private async conversationOf(start: SessionStart, folder: string): Promise<string> {
+    const kept = await this.options.closed?.get(start.sessionId).catch(() => undefined);
+    const same =
+      kept &&
+      kept.accountId === this.options.accountId &&
+      kept.agentId === start.agentId &&
+      kept.folder === folder &&
+      // Made under this Claude Code profile, and still there.
+      this.transcriptAllowed(kept.transcript) &&
+      (await Bun.file(kept.transcript).exists());
+    if (!same) throw new ConversationMissing();
+    return kept.cliSessionId;
+  }
 
-  private async poll(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
+  /**
+   * Looks after the sessions while there are any. The sweep asks tmux once for
+   * all of them; a session's own screen is read only when it matters (`attend`).
+   */
+  private watch(): void {
+    if (this.alarms.length) return;
+    const ms = this.options.pollMs ?? GLANCE_MS;
+    this.alarms = [
+      this.clock.every(2 * ms, () => this.once("ceiling", () => this.holdCeiling())),
+      this.clock.every(5 * ms, () => this.once("sweep", () => this.sweep())),
+    ];
+    // The pane's shell says when its CLI ended, so the sweep need not be awaited.
     try {
-      await this.pollOnce();
-    } finally {
-      this.polling = false;
-    }
-  }
-
-  private async pollOnce(): Promise<void> {
-    // The operator's ceiling is the final word for running sessions too.
-    const ceiling = this.live.size ? (await this.options.permissions.get()).ceiling : "full";
-    if (this.live.size) this.noteCeiling(ceiling);
-    for (const s of [...this.live.values()]) {
-      if (s.ending || !s.ready) continue;
-      if (s.level && above(s.level, ceiling)) {
-        this.log.warn("session's permission level is above the node's ceiling; ending it", {
-          sessionId: s.start.sessionId,
-          permission: s.level,
+      this.endings = watchFolder(this.endedDir, () => {
+        // tmux learns of it a moment after the shell does.
+        this.hint ??= this.clock.after(100, () => {
+          this.hint = undefined;
+          this.once("sweep", () => this.sweep());
         });
-        await this.end(s, "stopped");
-        continue;
-      }
-      const pane = await this.options.tmux.pane(s.name);
-      if (!pane) {
-        await this.end(s, "lost");
-        continue;
-      }
-      if (pane.dead) {
-        // tmux may report the pane dead a moment before its exit status.
-        const recorded = Number.parseInt(
-          await readFile(
-            join(this.options.sessionsDir, s.start.sessionId, "exit-code"),
-            "utf8",
-          ).catch(() => ""),
-          10,
-        );
-        await this.end(s, "exited", Number.isFinite(recorded) ? recorded : pane.status);
-        continue;
-      }
-      if (s.state === "busy" || s.state === "waiting") await this.readAsk(s);
-      if (s.state === "starting" && Date.now() - s.startedAt < 60_000) {
-        const screen = await this.options.tmux.screen(s.name);
-        if (TRUST_PROMPT.test(screen.join("\n"))) {
-          // The operator allowed this folder on the node: that is the trust the CLI asks for.
-          // Its menu starts on "No, exit": confirm only once the selection is on "Yes".
-          const selected = screen.findLast((line) => line.includes("\u276f"));
-          const yes =
-            selected !== undefined && /\byes\b/i.test(selected) && /trust/i.test(selected);
-          if (yes)
-            this.log.info("answered the folder trust menu for an allowed folder", {
-              sessionId: s.start.sessionId,
-              folder: s.start.folder,
-            });
-          await this.options.tmux.keys(s.name, yes ? "Enter" : "Down");
-        }
-      }
-    }
-    if (!this.live.size && this.timer) {
-      clearInterval(this.timer);
-      this.timer = undefined;
+      });
+      this.endings.on("error", () => this.endings?.close());
+    } catch {
+      // Too many watches on this computer: the sweep finds it some seconds later.
     }
   }
 
-  private async end(
-    s: Live,
-    reason: "exited" | "stopped" | "lost",
-    exitCode?: number,
-  ): Promise<void> {
-    if (s.ending) return;
+  /** Nothing runs: nothing is looked at. */
+  private rest(): void {
+    for (const alarm of this.alarms) alarm.cancel();
+    this.alarms = [];
+    this.hint?.cancel();
+    this.hint = undefined;
+    this.glancing?.cancel();
+    this.glancing = undefined;
+    this.endings?.close();
+    this.endings = undefined;
+  }
+
+  private readonly going = new Set<string>();
+
+  /** Runs `job` unless its last run still goes on. */
+  private once(name: string, job: () => Promise<void>): void {
+    if (this.going.has(name)) return;
+    this.going.add(name);
+    job()
+      .catch((error: Error) =>
+        this.log.error("session check failed", { name, error: error.message }),
+      )
+      .finally(() => this.going.delete(name));
+  }
+
+  /** The operator's ceiling is the final word for running sessions too. */
+  private async holdCeiling(): Promise<void> {
+    const { ceiling } = await this.options.permissions.get();
+    this.noteCeiling(ceiling);
+    for (const s of [...this.live.values()]) {
+      if (s.ending || !s.ready || !s.level || !above(s.level, ceiling)) continue;
+      this.log.warn("session's permission level is above the node's ceiling; ending it", {
+        sessionId: s.start.sessionId,
+        permission: s.level,
+      });
+      this.endSoon(s, "stopped", { revoked: true });
+    }
+  }
+
+  /** Every session at once: the ended ones, the idle ones, and prompts no hook announced. */
+  private async sweep(): Promise<void> {
+    // Only those tmux had before it was asked.
+    const asked = [...this.live.values()].filter((s) => s.ready && !s.ending);
+    const panes = asked.length ? await this.options.tmux.panes() : new Map<string, Pane>();
+    // tmux did not answer: that says nothing about the sessions.
+    if (!panes) return this.log.warn("tmux did not answer; looking again soon");
+    for (const s of asked) {
+      if (s.ending) continue;
+      const pane = panes.get(s.name);
+      if (!pane) this.endSoon(s, "lost");
+      else if (pane.dead) this.endSoon(s, "exited", { exitCode: await this.exitCode(s, pane) });
+      else await this.lookAt(s, pane);
+    }
+    if (!this.live.size) this.rest();
+  }
+
+  private async lookAt(s: Live, pane: Pane): Promise<void> {
+    if (pane.pid !== undefined && s.root?.pid !== pane.pid) {
+      s.root = rootOf(pane.pid);
+      s.sample = undefined;
+    }
+    if (s.state === "idle") return this.closeIdle(s);
+    if (s.state !== "busy" && s.state !== "waiting") return;
+    const now = Date.now();
+    const wroteAt = pane.wroteAt ?? now;
+    const readAt = s.readAt ?? 0;
+    // A prompt no hook announced leaves a working session's screen still; one
+    // answered at the terminal changes it. tmux knows the time to the second.
+    const unread = wroteAt + 1000 > readAt;
+    const still = now - wroteAt >= 3 * (this.options.pollMs ?? GLANCE_MS);
+    if ((unread && (still || s.state === "waiting")) || now - readAt >= READ_ANYWAY_MS)
+      await this.readAsk(s);
+  }
+
+  /** How its CLI ended, as the pane's shell wrote down: tmux may lose it. */
+  private async exitCode(s: Live, pane: Pane): Promise<number | undefined> {
+    const files = [
+      join(this.endedDir, s.start.sessionId),
+      // Where a node before this one had it written.
+      join(this.options.sessionsDir, s.start.sessionId, "exit-code"),
+    ];
+    for (const file of files) {
+      const text = await Bun.file(file)
+        .slice(0, 8)
+        .text()
+        .catch(() => "");
+      const code = Number.parseInt(text, 10);
+      if (Number.isFinite(code)) return code;
+    }
+    return pane.status;
+  }
+
+  /** A session's screen matters for now: it is read again and again for `ms`. */
+  private attend(s: Live, ms: number): void {
+    s.attendUntil = Math.max(s.attendUntil ?? 0, Date.now() + ms);
+    if (this.detached) return;
+    this.glancing ??= this.clock.every(this.options.pollMs ?? GLANCE_MS, () =>
+      this.once("glance", () => this.glance()),
+    );
+  }
+
+  private async glance(): Promise<void> {
+    const now = Date.now();
+    const near = [...this.live.values()].filter(
+      (s) => s.ready && !s.ending && (s.attendUntil ?? 0) > now,
+    );
+    if (!near.length) {
+      this.glancing?.cancel();
+      this.glancing = undefined;
+    }
+    for (const s of near) {
+      if (s.state === "busy" || s.state === "waiting") await this.readAsk(s);
+      else if (s.state === "starting") await this.trustFolder(s);
+    }
+  }
+
+  /** Answers the CLI's trust menu: the operator allowed this folder on the node. */
+  private async trustFolder(s: Live): Promise<void> {
+    const screen = await this.options.tmux.screen(s.name);
+    if (s.ending || !TRUST_PROMPT.test(screen.join("\n"))) return;
+    // Its menu starts on "No, exit": confirm only once the selection is on "Yes".
+    const selected = screen.findLast((line) => line.includes("\u276f"));
+    const yes = selected !== undefined && /\byes\b/i.test(selected) && /trust/i.test(selected);
+    if (yes)
+      this.log.info("answered the folder trust menu for an allowed folder", {
+        sessionId: s.start.sessionId,
+        folder: s.start.folder,
+      });
+    await this.options.tmux.keys(s.name, yes ? "Enter" : "Down");
+  }
+
+  /** Ends a session once; its CLI and all it started are gone when this settles. */
+  private end(s: Live, reason: EndReason, how: Ending = {}): Promise<void> {
+    if (s.ending) return Promise.resolve();
     s.ending = true;
+    const run = this.finish(s, reason, how);
+    this.closing.add(run);
+    return run.finally(() => this.closing.delete(run));
+  }
+
+  private async finish(s: Live, reason: EndReason, how: Ending): Promise<void> {
+    const { exitCode } = how;
+    const dir = join(this.options.sessionsDir, s.start.sessionId);
     let tail = "";
     if (reason !== "lost") {
       const lines = await this.options.tmux.capture(s.name, TAIL_LINES);
       tail = stripControl(lines.join("\n")).slice(-(TAIL_CHARS - 400));
     }
-    await this.options.tmux.kill(s.name);
+    const closeMs = this.options.closeMs;
+    const { stuck, left } = await closePane(this.options.tmux, s.name, {
+      // At its prompt with nothing open, the CLI may leave as the operator would have it.
+      exit: s.state === "idle" && !s.ask && s.briefed && !how.revoked,
+      dir,
+      ...(how.revoked ? { revoked: true } : {}),
+      ...(closeMs !== undefined ? { exitMs: closeMs, termMs: closeMs } : {}),
+    });
+    if (stuck.length || (how.revoked && left.length))
+      this.log.warn("processes of a closed session could not be ended", {
+        sessionId: s.start.sessionId,
+        processes: namesOf(stuck.length ? stuck : left, nameOf),
+      });
+    else if (left.length)
+      this.log.info("a closed session left programs of its own running", {
+        sessionId: s.start.sessionId,
+        processes: namesOf(left, nameOf),
+      });
     this.options.mcp.revoke(s.token);
+    await this.keepClosed(s.start, s.transcript);
     await s.dispose?.().catch(() => {});
     this.live.delete(s.start.sessionId);
+    await s.work.close();
     for (const listener of this.endedListeners) listener(s.start.sessionId);
     this.options.node.send({
       v: PROTOCOL_MAJOR,
@@ -1264,10 +1637,9 @@ export class Sessions {
       ...(exitCode !== undefined ? { exitCode } : {}),
       tail: tail ? markData(tail, "devpit:screen") : "",
     });
-    await rm(join(this.options.sessionsDir, s.start.sessionId), {
-      recursive: true,
-      force: true,
-    }).catch(() => {});
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(join(this.endedDir, s.start.sessionId), { force: true }).catch(() => {});
+    if (!this.live.size) this.rest();
     this.log.info("session ended", { sessionId: s.start.sessionId, reason });
   }
 
@@ -1295,10 +1667,11 @@ export class Sessions {
     // Pending brief retries see it and stop: a node that took the sessions back types instead.
     this.detached = true;
     this.unwatchFolders?.();
+    this.rest();
+    // One half closed would be taken back as open.
+    await Promise.allSettled(this.closing);
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);
     this.channel.close();
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
   }
 }
 

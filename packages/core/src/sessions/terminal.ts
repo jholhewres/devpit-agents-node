@@ -164,7 +164,8 @@ export class Terminals {
   private async input(streamId: string, bytes: Uint8Array, re?: string): Promise<void> {
     const { node, tmux, input } = this.options;
     const stream = this.streams.get(streamId);
-    if (!stream) {
+    // One whose session is closing is no longer typed into.
+    if (!stream || !this.options.sessions.tmuxName(stream.sessionId)) {
       this.log.warn("terminal input refused: no such stream", { streamId });
       node.sendError(
         { code: "unknown_stream", message: "No open terminal stream with that id." },
@@ -199,6 +200,7 @@ export class Terminals {
         sessionId: stream.sessionId,
       });
     stream.typed += bytes.length;
+    this.options.sessions.typed(stream.sessionId);
     await tmux.bytes(stream.name, bytes);
   }
 

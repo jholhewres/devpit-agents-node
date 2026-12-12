@@ -16,6 +16,32 @@ export function tmuxSocketFor(home: string): string {
   return `devpit-${createHash("sha256").update(home).digest("hex").slice(0, 8)}`;
 }
 
+/** What a session's pane runs, as tmux says. */
+export type Pane = {
+  /** Its process ended; tmux keeps the pane for its last screen. */
+  dead: boolean;
+  pid?: number;
+  status?: number;
+  /** When it last wrote anything, in ms, known to the second. */
+  wroteAt?: number;
+};
+
+const PANE = "#{pane_dead} #{pane_pid} #{window_activity} #{pane_dead_status}";
+
+function parsePane(text: string): Pane {
+  const [dead, pid, wrote, status] = text.split(" ");
+  const number = (value: string | undefined) => (value ? Number(value) : Number.NaN);
+  return {
+    dead: dead === "1",
+    ...(number(pid) > 1 ? { pid: number(pid) } : {}),
+    ...(number(wrote) > 0 ? { wroteAt: number(wrote) * 1000 } : {}),
+    ...(dead === "1" && Number.isFinite(number(status)) ? { status: number(status) } : {}),
+  };
+}
+
+/** What tmux answers when its server does not run: it has no session then. */
+const NO_SERVER = /no server running|error connecting to/i;
+
 /** tmux on the node's own server (`-L`), always called with an argument list, never a shell. */
 export class Tmux {
   /** tmux starts its server on the first command: new sessions go one at a time. */
@@ -122,22 +148,41 @@ export class Tmux {
     return out.slice(-lines);
   }
 
-  /** Whether the pane's process ended, and its exit status. */
-  async pane(name: string): Promise<{ dead: boolean; status?: number } | undefined> {
+  /** One session's pane; undefined when there is no such session. */
+  async pane(name: string): Promise<Pane | undefined> {
+    const result = await this.tmux(["list-panes", "-t", this.target(name), "-F", PANE]);
+    return result.code === 0 ? parsePane(result.stdout.split("\n")[0] ?? "") : undefined;
+  }
+
+  /**
+   * Every session's pane, in one question whatever their number. Undefined when
+   * tmux did not answer, which says nothing about the sessions.
+   */
+  async panes(): Promise<Map<string, Pane> | undefined> {
+    const result = await this.tmux(["list-panes", "-a", "-F", `#{session_name} ${PANE}`]);
+    if (result.code !== 0)
+      return !result.timedOut && NO_SERVER.test(result.stderr) ? new Map() : undefined;
+    const panes = new Map<string, Pane>();
+    for (const line of result.stdout.split("\n")) {
+      const name = line.slice(0, line.indexOf(" "));
+      // The session's first pane is the one the node made.
+      if (NAME.test(name) && !panes.has(name))
+        panes.set(name, parsePane(line.slice(name.length + 1)));
+    }
+    return panes;
+  }
+
+  /** When someone attached to the session last pressed a key, in ms; 0 when nobody is attached. */
+  async lastInput(name: string): Promise<number> {
     const result = await this.tmux([
-      "list-panes",
+      "list-clients",
       "-t",
-      this.target(name),
+      this.target(name, false),
       "-F",
-      "#{pane_dead} #{pane_dead_status}",
+      "#{client_activity}",
     ]);
-    if (result.code !== 0) return undefined;
-    const [dead, status] = (result.stdout.split("\n")[0] ?? "").split(" ");
-    const code = Number(status);
-    return {
-      dead: dead === "1",
-      ...(dead === "1" && status !== "" && Number.isFinite(code) ? { status: code } : {}),
-    };
+    if (result.code !== 0) return 0;
+    return Math.max(0, ...result.stdout.split("\n").map((line) => Number(line) * 1000 || 0));
   }
 
   /** Pastes text into the pane through a buffer (bracketed when the app asks for it). */

@@ -53,6 +53,13 @@ export async function postHook(
       if (typeof data[key] === "string") body[key] = data[key];
     }
     if (event === "PermissionRequest") Object.assign(body, requestOf(data));
+    // Idle at its prompt, it may still wait on work of its own that will wake it.
+    if (event === "Stop") {
+      const pending = [data.background_tasks, data.session_crons]
+        .map((list) => (Array.isArray(list) ? list.length : 0))
+        .reduce((a, b) => a + b, 0);
+      if (pending) body.background = pending;
+    }
   } catch {
     body = {};
   }
@@ -82,6 +89,10 @@ async function keepMissed(
   const message = typeof body.message === "string" ? body.message.slice(0, 4000) : undefined;
   await writePrivateFile(
     join(dir, "hook-missed.json"),
-    JSON.stringify({ event, ...(message ? { message } : {}) }),
+    JSON.stringify({
+      event,
+      ...(message ? { message } : {}),
+      ...(body.background ? { background: body.background } : {}),
+    }),
   ).catch(() => {});
 }

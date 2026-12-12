@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { isAlive, readRuntimeState } from "@devpit/node-core";
+import { isAlive, leftRunning, nameOf, namesOf, readRuntimeState } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
@@ -66,5 +66,8 @@ export const statusCommand: Command = async (args, ctx) => {
   ctx.out(
     `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.folders}`,
   );
+  // Programs the operator, or an agent, detached on purpose: the node leaves them, and says so.
+  const left = await leftRunning(ctx.paths.sessions);
+  if (left.length) ctx.out(`Left over:  ${namesOf(left, nameOf)}, started in sessions now closed`);
   return credentials ? 0 : 1;
 };

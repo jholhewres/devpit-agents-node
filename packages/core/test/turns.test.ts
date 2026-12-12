@@ -33,6 +33,7 @@ let configDir: string | undefined;
 let session = "cli-sess-1";
 let timeoutMs: number | undefined;
 let memoryText: string | undefined;
+let minuteMs: number | undefined;
 
 beforeEach(async () => {
   home = await tempHome();
@@ -64,6 +65,7 @@ beforeEach(async () => {
   session = "cli-sess-1";
   timeoutMs = undefined;
   memoryText = undefined;
+  minuteMs = undefined;
   turns = new Turns({
     node,
     mcp,
@@ -78,6 +80,9 @@ beforeEach(async () => {
     memory: async () => memoryText,
     get timeoutMs() {
       return timeoutMs;
+    },
+    get minuteMs() {
+      return minuteMs;
     },
     get env() {
       return {
@@ -125,6 +130,43 @@ function start(
     mcp: { servers: [], loadCliServers: false },
   };
 }
+
+describe("a turn whose CLI goes quiet", () => {
+  test("it is ended after its limit, said to be stalled, and its agent is free again", async () => {
+    mode = "sleep";
+    minuteMs = 60;
+    cloud.send({ ...start(), limits: { stalledMinutes: 5 } });
+    const done = await cloud.waitFor("turn.done", undefined, 10_000);
+    expect(done).toMatchObject({ status: "error", error: { code: "stalled" } });
+    expect(turns.count).toBe(0);
+    mode = "ok";
+    cloud.send(start({ turnId: "turn2" }));
+    expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).status).toBe("ok");
+  }, 15_000);
+
+  test("one that waits on a tool of its own is not quiet, and null is never", async () => {
+    minuteMs = 60;
+    mode = "tool";
+    cloud.send({ ...start(), limits: { stalledMinutes: 5 } });
+    expect((await cloud.waitFor("turn.done", undefined, 10_000)).status).toBe("ok");
+    mode = "sleep";
+    cloud.send({ ...start({ turnId: "turn2" }), limits: { stalledMinutes: null } });
+    await sleep(1000);
+    expect(turns.count).toBe(1);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn2" });
+    expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).status).toBe(
+      "cancelled",
+    );
+  }, 15_000);
+
+  test("cancelled before its CLI had its input, it still ends", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    expect((await cloud.waitFor("turn.done", undefined, 10_000)).status).toBe("cancelled");
+    expect(turns.count).toBe(0);
+  }, 15_000);
+});
 
 describe("turns", () => {
   test("a turn's process carries the agent's scope and the workspace the cloud named", async () => {

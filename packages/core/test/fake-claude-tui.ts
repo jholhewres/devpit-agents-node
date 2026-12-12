@@ -14,6 +14,12 @@ import { join } from "node:path";
  * draws a permission dialog (FAKE_PERMISSION=edit for the edit one) whose
  * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed. `--help`
  * lists the permission modes, $FAKE_MODES (comma separated) when set.
+ * With FAKE_PROMPT=1 it keeps an input line of its own as Claude Code does, where
+ * `/exit` leaves ($FAKE_CLAUDE_LOG.left). It starts what FAKE_CHILDREN names
+ * (comma separated): `child`, `deaf` (ignores SIGTERM) and `daemon` (a terminal
+ * session of its own), with every pid in $FAKE_CLAUDE_LOG.pids. FAKE_DEAF=1
+ * ignores SIGTERM and `/exit`. `please-work` never ends its turn, and
+ * `please-background` ends it with a task still running.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
@@ -41,6 +47,23 @@ async function hook(event, extra = {}) {
     stderr: "ignore",
   });
   await proc.exited;
+}
+const deaf = process.env.FAKE_DEAF === "1";
+if (deaf) process.on("SIGTERM", () => {});
+const CHILDREN = {
+  child: ["sleep", "600"],
+  deaf: ["sh", "-c", "trap '' TERM; while :; do sleep 1; done"],
+  // What starts it ends at once, as with any daemon: it has no parent here.
+  daemon: ["sh", "-c", 'setsid sleep 601 & printf %s $! > "$FAKE_CLAUDE_LOG.daemon"'],
+};
+if (process.env.FAKE_CHILDREN) {
+  const pids = [process.pid];
+  for (const kind of process.env.FAKE_CHILDREN.split(",")) {
+    const proc = Bun.spawn(CHILDREN[kind], { stdio: ["ignore", "ignore", "ignore"] });
+    if (kind === "daemon") await proc.exited;
+    pids.push(kind === "daemon" ? Number(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".daemon").text()) : proc.pid);
+  }
+  await Bun.write(process.env.FAKE_CLAUDE_LOG + ".pids", pids.join("\\n"));
 }
 if (process.env.FAKE_TRUST === "1") {
   let yes = false;
@@ -145,6 +168,8 @@ async function handle(text) {
   // process.exit drops writes still queued: a long answer would lose its end.
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
+  if (text.includes("please-work")) return;
+  if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }
   if (text.includes("please-permission")) { await permission(); await hook("Stop"); return; }
   await hook("Stop");
 }
@@ -164,9 +189,36 @@ async function onLine(line) {
 // Lines from stdin events: the trust menu above already read stdin this way.
 let buffer = "";
 let lines = Promise.resolve();
+const prompting = process.env.FAKE_PROMPT === "1";
+let input = "";
+const draw = () => process.stdout.write("\\r\\x1b[K\\u276f " + input);
+function key(part) {
+  if (part !== "\\r") {
+    input += part;
+    return draw();
+  }
+  const text = input;
+  input = "";
+  if (text === "/exit" && !deaf) {
+    require("node:fs").writeFileSync(process.env.FAKE_CLAUDE_LOG + ".left", "1");
+    process.stdout.write("\\r\\n");
+    process.exit(0);
+  }
+  if (!text.trim() || text === "/exit") return draw();
+  process.stdout.write("\\r\\n");
+  lines = lines.then(() => handle(text)).then(() => {
+    process.stdin.setRawMode(true);
+    draw();
+  });
+}
 process.stdin.on("data", (data) => {
   // A dialog reads its own keys.
   if (dialog) return;
+  if (prompting) {
+    const typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
+    for (const part of typed.split(/(\\r)/)) if (part) key(part);
+    return;
+  }
   buffer += String(data);
   for (let i = buffer.indexOf("\\n"); i >= 0; i = buffer.indexOf("\\n")) {
     const line = buffer.slice(0, i);
@@ -176,6 +228,10 @@ process.stdin.on("data", (data) => {
 });
 process.stdout.write("\\x1b[?2004h");
 console.log("fake claude ready");
+if (prompting) {
+  process.stdin.setRawMode(true);
+  draw();
+}
 if (process.env.FAKE_MENU === "after-start") {
   // SessionStart fires, then a menu draws before the node acts on it.
   hook("SessionStart");

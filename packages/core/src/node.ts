@@ -2,6 +2,7 @@ import { freemem, loadavg, totalmem } from "node:os";
 import {
   type CloudToNode,
   type ErrorInfo,
+  type NodeHealth,
   type NodeSettings,
   type NodeToCloud,
   PROTOCOL_MAJOR,
@@ -36,6 +37,9 @@ export type NodeOptions = {
   backoff?: { baseMs: number; maxMs: number };
 };
 
+/** What one session's processes use. */
+export type SessionUse = NonNullable<NodeHealth["sessionUse"]>[number];
+
 /** The running node: one connection, its settings, its allow-list and the features. */
 export class DevpitNode {
   readonly settings: SettingsStore;
@@ -46,6 +50,7 @@ export class DevpitNode {
   private local: LocalReport = {};
   private handlers = new Map<string, MessageHandler>();
   private counters = { sessions: () => 0, turns: () => 0 };
+  private use: () => Promise<SessionUse[]> = async () => [];
   private healthTimer: ReturnType<typeof setInterval> | undefined;
   private unwatch: (() => void) | undefined;
   private allowListListeners = new Set<(change: AllowListChange) => void>();
@@ -164,6 +169,11 @@ export class DevpitNode {
     this.handlers.set(type, handler as MessageHandler);
   }
 
+  /** Lets the sessions report what each one's processes use, for health. */
+  measure(get: () => Promise<SessionUse[]>): void {
+    this.use = get;
+  }
+
   /** Lets features report what they run, for health and status. */
   count(kind: "sessions" | "turns", get: () => number): void {
     this.counters[kind] = get;
@@ -230,7 +240,8 @@ export class DevpitNode {
     });
   }
 
-  sendHealth(): void {
+  async sendHealth(): Promise<void> {
+    const sessionUse = await this.use().catch(() => []);
     const [load1] = loadavg();
     this.send({
       v: PROTOCOL_MAJOR,
@@ -245,11 +256,12 @@ export class DevpitNode {
       tmux: this.detected.tmux,
       sessions: this.counters.sessions(),
       turns: this.counters.turns(),
+      sessionUse: sessionUse.slice(0, 64),
     });
   }
 
   private capabilities(): string[] {
-    const caps: string[] = ["mcp"];
+    const caps: string[] = ["mcp", "session.resume", "session.idle_close"];
     if (this.detected.tmux.installed) caps.push("tmux");
     for (const cli of this.detected.clis) if (cli.installed) caps.push(cli.name);
     return caps;

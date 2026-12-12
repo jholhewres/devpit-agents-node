@@ -9,6 +9,18 @@
 - `devpit-node unpair`: revokes the node's token, deletes it and the key, and
   ends its sessions.
 - The web is told the node's permission levels and what `doctor` finds.
+- A finished session is closed, and one idle for 30 minutes too (the web sets
+  how long, or never): never while it works, waits on a prompt, left work
+  running or was just typed in. The next message to it opens it again in the
+  same conversation.
+- Closing a session, or a turn, ends every program it started. One that detached
+  itself is left running and named by `devpit-node status`; it is ended too when
+  the folder or the permission level is no longer allowed.
+- A turn whose CLI says nothing for 10 minutes is ended, and its agent is free.
+- After a crash, the next start ends what the turns left running.
+- The web is told what each session uses of memory and processor.
+- Looking after idle sessions costs one question to tmux every 5 seconds,
+  whatever their number.
 
 ## 0.2.0
 

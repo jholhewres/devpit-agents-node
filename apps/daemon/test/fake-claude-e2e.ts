@@ -6,7 +6,8 @@ import { join } from "node:path";
  * headless (`-p`, stream-json) calls the devpit MCP's agents_list and streams
  * the answer; interactive runs the session hooks, echoes each pasted line as
  * `GOT<<text>>` and, for `please-report`, calls the devpit MCP's report tool;
- * for `please-recall`, searches the project's memory.
+ * for `please-recall`, searches the project's memory. A headless `please-hang`
+ * starts a program of its own and never answers.
  */
 export async function fakeClaudeE2e(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
@@ -42,10 +43,11 @@ const out = (o) => console.log(JSON.stringify(o));
 if (argv.includes("-p")) {
   const input = JSON.parse((await new Response(Bun.stdin.stream()).text()).split("\\n")[0]);
   out({ type: "system", subtype: "init", session_id: "cli-e2e", model: "fake", permissionMode: "dontAsk", tools: [], mcp_servers: [{ name: "devpit", status: "connected" }] });
+  const said = typeof input.message.content === "string" ? input.message.content : input.message.content.map((c) => c.text ?? "").join("");
+  if (said.includes("please-hang")) await Bun.spawn(["sleep", "600"]).exited;
   out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu1", name: "mcp__devpit__agents_list", input: {} }] } });
   const agents = await call("agents_list", {});
   out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: [{ type: "text", text: agents }], is_error: false }] } });
-  const said = typeof input.message.content === "string" ? input.message.content : input.message.content.map((c) => c.text ?? "").join("");
   const reply = "You said: " + said + " | agents: " + agents;
   out({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
   out({ type: "result", subtype: "success", is_error: false, result: reply, session_id: "cli-e2e", usage: { input_tokens: 3, output_tokens: 5 } });

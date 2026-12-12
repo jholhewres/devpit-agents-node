@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { tmuxSocketFor } from "@devpit/node-core";
+import { groupOf, rootOf, tmuxSocketFor } from "@devpit/node-core";
 import { eventually, FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
 
@@ -85,6 +85,14 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+function startNode(): void {
+  const proc = Bun.spawn([binary, "run"], { env, stdout: "pipe", stderr: "pipe" });
+  run = proc;
+  (async () => {
+    for await (const chunk of proc.stderr) runLog += new TextDecoder().decode(chunk);
+  })();
+}
+
 async function answerTool(tool: string, text: string) {
   const call = await cloud.waitFor("tool.call", (m) => m.tool === tool, 20_000);
   cloud.send({
@@ -119,11 +127,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
   });
 
   test("run connects with the token in the upgrade header and sends settings and health", async () => {
-    run = Bun.spawn([binary, "run"], { env, stdout: "pipe", stderr: "pipe" });
-    (async () => {
-      for await (const chunk of run.stderr as ReadableStream<Uint8Array>)
-        runLog += new TextDecoder().decode(chunk);
-    })();
+    startNode();
     const hello = await cloud.waitFor("hello", () => true, 20_000);
     expect(cloud.authorizations).toContain(`Bearer ${TOKEN}`);
     expect(JSON.stringify(hello)).not.toContain(TOKEN);
@@ -302,6 +306,53 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(ended.reason).toBe("stopped");
     expect(tmux(["list-sessions", "-F", "#{session_name}"])).not.toContain("dp-s1");
   }, 30_000);
+
+  test("kill -9 on the node: the next one ends its turns' programs and takes its sessions back", async () => {
+    cloud.send({
+      v: 1,
+      type: "session.start",
+      sessionId: "s3",
+      agentId: "dev1",
+      taskId: "task2",
+      folder: work,
+      cli: "claude",
+      purpose: "task",
+      brief: "Wait here",
+      mcp: { servers: [], loadCliServers: false },
+    });
+    const idle = () =>
+      cloud.messages("session.state").filter((m) => m.sessionId === "s3" && m.state === "idle");
+    await until(() => idle().length > 0, 20_000);
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "t9",
+      agent: { id: "assistant1", type: "assistant", name: "Main", prompt: "x", cli: "claude" },
+      input: { source: "operator", text: "please-hang" },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    await cloud.waitFor("turn.event", (m) => m.turnId === "t9", 20_000);
+    const owned = await Bun.file(join(dir, "node", "run", "owned.json")).json();
+    const cli9 = owned.groups[0] as { pid: number; started: string };
+    await eventually(async () => groupOf(cli9).length === 2, 10_000);
+    const turn = groupOf(cli9);
+    const pane = () => tmux(["list-panes", "-t", "=dp-s3:", "-F", "#{pane_pid}"]).trim();
+    const session = pane();
+    run?.kill("SIGKILL");
+    await run?.exited;
+    const still = () => turn.filter((p) => rootOf(p.pid)?.started === p.started).length;
+    // The case is real: nothing ended them with the node.
+    expect(still()).toBe(2);
+
+    const before = idle().length;
+    startNode();
+    await until(() => idle().length > before, 20_000);
+    expect(still()).toBe(0);
+    expect(pane()).toBe(session);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s3" });
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s3", 15_000);
+    expect(rootOf(Number(session))).toBeUndefined();
+  }, 60_000);
 
   test("SIGTERM stops the node cleanly and status shows it stopped", async () => {
     run?.kill("SIGTERM");

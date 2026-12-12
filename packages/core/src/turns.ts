@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   cliToken,
   type ErrorInfo,
@@ -12,6 +12,7 @@ import {
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
+import { type Alarm, Clock } from "./clock.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
@@ -23,6 +24,7 @@ import { profileBlock } from "./profile.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
+import { Supervisor, type Work } from "./supervisor.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** How long text deltas are joined before one turn.event carries them. */
@@ -86,19 +88,41 @@ export type TurnsOptions = {
   /** Memory text for the turn's input, fenced there as data (ADR-0008); absent when memory is off. */
   memory?: (identity: ProcessIdentity, query: string) => Promise<string | undefined>;
   logger?: Logger;
+  /** What the node runs and how much of it; its own when not given. */
+  supervisor?: Supervisor;
+  clock?: Clock;
   timeoutMs?: number;
+  /** How long a minute of a limit lasts (tests). */
+  minuteMs?: number;
   env?: Record<string, string | undefined>;
 };
 
+/** Minutes a turn's CLI may say nothing when the cloud names no limit. */
+const STALLED_MINUTES = 10;
+
+/**
+ * Tells a turn's CLI by its arguments: one a node started with a config in
+ * this node's own `runDir`, as no other program is.
+ */
+export function turnOf(runDir: string): (args: string[]) => boolean {
+  return (args) => (args[args.indexOf("--mcp-config") + 1] ?? "").startsWith(runDir + sep);
+}
+
 type Running = {
   agentId: string;
+  /** Its place among what the node runs, and its CLI's processes. */
+  work: Work;
   /** The CLI session it resumes, held so no other turn resumes it at once. */
   resume?: string;
   /** Its devpit MCP token, revoked the moment the turn is cancelled or lost. */
   token?: string;
-  proc?: ReturnType<typeof Bun.spawn>;
   cancelled: boolean;
   timedOut: boolean;
+  /** Ended because its CLI said nothing for this many minutes. */
+  stalled?: number;
+  /** When its CLI last wrote anything, and its tool calls with no result yet. */
+  heardAt: number;
+  openTools: Set<string>;
   /** The connection it started on dropped: the cloud has failed it, so nothing more is sent. */
   lost?: boolean;
 };
@@ -153,9 +177,15 @@ export class Turns {
   private agents = new Set<string>();
   private resumed = new Set<string>();
   private readonly log: Logger;
+  private readonly clock: Clock;
+  private readonly supervisor: Supervisor;
 
   constructor(private readonly options: TurnsOptions) {
     this.log = options.logger ?? silentLogger;
+    this.clock = options.clock ?? new Clock();
+    this.supervisor =
+      options.supervisor ??
+      new Supervisor({ limit: () => options.node.settings.limits.maxTurns, logger: this.log });
     options.node.on("turn.start", (m) => this.start(m));
     options.node.on("turn.cancel", (m) => this.cancel(m.turnId));
     options.node.count("turns", () => this.running.size);
@@ -259,12 +289,6 @@ export class Turns {
       });
       return;
     }
-    if (this.running.size >= this.options.node.settings.limits.maxTurns) {
-      this.done(turnId, "error", started, {
-        error: { code: "limit", message: "The node is running its maximum number of turns." },
-      });
-      return;
-    }
     if (agent.cli !== "claude") {
       this.done(turnId, "error", started, {
         error: {
@@ -282,10 +306,21 @@ export class Turns {
       return;
     }
 
+    const work = this.supervisor.open("turn", turnId, agent.id);
+    if (!work) {
+      this.done(turnId, "error", started, {
+        error: { code: "limit", message: "The node is running its maximum number of turns." },
+      });
+      return;
+    }
+
     const running: Running = {
       agentId: agent.id,
+      work,
       cancelled: false,
       timedOut: false,
+      heardAt: started,
+      openTools: new Set(),
       ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
     };
     this.running.set(turnId, running);
@@ -293,7 +328,8 @@ export class Turns {
     this.log.info("turn started", { turnId, agentId: agent.id });
     this.agents.add(agent.id);
     let prepared: PreparedMcp | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tooLong: Alarm | undefined;
+    let quietFor: Alarm | undefined;
     // turn.done goes out last, once the agent is free for its next turn.
     let finish: (() => void) | undefined;
     try {
@@ -364,13 +400,30 @@ export class Turns {
         this.log.warn("connection lost before the CLI started: not starting it", { turnId });
         return;
       }
-      timer = setTimeout(
-        () => {
-          running.timedOut = true;
-          this.kill(running);
-        },
-        this.options.timeoutMs ?? 30 * 60_000,
-      );
+      tooLong = this.clock.after(this.options.timeoutMs ?? 30 * 60_000, () => {
+        running.timedOut = true;
+        this.end(running);
+      });
+      const quiet =
+        message.limits?.stalledMinutes === undefined
+          ? STALLED_MINUTES
+          : message.limits.stalledMinutes;
+      if (quiet !== null) {
+        const limitMs = quiet * (this.options.minuteMs ?? 60_000);
+        running.heardAt = Date.now();
+        const look = () => {
+          const left = running.heardAt + limitMs - Date.now();
+          // A tool that runs long says nothing either; the turn's own limit covers that.
+          if (running.openTools.size || left > 0) {
+            quietFor = this.clock.after(Math.max(left, limitMs / 10), look);
+            return;
+          }
+          running.stalled = quiet;
+          this.log.warn("the CLI went quiet: ending the turn", { turnId, minutes: quiet });
+          this.stop(running);
+        };
+        quietFor = this.clock.after(limitMs, look);
+      }
 
       const user = {
         type: "user",
@@ -435,15 +488,12 @@ export class Turns {
           ...(agent.model ? { model: agent.model } : {}),
           ...(resumeId ? { resume: resumeId } : {}),
         });
-        const proc = Bun.spawn(cmd, {
-          cwd: dir,
-          env,
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        running.proc = proc;
-        proc.stdin.write(`${JSON.stringify(user)}\n`);
+        const proc = await work.spawn(cmd, { cwd: dir, env });
+        running.heardAt = Date.now();
+        running.openTools.clear();
+        // Stopped while it started: nothing had its processes to end yet.
+        if (running.cancelled || running.lost || running.timedOut) this.end(running);
+        else proc.stdin.write(`${JSON.stringify(user)}\n`);
         await proc.stdin.end();
         let result: StreamResult | undefined;
         // Whether the run streamed anything: one that did was found, whatever it claims after.
@@ -454,8 +504,13 @@ export class Turns {
         const drained = new AbortController();
         proc.exited.then(() => setTimeout(() => drained.abort(), 500));
         for await (const line of lines(proc.stdout, drained.signal)) {
+          running.heardAt = Date.now();
           for (const item of parseStreamLine(line)) {
             if (item.kind === "event") streamed = true;
+            if (item.kind === "event" && item.event.kind === "tool_use")
+              running.openTools.add(item.event.toolUseId);
+            if (item.kind === "event" && item.event.kind === "tool_result")
+              running.openTools.delete(item.event.toolUseId);
             if (item.kind === "event" && item.event.kind === "text_delta") {
               if (delta.length + item.event.text.length > MAX_DELTA) flushDelta();
               delta += item.event.text;
@@ -515,6 +570,7 @@ export class Turns {
         !run.stopped &&
         !running.cancelled &&
         !running.timedOut &&
+        running.stalled === undefined &&
         !running.lost
       ) {
         this.log.warn("the CLI conversation was not found: starting a new one", {
@@ -535,6 +591,16 @@ export class Turns {
           this.done(turnId, "error", started, {
             restarted,
             error: { code: "timeout", message: "The turn took too long and was stopped." },
+          });
+      } else if (running.stalled !== undefined) {
+        const minutes = running.stalled;
+        finish = () =>
+          this.done(turnId, "error", started, {
+            restarted,
+            error: {
+              code: "stalled",
+              message: `The turn's CLI said nothing for ${minutes} minutes and was ended.`,
+            },
           });
       } else if (result?.ok) {
         finish = () => this.done(turnId, "ok", started, { ...result, restarted });
@@ -558,13 +624,11 @@ export class Turns {
         this.log.error("turn failed", { turnId, error: (error as Error).message });
       finish = () => this.done(turnId, "error", started, { error: { code, message: text } });
     } finally {
-      clearTimeout(timer);
-      // A turn that failed after the spawn must not leave its CLI running, nor
-      // free its agent while it still runs (two CLIs would resume one session).
-      if (running.proc && running.proc.exitCode === null) {
-        this.kill(running);
-        await Promise.race([running.proc.exited, Bun.sleep(6000)]);
-      }
+      tooLong?.cancel();
+      quietFor?.cancel();
+      // Neither its CLI nor a program that one started runs on, nor is its agent
+      // free before they ended (two CLIs would resume one session).
+      await work.close();
       // The config holds resolved secrets: it lives only as long as the turn.
       await prepared?.dispose().catch(() => {});
       const lost = running.lost;
@@ -593,22 +657,23 @@ export class Turns {
   /** Ends a turn's access at once (its token), then its CLI. */
   private stop(running: Running): void {
     if (running.token) this.options.mcp.revoke(running.token);
-    this.kill(running);
+    this.end(running);
   }
 
-  stopAll(): void {
-    for (const running of this.running.values()) {
+  /** Ends every turn; their CLIs and all they started are gone when this settles. */
+  async stopAll(): Promise<void> {
+    const all = [...this.running.values()];
+    for (const running of all) {
       running.cancelled = true;
       this.stop(running);
     }
+    await Promise.all(all.map((running) => running.work.stop()));
   }
 
-  private kill(running: Running): void {
-    const proc = running.proc;
-    if (!proc || proc.exitCode !== null) return;
-    proc.kill("SIGTERM");
-    setTimeout(() => {
-      if (proc.exitCode === null) proc.kill("SIGKILL");
-    }, 5000).unref();
+  /** Ends the turn's CLI and everything it started: asked first, then made to. */
+  private end(running: Running): void {
+    running.work.stop().catch((error: Error) => {
+      this.log.warn("could not end a turn's processes", { error: error.message });
+    });
   }
 }

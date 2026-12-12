@@ -1,0 +1,405 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdir, readdir, realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  ClosedSessions,
+  type Credentials,
+  DevpitNode,
+  forwardThrough,
+  leftRunning,
+  McpServer,
+  nodePaths,
+  SecretStore,
+  Sessions,
+  streamLogger,
+  Tmux,
+  tmuxSocketFor,
+} from "@devpit/node-core";
+import type { SessionStart } from "@devpit/protocol";
+import { PermissionPolicy } from "../src/sessions/permissions.ts";
+import { fakeClaudeTui } from "./fake-claude-tui.ts";
+import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
+import { tempHome } from "./helpers.ts";
+
+const hasTmux = Bun.which("tmux") !== null;
+const linux = process.platform === "linux";
+const daemonMain = new URL("../../../apps/daemon/src/main.ts", import.meta.url).pathname;
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let root: string;
+let work: string;
+let cloud: FakeCloud;
+let node: DevpitNode;
+let mcp: McpServer;
+let tmux: Tmux;
+let sessions: Sessions;
+let env: Record<string, string | undefined>;
+let logged: string[];
+let transcript: string;
+/** Every process a test started, so none outlives it. */
+let started: number[];
+
+beforeEach(async () => {
+  if (!hasTmux) return;
+  logged = [];
+  started = [];
+  home = await tempHome("dpn-life-");
+  root = await realpath(home.home);
+  work = join(root, "work", "app");
+  await mkdir(work, { recursive: true });
+  transcript = join(root, ".claude", "projects", "p", "0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0001.jsonl");
+  await mkdir(dirname(transcript), { recursive: true });
+  await Bun.write(transcript, "");
+  const bin = await fakeClaudeTui(join(root, "bin"));
+  env = {
+    PATH: process.env.PATH,
+    HOME: root,
+    FAKE_CLAUDE_LOG: join(root, "claude"),
+    FAKE_TRANSCRIPT: transcript,
+    FAKE_PROMPT: "1",
+  };
+  cloud = new FakeCloud();
+  const paths = nodePaths(join(root, "node"));
+  const credentials: Credentials = {
+    nodeId: "n1",
+    accountId: "acc1",
+    token: "t".repeat(43),
+    cloud: cloud.url,
+    pairedAt: "x",
+  };
+  node = new DevpitNode({
+    paths,
+    credentials,
+    url: cloud.url,
+    version: "0.1.0",
+    os: "linux",
+    arch: "x64",
+    defaultName: "studio",
+    detect: async () => ({ clis: [], tmux: { installed: true } }),
+  });
+  await node.allowList.add(work);
+  mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
+  mcp.start();
+  tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
+  sessions = new Sessions({
+    node,
+    mcp,
+    tmux,
+    secrets: new SecretStore(paths.secrets),
+    sessionsDir: paths.sessions,
+    closed: new ClosedSessions(paths.closedSessions),
+    permissions: new PermissionPolicy(paths.permissions),
+    accountId: "acc1",
+    nodeId: "n1",
+    claudeBin: () => bin,
+    hookCommand: [process.execPath, daemonMain, "hook"],
+    proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
+    env,
+    pollMs: 50,
+    briefFallbackMs: 5000,
+    // A limit of 5 minutes passes in one second.
+    minuteMs: 200,
+    closeMs: 1000,
+    logger: streamLogger((line) => logged.push(line)),
+  });
+  await node.start();
+  await until(() => node.connection.online);
+});
+
+afterEach(async () => {
+  if (!hasTmux) return;
+  for (const name of await tmux.list()) await tmux.kill(name);
+  await sessions.detach();
+  for (const pid of started) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+  mcp.stop();
+  await node.stop();
+  cloud.stop();
+  await home.cleanup();
+});
+
+const NEVER = { idleMinutes: null };
+
+function start(overrides: Partial<SessionStart> = {}): SessionStart {
+  return {
+    v: 1,
+    type: "session.start",
+    id: "req1",
+    sessionId: "s1",
+    agentId: "tech1",
+    taskId: "task1",
+    folder: work,
+    cli: "claude",
+    purpose: "task",
+    brief: "Fix the failing test",
+    mcp: { servers: [], loadCliServers: false },
+    limits: NEVER,
+    ...overrides,
+  };
+}
+
+const states = () => cloud.messages("session.state").filter((m) => m.sessionId === "s1");
+const lastState = () => states().at(-1)?.state;
+
+/** Opens the session and waits until its first turn is over. */
+async function open(overrides: Partial<SessionStart> = {}): Promise<void> {
+  cloud.send(start(overrides));
+  await until(() => lastState() === "idle", 15_000);
+  // The pane's input line is drawn once the turn's hook returned.
+  await eventually(async () => (await tmux.screen("dp-s1")).some((l) => /^❯\s*$/.test(l)), 5000);
+}
+
+const running = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The fake CLI's pid, then what it started, in the order FAKE_CHILDREN names them. */
+async function pids(): Promise<number[]> {
+  const text = await Bun.file(join(root, "claude.pids")).text();
+  started = text.split("\n").map(Number);
+  return started;
+}
+
+const stop = (reason?: "done" | "idle" | "operator") =>
+  cloud.send({ v: 1, type: "session.stop", sessionId: "s1", ...(reason ? { reason } : {}) });
+
+describe.if(hasTmux)("a session's end", () => {
+  test("finished: the CLI leaves by itself, and no process of it is left", async () => {
+    env.FAKE_CHILDREN = "child,deaf";
+    await open();
+    const all = await pids();
+    expect(all.map(running)).toEqual([true, true, true]);
+    stop("done");
+    const ended = await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(ended).toMatchObject({ sessionId: "s1", reason: "stopped" });
+    expect(ended.tail).toContain("GOT<<");
+    // `/exit`, as the operator would: the CLI ran its own way out.
+    expect(await Bun.file(join(root, "claude.left")).exists()).toBe(true);
+    expect(all.map(running)).toEqual([false, false, false]);
+    expect(await tmux.list()).toEqual([]);
+    // The conversation stays where the CLI keeps it; the node's own files go.
+    expect(await Bun.file(transcript).exists()).toBe(true);
+    const left = await readdir(join(root, "node", "sessions"));
+    expect(left.filter((name) => !name.startsWith("."))).toEqual([]);
+    expect(await readdir(join(root, "node", "sessions", ".ended"))).toEqual([]);
+  }, 30_000);
+
+  test("a CLI that ignores both /exit and SIGTERM is killed, with what it started", async () => {
+    env.FAKE_CHILDREN = "deaf";
+    env.FAKE_DEAF = "1";
+    await open();
+    const all = await pids();
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(all.map(running)).toEqual([false, false]);
+  }, 30_000);
+
+  test("idle past its limit it is closed, and said to be", async () => {
+    await open({ limits: { idleMinutes: 5 } });
+    const ended = await cloud.waitFor("session.ended", undefined, 10_000);
+    expect(ended.reason).toBe("idle");
+    expect(await tmux.list()).toEqual([]);
+  }, 30_000);
+
+  test("with no limit it stays open however long it is idle", async () => {
+    await open();
+    await sleep(2500);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+  }, 30_000);
+
+  test("one that ends by itself is noticed and its exit code told", async () => {
+    await open();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-exit",
+    });
+    const ended = await cloud.waitFor("session.ended", undefined, 10_000);
+    expect(ended).toMatchObject({ reason: "exited", exitCode: 3 });
+  }, 30_000);
+});
+
+describe.if(hasTmux)("a session in use is never closed for being idle or done", () => {
+  /** Neither the cloud's wish nor the node's clock closes it; the operator still can. */
+  async function staysOpen(state: string): Promise<void> {
+    const before = states().length;
+    stop("done");
+    // Told where it stands, so the cloud need not guess.
+    await until(() => states().length > before, 5000);
+    expect(lastState()).toBe(state as never);
+    stop("idle");
+    await sleep(2000);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    stop("operator");
+    expect((await cloud.waitFor("session.ended", undefined, 15_000)).reason).toBe("stopped");
+  }
+  const send = (text: string) =>
+    cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
+
+  test("a permission prompt is open", async () => {
+    await open({ limits: { idleMinutes: 5 } });
+    send("please-permission");
+    await until(() => states().at(-1)?.ask !== undefined, 10_000);
+    await staysOpen("waiting");
+    expect(await Bun.file(join(root, "claude.chose")).exists()).toBe(false);
+  }, 30_000);
+
+  test("its turn runs", async () => {
+    await open({ limits: { idleMinutes: 5 } });
+    send("please-work");
+    await until(() => lastState() === "busy", 5000);
+    await staysOpen("busy");
+  }, 30_000);
+
+  test("it left a task of its own running, which will wake it", async () => {
+    await open({ limits: { idleMinutes: 5 } });
+    send("please-background");
+    await eventually(
+      async () => (await tmux.screen("dp-s1")).join("\n").includes("please-background>>"),
+      5000,
+    );
+    await until(() => lastState() === "idle", 5000);
+    await staysOpen("idle");
+  }, 30_000);
+
+  test("the operator just typed in it, and what they typed is never sent for them", async () => {
+    await open();
+    await tmux.bytes("dp-s1", new TextEncoder().encode("half a thought"));
+    sessions.typed("s1");
+    stop("done");
+    await sleep(1500);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    // Closed by the operator: its Enter would have sent the half as a prompt.
+    stop("operator");
+    const ended = await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(ended.tail).not.toContain("GOT<<half");
+    expect(await Bun.file(join(root, "claude.left")).exists()).toBe(false);
+  }, 30_000);
+});
+
+describe.if(hasTmux)("opening a closed session again", () => {
+  const argv = async () => (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+
+  test("it goes on in its own conversation, and the next message is what it gets", async () => {
+    await open();
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    const before = states().length;
+    cloud.send(start({ id: "req2", resume: true }));
+    cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "and now?" });
+    await until(() => states().length > before && lastState() === "idle", 15_000);
+    const args = await argv();
+    expect(args[args.indexOf("--resume") + 1]).toBe("0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0001");
+    const screen = (await tmux.capture("dp-s1", 100)).join("\n");
+    expect(screen).toContain("and now?");
+    // It had its brief in that very conversation.
+    expect(screen).not.toContain("Fix the failing test");
+  }, 40_000);
+
+  test("without its conversation it is refused by name, and nothing starts", async () => {
+    await open();
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    await Bun.file(transcript).delete();
+    cloud.send(start({ id: "req2", resume: true }));
+    const refused = await cloud.waitFor("error", (m) => m.re === "req2");
+    expect(refused.code).toBe("conversation_missing");
+    expect(await tmux.list()).toEqual([]);
+    expect(sessions.count).toBe(0);
+  }, 40_000);
+
+  test("abuse case: another agent cannot open it, nor can it be opened in another folder", async () => {
+    await open();
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    const other = join(root, "work", "other");
+    await mkdir(other, { recursive: true });
+    await node.allowList.add(other);
+    const refusal = async (id: string, overrides: Partial<SessionStart>) => {
+      cloud.send(start({ id, resume: true, ...overrides }));
+      return (await cloud.waitFor("error", (m) => m.re === id)).code;
+    };
+    expect(await refusal("req2", { agentId: "tech2" })).toBe("conversation_missing");
+    expect(await refusal("req3", { folder: other })).toBe("conversation_missing");
+    expect(await tmux.list()).toEqual([]);
+  }, 40_000);
+});
+
+describe.if(hasTmux && linux)("what left a session's tree", () => {
+  test("a daemon stays when the session closes, and is named", async () => {
+    env.FAKE_CHILDREN = "child,daemon";
+    await open();
+    const [cli, child, daemon] = (await pids()) as [number, number, number];
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect([cli, child, daemon].map(running)).toEqual([false, false, true]);
+    expect(logged.join("\n")).toContain(`sleep(${daemon})`);
+    const left = await leftRunning(join(root, "node", "sessions"));
+    expect(left.map((p) => p.pid)).toEqual([daemon]);
+  }, 30_000);
+
+  test("abuse case: detaching does not outlive the folder's permission", async () => {
+    env.FAKE_CHILDREN = "daemon";
+    await open();
+    const [cli, daemon] = (await pids()) as [number, number];
+    await node.allowList.remove(work);
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect([cli, daemon].map(running)).toEqual([false, false]);
+  }, 30_000);
+});
+
+describe.if(hasTmux)("looking after sessions", () => {
+  test("tmux that does not answer says nothing about a session: it is not called lost", async () => {
+    await open();
+    const silent = spyOn(tmux, "panes").mockResolvedValue(undefined);
+    await until(() => silent.mock.calls.length >= 3, 5000);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    silent.mockRestore();
+    await tmux.kill("dp-s1");
+    expect((await cloud.waitFor("session.ended", undefined, 5000)).reason).toBe("lost");
+  }, 30_000);
+
+  test("ten idle sessions cost one question to tmux at a time, and no screen is read", async () => {
+    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 10 } } });
+    const ids = Array.from({ length: 10 }, (_, i) => `i${i}`);
+    for (const id of ids) cloud.send(start({ id, sessionId: id }));
+    const idle = () =>
+      new Set(
+        cloud
+          .messages("session.state")
+          .filter((m) => m.state === "idle")
+          .map((m) => m.sessionId),
+      ).size;
+    await until(() => idle() === 10, 40_000);
+    await sleep(500);
+    const asked = spyOn(tmux, "panes");
+    const read = spyOn(tmux, "screen");
+    const one = spyOn(tmux, "pane");
+    await sleep(1500);
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(8);
+    expect([read.mock.calls.length, one.mock.calls.length]).toEqual([0, 0]);
+  }, 60_000);
+
+  test("health tells what each session uses, with all it started", async () => {
+    env.FAKE_CHILDREN = "child";
+    await open();
+    await sleep(500);
+    await node.sendHealth();
+    await node.sendHealth();
+    const health = await cloud.waitFor("node.health", (m) => (m.sessionUse?.length ?? 0) > 0);
+    expect(health.sessionUse?.[0]?.sessionId).toBe("s1");
+    expect(health.sessionUse?.[0]?.memoryBytes).toBeGreaterThan(1_000_000);
+  }, 30_000);
+});

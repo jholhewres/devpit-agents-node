@@ -1,17 +1,22 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  alive,
+  ClosedSessions,
   type Credentials,
   DevpitNode,
   detectClaude,
   forwardThrough,
   McpServer,
   nodePaths,
+  type Proc,
+  processes,
   SecretStore,
   Sessions,
   Tmux,
   tmuxSocketFor,
+  treeOf,
 } from "@devpit/node-core";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
@@ -19,7 +24,8 @@ import { tempHome } from "./helpers.ts";
 
 /**
  * One short session of the operator's real Claude Code (its own login) in a
- * real tmux: the brief is pasted, the Stop hook reports idle, stop ends it.
+ * real tmux: the brief is pasted, the Stop hook reports idle, `/exit` closes
+ * it, and it opens again in the same conversation.
  * Runs only with DEVPIT_TEST_REAL_CLAUDE=1.
  */
 const enabled = process.env.DEVPIT_TEST_REAL_CLAUDE === "1" && Bun.which("tmux") !== null;
@@ -85,6 +91,7 @@ beforeAll(async () => {
     tmux,
     secrets: new SecretStore(paths.secrets),
     sessionsDir: paths.sessions,
+    closed: new ClosedSessions(paths.closedSessions),
     permissions: new PermissionPolicy(paths.permissions),
     accountId: "acc1",
     nodeId: "n1",
@@ -142,11 +149,63 @@ test.if(enabled)(
     const screen = (await tmux.capture("dp-real1", 200)).join("\n");
     expect(screen).toContain("PONG");
     expect(briefCalled).toBe(true);
-    cloud.send({ v: 1, type: "session.stop", sessionId: "real1" });
+    const pid = (await tmux.pane("dp-real1"))?.pid as number;
+    const before = processes();
+    const root = before.get(pid) as Proc;
+    const tree = treeOf(root, before);
+    expect(tree.length).toBeGreaterThan(1);
+    const keys = spyOn(tmux, "keys");
+    cloud.send({ v: 1, type: "session.stop", sessionId: "real1", reason: "done" });
     const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "real1", 30_000);
-    expect(ended.sessionId).toBe("real1");
+    expect(ended.reason).toBe("stopped");
+    // Its input held `/exit` and nothing else, as read from its real screen: the Enter went.
+    expect(keys.mock.calls).toEqual([["dp-real1", "Enter"]]);
+    keys.mockRestore();
+    expect(alive(tree)).toEqual([]);
     expect(await tmux.list()).toEqual([]);
     expect(await Bun.file(hookRan).exists()).toBe(false);
+
+    const seen = cloud.messages("session.state").length;
+    cloud.send({
+      v: 1,
+      type: "session.start",
+      id: "req2",
+      sessionId: "real1",
+      agentId: "tech1",
+      taskId: "task1",
+      folder: work,
+      cli: "claude",
+      model: "haiku",
+      purpose: "task",
+      brief: "Not typed again.",
+      resume: true,
+      mcp: { servers: [], loadCliServers: false },
+    });
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "real1",
+      kind: "operator",
+      text: "Reply with the word you replied with before, then a dash, then AGAIN. Use no tool.",
+    });
+    try {
+      await until(() => {
+        const states = cloud.messages("session.state").slice(seen);
+        return states.some((m) => m.state === "busy") && states.at(-1)?.state === "idle";
+      }, 120_000);
+    } catch (error) {
+      console.log((await tmux.capture("dp-real1", 60).catch(() => [])).join("\n"));
+      throw error;
+    }
+    const again = (await tmux.capture("dp-real1", 200)).join("\n");
+    expect(again).toMatch(/PONG\s*[-\u2013\u2014]\s*AGAIN/);
+    expect(again).not.toContain("Not typed again.");
+    cloud.send({ v: 1, type: "session.stop", sessionId: "real1" });
+    await until(
+      () => cloud.messages("session.ended").filter((m) => m.sessionId === "real1").length === 2,
+      30_000,
+    );
+    expect(await tmux.list()).toEqual([]);
   },
-  200_000,
+  400_000,
 );

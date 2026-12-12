@@ -18,6 +18,8 @@ export type NodePaths = {
   /** Which config dir each agent's CLI conversations were made under. */
   conversations: string;
   sessions: string;
+  /** What opening a closed session again needs. */
+  closedSessions: string;
   /** The operator's permission levels for sessions: default and ceiling. */
   permissions: string;
   /** Which of the CLI's own settings sessions and turns load. */
@@ -26,6 +28,8 @@ export type NodePaths = {
   assistantAnswers: string;
   memory: string;
   run: string;
+  /** What the node runs, for the one after it should this one die. */
+  owned: string;
 };
 
 /**
@@ -65,10 +69,12 @@ export function nodePaths(home: string): NodePaths {
     agents: join(home, "agents"),
     conversations: join(home, "conversations"),
     sessions: join(home, "sessions"),
+    closedSessions: join(home, "closed-sessions.json"),
     permissions: join(home, "permissions.json"),
     sources: join(home, "sources.json"),
     assistantAnswers: join(home, "assistant-answers.json"),
     memory: join(home, "memory"),
     run: join(home, "run"),
+    owned: join(home, "run", "owned.json"),
   };
 }

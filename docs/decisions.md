@@ -1013,3 +1013,24 @@ ADRs in `docs/adr/`. Newest last.
     lists and removes the commands, and shows secret names.
   - Unpairing never waits on the cloud: a token it could not revoke is still
     deleted here, and the operator is told to revoke it on the web.
+- 2026-12-11 · The life of a session (board card #3), built on the runtime's
+  supervisor (docs/runtime.md). Decided without asking, as the safest option:
+  - Closing for `done` or `idle` is refused while the session is in use: it
+    works, waits on a prompt, holds a message, shows a menu, left work in the
+    background, or the operator typed in it within 2 minutes (the idle limit,
+    for the node's own clock). Only the operator's stop always ends it.
+  - `/exit` is typed only into an input that then holds exactly that. With
+    something half-written there, its Enter would send it as a prompt, so the
+    CLI gets SIGTERM instead; it saves its conversation either way.
+  - Opening again checks the account, agent, folder and Claude Code profile the
+    conversation was made with; anything else is `conversation_missing`. The
+    node keeps the last 500 (`closed-sessions.json`, 0600), never what was said.
+  - Claude Code's question at `--resume` about going on from a summary is turned
+    off by two variables it does not document. Without effect, the menu shows
+    and the session reports `waiting`.
+  - What a session detached is left running when it merely closes, and ended
+    when the node no longer allows the session. It is found by its environment:
+    on Linux only, and not if it cleared it.
+  - A turn's CLI leads a process group of its own. What stays in the group ends
+    with the turn, also when the CLI left first; a daemon with a session of its
+    own does not.

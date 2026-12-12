@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  closePane,
   loadCredentials,
   type PairingCode,
   type PairResult,
@@ -35,10 +36,15 @@ export type Paired =
 async function endSessions(ctx: CommandContext): Promise<number> {
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
   const names = (await tmux.list().catch(() => [])).filter((name) => name.startsWith("dp-"));
-  for (const name of names) {
-    await tmux.kill(name);
-    await rm(join(ctx.paths.sessions, name.slice("dp-".length)), { recursive: true, force: true });
-  }
+  await Promise.all(
+    names.map(async (name) => {
+      const dir = join(ctx.paths.sessions, name.slice("dp-".length));
+      await closePane(tmux, name, { dir, revoked: true });
+      await rm(dir, { recursive: true, force: true });
+    }),
+  );
+  // The sessions closed before belong to that pairing too.
+  await rm(ctx.paths.closedSessions, { force: true });
   return names.length;
 }
 
