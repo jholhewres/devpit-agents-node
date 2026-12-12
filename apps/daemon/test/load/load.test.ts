@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Measured } from "./rig.ts";
 import { SCENARIOS } from "./scenarios.ts";
@@ -117,7 +117,16 @@ describe.if(names.length > 0)("the node under load", () => {
         const proc = Bun.spawn(
           [
             ...["docker", "run", "--rm", "--init", "--name", container],
-            ...["--cpus", "4", "--memory", "8g", "--network", "none", "--cap-drop", "ALL"],
+            ...[
+              "--cpus",
+              String(Math.min(4, availableParallelism())),
+              "--memory",
+              "8g",
+              "--network",
+              "none",
+              "--cap-drop",
+              "ALL",
+            ],
             ...["--security-opt", "no-new-privileges", "--pids-limit", "2000"],
             // A disk of its own, small enough to fill.
             ...["--tmpfs", "/data:exec,size=500m,uid=1000,mode=700", "-v", `${dir}:/load:ro`],

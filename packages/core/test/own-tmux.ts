@@ -1,5 +1,5 @@
 import { afterAll } from "bun:test";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +15,8 @@ function remove(folder: string): void {
   for (const uid of readdirSync(folder))
     for (const socket of readdirSync(join(folder, uid)))
       Bun.spawnSync(["tmux", "-S", join(folder, uid, socket), "kill-server"], {
+        // A tmux client hands its environment to the server it finds there.
+        env: { PATH: process.env.PATH },
         stdout: "ignore",
         stderr: "ignore",
         timeout: 5000,
@@ -35,10 +37,18 @@ function inOwnFolder<T>(run: T): T {
   }) as T;
 }
 
-const own = join(tmpdir(), `${PREFIX}${process.pid}`);
+/** Whether a folder in the shared temporary one is this account's, and no other's to write in. */
+function ours(folder: string): boolean {
+  const is = lstatSync(folder, { throwIfNoEntry: false });
+  return is?.isDirectory() === true && is.uid === process.getuid?.() && (is.mode & 0o077) === 0;
+}
+
+const own = mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`));
 for (const name of readdirSync(tmpdir())) {
-  const pid = name.startsWith(PREFIX) ? Number(name.slice(PREFIX.length)) : Number.NaN;
-  if (!Number.isInteger(pid)) continue;
+  const pid = Number(
+    name.startsWith(PREFIX) ? name.slice(PREFIX.length).split("-")[0] : Number.NaN,
+  );
+  if (!Number.isInteger(pid) || !ours(join(tmpdir(), name))) continue;
   try {
     process.kill(pid, 0);
   } catch {
@@ -48,7 +58,6 @@ for (const name of readdirSync(tmpdir())) {
     } catch {}
   }
 }
-mkdirSync(own, { recursive: true, mode: 0o700 });
 process.env.TMUX_TMPDIR = own;
 // A suite run from a tmux pane would otherwise look at that pane's server.
 delete process.env.TMUX;
