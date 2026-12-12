@@ -1463,3 +1463,38 @@ ADRs in `docs/adr/`. Newest last.
     they ask tmux in the queue the operator's screens are in.
   - Still open: a release's checksums come from where the release does (signing
     is N5.1); two nodes started at once over a dead node's socket.
+- 2026-12-12 · Reads that stopped asking (17 prompts in 3.5 minutes, from three
+  sessions that only surveyed files at `ask`):
+  - At `ask` and `default` a plain read passes in every folder of the allow-list
+    inside the agent's scope, not only in the session's own. The scope is what
+    keeps one company's agent from another's files: a `free` one reads all that
+    the computer allows. `read-only` stays in the session's folder.
+  - The node answers `allow` there, since the CLI would ask by itself outside
+    the session's folder (checked with the real one). `--add-dir` was not used:
+    it would load that folder's skills, and let edits in too.
+  - The folders are in a file of the session's, written again when the allow-list
+    changes and when a node takes the session back; the hook reads it at each
+    call. Its path is an argument of the hook, not a variable: a folder's own
+    settings can set variables. No file, or one that cannot be read, leaves the
+    session's own folder alone.
+  - A line of several commands still asks, also when each of them only reads. A
+    reader for `&&`, pipes, `*` and a first `cd` was built, and random lines run
+    in real shells agreed with it; the security reading still found two ways
+    through (a wildcard that takes for ever to match, and a `cd` through a link
+    and `..`). It was taken out whole, not patched: how a shell reads a line has
+    no end here, and an answer of `allow` leaves nobody behind it.
+  - A file is taken for a secret by its name, or by the name its link leads to.
+    Naming one asks everywhere. A search through a whole folder asks in another
+    folder that holds one, or is too large to tell. In the session's own it goes
+    on as before: most projects have an `.env` at the top, and every search would
+    ask. So there the rule stops a read of the file, not a search that passes it.
+    Nor does it stop git from showing one that was committed, by a pattern
+    (`git log -p -- '.en*'`) or by its blob's id.
+  - Left as it is: a read the node lets through is in Claude Code's own record,
+    not in the node's log; and with no node running, a folder taken off the list
+    goes on being read until one starts, as the session itself goes on.
+  - `agent_create` does not say that an agent with no level follows the
+    computer's: a text the Assistant read could use that to ask for one at `full`.
+  - The 17 themselves still ask: 8 read a folder this computer does not allow, 6
+    were scripts with loops and 3 were lines of several commands. What ends those prompts is the level: an agent
+    that follows its computer is sent no level, and runs at the operator's default.

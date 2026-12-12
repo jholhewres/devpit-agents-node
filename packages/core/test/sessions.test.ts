@@ -1147,6 +1147,45 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).toEqual([]);
   }, 30_000);
 
+  test("its guard reads in the allowed folders inside its agent's scope, as they are now", async () => {
+    const [near, far] = [join(root, "near"), join(root, "far")];
+    for (const folder of [near, far]) {
+      await mkdir(folder);
+      await Bun.write(join(folder, "a.md"), "x");
+      await node.allowList.add(folder);
+    }
+    const dir = join(root, "node", "sessions", "s1");
+    const told = async () => (await Bun.file(join(dir, "folders.json")).json()).folders;
+    // The very command the CLI runs before each of its tools.
+    const guarded = async (path: string) => {
+      const { hooks } = await Bun.file(join(dir, "settings.json")).json();
+      const run = Bun.spawnSync(["sh", "-c", hooks.PreToolUse[0].hooks[0].command], {
+        env: { PATH: process.env.PATH, HOME: root },
+        stdin: Buffer.from(
+          JSON.stringify({ tool_name: "Read", tool_input: { file_path: path }, cwd: work }),
+        ),
+      });
+      const out = run.stdout.toString();
+      return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : "cli";
+    };
+    cloud.send(start({ permission: "ask", scope: { kind: "folders", folders: [work, near] } }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    expect(await told()).toEqual([near, work].sort());
+    expect((await stat(join(dir, "folders.json"))).mode & 0o777).toBe(0o600);
+    expect(await guarded(join(near, "a.md"))).toBe("allow");
+    // Allowed on the node, but not this agent's: another company's, say.
+    expect(await guarded(join(far, "a.md"))).toBe("ask");
+    await node.allowList.remove(near);
+    await eventually(async () => (await told()).length === 1, 10_000);
+    expect(await guarded(join(near, "a.md"))).toBe("ask");
+    // Changed while no node ran: the next one says it again.
+    await sessions.detach();
+    await node.allowList.add(near);
+    await restarted().restore();
+    expect(await told()).toEqual([near, work].sort());
+    expect(await guarded(join(near, "a.md"))).toBe("allow");
+  }, 40_000);
+
   test("after a restart, a session whose folder left the allow-list is not taken back", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);

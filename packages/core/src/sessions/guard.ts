@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type { PermissionLevel } from "@devpit/protocol";
 import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
 import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
+import { secretGlob, secretName, secretWithin } from "./secret-names.ts";
 
 /**
  * The levels the guard holds. At `auto` and `full` the CLI decides alone: the
@@ -11,15 +12,31 @@ import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
 export const GUARDED: readonly PermissionLevel[] = ["read-only", "ask", "default"];
 
 /** Why a call is asked about, as a code: what the operator's screen says it with. */
-export type GuardRule = "command" | "edit" | "outside_folder" | "web" | "other_server" | "tool";
+export type GuardRule =
+  | "command"
+  | "edit"
+  | "outside_folder"
+  | "secret"
+  | "web"
+  | "other_server"
+  | "tool";
 
-export type GuardDecision = { decision: "ask" | "deny"; reason: string; rule?: GuardRule };
+export type GuardDecision = {
+  decision: "allow" | "ask" | "deny";
+  reason: string;
+  rule?: GuardRule;
+};
 
 /** What Claude Code's PreToolUse hook gets on stdin, as far as the guard reads it. */
 export type GuardInput = {
   level: PermissionLevel;
   /** The session's folder, resolved. */
   folder: string;
+  /**
+   * The node's allowed folders inside the agent's scope, resolved: at `ask` and
+   * `default` a plain read there is not asked about, as in the session's own.
+   */
+  folders?: readonly string[];
   tool: string;
   toolInput: Record<string, unknown>;
   /** The CLI's working folder for this call. */
@@ -128,6 +145,11 @@ const READ_ONLY: Record<string, Flags> = {
   },
 };
 
+/** Those that tell names, sizes and the like, and never what is in a file. */
+const NAMES_ONLY = new Set(
+  "ls pwd tree stat file du echo which basename dirname realpath find wc".split(" "),
+);
+
 const DIFF = {
   short: "bpRsuwWz",
   number: "BCMU",
@@ -193,6 +215,18 @@ const ODD = /[\p{Cc}\p{Cf}\p{Z}]/u;
 /** Anything that chains, substitutes, redirects or expands: such a command is never read-only here. */
 const SHELL = /[;&|`$<>(){}\\~\n\r*?[\]!#]/;
 
+const from = (cwd: string, path: string) => (isAbsolute(path) ? path : `${cwd}/${path}`);
+
+const PLAIN: GuardDecision = {
+  decision: "allow",
+  reason: "devpit Agents: it only reads, in folders this computer allows the agent.",
+};
+const SECRET: GuardDecision = {
+  decision: "ask",
+  rule: "secret",
+  reason: "devpit Agents: it may show a file that holds a secret, so the agent's level asks.",
+};
+
 const outside = (what: string): GuardDecision => ({
   decision: "ask",
   rule: "outside_folder",
@@ -200,18 +234,23 @@ const outside = (what: string): GuardDecision => ({
 });
 
 /**
- * Whether `path` (relative to `cwd`) resolves inside `folder`, links followed.
+ * Whether `path` (relative to `cwd`) resolves inside `folder`, or one of them, links followed.
  * A `..` after a link is another place to a program, which follows the link
  * first, than to one that tidies the path before: both have to be inside. Nor
  * is it one the CLI may open under another name: it trims what it is given.
  */
-export function inside(path: string, cwd: string, folder: string, budget?: Budget): boolean {
+export function inside(
+  path: string,
+  cwd: string,
+  folder: string | readonly string[],
+  budget?: Budget,
+): boolean {
   if (path.startsWith("~") || path !== path.trim() || path !== path.normalize("NFC")) return false;
   if (ODD.test(path.replaceAll(" ", ""))) return false;
-  const full = isAbsolute(path) ? path : `${cwd}/${path}`;
+  const full = from(cwd, path);
   return [...new Set([full, normalize(full)])].every((way) => {
     const real = tryCanonical(way, budget);
-    return real !== undefined && within(real, folder);
+    return real !== undefined && [folder].flat().some((root) => within(real, root));
   });
 }
 
@@ -328,7 +367,11 @@ export function words(line: string): string[] | undefined {
  * Whether a command only reads inside the folder, as far as a plain reading can
  * tell. What it does not know, a command or a flag, is never a plain read.
  */
-export function readsInside(command: string, cwd: string, folder: string): boolean {
+export function readsInside(
+  command: string,
+  cwd: string,
+  folder: string | readonly string[],
+): boolean {
   if (command.length > MAX_COMMAND || !inside(".", cwd, folder)) return false;
   const [name = "", ...args] = words(command) ?? [];
   let flags = Object.hasOwn(READ_ONLY, name) ? READ_ONLY[name] : undefined;
@@ -336,7 +379,9 @@ export function readsInside(command: string, cwd: string, folder: string): boole
     const read = args.shift() ?? "";
     flags = Object.hasOwn(GIT_READS, read) ? GIT_READS[read] : undefined;
     // `%G?` and its like run the program that checks a signature.
-    if (args.some((arg) => /%[-+ ]*G/.test(arg)) || !repositoryInside(cwd, folder)) return false;
+    if (args.some((arg) => /%[-+ ]*G/.test(arg))) return false;
+    // Only in the session's own folder, where the CLI judges it too.
+    if (typeof folder !== "string" || !repositoryInside(cwd, folder)) return false;
   }
   if (!flags) return false;
   const known = flags;
@@ -352,6 +397,55 @@ export function readsInside(command: string, cwd: string, folder: string): boole
   });
 }
 
+/** Whether a path names a file of a secret's name, itself or where its links lead. */
+export const isSecret = (path: string, cwd: string) =>
+  secretName(path) || secretName(tryCanonical(from(cwd, path)) ?? path);
+
+/**
+ * Whether a search through all of these may show a secret. In the session's
+ * own folder it is let through as it always was: most projects have an `.env`
+ * at their top, and every search in them would ask.
+ */
+function deepSecret(paths: string[], cwd: string, folder: string): boolean {
+  const through = new Set<string>();
+  for (const path of new Set(paths)) {
+    const real = tryCanonical(from(cwd, path));
+    if (real === undefined) return true;
+    if (within(real, folder) || kindOf(real) !== "folder") continue;
+    if (secretName(real)) return true;
+    through.add(real);
+  }
+  return secretWithin([...through]);
+}
+
+/** Whether a plain command that only reads would show what is in a file of a secret's name. */
+export function showsSecret(command: string, cwd: string, folder: string): boolean {
+  const [name = "", ...args] = words(command) ?? [];
+  if (NAMES_ONLY.has(name)) return false;
+  try {
+    // What it looks for by name, wherever it is: git's paths and `<commit>:<path>`, and `--include`.
+    const past = args.indexOf("--");
+    const named = args.flatMap((arg, i) => {
+      if (name !== "git") {
+        if (arg === "--include") return args[i + 1] ?? [];
+        return arg.startsWith("--include=") ? arg.slice("--include=".length) : [];
+      }
+      if (arg.includes(":")) return arg.slice(arg.indexOf(":") + 1);
+      return past >= 0 && i > past ? arg : [];
+    });
+    if (named.some(secretGlob)) return true;
+    // The words to search for may look like such a name too: only a file that is there counts.
+    if ([...new Set(args)].some((a) => kindOf(from(cwd, a)) !== undefined && isSecret(a, cwd)))
+      return true;
+    if (name !== "grep") return false;
+    // With no file named it searches where it runs. Some greps look in a folder with no flag for it.
+    const all = args.some((arg) => /^(?:-[^-]*r|--recursive)/.test(arg));
+    return deepSecret(all ? [".", ...args] : args, cwd, folder);
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Holds a session to its agent's level when the operator's own settings load:
  * their allow rules, or a repository's, would otherwise run unasked what the
@@ -361,6 +455,7 @@ export function readsInside(command: string, cwd: string, folder: string): boole
 export function guard(input: GuardInput): GuardDecision | undefined {
   const { level, folder, tool, toolInput, cwd } = input;
   if (!GUARDED.includes(level)) return undefined;
+  const folders = [folder, ...(level === "read-only" ? [] : (input.folders ?? []))];
   const text = (key: string) =>
     typeof toolInput[key] === "string" ? (toolInput[key] as string) : undefined;
   const own = [DEVPIT_MCP_NAME, ...(input.connections ?? [])];
@@ -396,7 +491,13 @@ export function guard(input: GuardInput): GuardDecision | undefined {
       paths.push(under === undefined || isAbsolute(base) ? base : `${under}/${base}`);
     }
     if (!paths.length) paths.push(".");
-    return paths.every((p) => inside(p, cwd, folder)) ? undefined : outside(`${tool}`);
+    if (!paths.every((p) => inside(p, cwd, folders))) return outside(tool);
+    const here = paths.every((p) => inside(p, cwd, folder));
+    const names = tool === "Glob" || tool === "LS";
+    if (!names && paths.some((p) => isSecret(p, cwd))) return SECRET;
+    if (tool === "Grep" && (secretGlob(text("glob") ?? "") || deepSecret(paths, cwd, folder)))
+      return SECRET;
+    return here ? undefined : PLAIN;
   }
   if (EDITS.has(tool)) {
     if (level === "read-only")
@@ -412,13 +513,15 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   }
   if (tool === "Bash") {
     const command = text("command") ?? "";
-    return readsInside(command, cwd, folder)
-      ? undefined
-      : {
-          decision: "ask",
-          rule: "command",
-          reason: "devpit Agents: the agent's level asks before this command.",
-        };
+    const here = readsInside(command, cwd, folder);
+    if (!here && !readsInside(command, cwd, folders))
+      return {
+        decision: "ask",
+        rule: "command",
+        reason: "devpit Agents: the agent's level asks before this command.",
+      };
+    if (showsSecret(command, cwd, folder)) return SECRET;
+    return here ? undefined : PLAIN;
   }
   if (QUIET.has(tool)) return undefined;
   // Any other tool may run a command (Monitor does, under the Bash allow rules;
@@ -433,14 +536,31 @@ export function guard(input: GuardInput): GuardDecision | undefined {
 /** A tool's name for a reason line: short, with no control character. */
 const summary = (tool: string) => tool.replace(/[^\w.:-]/g, "").slice(0, 64) || "this";
 
-/** The PreToolUse hook's answer: on input it cannot read, it asks. */
+/** The folders the node keeps for a session's guard, in a file of its own; none when it cannot be read. */
+function foldersIn(path: string): string[] {
+  try {
+    const { folders } = JSON.parse(readFileSync(path, "utf8")) as { folders?: unknown };
+    if (!Array.isArray(folders)) return [];
+    return folders.filter((f): f is string => typeof f === "string" && isAbsolute(f) && f !== "/");
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The PreToolUse hook's answer: on input it cannot read, it asks. After the
+ * level and the folder, `rest` is `--folders=<file>` (a session of a node from
+ * before it has none) and the names of the session's connections.
+ */
 export function guardHook(
   level: string,
   folder: string,
   stdin: string,
-  connections: string[] = [],
+  rest: string[] = [],
 ): { hookSpecificOutput: Record<string, string> } | undefined {
   let decided: GuardDecision | undefined;
+  const file = /^--folders=(.+)$/s.exec(rest[0] ?? "")?.[1];
+  const connections = file === undefined ? rest : rest.slice(1);
   try {
     const body = JSON.parse(stdin) as {
       tool_name?: unknown;
@@ -453,6 +573,7 @@ export function guardHook(
     decided = guard({
       level: known,
       folder: root,
+      folders: file === undefined ? [] : foldersIn(file),
       tool: body.tool_name,
       toolInput:
         body.tool_input && typeof body.tool_input === "object"

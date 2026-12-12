@@ -12,7 +12,7 @@ async function main(args: string[]): Promise<number> {
   const [command, event, ...rest] = args;
   if (command === "hook") {
     if (event === "PreToolUse") {
-      // The level guard: decides alone, from the call and its own arguments.
+      // The level guard: decides alone, from the call, its own arguments and the folders file they name.
       const answer = guardHook(rest[0] ?? "", rest[1] ?? "", await stdin(), rest.slice(2));
       if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
     } else {

@@ -57,7 +57,8 @@ agent's answer only when all of these hold:
   at its start), never one the operator opened;
 - the answer is `yes` or `no`, never `yes_auto`;
 - for `yes`, the node's own reading of the prompt is a plain read inside the
-  session's folder. A read through git does not count, since the
+  session's folder, and not of a file whose name says it holds a secret
+  (`.env`, a key, credentials). A read through git does not count, since the
   repository's config can name programs git runs, nor a read whose flags
   write a file or run a program (`tree -o`, `rg --pre`,
   `rg --hostname-bin`), nor a command on more than one line. The node reads

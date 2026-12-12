@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- At `ask` and `default` a session no longer asks before it reads in another
+  folder you allowed on this computer, as long as the folder is inside its
+  agent's scope. That goes for Claude Code's own reads and for a read command by
+  itself (`cat`, `ls`, `grep`...); a line of several commands, and git in another
+  folder, still ask. A folder you take off the list, or one outside the scope, asks
+  as before, and so does every change to a file.
+- A file whose name says it holds a secret (`.env`, a key, credentials) asks at
+  every level below `auto`, now in the session's own folder too. The Assistant
+  cannot answer that one for you.
+
 ## 0.3.1
 
 Security fixes, from an attack on the node.

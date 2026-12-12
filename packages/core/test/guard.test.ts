@@ -203,7 +203,7 @@ describe("the level guard", () => {
         level: "default",
         folder: root,
         tool: "Bash",
-        toolInput: { command: "git show HEAD:other/prod.env" },
+        toolInput: { command: "git show HEAD:other/notes.md" },
         cwd,
       })?.decision;
     expect(read(join(folder, "src"))).toBeUndefined();

@@ -525,6 +525,60 @@ describe.if(hasTmux)("opening a closed session again", () => {
     expect(screen).not.toContain("Fix the failing test");
   }, 40_000);
 
+  test("it takes the level it is opened with: the one asked for, or the operator's with none", async () => {
+    const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+    await policy.set({ default: "default", ceiling: "full" });
+    const again = async (id: string, overrides: Partial<SessionStart>) => {
+      stop("idle");
+      await until(() => !sessions.tmuxName("s1") && sessions.count === 0, 15_000);
+      const before = states().length;
+      cloud.send(start({ id, resume: true, ...overrides }));
+      await until(() => states().length > before && lastState() === "idle", 15_000);
+      const args = await argv();
+      expect(args[args.indexOf("--resume") + 1]).toBe("0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0001");
+      const hooks = (await Bun.file(join(root, "node", "sessions", "s1", "settings.json")).json())
+        .hooks;
+      return {
+        level: states().at(-1)?.permission,
+        mode: args[args.indexOf("--permission-mode") + 1],
+        guarded: hooks.PreToolUse !== undefined,
+      };
+    };
+    await open({ permission: "ask" });
+    expect(states().at(-1)?.permission).toBe("ask");
+    expect(await again("req2", { permission: "full" })).toEqual({
+      level: "full",
+      mode: "bypassPermissions",
+      guarded: false,
+    });
+    expect(await again("req3", {})).toEqual({
+      level: "default",
+      mode: "acceptEdits",
+      guarded: true,
+    });
+    // As the operator has it when it opens, not as it was.
+    await policy.set({ default: "full", ceiling: "full" });
+    expect(await again("req4", {})).toEqual({
+      level: "full",
+      mode: "bypassPermissions",
+      guarded: false,
+    });
+  }, 90_000);
+
+  test("abuse case: a level above the ceiling does not open it, and it can open again at one below", async () => {
+    await open({ permission: "ask" });
+    stop("idle");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    cloud.send(start({ id: "req2", resume: true, permission: "full" }));
+    const refused = await cloud.waitFor("error", (m) => m.re === "req2");
+    expect(refused.code).toBe("permission_mode_refused");
+    expect(await tmux.list()).toEqual([]);
+    const before = states().length;
+    cloud.send(start({ id: "req3", resume: true, permission: "ask" }));
+    await until(() => states().length > before && lastState() === "idle", 15_000);
+    expect(states().at(-1)?.permission).toBe("ask");
+  }, 60_000);
+
   test("without its conversation it is refused by name, and nothing starts", async () => {
     await open();
     stop("done");

@@ -51,7 +51,7 @@ import {
 } from "../processes.ts";
 import type { Waiting } from "../queue.ts";
 import { DISK_FULL } from "../resources.ts";
-import { inScope, outsideScope } from "../scope.ts";
+import { inScope, outsideScope, scopedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
@@ -109,6 +109,8 @@ const menuOn = (screen: string[]): boolean =>
 const MINUTE_MS = 60_000;
 /** In a session's folder while it waits for a place to start. */
 const WAITS = "waits";
+/** The folders its guard reads without asking, in its own folder. */
+const FOLDERS = "folders.json";
 /** How long a starting node waits for the sessions it closes; the rest go on behind it. */
 const RESTORE_MS = 10_000;
 /** How often a screen that matters is read; the sweep of all sessions comes every fifth time. */
@@ -797,6 +799,8 @@ export class Sessions {
       const late = await this.missedHook(id);
       const now = late ?? last;
       const live = this.live.get(id) as Live;
+      // The allow-list may have changed while no node ran.
+      await this.tellFolders(live);
       if (late) live.background = late.background;
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, now.question);
@@ -959,9 +963,36 @@ export class Sessions {
   private async endDisallowed(): Promise<void> {
     this.restoreAgain();
     this.endLiveDisallowed();
+    for (const s of this.live.values()) this.tellFolders(s);
     // One being taken back meanwhile was checked against the list as it was.
     await this.restoring;
     this.endLiveDisallowed();
+  }
+
+  /**
+   * Keeps, in a file of the session's, the folders its guard reads without
+   * asking: the allow-list as it is now, cut down to the agent's scope. One
+   * that cannot be written is taken away: the guard then knows the session's
+   * own folder alone.
+   */
+  private tellFolders(s: Live): Promise<void> {
+    if (!s.level || !GUARDED.includes(s.level)) return Promise.resolve();
+    const path = join(this.options.sessionsDir, s.start.sessionId, FOLDERS);
+    s.saving = s.saving
+      .then(async () => {
+        if (s.ending) return;
+        // Read when its turn comes: the last one written is never an older list.
+        const folders = scopedFolders(s.start.scope, this.options.node.allowList);
+        await writePrivateFile(path, JSON.stringify({ folders }));
+      })
+      .catch(async (error: Error) => {
+        this.log.warn("a session's guard knows its own folder alone", {
+          sessionId: s.start.sessionId,
+          why: error.message,
+        });
+        await rm(path, { force: true }).catch(() => {});
+      });
+    return s.saving;
   }
 
   private endLiveDisallowed(): void {
@@ -1078,6 +1109,7 @@ export class Sessions {
       const resume = start.resume ? await this.conversationOf(start, folder) : undefined;
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
+      await this.tellFolders(live);
       await this.channel.open();
       const proxy = this.options.proxyCommand;
       const identity = this.identity(start);
@@ -1137,7 +1169,7 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `${hook} PreToolUse ${[level, folder, ...connected].map(shellQuote).join(" ")}`,
+                  command: `${hook} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}`,
                   timeout: 10,
                 },
               ],
@@ -1587,6 +1619,7 @@ export class Sessions {
       ? guard({
           level: s.level,
           folder,
+          folders: scopedFolders(s.start.scope, this.options.node.allowList),
           tool: request.tool,
           toolInput: request.input,
           cwd: request.cwd,

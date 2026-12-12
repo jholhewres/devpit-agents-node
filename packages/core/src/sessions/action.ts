@@ -3,7 +3,7 @@ import type { AskAction } from "@devpit/protocol";
 import { newBudget } from "../canonical.ts";
 import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
-import { inside, readsInside, words } from "./guard.ts";
+import { inside, isSecret, readsInside, showsSecret, words } from "./guard.ts";
 
 /**
  * A tool call Claude Code asked permission for, as its PermissionRequest hook
@@ -146,7 +146,8 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
  * What a permission request would let happen, from Claude Code's own report of
  * the call, and whether an agent may approve it for the operator. An agent may
  * approve only a plain read in the folder: a read-only command other than git
- * (whose repository config can run programs), or a file read. An edit always
+ * (whose repository config can run programs), or a file read, and neither of a
+ * file whose name says it holds a secret. An edit always
  * goes to the operator. Too much in a folder turns an edit into code that runs
  * unasked later (settings, hooks, git config, MCP servers, subagents), and an
  * operator who does not want to be asked sets the level to `default`. Tests
@@ -176,7 +177,12 @@ export function classifyRequest(
             : summaryOf(told.text, mask),
       },
       // Nobody answers for the operator what the operator was not shown.
-      approvable: kind === "read" && inScope && program !== "git" && told.text !== undefined,
+      approvable:
+        kind === "read" &&
+        inScope &&
+        program !== "git" &&
+        told.text !== undefined &&
+        !showsSecret(command, cwd, folder),
     };
   }
   const path = input.file_path ?? input.notebook_path ?? input.path ?? "";
@@ -194,7 +200,7 @@ export function classifyRequest(
           ? summaryOf(`${tool} ${path}`, mask)
           : `${tool} of a file shown only in the session: its name may hold a secret`,
       },
-      approvable: kind === "read" && inScope && !search && told,
+      approvable: kind === "read" && inScope && !search && told && !isSecret(path, cwd),
     };
   }
   return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };
