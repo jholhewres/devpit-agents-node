@@ -156,7 +156,7 @@ const EN = {
   turn_activity: "Agents' activity: what they say, the tools they use, and the file and command text those return",
   session_state: "Sessions: folder, state, messages, the prompt it waits on, and the last lines of the screen when it ends",
   mcp_profiles: "MCP profiles, with secrets by name only", cli_servers: "Names of the MCP servers in your Claude Code, never what they run nor their credentials", node_name_limits: "This computer's name and limits", approvals: "Approval requests, who decided them and when, and the signed approvals", nanobots: "NanoBots: what they collect from your connections, their results and questions", connections: "Connected services (Gmail, GitHub), their keys, which agents may use them, and which tool each call used, never its content", node_token_hash: "A hash of this computer's token, its public key and the address it paired from",
-  live_terminal: "The live terminal", session_screen: "A session's screen when asked for, except the last lines kept when it ends",
+  live_terminal: "The live terminal", repository: "A repository's branch, latest commits and pull requests, when you open its project", session_screen: "A session's screen when asked for, except the last lines kept when it ends",
 };
 const PT = {
   pairing: "Pareamento", nodeId: "Nó", cloud: "Nuvem", unpair: "Desparear este computador",
@@ -192,7 +192,7 @@ const PT = {
   turn_activity: "Atividade dos agentes: o que dizem, as ferramentas que usam e o texto de arquivos e comandos que elas devolvem",
   session_state: "Sessões: pasta, estado, mensagens, a pergunta em que está parada e as últimas linhas da tela quando termina",
   mcp_profiles: "Perfis de MCP, com os segredos só pelo nome", cli_servers: "Nomes dos servidores MCP do seu Claude Code, nunca o que eles executam nem as credenciais", node_name_limits: "Nome e limites deste computador", approvals: "Pedidos de aprovação, quem decidiu e quando, e as aprovações assinadas", nanobots: "NanoBots: o que eles coletam das suas conexões, os resultados e as perguntas", connections: "Serviços conectados (Gmail, GitHub), as chaves deles, que agentes podem usá-los e qual ferramenta cada chamada usou, nunca o conteúdo", node_token_hash: "Um hash do token deste computador, a chave pública dele e o endereço de onde foi pareado",
-  live_terminal: "O terminal ao vivo", session_screen: "A tela de uma sessão quando pedida, menos as últimas linhas guardadas quando ela termina",
+  live_terminal: "O terminal ao vivo", repository: "O branch, os últimos commits e os pull requests de um repositório, quando você abre o projeto dele", session_screen: "A tela de uma sessão quando pedida, menos as últimas linhas guardadas quando ela termina",
 };
 const pt = (navigator.language || "").toLowerCase().startsWith("pt");
 const T = pt ? PT : EN;

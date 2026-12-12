@@ -134,6 +134,7 @@ const NODE_CHECKED: ReadonlySet<ToolName> = new Set<ToolName>([
   "project_profile_save",
   // Held to the caller's scope.
   "delegate",
+  "project_create",
   "project_learn",
   "agent_create",
   "agent_update",

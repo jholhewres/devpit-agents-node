@@ -55,6 +55,7 @@ A session's context gets the project and company memory of its folder.
 | `reply` | Answer on the current task's origin channel. |
 | `message_agent` | Send information to an agent without creating a task. |
 | `projects_list` | The account's projects and companies, each project's folder and node. |
+| `project_create` | Since 1.2: make a project of a folder the Assistant's own computer allows, in a company if it names one. |
 | `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). The node refuses a project outside the caller's scope, and a company to a scoped caller (`outside_scope`). |
 | `asks_list` | Since 1.2: the permission prompts open in sessions of the Assistant's chains, with what each would let happen (`action`), its options and whether a rule covers it. Data. |
 | `session_answer` | Since 1.2: answer such a prompt for the operator, `yes` or `no`, with the reason; the cloud sends it only on the operator's chat message or a rule they set. The node answers only while the operator allowed it there (`devpit-node permissions assistant-answers allow`), and for `yes` only plain reads in the session's folder (not git, whose repository config can run programs). An edit, a test or a commit can run the session's own code and hooks, so they, and anything critical, are refused with `needs_operator` and go to the operator in the web. |

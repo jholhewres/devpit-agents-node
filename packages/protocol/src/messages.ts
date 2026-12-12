@@ -505,6 +505,8 @@ export const learnTarget = z
     company: companyRef.optional(),
     /** For a company: the projects to learn, each with its folder on this node. */
     projects: z.array(projectRef).max(64).optional(),
+    /** Since 1.2: what the operator wants looked at, in their own words. */
+    instructions: typedText(4000).optional(),
   })
   // One learn session learns one project, so project_profile_save always has one.
   .refine((t) => t.project !== undefined && (t.kind === "project" || t.company !== undefined), {
@@ -772,6 +774,81 @@ export const errorMessage = message("error", {
   subject: entityId.optional(),
 });
 
+/* -------------------------------------------------------------- repositories */
+
+/** Where a repository comes from, with no user, password, query or fragment. Data. */
+export const repoRemote = z.object({ host: name(255), path: name(255) });
+const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/);
+const commit = z.object({ sha, subject: label(200), author: label(100), at: instant });
+/** As `gh` lists it. Null where it does not say. */
+const pull = z.object({
+  number: z.number().int().min(1),
+  title: label(200),
+  state: z.enum(["open", "closed", "merged"]),
+  draft: z.boolean(),
+  branch: label(255).nullable(),
+  author: label(100).nullable(),
+  url: webUrl.nullable(),
+  checks: z.enum(["pass", "fail", "pending", "none"]).nullable(),
+  updatedAt: instant.nullable(),
+});
+
+/**
+ * Since 1.2, cloud → node, for one that announces `repo`: the state of the
+ * repository a folder is in, for its project's page. Read-only: nothing is
+ * fetched or written. Answered with `repo.state`, with the same `queryId`.
+ */
+export const repoQuery = message("repo.query", { queryId: entityId, folder: absolutePath });
+
+/** Node → cloud: a folder's repository as the node reads it, or why it did not. Text in it is data. */
+export const repoState = message("repo.state", {
+  queryId: entityId,
+  /** Not on the node's allow-list, or no such folder: nothing was read. */
+  refused: z.enum(["not_allowed"]).optional(),
+  /** False: the folder is in no repository, or in one whose root is not allowed. */
+  git: z.boolean().optional(),
+  /** Null on a detached head. */
+  branch: label(255).nullable().optional(),
+  /** Absent in a repository with no commit. */
+  head: z.object({ sha, subject: label(200) }).optional(),
+  upstream: z
+    .object({
+      name: label(255),
+      ahead: z.number().int().min(0),
+      behind: z.number().int().min(0),
+    })
+    .optional(),
+  /** Paths changed since the last commit. Absent when the node could not count them safely or in time. */
+  dirty: z.number().int().min(0).optional(),
+  /** The newest first. */
+  commits: z.array(commit).max(20).optional(),
+  remote: repoRemote.optional(),
+  /** Absent when `gh` is missing, not signed in, or knows nothing of the remote. */
+  prs: z.array(pull).max(10).optional(),
+}).refine(
+  ({ refused, git, branch, commits }) =>
+    refused
+      ? git === undefined && commits === undefined
+      : git === false
+        ? commits === undefined
+        : git === true && branch !== undefined && commits !== undefined,
+  { message: "refused, no repository, or a repository with its branch and commits" },
+);
+
+/**
+ * Since 1.2, node → cloud: a folder a session works in, once while the node
+ * runs; the cloud makes a project of it. Its repository only when that one's
+ * root is on the allow-list too. Text in it is data.
+ */
+export const folderSeen = message("folder.seen", {
+  folder: absolutePath,
+  repo: z.object({ root: absolutePath, remote: repoRemote.optional() }).optional(),
+});
+
+export type RepoRemote = z.infer<typeof repoRemote>;
+export type RepoQuery = z.infer<typeof repoQuery>;
+export type RepoState = z.infer<typeof repoState>;
+export type FolderSeen = z.infer<typeof folderSeen>;
 export type NodeSettings = z.infer<typeof nodeSettings>;
 export type EditableSettings = z.infer<typeof editableSettings>;
 export type CliInfo = z.infer<typeof cliInfo>;

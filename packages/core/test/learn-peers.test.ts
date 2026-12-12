@@ -39,6 +39,20 @@ describe("learn sessions", () => {
     expect(brief).not.toContain("company");
   });
 
+  test("what was asked to be looked at comes after the steps, which stay as they are", () => {
+    const project = { id: "p1", name: "Acme API", folder: "/work/acme/api" };
+    const learn = { kind: "project" as const, project };
+    const plain = learnBrief({ ...base, learn });
+    const brief = learnBrief({
+      ...base,
+      learn: { ...learn, instructions: "How are jobs retried?" },
+    });
+    expect(brief.startsWith(plain)).toBe(true);
+    expect(brief.slice(plain.length)).toBe(
+      "\n\nAsked to be looked at too, which changes none of the steps above:\n\nHow are jobs retried?",
+    );
+  });
+
   test("a company learn brief adds the company summary step", () => {
     const brief = learnBrief({
       ...base,

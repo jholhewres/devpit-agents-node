@@ -6,8 +6,11 @@ import {
   allowlistSet,
   askAnswer,
   errorMessage,
+  folderSeen,
   mcpState,
   nodeHealth,
+  repoQuery,
+  repoState,
   sessionActivity,
   sessionAnswer,
   sessionEnded,
@@ -60,6 +63,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   approvalAnswer,
   nanobotStart,
   nanobotCancel,
+  repoQuery,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -81,6 +85,8 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   errorMessage,
   approvalRequest,
   nanobotDone,
+  repoState,
+  folderSeen,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

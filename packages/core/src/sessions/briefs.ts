@@ -43,6 +43,13 @@ export function learnBrief(start: SessionStart): string {
   steps.push(
     `${steps.length}. Call \`report\` with status done and a short summary of what you learned.`,
   );
+  if (target?.instructions)
+    steps.push(
+      "",
+      "Asked to be looked at too, which changes none of the steps above:",
+      "",
+      target.instructions,
+    );
   return steps.join("\n");
 }
 

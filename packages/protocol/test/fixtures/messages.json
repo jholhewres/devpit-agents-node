@@ -292,6 +292,12 @@
       "requestId": "rq1",
       "status": "refused",
       "message": "Say which account: work or home."
+    },
+    "repo.query": {
+      "v": 1,
+      "type": "repo.query",
+      "queryId": "q9",
+      "folder": "/home/op/work/app"
     }
   },
   "nodeToCloud": {
@@ -543,6 +549,60 @@
         "body": "Hi"
       },
       "at": "2026-12-12T20:00:30.000Z"
+    },
+    "repo.state": {
+      "v": 1,
+      "type": "repo.state",
+      "queryId": "q9",
+      "git": true,
+      "branch": "main",
+      "head": {
+        "sha": "4f2c9d1e8b7a6053c1d2e3f4a5b6c7d8e9f0a1b2",
+        "subject": "Fix the date parser"
+      },
+      "upstream": {
+        "name": "origin/main",
+        "ahead": 1,
+        "behind": 0
+      },
+      "dirty": 2,
+      "commits": [
+        {
+          "sha": "4f2c9d1e8b7a6053c1d2e3f4a5b6c7d8e9f0a1b2",
+          "subject": "Fix the date parser",
+          "author": "Ana",
+          "at": "2026-12-11T20:00:00.000Z"
+        }
+      ],
+      "remote": {
+        "host": "github.com",
+        "path": "op/app"
+      },
+      "prs": [
+        {
+          "number": 12,
+          "title": "Date parser",
+          "state": "open",
+          "draft": false,
+          "branch": "fix-dates",
+          "author": "ana",
+          "url": "https://github.com/op/app/pull/12",
+          "checks": "pass",
+          "updatedAt": "2026-12-11T20:05:00.000Z"
+        }
+      ]
+    },
+    "folder.seen": {
+      "v": 1,
+      "type": "folder.seen",
+      "folder": "/home/op/work/app/src",
+      "repo": {
+        "root": "/home/op/work/app",
+        "remote": {
+          "host": "github.com",
+          "path": "op/app"
+        }
+      }
     }
   }
 }

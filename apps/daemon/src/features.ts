@@ -64,12 +64,14 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
     );
   });
   // Refused here before the cloud is asked: the node has the final word (ADR-0003).
-  mcp.guard("session_start", (args, identity) => {
+  const inFolder = (args: Record<string, unknown>, identity: ProcessIdentity) => {
     const check = node.allowList.check(String(args.folder));
     if (!check.ok) return check.reason;
     if (!inScope(identity.scope, check.path)) return outsideScope(String(args.folder));
     return projectsOutside(args, identity);
-  });
+  };
+  mcp.guard("session_start", inFolder);
+  mcp.guard("project_create", inFolder);
   // A delegated or learned project must be one the caller's scope names; the target keeps its own.
   mcp.guard("delegate", projectsOutside);
   mcp.guard("project_learn", projectsOutside);

@@ -327,7 +327,8 @@ export const TOOLS = {
     data: true,
   }),
   nodes_list: tool({
-    description: "Paired nodes, their online state and CLIs.",
+    description:
+      "Paired nodes, their online state and CLIs; for your own computer, the folders it allows too.",
     args: z.object({}),
     categories: ["assistant", "technical"],
     local: false,
@@ -354,6 +355,18 @@ export const TOOLS = {
     local: false,
     data: false,
   }),
+  project_create: tool({
+    description:
+      "Make a project of a folder your own computer allows (nodes_list shows them), in a company if you name one.",
+    args: z.object({
+      folder: absolutePath,
+      name: label(128).optional(),
+      companyId: entityId.nullish(),
+    }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
   project_learn: tool({
     description:
       "Have a technical agent learn a project, or every project of a company, into memory.",
@@ -362,6 +375,8 @@ export const TOOLS = {
         projectId: entityId.optional(),
         companyId: entityId.optional(),
         agentId: entityId.optional(),
+        /** Since 1.2: what the operator asked to have looked at, in their words. */
+        instructions: typedText(4000).optional(),
       })
       .refine((a) => (a.projectId === undefined) !== (a.companyId === undefined), {
         message: "exactly one of projectId or companyId",
