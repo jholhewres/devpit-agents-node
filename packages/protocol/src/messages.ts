@@ -718,8 +718,9 @@ export const askRequest = z.object({
   worktree: z.literal(true).optional(),
   /**
    * What made it ask: the session's level, and the rule as a code. Known today:
-   * `command`, `edit`, `outside_folder`, `web`, `other_server`, `tool`, and `cli`
-   * when Claude Code asked by itself. More may come.
+   * `command`, `edit`, `outside_folder`, `secret` (it may show a file whose name
+   * says it holds one), `web`, `other_server`, `tool`, and `cli` when Claude Code
+   * asked by itself. More may come.
    */
   why: z.object({ level: permissionLevel, rule: name(40).optional() }).optional(),
 });
