@@ -75,6 +75,8 @@ const ACT_WORDS = new Set([
   "CALL",
   "INVOKE",
 ]);
+/** One of these joins a second thing the tool does, whatever its verb: `FIND_OR_BOOK_ROOM`. */
+const JOIN_WORDS = new Set(["AND", "OR", "THEN"]);
 /** A tool whose name has one of these writes, whatever its server says of it. */
 const WRITE_WORDS = new Set([
   "SEND",
@@ -156,7 +158,7 @@ export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
     destructiveHint !== true &&
     verb !== undefined &&
     READ_WORDS.has(verb) &&
-    !words.some((word) => WRITE_WORDS.has(word))
+    !words.some((word) => WRITE_WORDS.has(word) || JOIN_WORDS.has(word))
   );
 }
 

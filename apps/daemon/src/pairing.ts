@@ -12,6 +12,7 @@ import {
   paneRoot,
   privateDir,
   resolveCloud,
+  revokeToken,
   SettingsStore,
   Tmux,
   tmuxSocketFor,
@@ -20,6 +21,7 @@ import {
 } from "@devpit/node-core";
 import { readStatus } from "./commands/status.ts";
 import type { CommandContext } from "./context.ts";
+import { sayExposed } from "./exposed.ts";
 import { defaultName, nodeArch, nodeOs } from "./platform.ts";
 import { VERSION } from "./version.ts";
 
@@ -72,14 +74,16 @@ async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
 /** Pairs this computer, for `pair` and the local screen alike. */
 export async function pairNode(ctx: CommandContext, options: PairNode): Promise<Paired> {
   let existing: Awaited<ReturnType<typeof loadCredentials>>;
+  let unreadable = false;
   try {
-    existing = await loadCredentials(ctx.paths);
+    existing = await loadCredentials(ctx.paths, sayExposed(ctx.err));
   } catch (error) {
     if (!options.force)
       return {
         ok: false,
         message: `${(error as Error).message}. Use --force to pair this node again.`,
       };
+    unreadable = true;
   }
   if (existing && !options.force)
     return {
@@ -104,20 +108,28 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
   });
   if (!result.ok) return { ok: false, message: result.message };
   if (existing && existing.accountId !== result.credentials.accountId) await endSessions(ctx);
+  // Pairing already succeeded: what fails from here on only warns.
+  const warnings: string[] = [];
+  // Whoever holds a copy of the token this replaces would go on as this computer.
+  const kept = existing
+    ? await revokeToken(existing)
+    : unreadable
+      ? "its credentials file could not be read"
+      : undefined;
+  if (kept)
+    warnings.push(
+      `The token of the pairing this replaces${existing ? ` (node ${existing.nodeId})` : ""} was not revoked: ${kept}. Revoke that computer in devpit Agents, under Computers.`,
+    );
   if (options.name) {
-    // Pairing already succeeded: a settings file that cannot take the name only warns.
     try {
       const settings = new SettingsStore(ctx.paths.settings);
       await settings.load();
       await settings.setName(options.name);
     } catch (error) {
-      return {
-        ...result,
-        warning: `Paired, but the name was not saved: ${(error as Error).message}`,
-      };
+      warnings.push(`Paired, but the name was not saved: ${(error as Error).message}`);
     }
   }
-  return result;
+  return { ...result, ...(warnings.length ? { warning: warnings.join("\n") } : {}) };
 }
 
 /** How long a running node has to see its pairing is gone and stop. */

@@ -12,6 +12,31 @@ export type Unpaired = {
   reason?: string;
 };
 
+/** Asks the cloud a token belongs to not to take it any more; answers why it still may. */
+export async function revokeToken(
+  held: Credentials,
+  options: { fetch?: typeof fetch; timeoutMs?: number } = {},
+): Promise<string | undefined> {
+  try {
+    const answer = await (options.fetch ?? fetch)(
+      `${cloudEndpoint(held.cloud).http}${PAIRING_PATHS.revoke}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${held.token}`, "content-type": "application/json" },
+        body: "{}",
+        redirect: "error",
+        signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+      },
+    );
+    await answer.body?.cancel().catch(() => {});
+    // 401: the cloud already refuses this token.
+    if (answer.status === 204 || answer.status === 401) return undefined;
+    return `the cloud answered ${answer.status}`;
+  } catch {
+    return "the cloud could not be reached";
+  }
+}
+
 /**
  * Ends this node's pairing: asks the cloud to revoke its token, then deletes
  * the token, the node's key and the approvals here whatever it answered. Undefined when there
@@ -38,24 +63,9 @@ export async function unpair(options: {
     ...(unreadable ? { reason: "the credentials file could not be read" } : {}),
   };
   if (found) {
-    try {
-      const answer = await (options.fetch ?? fetch)(
-        `${cloudEndpoint(found.cloud).http}${PAIRING_PATHS.revoke}`,
-        {
-          method: "POST",
-          headers: { authorization: `Bearer ${found.token}`, "content-type": "application/json" },
-          body: "{}",
-          redirect: "error",
-          signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
-        },
-      );
-      await answer.body?.cancel().catch(() => {});
-      // 401: the cloud already refuses this token.
-      result.revoked = answer.status === 204 || answer.status === 401;
-      if (!result.revoked) result.reason = `the cloud answered ${answer.status}`;
-    } catch {
-      result.reason = "the cloud could not be reached";
-    }
+    const reason = await revokeToken(found, options);
+    result.revoked = reason === undefined;
+    if (reason) result.reason = reason;
   }
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });

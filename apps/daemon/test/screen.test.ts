@@ -475,8 +475,11 @@ describe("the local screen", () => {
     await symlink("dots/../settings.json", settings);
     await refused(open777);
     await rm(settings);
+    await rm(join(own, "dots"));
     await mkdir(join(own, "hooks"), { mode: 0o700 });
-    for (const name of [".claude.json", "CLAUDE.md", "plugins", "skills", "hooks/check.sh"]) {
+    // One the CLI may come to have is checked like those known.
+    const names = [".claude.json", "CLAUDE.md", "plugins", "skills", "later", "hooks/check.sh"];
+    for (const name of names) {
       const entry = join(own, name);
       if (name.includes(".")) await writeFile(entry, "{}");
       else await mkdir(entry);

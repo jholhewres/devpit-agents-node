@@ -10,6 +10,7 @@ import {
   streamLogger,
 } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
+import { warnExposed } from "../exposed.ts";
 import { features } from "../features.ts";
 import { holdInstance } from "../instance.ts";
 import { profileProblem } from "../local-settings.ts";
@@ -27,7 +28,7 @@ async function pairing(
   said: { error?: string },
 ): Promise<Credentials | undefined> {
   try {
-    const found = await loadCredentials(ctx.paths);
+    const found = await loadCredentials(ctx.paths, warnExposed(logger));
     delete said.error;
     return found;
   } catch (error) {
@@ -87,7 +88,7 @@ export const runCommand: Command = async (args, ctx) => {
       credentials = paired?.found;
       if (!credentials) return 0;
     }
-  } else credentials = await loadCredentials(ctx.paths);
+  } else credentials = await loadCredentials(ctx.paths, warnExposed(logger));
   if (!credentials) {
     ctx.err(`This node is not paired yet. Run \`${commandFor(ctx.nodeEnv)} pair\` first.`);
     return 1;

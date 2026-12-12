@@ -11,6 +11,7 @@ import {
   nodePaths,
   PRODUCTION_CLOUD_URL,
 } from "@devpit/node-core";
+import { sayExposed } from "./exposed.ts";
 
 /** What every command gets: where the node lives, its config and its output streams. */
 export type CommandContext = {
@@ -54,7 +55,7 @@ export async function createContext(
   const paths = nodePaths(defaultHome(env, which));
   // One home named for both: a setting meant for the local test node would reach production's.
   if (which === "dev" && env.DEVPIT_NODE_HOME) {
-    const paired = await loadCredentials(paths).catch(() => undefined);
+    const paired = await loadCredentials(paths, sayExposed(err)).catch(() => undefined);
     if (paired?.cloud === PRODUCTION_CLOUD_URL)
       throw new Error(
         `${paths.home} (DEVPIT_NODE_HOME) is production's: give the dev node a home of its own.`,

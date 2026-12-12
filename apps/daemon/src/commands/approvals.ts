@@ -1,6 +1,7 @@
 import { ApprovalKeys, loadCredentials } from "@devpit/node-core";
 import type { ApprovalKey } from "@devpit/protocol";
 import type { Command } from "../context.ts";
+import { sayExposed } from "../exposed.ts";
 
 const USAGE = "Usage: devpit-node approvals [show | trust-key KEY...]";
 
@@ -16,7 +17,7 @@ export const approvalsCommand: Command = async (args, ctx) => {
   }
   const store = new ApprovalKeys(ctx.paths.approvalKeys);
   const kept = await store.get();
-  const nodeId = (await loadCredentials(ctx.paths))?.nodeId;
+  const nodeId = (await loadCredentials(ctx.paths, sayExposed(ctx.err)))?.nodeId;
   const keys = kept && kept.nodeId === nodeId ? kept : undefined;
   if (trusts) {
     const trusted = keys && (await store.trust(named));

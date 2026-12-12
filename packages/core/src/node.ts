@@ -75,7 +75,7 @@ export class DevpitNode {
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
-    this.settings = new SettingsStore(options.paths.settings);
+    this.settings = new SettingsStore(options.paths.settings, options.credentials.nodeId);
     this.allowList = new AllowList(options.paths.allowlist, options.paths.home);
     this.connection = new Connection({
       url: options.url,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -116,4 +116,31 @@ test("pair --force pairs again over a credentials file that no longer loads", as
   const forced = await pairCli([...cloudFlag(), "--force"]);
   expect(forced.code).toBe(0);
   expect(forced.stdout).toContain("Paired as node n1");
+  expect(forced.stderr).toContain("its credentials file could not be read");
+});
+
+test("a token that pairing again could not revoke is said, and the pairing stands", async () => {
+  expect((await pairCli(cloudFlag())).code).toBe(0);
+  // This cloud answers a revoke with a 200 that says nothing of it.
+  const again = await pairCli([...cloudFlag(), "--force"]);
+  expect(again.code).toBe(0);
+  expect(again.stdout).toContain("Paired as node n1");
+  expect(again.stderr).toContain("(node n1) was not revoked: the cloud answered 200");
+  expect(again.stdout + again.stderr).not.toContain(TOKEN);
+});
+
+test("a command that finds the token open to other accounts says so, and closes it", async () => {
+  expect((await pairCli(cloudFlag())).code).toBe(0);
+  const file = join(home, "credentials.json");
+  await chmod(file, 0o644);
+  const status = () =>
+    Bun.spawnSync([process.execPath, main, "status"], {
+      env: { ...process.env, DEVPIT_NODE_HOME: home },
+    }).stderr.toString();
+  const said = status();
+  expect(said).toContain(`${file}: other accounts on this computer could read this file`);
+  expect(said).toContain("pair again with --force");
+  expect(said).not.toContain(TOKEN);
+  expect((await stat(file)).mode & 0o777).toBe(0o600);
+  expect(status()).not.toContain("could read this file");
 });

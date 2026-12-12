@@ -28,8 +28,12 @@ export const credentials = z.object({
 });
 export type Credentials = z.infer<typeof credentials>;
 
-export async function loadCredentials(paths: NodePaths): Promise<Credentials | undefined> {
-  const data = await readJson(paths.credentials);
+/** The stored pairing. `exposed` is told when other accounts could read it until now. */
+export async function loadCredentials(
+  paths: NodePaths,
+  exposed: (path: string) => void = () => {},
+): Promise<Credentials | undefined> {
+  const data = await readJson(paths.credentials, exposed);
   if (data === undefined) return undefined;
   const parsed = credentials.safeParse(data);
   if (!parsed.success) throw new Error(`Invalid credentials file at ${paths.credentials}`);

@@ -1,5 +1,6 @@
 import { SecretStore } from "@devpit/node-core";
 import type { Command } from "../context.ts";
+import { sayExposed } from "../exposed.ts";
 
 const USAGE =
   "Usage: devpit-node secrets <list | set NAME [--for ORIGIN]... (value on stdin) | allow NAME ORIGIN | remove NAME>";
@@ -12,7 +13,7 @@ async function readValue(): Promise<string> {
 
 export const secretsCommand: Command = async (args, ctx) => {
   const [action, name, ...rest] = args;
-  const store = new SecretStore(ctx.paths.secrets);
+  const store = new SecretStore(ctx.paths.secrets, sayExposed(ctx.err));
   switch (action) {
     case undefined:
     case "list":

@@ -9,6 +9,7 @@ import {
   readFile,
   readlink,
   rename,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -144,8 +145,9 @@ async function privateGroup(uid: number): Promise<number | undefined> {
 }
 
 /**
- * What a profile holds that names commands the CLI runs, or text it follows. A
- * plugin's own files are not looked into: there may be thousands of them.
+ * What a profile may come to hold that names commands the CLI runs, or text it
+ * follows: checked also while missing. A plugin's own files are not looked
+ * into: there may be thousands of them.
  */
 const PROFILE_ENTRIES = [
   "settings.json",
@@ -161,9 +163,10 @@ const PROFILE_FOLDERS = ["hooks", "skills", "commands", "agents", "rules", "outp
 
 /**
  * Refuses a Claude Code profile another account could change: the CLI runs the
- * commands it names. The folder must be this account's, and it, the entries
- * above and every folder on the way to them, links followed, writable by this
- * account alone. Answers whether it exists: the CLI makes a missing one, where
+ * commands it names. The folder must be this account's, and it, everything
+ * directly in it (the CLI also runs what it writes there itself, such as its
+ * shell snapshots), the entries above and every folder on the way to them,
+ * links followed, writable by this account alone. Answers whether it exists: the CLI makes a missing one, where
  * nobody else could. Nothing is changed.
  */
 export async function ownProfile(dir: string): Promise<boolean> {
@@ -180,7 +183,8 @@ export async function ownProfile(dir: string): Promise<boolean> {
   // Not `openFolder`: in a sticky folder others can still add files.
   if (await writableByOthers(real, info, own))
     throw new Error(`${dir} can be changed by other accounts (chmod go-w ${dir}).`);
-  for (const name of PROFILE_ENTRIES) await checkEntry(join(real, name), uid, own);
+  for (const name of new Set([...PROFILE_ENTRIES, ...(await readdir(real))]))
+    await checkEntry(join(real, name), uid, own);
   for (const name of PROFILE_FOLDERS) {
     const folder = join(real, name);
     await checkEntry(folder, uid, own);
@@ -256,11 +260,48 @@ export async function writePrivateFile(path: string, data: string): Promise<void
   await rename(tmp, target);
 }
 
+/** A lock older than this was left by a process that ended: what it guards takes milliseconds. */
+const LOCK_MS = 10_000;
+
+/**
+ * Runs a read, a decision and a write of one of the node's files while no
+ * other process of the node does, so that neither undoes the other's.
+ */
+export async function alone<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const lock = join(await privateDir(dirname(path)), `${basename(path)}.lock`);
+  const deadline = Date.now() + 2 * LOCK_MS;
+  for (;;) {
+    try {
+      await writeFile(lock, "", { mode: 0o600, flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const since = (await lstat(lock).catch(() => undefined))?.mtimeMs;
+    if (since !== undefined && Math.abs(Date.now() - since) > LOCK_MS) {
+      await rm(lock, { force: true });
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error(`${path} is being changed by another process.`);
+    await Bun.sleep(10 + Math.random() * 20);
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
 /**
  * Reads a JSON file of the node's own; one another account owns or can write
- * is refused. A parse error names the file only, never its text (it may hold a token).
+ * is refused. One that holds a secret (`exposed` is given) and that others can
+ * read is first closed to them, which `exposed` is told. A parse error names
+ * the file only, never its text (it may hold a token).
  */
-export async function readJson(path: string): Promise<unknown | undefined> {
+export async function readJson(
+  path: string,
+  exposed?: (path: string) => void,
+): Promise<unknown | undefined> {
   let text: string;
   try {
     // One open, no symlink: the file checked is the file read.
@@ -276,6 +317,12 @@ export async function readJson(path: string): Promise<unknown | undefined> {
         throw new Error(
           `${path} can be changed by other accounts; refusing to read it (chmod 600 ${path})`,
         );
+      }
+      if (exposed && process.getuid && info.mode & 0o077) {
+        await handle.chmod(0o600).catch(() => {
+          throw new Error(`${path} can be read by other accounts; refusing it (chmod 600 ${path})`);
+        });
+        exposed(path);
       }
       text = await handle.readFile("utf8");
     } finally {

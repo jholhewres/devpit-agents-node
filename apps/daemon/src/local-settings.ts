@@ -22,6 +22,7 @@ import {
 } from "@devpit/node-core";
 import { type Limits, limits, type PermissionLevel, permissionLevel } from "@devpit/protocol";
 import type { CommandContext } from "./context.ts";
+import { sayExposed } from "./exposed.ts";
 
 /**
  * The settings only this computer changes (ADR-0003): `config` and the local
@@ -74,7 +75,7 @@ export const READERS: {
   "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
   "mcp.origins": (ctx) => mcp(ctx).origins(),
   "mcp.commands": async (ctx) => (await mcp(ctx).list()).map(commandLine),
-  secrets: ({ paths }) => new SecretStore(paths.secrets).names(),
+  secrets: ({ paths, err }) => new SecretStore(paths.secrets, sayExposed(err)).names(),
 };
 
 export async function readSettings(ctx: CommandContext): Promise<LocalSettings> {

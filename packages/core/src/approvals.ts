@@ -6,6 +6,7 @@ import {
   type ApprovalGrantMessage,
   type ApprovalKey,
   approvalGrant,
+  approvalGrantMessage,
   approvalKey,
   CONNECTIONS_NAME,
   canonicalJson,
@@ -13,7 +14,7 @@ import {
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import { z } from "zod";
-import { readJson, writePrivateFile } from "./files.ts";
+import { alone, readJson, writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
 
@@ -55,7 +56,12 @@ export class ApprovalKeys {
   }
 
   /** Takes note of the keys a welcome names. `refused`: they are not the trusted ones. */
-  async offer(nodeId: string, keys: ApprovalKey[]): Promise<"trusted" | "refused"> {
+  offer(nodeId: string, keys: ApprovalKey[]): Promise<"trusted" | "refused"> {
+    // The node notes keys while the operator's command trusts one: neither undoes the other.
+    return alone(this.path, () => this.offerNow(nodeId, keys));
+  }
+
+  private async offerNow(nodeId: string, keys: ApprovalKey[]): Promise<"trusted" | "refused"> {
     const now = await this.get();
     if (now?.nodeId !== nodeId) {
       // Naming none is no first word: the first key named is still the one trusted.
@@ -77,7 +83,11 @@ export class ApprovalKeys {
    * cloud's. Undefined, and nothing changed, when one is not among those it
    * names now: the operator trusts what they saw, not what came since.
    */
-  async trust(publicKeys: string[]): Promise<ApprovalKey[] | undefined> {
+  trust(publicKeys: string[]): Promise<ApprovalKey[] | undefined> {
+    return alone(this.path, () => this.trustNow(publicKeys));
+  }
+
+  private async trustNow(publicKeys: string[]): Promise<ApprovalKey[] | undefined> {
     const now = await this.get();
     const offered = now?.offered ?? [];
     if (!now || !publicKeys.length) return undefined;
@@ -91,13 +101,13 @@ export class ApprovalKeys {
   }
 }
 
-/** Whether `signature` over the grant is that key's. */
-function signedBy(key: ApprovalKey, grant: ApprovalGrant, signature: string): boolean {
+/** Whether `signature` over the grant is that public key's. */
+function signedBy(publicKey: string, grant: ApprovalGrant, signature: string): boolean {
   try {
     return verify(
       null,
       Buffer.from(canonicalJson(grant), "utf8"),
-      createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.publicKey }, format: "jwk" }),
+      createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: publicKey }, format: "jwk" }),
       Buffer.from(signature, "base64url"),
     );
   } catch {
@@ -129,6 +139,8 @@ const heldFile = z.object({
       used: z.number().int().min(0),
       /** The public key that signed it: once that is no longer trusted, neither is this. */
       key: approvalKey.shape.publicKey,
+      /** Checked again when the file is read: what it says is no more than what was signed. */
+      signature: approvalGrantMessage.shape.signature.optional(),
     }),
   ),
   /** Used-up approvals, by id, until they would have expired: none is taken twice. */
@@ -233,7 +245,13 @@ export class Approvals {
   private async read(): Promise<Held> {
     if (!this.loaded) {
       const data = await readJson(this.options.path);
-      this.loaded = data === undefined ? { held: [], spent: {} } : heldFile.parse(data);
+      const { held, spent } = data === undefined ? { held: [], spent: {} } : heldFile.parse(data);
+      const signed = held.filter((h) => h.signature && signedBy(h.key, h.grant, h.signature));
+      if (signed.length < held.length)
+        this.log.warn("dropped approvals kept here with no signature that matches", {
+          approvals: held.length - signed.length,
+        });
+      this.loaded = { held: signed, spent };
     }
     const now = Date.now();
     const { held, spent } = this.loaded;
@@ -254,7 +272,7 @@ export class Approvals {
     const { grant, signature } = message;
     if (!key)
       return "its key is not the one this node trusts; if devpit Agents changed it, the operator runs on this computer: devpit-node approvals";
-    if (!signedBy(key, grant, signature)) return "its signature does not match";
+    if (!signedBy(key.publicKey, grant, signature)) return "its signature does not match";
     if (grant.nodeId !== this.options.nodeId) return "it is for another computer";
     const now = Date.now();
     if (Date.parse(grant.expiresAt) <= now) return "it has expired";
@@ -283,7 +301,9 @@ export class Approvals {
     if (!Object.hasOwn(spent, grant.id) && !held.some((h) => h.grant.id === grant.id)) {
       if (held.length >= MAX_HELD || Object.keys(spent).length >= MAX_SPENT)
         return refuse("this computer holds too many already");
-      await this.save({ held: [...held, { grant, used: 0, key: key.publicKey }], spent });
+      const { signature } = message;
+      const entry = { grant, used: 0, key: key.publicKey, signature };
+      await this.save({ held: [...held, entry], spent });
       this.log.info("approval received", {
         grantId: grant.id,
         agentId: grant.agentId,

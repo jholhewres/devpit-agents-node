@@ -1,6 +1,7 @@
 import {
   type EditableSettings,
   editableSettings,
+  entityId,
   type Limits,
   type NodeSettings,
   type SettingsSet,
@@ -12,6 +13,8 @@ import { readJson, writePrivateFile } from "./files.ts";
 export const DEFAULT_LIMITS: Required<Limits> = { maxSessions: 8, maxTurns: 4, maxExtractions: 1 };
 
 const stored = z.object({
+  /** The pairing the version and the limits belong to; none in a file from before 0.3.1. */
+  nodeId: entityId.optional(),
   version: z.number().int().min(0),
   // The wire's own rules: a stored value is always one settings.state can carry.
   name: editableSettings.shape.name,
@@ -31,7 +34,11 @@ export class SettingsStore {
   /** Changes run one at a time, so the version check and the write cannot interleave. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly path: string) {}
+  /** `nodeId`: the pairing in use. Another one's version and limits do not count, its name does. */
+  constructor(
+    private readonly path: string,
+    private readonly nodeId?: string,
+  ) {}
 
   async load(): Promise<void> {
     const data = await readJson(this.path);
@@ -39,6 +46,19 @@ export class SettingsStore {
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid settings file at ${this.path}`);
     this.value = parsed.data;
+    const { nodeId } = this;
+    if (!nodeId || this.value.nodeId === nodeId) return;
+    const { name } = this.value;
+    await this.save(
+      this.value.nodeId
+        ? { nodeId, version: 0, ...(name ? { name } : {}) }
+        : { ...this.value, nodeId },
+    );
+  }
+
+  private async save(next: Stored): Promise<void> {
+    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
+    this.value = next;
   }
 
   get version(): number {
@@ -65,9 +85,7 @@ export class SettingsStore {
 
   /** Keeps the name the operator gave at pairing; a later settings.set from the web still wins. */
   async setName(name: string): Promise<void> {
-    const next: Stored = stored.parse({ ...this.value, name });
-    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
-    this.value = next;
+    await this.save(stored.parse({ ...this.value, name }));
   }
 
   /** Applies a change only when its version is newer; returns whether it did. */
@@ -80,14 +98,13 @@ export class SettingsStore {
   private async applyNow(message: Pick<SettingsSet, "version" | "settings">): Promise<boolean> {
     if (message.version <= this.value.version) return false;
     const change: EditableSettings = message.settings;
-    const next: Stored = {
+    await this.save({
       ...this.value,
+      ...(this.nodeId ? { nodeId: this.nodeId } : {}),
       version: message.version,
       ...(change.name !== undefined ? { name: change.name } : {}),
       ...(change.limits ? { limits: { ...this.value.limits, ...change.limits } } : {}),
-    };
-    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
-    this.value = next;
+    });
     return true;
   }
 

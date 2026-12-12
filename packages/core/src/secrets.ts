@@ -31,10 +31,14 @@ export function originOf(url: string): string | undefined {
  * a stdio server gets it only through the env of a command the operator approved.
  */
 export class SecretStore {
-  constructor(private readonly path: string) {}
+  /** `exposed` is told when other accounts could read the file until now. */
+  constructor(
+    private readonly path: string,
+    private readonly exposed: (path: string) => void = () => {},
+  ) {}
 
   private async read(): Promise<Record<string, Entry>> {
-    const data = await readJson(this.path);
+    const data = await readJson(this.path, this.exposed);
     if (data === undefined) return {};
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid secrets file at ${this.path}`);

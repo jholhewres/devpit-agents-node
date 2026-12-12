@@ -47,6 +47,7 @@ import {
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
+import { warnExposed } from "./exposed.ts";
 import { selfCommand } from "./install.ts";
 import { VERSION } from "./version.ts";
 
@@ -234,7 +235,7 @@ export async function features(
   registerNodeTools(mcp, node);
   mcp.start();
 
-  const secrets = new SecretStore(ctx.paths.secrets);
+  const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
   const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () =>
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
