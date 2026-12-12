@@ -150,8 +150,14 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
     permission: "auto",
     limits: { handOut: 30, sessions: 16 },
     projectIds: ["p1", "p2"],
+    group: "Support",
     scope: { kind: "folders", projectIds: ["p1"], folders: ["/srv/app"] },
   };
+  test("an agent is put in a group by its name, and taken out with null", () => {
+    const parse = (group: unknown) => TOOLS.agent_update.args.safeParse({ agentId: "a1", group });
+    expect(parse("Suporte técnico").data).toMatchObject({ group: "Suporte técnico" });
+    expect(parse(null).data).toMatchObject({ group: null });
+  });
   test("agent_create and agent_update take role, avatar, cli, effort, permission, limits and projectIds", () => {
     const create = { type: "technical", name: "dev", prompt: "You fix bugs.", ...settings };
     expect(TOOLS.agent_create.args.safeParse(create).success).toBe(true);
@@ -168,6 +174,9 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
       { avatar: "Owl" },
       { avatar: "a".repeat(41) },
       { role: "r".repeat(41) },
+      { group: "" },
+      { group: "g".repeat(65) },
+      { group: 7 },
       { limits: { handOut: 0 } },
       { limits: { handOut: 31 } },
       { limits: { sessions: 17 } },

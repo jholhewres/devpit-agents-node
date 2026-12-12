@@ -44,7 +44,7 @@ A session's context gets the project and company memory of its folder.
 | Tool | What it does |
 |---|---|
 | `agents_list` | The account's agents, their type, node and state. |
-| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds and scope. A scoped caller may give no more than its own scope (`outside_scope`). |
+| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds, scope and `group` (the name of a group of agents; a new name makes the group, null takes the agent out). A scoped caller may give no more than its own scope (`outside_scope`). |
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
 | `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. |

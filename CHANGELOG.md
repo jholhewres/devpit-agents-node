@@ -15,6 +15,7 @@
   again within seconds. It stayed busy for good: the messages that waited never
   went in, and it was never closed for being idle. One already stuck corrects
   itself once this version runs, and keeps its conversation.
+- The Assistant can put an agent in a group, by the group's name, and take it out.
 
 ## 0.3.1
 

@@ -30,6 +30,8 @@ const agentSettings = {
     })
     .optional(),
   projectIds: z.array(entityId).max(32).optional(),
+  /** The group it is shown under, by name; null takes it out of its group. */
+  group: label(64).pipe(z.string().min(1)).nullable().optional(),
   /** Where it may work: anywhere the node allows, or only these projects and folders. */
   scope: z
     .discriminatedUnion("kind", [
@@ -255,7 +257,7 @@ export const TOOLS = {
   }),
   agent_create: tool({
     description:
-      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects and scope (free, or only some projects and folders).",
+      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group).",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
@@ -269,7 +271,7 @@ export const TOOLS = {
   }),
   agent_update: tool({
     description:
-      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits, projects or scope. A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused.",
+      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits, projects, scope or group (the name of a group of agents; a new name makes the group, null takes the agent out). A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused.",
     args: z.object({
       agentId: entityId,
       name: label(128).pipe(z.string().min(1)).optional(),
