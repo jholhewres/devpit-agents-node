@@ -50,7 +50,7 @@ describe("what the operator reads of a call", () => {
     expect(told(request("Edit", { ...edit, replace_all: true }))?.diff).toBe(
       "@@ every match\n a\n-b\n+B\n+B2\n c",
     );
-    expect(told(request("Write", { file_path: "/w/b", content: "one\r\ntwo\n" }))?.diff).toBe(
+    expect(told(request("Write", { file_path: "/w/b", content: "one\r\ntwo\r\n" }))?.diff).toBe(
       "+one\n+two",
     );
     expect(
@@ -118,6 +118,13 @@ describe("what the operator reads of a call", () => {
     expect(edit("a\n", "b")).toBe("-a\n-\n+b");
     expect(edit("a\n", "b\n")).toBe("-a\n+b");
     expect(edit("", "a\n")).toBe("+a");
+  });
+
+  test("a line that ends another way is a change; lines that all end as on Windows are lines", () => {
+    const edit = (old_string: string, new_string: string) =>
+      told(request("Edit", { file_path: "/w/a", old_string, new_string }))?.diff;
+    expect(edit("set -e\n./go\n", "set -e\r\n./go\n")).toBe("-set -e\n+set -e\\u{d}\n ./go");
+    expect(edit("a\r\nb\r\n", "a\r\nc\r\n")).toBe(" a\n-b\n+c");
   });
 
   test("a private key put in a file has one hidden line for each of its own", () => {

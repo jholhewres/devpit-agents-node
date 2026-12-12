@@ -45,6 +45,17 @@ const CHANGES: Record<string, string[]> = {
   MultiEdit: ["edits"],
 };
 
+/**
+ * Texts whose lines all end as on Windows, without the sign of it. Where only
+ * some do, it stays to be seen: changing it changes the file.
+ */
+function sameEnds(...texts: string[]): string[] {
+  const some = texts.some((text) => text.includes("\r\n"));
+  return some && !texts.some((text) => /(?<!\r)\n/.test(text))
+    ? texts.map((text) => text.replaceAll("\r\n", "\n"))
+    : texts;
+}
+
 /** One text and what it becomes, as a diff's lines with the secrets in them hidden. */
 function changed(from: string, to: string, mask: Mask): string[] | undefined {
   // A line a secret has a part in is hidden the same wherever it is: a secret of several lines is
@@ -74,21 +85,19 @@ function diffOf(tool: string, input: Record<string, unknown>, mask: Mask): strin
   const own = Object.hasOwn(CHANGES, tool) ? (CHANGES[tool] ?? []) : [];
   const others = Object.values(CHANGES).flat();
   if (others.some((name) => Object.hasOwn(input, name) !== own.includes(name))) return undefined;
-  const text = (value: unknown) =>
-    typeof value === "string" ? value.replaceAll("\r\n", "\n") : undefined;
   if (tool === "Write") {
-    const content = text(input.content);
-    if (content === undefined) return undefined;
-    return linesOf(mask(content, "lines"))
+    if (typeof input.content !== "string") return undefined;
+    return linesOf(mask(sameEnds(input.content)[0] ?? "", "lines"))
       .map((l) => `+${l}`)
       .join("\n");
   }
   const changes = (tool === "MultiEdit" ? input.edits : [input]) as Record<string, unknown>[];
   if (!Array.isArray(changes)) return undefined;
   const hunks = changes.map((change) => {
-    const [from, to] = [text(change?.old_string), text(change?.new_string)];
+    const { old_string: old, new_string: is } = change ?? {};
     const every = change?.replace_all === true ? " every match" : "";
-    if (from === undefined || to === undefined) return undefined;
+    if (typeof old !== "string" || typeof is !== "string") return undefined;
+    const [from = "", to = ""] = sameEnds(old, is);
     const lines = changed(from, to, mask);
     return lines && [`@@${every}`, ...lines];
   });
