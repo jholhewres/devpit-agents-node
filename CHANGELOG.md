@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - `devpit-node screen` (or `pair --screen`): a page on 127.0.0.1 to pair, change
   this node's settings and see what stays on the computer.
@@ -30,8 +30,13 @@
   with no tool, no MCP server, none of your settings and an empty folder reads
   what was collected and answers in the fields asked for. Agents can run one,
   answer its question, or propose one for you to confirm.
-- A permission prompt for a command of several lines, or a long one, reaches the
-  web with that command. It only asked "Do you want to proceed?".
+- A permission prompt reaches the web with what the session wants to run: the
+  tool, the whole command or what an edit changes, the folder and branch, its
+  kind and what made it ask. It only said "Claude needs your permission".
+  Passwords, tokens and keys are hidden before it leaves the computer, and what
+  an agent may approve for you stays the same.
+- A prompt whose option takes two lines, or that is taller than the terminal, can
+  be answered from the web.
 - Security: text that names a file with `@`, in a message, a mail or a memory, no
   longer makes Claude Code read that file. It did so in turns and sessions, for
   any file of yours and without asking.
@@ -63,7 +68,11 @@
   made the cloud drop the connection, and was lost.
 - A message sent to a session while tmux hangs is no longer lost: it is typed
   once tmux answers, or the session says it needs a look.
+- No message to a session is typed while a permission prompt or a menu is on its
+  screen, where its Enter would answer it. It waits for the answer.
 - A long output of a tool is shown by its start and its end.
+- A node that stops between a message to a session and its Enter says so when it
+  is back, instead of showing the session at work for good.
 
 ## 0.2.0
 
