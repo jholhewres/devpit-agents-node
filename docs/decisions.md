@@ -1343,3 +1343,6 @@ ADRs in `docs/adr/`. Newest last.
     the oldest by itself. The job that publishes checks them against a digest the
     other one gives it. Tests and the build still never hold the permission to
     publish.
+- **A release is tested from the one before it.** `DEVPIT_TEST_FROM` gives the
+  server test a published release's files: it installs that one, opens a session
+  and updates to this version.

@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NodeToCloud } from "@devpit/protocol";
 import { eventually } from "../../../../packages/core/test/fake-cloud.ts";
+import pkg from "../../package.json" with { type: "json" };
 import { fakeClaudeE2e } from "../fake-claude-e2e.ts";
 
 /**
@@ -11,8 +13,13 @@ import { fakeClaudeE2e } from "../fake-claude-e2e.ts";
  * pair, open a session, kill the node, lose the cloud, update, roll back and
  * reboot. systemd, tmux and the installer are real; Claude Code and the cloud
  * are faked. Opt-in (`DEVPIT_TEST_DOCKER=1`), on at most 2 CPUs and 2 GB.
+ * With `DEVPIT_TEST_FROM`, a folder with the files of a published release, it
+ * installs that one and updates it to this version.
  */
 const enabled = process.env.DEVPIT_TEST_DOCKER === "1";
+const from = process.env.DEVPIT_TEST_FROM;
+const first = from ? readFileSync(join(from, "VERSION"), "utf8").trim() : pkg.version;
+const next = from ? pkg.version : "99.0.0";
 const root = new URL("../../../../", import.meta.url).pathname;
 const target = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const IMAGE = "devpit-node-test-server";
@@ -54,6 +61,11 @@ async function send(message: Record<string, unknown>) {
   expect(JSON.parse(out)).toEqual({ ok: true });
 }
 
+/** How many times the session came to its prompt. */
+const idle = async () =>
+  (await cloud()).received.filter(
+    (m) => m.type === "session.state" && m.sessionId === "s1" && m.state === "idle",
+  ).length;
 const hellos = async () => (await cloud()).received.filter((m) => m.type === "hello");
 const pid = async () => (await sh("systemctl show devpit-node -p MainPID --value")).out.trim();
 const tmuxPid = async () => (await sh("pgrep -u devpit-node -x 'tmux: server'")).out.trim();
@@ -72,8 +84,9 @@ beforeAll(async () => {
       join(dir, out),
       ...version,
     ]);
-  release("first");
-  release("next", ["--version", "99.0.0"]);
+  if (from) local(["cp", "-rL", from, join(dir, "first")]);
+  else release("first");
+  release("next", ["--version", next]);
   // A release that installs and says its version, but whose node does not stay up.
   await mkdir(join(dir, "broken"));
   const broken = `#!/bin/sh\n[ "$1" = --version ] && echo 99.0.1 && exit 0\nexit 1\n`;
@@ -182,10 +195,6 @@ describe.if(enabled)("a clean Ubuntu server", () => {
       brief: "Say hello",
       mcp: { servers: [], loadCliServers: false },
     });
-    const idle = async () =>
-      (await cloud()).received.filter(
-        (m) => m.type === "session.state" && m.sessionId === "s1" && m.state === "idle",
-      ).length;
     await eventually(async () => (await idle()) > 0, 30_000, 500);
     const [node, tmux] = [await pid(), await tmuxPid()];
     expect(tmux).not.toBe("");
@@ -211,20 +220,24 @@ describe.if(enabled)("a clean Ubuntu server", () => {
   test("an update restarts the service on the new version, sessions kept, and says so to the cloud", async () => {
     const tmux = await tmuxPid();
     const r = await sh("devpit-node update --from /releases/next");
-    expect(r.out + r.err).toContain("to 99.0.0");
+    expect(r.out + r.err).toContain(`to ${next}`);
     expect(r.code).toBe(0);
-    expect((await sh("devpit-node --version")).out.trim()).toBe("99.0.0");
-    expect((await hellos()).at(-1)).toMatchObject({ node: { version: "99.0.0" } });
+    expect((await sh("devpit-node --version")).out.trim()).toBe(next);
+    expect((await hellos()).at(-1)).toMatchObject({ node: { version: next } });
     expect(await tmuxPid()).toBe(tmux);
+    // The session the version before opened is this one's now.
+    const turns = await idle();
+    await send({ type: "session.send", sessionId: "s1", kind: "operator", text: "and now?" });
+    await eventually(async () => (await idle()) > turns, 30_000, 500);
   }, 120_000);
 
   test("a release whose node does not stay up is undone", async () => {
     const tmux = await tmuxPid();
     const r = await sh("devpit-node update --from /releases/broken");
     expect(r.code).toBe(1);
-    expect(r.err).toContain("Going back to 99.0.0");
-    expect(r.err).toContain("99.0.0 is running again");
-    expect((await sh("devpit-node --version")).out.trim()).toBe("99.0.0");
+    expect(r.err).toContain(`Going back to ${next}`);
+    expect(r.err).toContain(`${next} is running again`);
+    expect((await sh("devpit-node --version")).out.trim()).toBe(next);
     await eventually(async () => (await cloud()).open === 1, 30_000, 500);
     expect(await tmuxPid()).toBe(tmux);
   }, 180_000);
@@ -238,10 +251,10 @@ describe.if(enabled)("a clean Ubuntu server", () => {
     expect((await sh("sh /releases/first/node.sh --from /releases/tampered")).code).toBe(1);
     expect((await sh("ls -A /opt/devpit-node | grep staging")).out).toBe("");
     const log = (await sh("cat /opt/devpit-node/updates.log")).out;
-    expect(log).toMatch(/0\.2\.0 to 99\.0\.0 from \/releases\/next: done/);
+    expect(log).toContain(`${first} to ${next} from /releases/next: done`);
     expect(log).toMatch(/to 99\.0\.1 from \/releases\/broken: undone: .*ExecMainStatus=1/);
     expect(log).toMatch(/to 99\.0\.2 from \/releases\/tampered: refused: .*checksum/);
-    expect((await sh("devpit-node --version")).out.trim()).toBe("99.0.0");
+    expect((await sh("devpit-node --version")).out.trim()).toBe(next);
     expect(await pid()).toBe(node);
   }, 90_000);
 

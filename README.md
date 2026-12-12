@@ -224,6 +224,7 @@ bun test                    # unit, tmux integration and the end-to-end test
 bun run build               # dist/devpit-node for this platform
 bun run release             # a release's files, in dist/release
 DEVPIT_TEST_DOCKER=1 bun test apps/daemon/test/docker    # a clean Ubuntu server
+DEVPIT_TEST_LOAD=ci bun test apps/daemon/test/load       # the node under load, in a container
 DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-claude.test.ts
 DEVPIT_TEST_ANCHORED=1 bun test packages/core/test/memory.test.ts
 ```
@@ -232,6 +233,8 @@ Building needs [Bun](https://bun.sh) 1.4 or newer. A release is a `v*` tag:
 set the version in `apps/daemon/package.json`, add it to `CHANGELOG.md` and push
 the tag; CI builds and publishes the files.
 
-The tmux tests need tmux installed. The server test needs Docker. The end-to-end test builds the binary and
+The tmux tests need tmux installed. The server and load tests need Docker. With
+`DEVPIT_TEST_FROM=<folder>`, the files of a published release, the server test
+installs that version and updates it to this one. The end-to-end test builds the binary and
 drives it against a cloud stub with a stand-in for Claude Code. The real Claude
 test runs one short headless turn on your own login.
