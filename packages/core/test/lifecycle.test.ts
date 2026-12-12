@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { link as hardLink, mkdir, readdir, realpath, rename, rm, symlink } from "node:fs/promises";
+import {
+  chmod,
+  link as hardLink,
+  mkdir,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   type Closed,
@@ -175,6 +184,12 @@ async function pids(): Promise<number[]> {
   const text = await Bun.file(join(root, "claude.pids")).text();
   started = text.split("\n").map(Number);
   return started;
+}
+
+/** Every end the cloud was told of, once it heard of one. */
+async function allEnded() {
+  await cloud.waitFor("session.ended", undefined, 10_000);
+  return cloud.messages("session.ended");
 }
 
 const stop = (reason?: "done" | "idle" | "operator") =>
@@ -574,7 +589,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     const again = newSessions();
     await again.restore();
     for (const spy of spies) spy.mockRestore();
-    expect(cloud.messages("session.ended")).toHaveLength(1);
+    expect(await allEnded()).toHaveLength(1);
     expect(running(stranger.pid)).toBe(true);
     await again.detach();
   }, 30_000);
@@ -589,7 +604,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     await again.restore();
     expect(all.some(running)).toBe(false);
     expect(logged.join("\n")).toContain("record cannot be read");
-    expect(cloud.messages("session.ended").map((m) => m.reason)).toEqual(["stopped"]);
+    expect((await allEnded()).map((m) => m.reason)).toEqual(["stopped"]);
     expect(await tmux.list()).toEqual([]);
     await again.detach();
   }, 30_000);
@@ -605,7 +620,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     await node.allowList.remove(work);
     const again = newSessions();
     await again.restore();
-    expect(cloud.messages("session.ended").map((m) => m.reason)).toEqual(["lost"]);
+    expect((await allEnded()).map((m) => m.reason)).toEqual(["lost"]);
     expect(running(daemon)).toBe(false);
     await again.detach();
   }, 30_000);
@@ -651,7 +666,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     expect(closing).toHaveBeenCalledTimes(1);
     expect((await readdir(join(root, "node", "sessions"))).includes("s1")).toBe(false);
     // The cloud hears once that it ended.
-    expect(cloud.messages("session.ended")).toHaveLength(1);
+    expect(await allEnded()).toHaveLength(1);
     closing.mockRestore();
     await again.detach();
   }, 30_000);
@@ -673,10 +688,15 @@ describe.if(hasTmux)("looking after sessions", () => {
     await sessions.detach();
     const socket = join(root, "node", "sessions", ".node.sock");
     await rm(socket, { force: true });
-    await mkdir(join(socket, "x"), { recursive: true });
+    // Not one it can empty, either.
+    await mkdir(join(socket, "x", "y"), { recursive: true });
+    await chmod(join(socket, "x"), 0o500);
     const again = newSessions();
     await again.restore();
     expect(again.tmuxName("s1")).toBe("dp-s1");
+    const folder = join(root, "node", "sessions");
+    for (const name of await readdir(folder))
+      if (name.startsWith(".node.sock.")) await chmod(join(folder, name, "x"), 0o700);
     await again.detach();
   }, 30_000);
 
@@ -696,7 +716,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     const again = newSessions();
     await again.restore();
     shut.mockRestore();
-    expect(cloud.messages("session.ended").map((m) => m.sessionId)).toEqual(["s2"]);
+    expect((await allEnded()).map((m) => m.sessionId)).toEqual(["s2"]);
     expect(await tmux.list()).toEqual(["dp-s1"]);
     cloud.send(start({ id: "req9" }));
     expect((await cloud.waitFor("error", (m) => m.re === "req9")).code).toBe("exists");
@@ -734,7 +754,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     await again.restore();
     expect(await tmux.list()).toEqual([]);
     expect(logged.join("\n")).toContain("record cannot be read");
-    expect(cloud.messages("session.ended").map((m) => m.reason)).toEqual(["stopped"]);
+    expect((await allEnded()).map((m) => m.reason)).toEqual(["stopped"]);
     await again.detach();
   }, 30_000);
 
@@ -773,6 +793,35 @@ describe.if(hasTmux)("looking after sessions", () => {
     closing.mockRestore();
     await again.detach();
   }, 30_000);
+
+  test("a session's first process is written down, and carries its folder", async () => {
+    if (!linux) return;
+    await open();
+    const dir = join(root, "node", "sessions", "s1");
+    const pid = (await tmux.panesOf("dp-s1"))?.[0]?.pid;
+    expect((await Bun.file(join(dir, "root.json")).json()).pid).toBe(pid);
+    expect((await leftBy(dir)).map((p) => p.pid)).toContain(pid as number);
+  }, 30_000);
+
+  test("abuse case: a folder taken off while tmux is stuck ends what it holds at once", async () => {
+    if (!linux) return;
+    env.FAKE_CHILDREN = "child";
+    await open();
+    const all = await pids();
+    await sessions.detach();
+    const silent = [
+      spyOn(tmux, "panes").mockResolvedValue(undefined),
+      spyOn(tmux, "panesOf").mockResolvedValue(undefined),
+    ];
+    const again = newSessions();
+    await again.restore();
+    expect(all.some(running)).toBe(true);
+    await node.allowList.remove(work);
+    await until(() => !all.some(running), 10_000);
+    for (const spy of silent) spy.mockRestore();
+    await cloud.waitFor("session.ended", undefined, 10_000);
+    await again.detach();
+  }, 40_000);
 
   test("abuse case: with tmux stuck, a session's first process is known from its folder", async () => {
     const dir = join(root, "kept");

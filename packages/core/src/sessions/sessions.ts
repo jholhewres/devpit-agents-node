@@ -493,8 +493,26 @@ export class Sessions {
     this.options.node.sendError({ code, message }, start.id, start.sessionId);
   }
 
+  /** One at a time: each settles what the one before could not. */
+  private restoring: Promise<void> = Promise.resolve();
+  private retry: Alarm | undefined;
+
   /** Restores sessions that outlived a node restart; ends the ones whose tmux session is gone. */
-  async restore(): Promise<void> {
+  restore(): Promise<void> {
+    const run = this.restoring.then(() => this.takeBack());
+    this.restoring = run.catch(() => {});
+    return run;
+  }
+
+  /** Again for those still held, when tmux may answer or what is allowed changed. */
+  private restoreAgain(): void {
+    if (this.detached || !this.unsettled.size) return;
+    this.restore().catch((error: Error) =>
+      this.log.error("could not take the sessions back", { error: error.message }),
+    );
+  }
+
+  private async takeBack(): Promise<void> {
     // The allow-list decides which sessions come back: it must be read first.
     await this.options.node.load();
     const channel = await this.channel.open().then(
@@ -521,12 +539,8 @@ export class Sessions {
     if (!running) this.log.error("tmux does not answer; the sessions are taken back once it does");
     if (!running || !channel) {
       // Its silence does not make a session lost: their files stay as they are until it answers.
-      this.clock.after(30_000, () => {
-        if (!this.detached)
-          this.restore().catch((error: Error) =>
-            this.log.error("could not take the sessions back", { error: error.message }),
-          );
-      });
+      this.retry?.cancel();
+      this.retry = this.clock.after(30_000, () => this.restoreAgain());
     }
     const { ceiling } = await this.options.permissions.get();
     this.noteCeiling(ceiling);
@@ -560,8 +574,10 @@ export class Sessions {
         // whose record was spoiled: nothing says it is allowed, so it is not.
         if (open) this.log.warn("session's record cannot be read; ended", { sessionId: id });
         ending.push(
-          this.endLeft(id, pane, true, async () => {
-            if (open) ended("stopped");
+          this.endLeft(id, pane, true, {
+            said: () => {
+              if (open) ended("stopped");
+            },
           }),
         );
         continue;
@@ -589,10 +605,12 @@ export class Sessions {
           { sessionId: id },
         );
         ending.push(
-          this.endLeft(id, pane, revoked, async () => {
+          this.endLeft(id, pane, revoked, {
             // Kept as the other account's: so nobody's here, and no session's to take.
-            await this.keepClosed(start.data, transcript, data.accountId);
-            if (!foreign) ended(open ? "stopped" : "lost");
+            keep: () => this.keepClosed(start.data, transcript, data.accountId),
+            said: () => {
+              if (!foreign) ended(open ? "stopped" : "lost");
+            },
           }),
         );
         continue;
@@ -651,7 +669,8 @@ export class Sessions {
     sessionId: string,
     pane: Pane | undefined,
     revoked: boolean,
-    closed: () => Promise<void>,
+    // `said` tells the cloud, which may open it again at once: so when all else is done.
+    then: { keep?: () => Promise<void>; said: () => void },
   ): Promise<void> {
     const dir = join(this.options.sessionsDir, sessionId);
     const end = async () => {
@@ -660,9 +679,11 @@ export class Sessions {
       // Left as it is, its folder stays: the node after this one ends it.
       if (!done) return;
       this.logLeft(sessionId, done, revoked);
-      await closed();
+      await then.keep?.();
       this.held.delete(sessionId);
       await this.discard(sessionId, done, revoked);
+      this.leaving.delete(sessionId);
+      then.said();
     };
     this.leaving.add(sessionId);
     this.unsettled.delete(sessionId);
@@ -786,6 +807,7 @@ export class Sessions {
 
   /** Ends the sessions whose folder the operator took off the allow-list. */
   private async endDisallowed(): Promise<void> {
+    this.restoreAgain();
     for (const s of [...this.live.values()]) {
       if (s.ending || this.options.node.allowList.check(s.start.folder).ok) continue;
       this.log.warn("session folder no longer allowed; ending it", {
@@ -1033,7 +1055,13 @@ export class Sessions {
       const wrapper = [
         "sh",
         "-c",
-        `exec env -i TERM="$TERM" /bin/sh -c '${inner}' "$0" "$@"`,
+        'exec env -i TERM="$TERM" "$@"',
+        "sh",
+        // From its start, so this shell is known as the session's too.
+        `${SESSION_DIR}=${dir}`,
+        "/bin/sh",
+        "-c",
+        inner,
         exitFile,
         envFile,
       ];
@@ -1834,6 +1862,9 @@ export class Sessions {
     this.logLeft(s.start.sessionId, closed, how.revoked === true);
     await this.keepClosed(s.start, s.transcript);
     await s.dispose?.().catch(() => {});
+    // Before the cloud hears: it may open the session again at once, in this very folder.
+    await this.discard(s.start.sessionId, closed, how.revoked === true);
+    await rm(join(this.endedDir, s.start.sessionId), { force: true }).catch(() => {});
     this.live.delete(s.start.sessionId);
     await s.work.close();
     for (const listener of this.endedListeners) listener(s.start.sessionId);
@@ -1845,8 +1876,6 @@ export class Sessions {
       ...(exitCode !== undefined ? { exitCode } : {}),
       tail: tail ? markData(tail, "devpit:screen") : "",
     });
-    await this.discard(s.start.sessionId, closed, how.revoked === true);
-    await rm(join(this.endedDir, s.start.sessionId), { force: true }).catch(() => {});
     if (!this.live.size) this.rest();
     this.log.info("session ended", { sessionId: s.start.sessionId, reason });
   }
@@ -1874,6 +1903,7 @@ export class Sessions {
   async detach(): Promise<void> {
     // Pending brief retries see it and stop: a node that took the sessions back types instead.
     this.detached = true;
+    this.retry?.cancel();
     this.unwatchFolders?.();
     this.rest();
     // One half closed would be taken back as open.

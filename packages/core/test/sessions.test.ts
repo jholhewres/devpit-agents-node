@@ -1438,7 +1438,10 @@ describe.if(hasTmux)("abuse cases", () => {
     const meta = await Bun.file(join(dir, "meta.json")).json();
     expect(meta.token.length).toBeGreaterThan(20);
     expect(argv.some((a) => a.includes(meta.token))).toBe(false);
-    expect(argv.some((a) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(a))).toBe(false);
+    // Only the session's own folder, which says nothing and tells its processes apart.
+    expect(argv.filter((a) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(a))).toEqual([
+      `DEVPIT_SESSION_DIR=${dir}`,
+    ]);
     expect(argv.some((a) => a.includes(join(root, "claude")))).toBe(false);
     // The CLI still got them (its hooks reported idle; its log path was set), and the file is gone.
     expect(await Bun.file(join(root, "claude.argv")).exists()).toBe(true);

@@ -195,10 +195,11 @@ export async function closePane(
     const all = processes();
     return [...new Map(left.flatMap((p) => treeOf(p, all)).map((p) => [p.pid, p])).values()];
   };
-  await endProcesses(await trees(), options.termMs ?? 5000);
+  const firm = await endProcesses(await trees(), options.termMs ?? 5000);
   // Asked once: one that answered by starting again is not asked twice.
   const deaf = await endHeld(trees);
-  return { silent, stuck: [...stuck, ...deaf], left: await leftBy(dir) };
+  const still = new Map(alive([...stuck, ...firm, ...deaf]).map((p) => [p.pid, p]));
+  return { silent, stuck: [...still.values()], left: await leftBy(dir) };
 }
 
 export type CloseLoop = {

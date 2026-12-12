@@ -1056,7 +1056,8 @@ ADRs in `docs/adr/`. Newest last.
     the session's folder, empty, for the next start to try again. An unpair goes
     by the folders too, and names them.
   - Limit accepted: programs of a session run as the operator, so one can copy a
-    conversation's file, clear its own environment or write in the node's folder.
+    conversation's file, clear its own environment, go on starting itself faster
+    than the node looks, or write in the node's folder.
     These checks keep mistakes and simple tricks out; they are no sandbox.
   - A request's token is looked at again once its body was read: one sent before
     a revocation and finished after it does nothing.

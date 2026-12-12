@@ -126,6 +126,8 @@ describe("the supervisor", () => {
     const supervisor = make();
     const work = supervisor.adopt("turn", "t1", "x");
     const { pids } = await shell(work, "sh -c 'setsid sleep 60 & echo $!'; sleep 60", 1);
+    // Printed before it has a terminal session of its own.
+    await eventually(async () => processes().get(pids[0] as number)?.sid === pids[0]);
     await work.close();
     expect(runs(pids[0] as number)).toBe(true);
   });

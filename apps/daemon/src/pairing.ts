@@ -57,7 +57,8 @@ async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
       if (left.length) still.push(namesOf(left, nameOf));
       // Its folder stays with what is left of it, for the next unpair to find.
       if (!done || left.length) return false;
-      await rm(dir, { recursive: true, force: true });
+      // Nothing runs any more: a folder that will not go holds up no other session.
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
       return true;
     }),
   );
