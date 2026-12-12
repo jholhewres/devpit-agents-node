@@ -179,6 +179,16 @@ class ServerError extends Error {
   }
 }
 
+/** A JSON value with every text in it, property names too, through `clean`. */
+function cleaned(value: unknown, clean: (text: string) => string): unknown {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((each) => cleaned(each, clean));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, each]) => [clean(name), cleaned(each, clean)]),
+  );
+}
+
 /** The messages an answer holds, one JSON body or the data of an event stream, each text through `clean`. */
 function messagesIn(type: string, body: string, clean: (text: string) => string): unknown[] {
   const texts = type.includes("text/event-stream")
@@ -192,9 +202,7 @@ function messagesIn(type: string, body: string, clean: (text: string) => string)
     : [body];
   return texts.flatMap((text) => {
     try {
-      const read = (_: string, value: unknown) =>
-        typeof value === "string" ? clean(value) : value;
-      return text ? [JSON.parse(text, read) as unknown] : [];
+      return text ? [cleaned(JSON.parse(text), clean)] : [];
     } catch {
       return [];
     }
@@ -262,8 +270,12 @@ class Line {
       throw error instanceof Unanswered ? error : new Unanswered("the answer was cut short");
     });
     // Whatever it quotes, the process is not told where the cloud's server is nor with which token.
-    const { pathname } = new URL(this.server.url);
-    const secrets = [this.server.token, ...(pathname.length > 1 ? [pathname] : [])];
+    const { pathname, search } = new URL(this.server.url);
+    // The longest first, so no part of one is left when another holds it.
+    const secrets = [this.server.url, pathname + search, pathname, search.slice(1)]
+      .filter((text) => text.length > 1)
+      .concat(this.server.token)
+      .sort((a, b) => b.length - a.length);
     const clean = (text: string) => secrets.reduce((t, s) => t.replaceAll(s, "[hidden]"), text);
     for (const message of messagesIn(type, body, clean)) {
       const answer = answerShape.safeParse(message);

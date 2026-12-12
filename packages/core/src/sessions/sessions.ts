@@ -19,7 +19,7 @@ import {
 import { z } from "zod";
 import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
-import { type CliServers, leaveOut } from "../claude/servers.ts";
+import { type CliServers, ownServers } from "../claude/servers.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -248,7 +248,7 @@ export type SessionsOptions = {
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "hidden">;
+  cliServers?: Pick<CliServers, "known" | "last">;
   sessionsDir: string;
   /** What opening a closed session again needs; without it, none can be. */
   closed?: ClosedSessions;
@@ -1006,11 +1006,15 @@ export class Sessions {
           ],
         });
       const sources = (await this.options.sources?.get()) ?? "user";
-      const without = await leaveOut(
-        start.mcp.cliServersOff,
-        prepared.servers,
-        this.options.cliServers,
-      );
+      const own = await ownServers({
+        off: start.mcp.cliServersOff,
+        given: prepared.servers,
+        own: this.options.cliServers,
+        sure: false,
+        folder: sources === "all" ? folder.path : undefined,
+        logger: this.log,
+        of: { agentId: start.agentId, sessionId: start.sessionId },
+      });
       const settingsPath = join(dir, "settings.json");
       // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
       await writePrivateFile(
@@ -1021,7 +1025,7 @@ export class Sessions {
             promptSuggestionEnabled: false,
             env: NO_SUGGESTION,
             hooks,
-            ...without.settings,
+            ...own.settings,
           },
           null,
           2,
@@ -1043,7 +1047,7 @@ export class Sessions {
         // Added to the CLI's own servers, never written into its config.
         "--mcp-config",
         prepared.configPath,
-        ...(without.strict ? ["--strict-mcp-config"] : []),
+        ...(own.strict ? ["--strict-mcp-config"] : []),
         // Added to the operator's own settings and hooks.
         "--settings",
         settingsPath,

@@ -1,9 +1,9 @@
 import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConnectionServer, McpProfile } from "@devpit/protocol";
-import { type CliServers, leaveOut } from "../claude/servers.ts";
+import { type CliServers, type OwnLoaded, ownServers } from "../claude/servers.ts";
 import { writePrivateFile } from "../files.ts";
-import type { Logger } from "../logger.ts";
+import { type Logger, silentLogger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, type ClaudeServer, McpConfigError, writeMcpConfig } from "./config.ts";
@@ -88,6 +88,8 @@ export type PreparedMcp = {
   settingsPath?: string;
   strict: boolean;
   servers: string[];
+  /** The CLI's own servers that may start, when the node knows; any other is not expected. */
+  expected?: string[];
   /** Revokes the token and deletes the config (resolved secrets), the prompt and the settings. */
   dispose(): Promise<void>;
 };
@@ -108,7 +110,7 @@ export async function prepareMcp(input: {
   /** The operator's MCP allowances (stdio commands, http origins, cli-servers); without it, those are refused. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "hidden">;
+  cliServers?: Pick<CliServers, "known" | "last">;
   /** Where a refused launch is recorded; the MCP server's logger when left out. */
   logger?: Logger;
   /**
@@ -182,14 +184,20 @@ export async function prepareMcp(input: {
         ? join(input.dir, `mcp-${tokenDigest(token)}.prompt`)
         : undefined;
     const servers = Object.keys(config.mcpServers);
-    const without = await leaveOut(
-      input.profile.loadCliServers ? input.profile.cliServersOff : [],
-      servers,
-      input.cliServers,
-    );
+    const own: OwnLoaded = input.profile.loadCliServers
+      ? await ownServers({
+          off: input.profile.cliServersOff,
+          given: servers,
+          own: input.cliServers,
+          // The tools of every server it is given run unasked.
+          sure: true,
+          logger: input.logger ?? silentLogger,
+          of: { agentId: input.identity.agentId, turnId: input.identity.turnId },
+        })
+      : { settings: {}, strict: true, expected: [] };
     // One file per process: two processes in one folder never share or delete each other's.
     const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
-    const settingsPath = without.settings.deniedMcpServers
+    const settingsPath = own.settings.deniedMcpServers
       ? join(input.dir, `mcp-${tokenDigest(token)}.settings`)
       : undefined;
     const files = [configPath, promptPath, settingsPath].filter((path) => path !== undefined);
@@ -197,7 +205,7 @@ export async function prepareMcp(input: {
     try {
       await writeMcpConfig(configPath, config);
       if (promptPath) await writePrivateFile(promptPath, input.systemPrompt ?? "");
-      if (settingsPath) await writePrivateFile(settingsPath, JSON.stringify(without.settings));
+      if (settingsPath) await writePrivateFile(settingsPath, JSON.stringify(own.settings));
     } catch (error) {
       await remove();
       throw error;
@@ -207,7 +215,8 @@ export async function prepareMcp(input: {
       configPath,
       ...(promptPath ? { promptPath } : {}),
       ...(settingsPath ? { settingsPath } : {}),
-      strict: !input.profile.loadCliServers || without.strict,
+      strict: own.strict,
+      ...(own.expected ? { expected: own.expected } : {}),
       servers,
       dispose: async () => {
         input.mcp.revoke(token);

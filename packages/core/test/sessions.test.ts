@@ -102,7 +102,10 @@ beforeEach(async () => {
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
-    cliServers: { hidden: async () => hiddenServers },
+    cliServers: {
+      last: () => ["github"],
+      known: async () => hiddenServers && { listed: ["github"], hidden: hiddenServers },
+    },
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     env: sessionEnv,

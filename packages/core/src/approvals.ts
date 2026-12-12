@@ -58,6 +58,8 @@ export class ApprovalKeys {
   async offer(nodeId: string, keys: ApprovalKey[]): Promise<"trusted" | "refused"> {
     const now = await this.get();
     if (now?.nodeId !== nodeId) {
+      // Naming none is no first word: the first key named is still the one trusted.
+      if (!keys.length) return "trusted";
       await this.write(now, { nodeId, keys });
       return "trusted";
     }
@@ -176,7 +178,8 @@ export class Approvals {
     const { node } = options;
     node.onWelcome((welcome) => {
       const keys = welcome.approvalKeys;
-      if (keys?.length) void this.next(() => this.noteKeys(keys)).catch(() => {});
+      // None named withdraws them all; a welcome without the field says nothing of them.
+      if (keys) void this.next(() => this.noteKeys(keys)).catch(() => {});
     });
     node.on("approval.grant", (m) => this.next(() => this.take(m)));
     node.on("approval.answer", (m) => {

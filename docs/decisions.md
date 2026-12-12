@@ -1108,10 +1108,12 @@ ADRs in `docs/adr/`. Newest last.
   - The list comes from `claude mcp list`, never from the CLI's config, which may
     hold credentials (ADR-0004). That command prints commands and addresses, so
     the node keeps the names, transport and origin and drops the rest unlogged.
+    One line it does not understand and the whole list is dropped: part of a
+    command could pass for a name.
   - It runs in `/`. Claude Code starts a stdio server to check it only in a
-    trusted folder, and a folder inherits trust from those above it. Remote
-    servers are tried wherever it runs, so the node asks every 6 hours, not on
-    each connection.
+    trusted folder, and a folder inherits trust from those above it. Where `/`
+    itself is trusted the node asks once and no more. Remote servers are tried
+    wherever it runs, so the node asks every 6 hours, not on each connection.
   - A server is left out with `deniedMcpServers` in the process's own
     `--settings`. Checked with Claude Code 2.1.346: the server is not started,
     any name is taken (`plugin:x:y`, spaces, accents), the hooks in the same file
@@ -1120,10 +1122,22 @@ ADRs in `docs/adr/`. Newest last.
   - Found with the real CLI: a plugin's server that runs the same thing as one of
     the operator's is not listed, and starts in its place once that one is
     denied. So the node lists again with all of them denied, learns the names
-    kept back, and denies those too whenever anything is switched off. When it
-    could not learn them, the process loads none of the CLI's own servers.
-  - The denial holds for every server of that name, the node's included, so the
-    names the process is given are taken out of it first.
+    kept back, and denies those too whenever anything is switched off. Each
+    launch that needs them asks once more with all known ones denied, which
+    contacts no server and takes about a second: what came since shows up. When
+    the node cannot tell, the process loads none of the CLI's own servers.
+  - The denial holds for every server of that very name, the node's included, so
+    the names the process is given are taken out of it first. The CLI tells
+    `GitHub` from `github`, and so does the node.
+  - Found in review and confirmed with the CLI: a rule that lets the given server
+    `my_mail` run unasked lets the operator's `my.mail` too, and the cloud picks
+    the names of a profile's servers. So a process given a server that one of the
+    CLI's own could pass for loads none of those, and a turn whose CLI reports
+    such a pair, or a server it was to do without, is stopped.
+  - With the setting sources `all`, a folder may enable plugins of its own: the
+    names of every installed plugin's servers are denied there too. What a folder
+    itself brings (its `.mcp.json`, servers added for it alone) is not in the
+    list, and only a name switched off leaves it out.
   - A turn that loads the CLI's servers does not pre-approve their tools: the
     operator's own allow rules decide, and without one the call is denied. The
     web's switch loads a server; it does not let an agent act with it unasked.

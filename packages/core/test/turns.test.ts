@@ -79,7 +79,10 @@ beforeEach(async () => {
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
-    cliServers: { hidden: async () => hiddenServers },
+    cliServers: {
+      last: () => ["my server"],
+      known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
+    },
     memory: async () => memoryText,
     get timeoutMs() {
       return timeoutMs;
@@ -306,6 +309,16 @@ describe("turns", () => {
     expect(init?.event).toMatchObject({
       mcp: [{ name: "devpit", status: "connected", tools: ["agents_list"] }],
     });
+  });
+
+  test("abuse case: an MCP server the turn was to do without ends it when it starts all the same", async () => {
+    await new McpCommands(nodePaths(join(home.home, "node")).mcpCommands).setCliServers(true);
+    mode = "extra";
+    const mcp = { servers: [], loadCliServers: true, cliServersOff: ["my server"] };
+    cloud.send({ ...start(), mcp });
+    const done = await cloud.waitFor("turn.done");
+    expect(done).toMatchObject({ status: "error", error: { code: "cli_error" } });
+    expect(done.error?.message).toContain("does without");
   });
 
   test("abuse case: not knowing what a server switched off hides, a turn loads none of the CLI's own", async () => {

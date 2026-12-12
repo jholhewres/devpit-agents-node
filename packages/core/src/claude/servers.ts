@@ -1,4 +1,5 @@
 import { type CliServer, cliServer } from "@devpit/protocol";
+import { z } from "zod";
 import { type Exec, exec } from "../exec.ts";
 import type { Logger } from "../logger.ts";
 
@@ -8,10 +9,15 @@ const FRESH_MS = 6 * 60 * 60_000;
 const RETRY_MS = 5 * 60_000;
 const MAX_ROUNDS = 4;
 
+/** How a line of the list ends: a mark and what it means, such as `✔ Connected`. */
+const STATUS = / - [^\p{L}\p{N}\s]\uFE0F? \p{Lu}.*$/u;
+/** A server the CLI did not start to see how it is: in a folder not trusted, or not approved. */
+const NOT_STARTED = / - (?:- Not |⏸)/;
+
 /** One line of the list: `NAME: WHAT IT RUNS [(HTTP|SSE)] - HOW IT IS`. */
 function serverIn(line: string): CliServer | undefined {
   const at = line.indexOf(": ");
-  if (at < 1 || line.indexOf(" - ", at) < 0) return undefined;
+  if (at < 1 || !STATUS.test(line.slice(at))) return undefined;
   const name = line.slice(0, at).trim();
   const target = line.slice(at + 2);
   const marks = [...target.matchAll(/ \((HTTP|SSE)\) - /g)];
@@ -25,15 +31,33 @@ function serverIn(line: string): CliServer | undefined {
   return cliServer.safeParse({ name, transport, scope }).data;
 }
 
-/** The servers in what `claude mcp list` prints; undefined when it is not such a list. */
-export function parseServers(printed: string): CliServer[] | undefined {
+/**
+ * The servers in what `claude mcp list` prints, and whether it started any to
+ * list them. Undefined when one line of it is not understood: that could be
+ * part of a command, and what is taken from it would leave as a name.
+ */
+export function parseServers(
+  printed: string,
+): { servers: CliServer[]; started: boolean } | undefined {
+  if (/^no mcp servers/im.test(printed)) return { servers: [], started: false };
   const found = new Map<string, CliServer>();
+  let started = false;
   for (const line of printed.split("\n")) {
+    if (!line.trim() || line.startsWith("Checking MCP server")) continue;
     const server = serverIn(line);
-    if (server) found.set(server.name, server);
+    if (!server) return undefined;
+    found.set(server.name, server);
+    started ||= server.transport === "stdio" && !NOT_STARTED.test(line);
   }
-  return found.size || /no mcp servers/i.test(printed) ? [...found.values()] : undefined;
+  return found.size ? { servers: [...found.values()], started } : undefined;
 }
+
+export type CliServersOptions = {
+  bin: () => string | undefined;
+  env: Record<string, string | undefined>;
+  exec?: Exec;
+  logger?: Logger;
+};
 
 export type OwnServers = {
   /** What the CLI lists. */
@@ -46,51 +70,23 @@ export type OwnServers = {
   hidden?: string[];
 };
 
+const plugins = z.array(
+  z.object({
+    mcpServerNamespace: z.string().optional(),
+    mcpServers: z.record(z.string(), z.unknown()).optional(),
+  }),
+);
+
 /**
  * The MCP servers the operator's own Claude Code has, as the CLI itself lists
  * them (ADR-0004: its config, which may hold credentials, is never read).
  * Only names leave here. The CLI prints commands and addresses too, so its
  * output is never logged nor kept.
  *
- * It starts no stdio server in a folder the operator has not trusted, and
- * trust is inherited from the folders above: the root has none above it.
+ * It is asked in `/`: it starts no stdio server in a folder the operator has
+ * not trusted, and trust is inherited from the folders above. Where `/` itself
+ * is trusted it starts them all, so there it is asked once only.
  */
-export async function cliServers(
-  bin: string,
-  options: { env: Record<string, string | undefined>; exec?: Exec },
-): Promise<OwnServers | undefined> {
-  const listed = async (without: string[]) => {
-    const settings = JSON.stringify(withoutServers(without, []));
-    const cmd = [bin, ...(without.length ? ["--settings", settings] : []), "mcp", "list"];
-    const result = await (options.exec ?? exec)(cmd, {
-      env: options.env,
-      cwd: "/",
-      timeoutMs: LIST_MS,
-    }).catch(() => undefined);
-    return result?.code === 0 ? parseServers(result.stdout) : undefined;
-  };
-  const servers = await listed([]);
-  if (!servers?.length) return servers && { servers, hidden: [] };
-  const known = new Set(servers.map((s) => s.name));
-  // With all of them denied it lists what they hid, which may hide more in turn.
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    const left = await listed([...known]);
-    // One that is still there was not left out: this CLI does not keep to the setting.
-    if (!left || left.some((s) => known.has(s.name))) return { servers };
-    if (!left.length) return { servers, hidden: [...known].slice(servers.length) };
-    for (const server of left) known.add(server.name);
-  }
-  return { servers };
-}
-
-export type CliServersOptions = {
-  bin: () => string | undefined;
-  env: Record<string, string | undefined>;
-  exec?: Exec;
-  logger?: Logger;
-};
-
-/** The operator's own servers, as last listed: the CLI is asked again only when that is old. */
 export class CliServers {
   private found: OwnServers | undefined;
   private askAt = 0;
@@ -98,6 +94,7 @@ export class CliServers {
 
   constructor(private readonly options: CliServersOptions) {}
 
+  /** What it has as last listed: the CLI is asked again only when that is old. */
   async look(): Promise<OwnServers | undefined> {
     if (Date.now() >= this.askAt) {
       this.asking ??= this.ask().finally(() => {
@@ -108,19 +105,96 @@ export class CliServers {
     return this.found;
   }
 
-  /** The names the CLI keeps back, for a launch: waits only when they were never learned. */
-  async hidden(): Promise<string[] | undefined> {
-    return this.found?.hidden ?? (await this.look())?.hidden;
+  /** The names listed last, asking nothing. */
+  last(): string[] {
+    return (this.found?.servers ?? []).map((s) => s.name);
+  }
+
+  /**
+   * All it has at this moment, for a launch that leaves some out; undefined
+   * when that cannot be told. With `folder`, also the names of every plugin's
+   * server there, since a folder may enable plugins of its own.
+   */
+  async known(folder?: string): Promise<{ listed: string[]; hidden: string[] } | undefined> {
+    let found = this.found?.hidden ? this.found : await this.look();
+    if (!found?.hidden) return undefined;
+    // With all it had denied, the CLI lists only what came since, and asks no server for it.
+    const since = await this.list([...found.servers.map((s) => s.name), ...found.hidden]);
+    if (!since) return undefined;
+    if (since.servers.length) {
+      this.askAt = 0;
+      found = await this.look();
+    }
+    const more = folder ? await this.pluginsIn(folder) : [];
+    if (!found?.hidden || !more) return undefined;
+    const listed = found.servers.map((s) => s.name);
+    const hidden = [...new Set([...found.hidden, ...more])].filter((n) => !listed.includes(n));
+    return { listed, hidden };
+  }
+
+  private async run(args: string[], cwd: string): Promise<string | undefined> {
+    const bin = this.options.bin();
+    if (!bin) return undefined;
+    const result = await (this.options.exec ?? exec)([bin, ...args], {
+      env: this.options.env,
+      cwd,
+      timeoutMs: LIST_MS,
+    }).catch(() => undefined);
+    return result?.code === 0 ? result.stdout : undefined;
+  }
+
+  private async list(without: string[]) {
+    const settings = JSON.stringify(withoutServers(without, []));
+    const args = without.length ? ["--settings", settings] : [];
+    const printed = await this.run([...args, "mcp", "list"], "/");
+    return printed === undefined ? undefined : parseServers(printed);
+  }
+
+  /** The names its plugins' servers have in a folder, whether or not they are enabled there. */
+  private async pluginsIn(folder: string): Promise<string[] | undefined> {
+    const printed = await this.run(["plugin", "list", "--json"], folder);
+    try {
+      return plugins
+        .parse(JSON.parse(printed ?? ""))
+        .flatMap(({ mcpServerNamespace: space, mcpServers }) =>
+          space ? Object.keys(mcpServers ?? {}).map((name) => `plugin:${space}:${name}`) : [],
+        );
+    } catch {
+      return undefined;
+    }
   }
 
   private async ask(): Promise<void> {
-    const bin = this.options.bin();
-    if (!bin) return;
-    const found = await cliServers(bin, this.options);
-    this.askAt = Date.now() + (found?.hidden ? FRESH_MS : RETRY_MS);
-    // Never what it printed: commands and addresses may hold credentials.
-    if (!found?.hidden) this.options.logger?.warn("Claude Code did not list its MCP servers fully");
-    this.found = found ?? this.found;
+    if (!this.options.bin()) return;
+    const first = await this.list([]);
+    if (first?.started) {
+      this.askAt = Number.POSITIVE_INFINITY;
+      this.found = { servers: first.servers };
+      this.options.logger?.warn(
+        "Claude Code trusts the folder /, so it starts its MCP servers to list them: not asking again",
+      );
+      return;
+    }
+    const hidden = first && (await this.hiddenBy(first.servers));
+    this.askAt = Date.now() + (hidden ? FRESH_MS : RETRY_MS);
+    if (!hidden) this.options.logger?.warn("Claude Code did not list its MCP servers fully");
+    // An old list may still be shown, but what it hid is not known any more.
+    const servers = first?.servers ?? this.found?.servers;
+    this.found = servers && { servers, ...(hidden ? { hidden } : {}) };
+  }
+
+  /** With all of them denied the CLI lists what they hid, which may hide more in turn. */
+  private async hiddenBy(servers: CliServer[]): Promise<string[] | undefined> {
+    const known = new Set(servers.map((s) => s.name));
+    if (!known.size) return [];
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const left = await this.list([...known]);
+      // One that is still there was not left out: this CLI does not keep to the setting.
+      if (!left || left.servers.some((s) => known.has(s.name))) return undefined;
+      if (!left.servers.length) return [...known].slice(servers.length);
+      for (const server of left.servers) known.add(server.name);
+    }
+    return undefined;
   }
 }
 
@@ -134,34 +208,72 @@ export function toolPrefix(server: string): string {
 }
 
 /**
- * The setting that leaves servers of the CLI's own out: they are not started,
- * and nothing is written to its config. It holds for every server of that
- * name, so those the node itself gives the process are never in it.
+ * Whether a server of the CLI's own passes for one the process is given: a
+ * rule that lets `claude_ai_Mail` run unasked holds for `claude.ai Mail` too.
  */
-export function withoutServers(
-  off: string[] | undefined,
-  given: string[],
-): { deniedMcpServers?: { serverName: string }[] } {
-  const own = new Set(given.map((name) => name.toLowerCase()));
-  const names = (off ?? []).filter((name) => !own.has(name.toLowerCase()));
-  return names.length ? { deniedMcpServers: names.map((serverName) => ({ serverName })) } : {};
+export function passesFor(own: string, given: string[]): boolean {
+  // Of two with the very same name the CLI starts the one it is given.
+  return !given.includes(own) && given.some((name) => toolPrefix(own).startsWith(toolPrefix(name)));
 }
 
 /**
- * How a process does without the servers switched off for it: by the setting
- * above, which also names what they hid. When the hidden ones are not known,
- * one could start in the place of a server switched off, so the process is to
- * load none of the CLI's own (`strict`).
+ * The setting that leaves servers of the CLI's own out: they are not started,
+ * and nothing is written to its config. It holds for every server of that very
+ * name, so those the node itself gives the process are never in it.
  */
-export async function leaveOut(
-  off: string[] | undefined,
+export function withoutServers(
+  off: string[],
   given: string[],
-  own: Pick<CliServers, "hidden"> | undefined,
-): Promise<{ settings: ReturnType<typeof withoutServers>; strict: boolean }> {
-  if (!off?.length) return { settings: {}, strict: false };
-  const hidden = await own?.hidden();
+): { deniedMcpServers?: { serverName: string }[] } {
+  const names = [...new Set(off)].filter((name) => !given.includes(name));
+  return names.length ? { deniedMcpServers: names.map((serverName) => ({ serverName })) } : {};
+}
+
+export type OwnLoaded = {
+  settings: ReturnType<typeof withoutServers>;
+  /** The process is to load none of the CLI's own servers. */
+  strict: boolean;
+  /** The ones that may start, when the node knows: any other is not expected. */
+  expected?: string[];
+};
+
+/**
+ * Which of the CLI's own servers a process loads: all but those switched off
+ * for it and what they hid. None when the node cannot tell what those hid, for
+ * one could start in the place of a server switched off, and none when one
+ * passes for a server the process is given, whose tools run unasked.
+ *
+ * `sure`: without knowing them all, load none even with nothing switched off.
+ */
+export async function ownServers(input: {
+  off: string[] | undefined;
+  given: string[];
+  own: Pick<CliServers, "known" | "last"> | undefined;
+  sure: boolean;
+  folder?: string | undefined;
+  logger: Logger;
+  /** Whose launch it is, for the log. */
+  of: Record<string, string | undefined>;
+}): Promise<OwnLoaded> {
+  const { off = [], given, own, logger, of } = input;
+  const none = (why: string): OwnLoaded => {
+    logger.warn("loading none of the CLI's own MCP servers", { ...of, why });
+    return { settings: {}, strict: true, expected: [] };
+  };
+  const ask = input.sure || off.length > 0;
+  const known = ask ? await own?.known(off.length ? input.folder : undefined) : undefined;
+  if (ask && !known) return none("what the CLI has could not be told");
+  const left = (known?.listed ?? own?.last() ?? []).filter((name) => !off.includes(name));
+  if (left.some((name) => passesFor(name, given)))
+    return none("one of them has the name of a server the node gives");
+  logger.info("loading the CLI's own MCP servers", {
+    ...of,
+    ...(known ? { servers: left.length } : {}),
+    leftOut: off.length,
+  });
   return {
-    settings: withoutServers([...new Set([...off, ...(hidden ?? [])])], given),
-    strict: !hidden,
+    settings: off.length ? withoutServers([...off, ...(known?.hidden ?? [])], given) : {},
+    strict: false,
+    ...(off.length ? { expected: left } : {}),
   };
 }

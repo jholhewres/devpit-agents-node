@@ -3,7 +3,7 @@ import { fakeBin } from "./fake-bin.ts";
 /**
  * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
  * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, tool (one call that takes a second), garbage, fail, nomcp, burst,
- * badresult (a result the protocol refuses as is), mail (a call of a connection's tool) or early (exits before reading its input).
+ * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool) or early (exits before reading its input).
  * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
  * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
  */
@@ -38,6 +38,10 @@ if [ -n "$resume" ] && [ "$resume" = "\${FAKE_CLAUDE_MISSING:-}" ]; then
   # In sleep mode it answers only when stopped, so a cancel always comes first.
   if [ "$mode" = "sleep" ]; then trap missing TERM; : > "$log.ready"; sleep 30 & wait $!; fi
   missing
+fi
+if [ "$mode" = "extra" ]; then
+  echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"},{"name":"plugin:docs:same","status":"connected"}]}'
+  sleep 30
 fi
 echo '{"type":"system","subtype":"init","session_id":"'"\${FAKE_CLAUDE_SESSION:-cli-sess-1}"'","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
 case "$mode" in

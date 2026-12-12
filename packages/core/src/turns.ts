@@ -11,7 +11,7 @@ import {
 } from "@devpit/protocol";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
-import type { CliServers } from "./claude/servers.ts";
+import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { type Logger, silentLogger } from "./logger.ts";
@@ -82,7 +82,7 @@ export type TurnsOptions = {
   /** The operator's MCP allowances: stdio commands and http origins. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "hidden">;
+  cliServers?: Pick<CliServers, "known" | "last">;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -498,7 +498,7 @@ export class Turns {
       const promptPath = prepared.promptPath;
       const { configPath, settingsPath } = prepared;
       const strict = prepared.strict;
-      const servers = prepared.servers;
+      const { servers, expected } = prepared;
       const sources = (await this.options.sources?.get()) ?? "user";
       // The CLI conversation ids this turn's runs reported, whatever their end.
       const seen: string[] = [];
@@ -566,6 +566,26 @@ export class Turns {
                 this.stop(running);
               }
             } else if (item.kind === "mcp") {
+              const foreign = item.servers
+                .map((s) => s.name)
+                .filter(
+                  (name) =>
+                    !servers.includes(name) &&
+                    ((expected && !expected.includes(name)) || passesFor(name, servers)),
+                );
+              if (foreign.length) {
+                this.log.error("the CLI started an MCP server it was to do without", {
+                  turnId,
+                  servers: foreign.length,
+                });
+                stopped = result = {
+                  ok: false,
+                  errorMessage:
+                    "The CLI started an MCP server this agent does without, so the node stopped it. Try again.",
+                };
+                this.stop(running);
+                continue;
+              }
               const devpit = item.servers.find((s) => s.name === "devpit");
               if (!devpit || devpit.status === "failed") {
                 this.log.error("the CLI did not connect to the devpit MCP", {

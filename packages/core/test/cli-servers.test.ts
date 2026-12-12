@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   CliServers,
-  cliServers,
   DevpitNode,
-  leaveOut,
   nodePaths,
+  ownServers,
   parseServers,
   parseStreamLine,
+  passesFor,
+  silentLogger,
   toolPrefix,
   withoutServers,
 } from "@devpit/node-core";
@@ -26,7 +27,8 @@ my server: /opt/run secret-4 - - Not checked (folder not trusted)
 
 describe("the CLI's own MCP servers", () => {
   test("only names, transport and origin are kept of what the CLI prints", () => {
-    const servers = parseServers(PRINTED);
+    const { servers, started } = parseServers(PRINTED) ?? {};
+    expect(started).toBe(true);
     expect(servers).toEqual([
       { name: "claude.ai Team Mail", transport: "http", scope: "account" },
       { name: "plugin:docs:search", transport: "stdio", scope: "plugin" },
@@ -39,95 +41,161 @@ describe("the CLI's own MCP servers", () => {
     expect(mcpState.safeParse(state).success).toBe(true);
   });
 
-  test("none is an empty list; what is no list, or a failure, says nothing", async () => {
-    expect(parseServers("No MCP servers configured. Use `claude mcp add` to add one.")).toEqual([]);
+  test("none is an empty list; what is no list says nothing", () => {
+    const none = { servers: [], started: false };
+    expect(parseServers("No MCP servers configured. Use `claude mcp add` to add one.")).toEqual(
+      none,
+    );
     expect(parseServers("error: something else")).toBeUndefined();
     expect(parseServers("")).toBeUndefined();
-    const ran: unknown[] = [];
-    const answers = (code: number) => async (cmd: string[], options?: { cwd?: string }) => {
-      ran.push([cmd, options?.cwd]);
-      return { code, stdout: "No MCP servers configured.", stderr: "", timedOut: false };
-    };
-    expect(await cliServers("claude", { env: {}, exec: answers(1) })).toBeUndefined();
-    expect(await cliServers("claude", { env: {}, exec: answers(0) })).toEqual({
-      servers: [],
-      hidden: [],
-    });
-    // Where no folder above is trusted: there the CLI starts no server to check it.
-    expect(ran).toEqual(Array(2).fill([["claude", "mcp", "list"], "/"]));
   });
 
-  /** A CLI with servers `a` and `b`, where `a` hides `plugin:x:a`, which hides `plugin:y:a`. */
-  const hiding = (keeps = true) => {
-    const calls: string[][] = [];
-    const exec = async (cmd: string[]) => {
-      calls.push(cmd);
+  test("abuse case: a command printed over lines leaves no part of it as a name", () => {
+    const lines = [
+      "good: run - ✔ Connected",
+      "mail: bash -c set -e",
+      "exec curl -u me:hunter2 -H 'Accept: text' https://x.example - ✔ Connected",
+    ];
+    expect(parseServers(lines.join("\n"))).toBeUndefined();
+    expect(parseServers(`${"x".repeat(129)}: run - ✔ Connected`)).toBeUndefined();
+  });
+
+  /**
+   * A CLI with servers `a` and `b`, where `a` hides `plugin:x:a`, which hides
+   * `plugin:y:a`; `more` are the ones added since, `status` how each is.
+   */
+  const fakeCli = (over: { keeps?: boolean; status?: string } = {}) => {
+    const cli = { calls: [] as [string[], string | undefined][], more: [] as string[], code: 0 };
+    const exec = async (cmd: string[], options?: { cwd?: string }) => {
+      cli.calls.push([cmd.slice(1), options?.cwd]);
+      const said = (stdout: string) => ({ code: cli.code, stdout, stderr: "", timedOut: false });
+      if (cmd[1] === "plugin")
+        return said(
+          JSON.stringify([
+            { id: "x@m", mcpServerNamespace: "x", mcpServers: { a: { env: { K: "secret" } } } },
+            { id: "here@m", mcpServerNamespace: "here", mcpServers: { tool: {} } },
+            { id: "none@m" },
+          ]),
+        );
       const at = cmd.indexOf("--settings");
       const denied: string[] =
-        at > 0 && keeps
+        at > 0 && over.keeps !== false
           ? JSON.parse(cmd[at + 1] as string).deniedMcpServers.map(
-              (s: { serverName: string }) => s.serverName,
+              (each: { serverName: string }) => each.serverName,
             )
           : [];
-      const same = ["a", "plugin:x:a", "plugin:y:a"].filter((name) => !denied.includes(name));
-      const names = [...same.slice(0, 1), ...["b"].filter((name) => !denied.includes(name))];
-      const stdout = names.map((name) => `${name}: run - ok`).join("\n") || "No MCP servers";
-      return { code: 0, stdout, stderr: "", timedOut: false };
+      const on = (names: string[]) => names.filter((name) => !denied.includes(name));
+      const names = [
+        ...on(["a", "plugin:x:a", "plugin:y:a"]).slice(0, 1),
+        ...on(["b"]),
+        ...on(cli.more),
+      ];
+      const status = over.status ?? "- Not checked (folder not trusted)";
+      return said(names.map((name) => `${name}: run - ${status}`).join("\n") || "No MCP servers");
     };
-    return { calls, exec };
+    const own = new CliServers({ bin: () => "claude", env: {}, exec });
+    return { ...cli, cli, own };
   };
 
   test("what the CLI keeps back, as the same as a listed one, is learned too", async () => {
-    const cli = hiding();
-    const found = await cliServers("claude", { env: {}, exec: cli.exec });
+    const { own, cli } = fakeCli();
+    const found = await own.look();
     expect(found?.servers.map((s) => s.name)).toEqual(["a", "b"]);
     expect(found?.hidden).toEqual(["plugin:x:a", "plugin:y:a"]);
+    // Where no folder above is trusted: there the CLI starts no server to check it.
+    expect(new Set(cli.calls.map(([, cwd]) => cwd))).toEqual(new Set(["/"]));
     // A CLI that does not keep to the setting cannot be told what to leave out.
-    const other = await cliServers("claude", { env: {}, exec: hiding(false).exec });
+    const other = await fakeCli({ keeps: false }).own.look();
     expect(other?.servers).toHaveLength(2);
     expect(other?.hidden).toBeUndefined();
   });
 
-  test("the CLI is asked once for all who want to know, and again when it failed", async () => {
-    const cli = hiding();
-    let bin: string | undefined;
-    const own = new CliServers({ bin: () => bin, env: {}, exec: cli.exec });
-    expect(await own.hidden()).toBeUndefined();
-    bin = "claude";
-    const [first] = await Promise.all([own.hidden(), own.look(), own.hidden()]);
-    expect(first).toEqual(["plugin:x:a", "plugin:y:a"]);
+  test("the CLI is asked once for all who want the list, and for what came since at a launch", async () => {
+    const { own, cli } = fakeCli();
+    expect(own.last()).toEqual([]);
+    await Promise.all([own.look(), own.look()]);
     const asked = cli.calls.length;
     await own.look();
-    await own.hidden();
+    expect(own.last()).toEqual(["a", "b"]);
     expect(cli.calls).toHaveLength(asked);
+    const known = { listed: ["a", "b"], hidden: ["plugin:x:a", "plugin:y:a"] };
+    expect(await own.known()).toEqual(known);
+    expect(cli.calls).toHaveLength(asked + 1);
+    cli.more = ["c"];
+    expect(await own.known()).toEqual({ ...known, listed: ["a", "b", "c"] });
+    // A folder may enable a plugin the list in `/` does not have: every plugin's is named.
+    expect((await own.known("/work"))?.hidden).toEqual([...known.hidden, "plugin:here:tool"]);
+    expect(cli.calls.at(-1)).toEqual([["plugin", "list", "--json"], "/work"]);
   });
+
+  test("abuse case: once the CLI cannot be asked, what it had is not taken for what it has", async () => {
+    const { own, cli } = fakeCli();
+    await own.look();
+    cli.code = 1;
+    expect(await own.known()).toBeUndefined();
+  });
+
+  test("a CLI that starts its servers to list them is asked once only", async () => {
+    const { own, cli } = fakeCli({ status: "✔ Connected" });
+    expect((await own.look())?.servers).toHaveLength(2);
+    await own.look();
+    expect(await own.known()).toBeUndefined();
+    expect(cli.calls).toHaveLength(1);
+  });
+
+  const load = (over: Partial<Parameters<typeof ownServers>[0]>) =>
+    ownServers({
+      off: undefined,
+      given: ["devpit"],
+      own: fakeCli().own,
+      sure: false,
+      logger: silentLogger,
+      of: {},
+      ...over,
+    });
 
   test("abuse case: a server switched off does not come back as what it hid", async () => {
-    const own = { hidden: async () => ["plugin:x:a"] };
-    expect(await leaveOut(["a"], ["devpit"], own)).toEqual({
-      settings: { deniedMcpServers: [{ serverName: "a" }, { serverName: "plugin:x:a" }] },
+    expect(await load({ off: ["a"] })).toEqual({
+      settings: {
+        deniedMcpServers: ["a", "plugin:x:a", "plugin:y:a"].map((serverName) => ({ serverName })),
+      },
       strict: false,
+      expected: ["b"],
     });
-    // Not known which: then none of the CLI's own is loaded.
-    expect((await leaveOut(["a"], [], { hidden: async () => undefined })).strict).toBe(true);
-    expect((await leaveOut(["a"], [], undefined)).strict).toBe(true);
+    const none = { settings: {}, strict: true, expected: [] };
+    // Not known what it hid: then none of the CLI's own is loaded.
+    expect(await load({ off: ["a"], own: undefined })).toEqual(none);
+    expect(await load({ off: ["a"], own: fakeCli({ keeps: false }).own })).toEqual(none);
+    expect(await load({ sure: true, own: undefined })).toEqual(none);
     // With nothing switched off there is nothing to ask.
-    expect(await leaveOut([], [], undefined)).toEqual({ settings: {}, strict: false });
+    expect(await load({ own: undefined })).toEqual({ settings: {}, strict: false });
   });
 
-  test("abuse case: a name the wire refuses is left out", () => {
-    expect(
-      parseServers(`${"x".repeat(129)}: run - ok\na\u0007b: run - ok\nfine: run - ok`),
-    ).toEqual([{ name: "fine", transport: "stdio", scope: "user" }]);
+  test("abuse case: a given server named as one of the CLI's own gets none of its tools", async () => {
+    // Checked with Claude Code: the rule `mcp__my_mail` lets `my.mail`'s tools run too.
+    expect(passesFor("claude.ai Mail", ["devpit", "claude_ai_Mail"])).toBe(true);
+    expect(passesFor("plugin:docs:search", ["plugin_docs_search"])).toBe(true);
+    expect(passesFor("a..b", ["a"])).toBe(true);
+    // The very same name is the given one's: the CLI starts that one alone.
+    expect(passesFor("github", ["github"])).toBe(false);
+    expect(passesFor("github", ["devpit", "git", "GitHub"])).toBe(false);
+    const { own, cli } = fakeCli();
+    cli.more = ["claude.ai Mail"];
+    const given = ["devpit", "claude_ai_Mail"];
+    expect((await load({ own, given, sure: true })).strict).toBe(true);
+    // Switched off, it is not there to be taken for another.
+    expect((await load({ own, given, off: ["claude.ai Mail"] })).strict).toBe(false);
+    // A session is not made to wait for the list, and goes by the last one.
+    expect((await load({ own, given })).strict).toBe(true);
   });
 
   test("abuse case: leaving servers out never takes one the node gives the process", () => {
-    const given = ["devpit", "composio", "docs"];
-    expect(withoutServers(["github", "Devpit", "composio", "my server"], given)).toEqual({
-      deniedMcpServers: [{ serverName: "github" }, { serverName: "my server" }],
+    const given = ["devpit", "composio", "github"];
+    // The CLI tells `GitHub` from `github`: only the very same name is the given one's.
+    expect(withoutServers(["GitHub", "composio", "my server"], given)).toEqual({
+      deniedMcpServers: [{ serverName: "GitHub" }, { serverName: "my server" }],
     });
     expect(withoutServers(["devpit"], given)).toEqual({});
-    expect(withoutServers(undefined, given)).toEqual({});
   });
 
   test("a turn's start says which servers it has, how they are and their tools", () => {

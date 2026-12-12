@@ -19,7 +19,7 @@ import {
   Turns,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import type { ConnectionServer, SessionStart, TurnStart } from "@devpit/protocol";
+import type { ApprovalKey, ConnectionServer, SessionStart, TurnStart } from "@devpit/protocol";
 import { writePrivateFile } from "../src/files.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaude } from "./fake-claude.ts";
@@ -33,6 +33,8 @@ let root: string;
 let cloud: FakeCloud;
 let service: FakeConnections;
 let signer: ReturnType<typeof approvalSigner>;
+/** The keys the cloud names, when not the one that signs. */
+let named: ApprovalKey[] | undefined;
 let node: DevpitNode;
 let mcp: McpServer;
 let approvals: Approvals;
@@ -103,9 +105,10 @@ beforeEach(async () => {
   waitMs = 300;
   service = new FakeConnections();
   signer = approvalSigner();
+  named = undefined;
   cloud = new FakeCloud({
     relay: (req) => service.answer(req),
-    approvalKeys: () => [signer.key],
+    approvalKeys: () => named ?? [signer.key],
   });
   await newNode();
 });
@@ -224,6 +227,18 @@ describe("a connection's tools", () => {
     for (const said of [text, logged.join("\n")])
       for (const secret of [service.token, "/relay/"]) expect(said).not.toContain(secret);
     expect(logged.join("\n")).not.toContain("send it now");
+  });
+
+  test("abuse case: no part of the address is told, its query and property names included", async () => {
+    const server = servers()[0] as ConnectionServer;
+    const url = `${server.url}?key=k-secret`;
+    const token = mcp.grant({ category: "assistant", accountId: "acc1", agentId: "ag1" });
+    mcp.connect(token, [{ ...server, url }]);
+    const text = `${url} key=k-secret`;
+    service.result = { content: [{ type: "text", text, [service.token]: { [url]: 1 } }] };
+    const said = JSON.stringify(await ask(token, "tools/call", { name: "GMAIL_FETCH" }));
+    expect(said).toContain("[hidden]");
+    for (const secret of [service.token, "/relay/", "k-secret"]) expect(said).not.toContain(secret);
   });
 
   test("a slow answer is not cut short, over either listener", async () => {
@@ -503,6 +518,20 @@ describe("the approvals a node takes", () => {
     expect(await approvals.keys.trust([next.key.publicKey])).toEqual([signer.key, next.key]);
     expect(await approvals.keys.offer("n1", [next.key])).toBe("trusted");
     expect(await tries()).toBe(true);
+  });
+
+  test("abuse case: a welcome that names no key withdraws them all", async () => {
+    cloud.send(signer.grant({ uses: 5 }));
+    await settled();
+    expect(await tries()).toBe(false);
+    named = [];
+    await restart();
+    expect(await tries()).toBe(true);
+    expect((await approvals.keys.get())?.keys).toEqual([]);
+    // And none named at first is no first key: the one that comes is.
+    expect(await approvals.keys.offer("n2", [])).toBe("trusted");
+    expect(await approvals.keys.offer("n2", [signer.key])).toBe("trusted");
+    expect((await approvals.keys.get())?.keys).toEqual([signer.key]);
   });
 
   test("a key the cloud no longer names is out, with no word of the operator's", async () => {

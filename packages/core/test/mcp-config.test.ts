@@ -416,6 +416,7 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
       commands,
       nodeId: "n1",
       dir: home.home,
+      cliServers: { last: () => [], known: async () => ({ listed: [], hidden: [] }) },
       profile: profile(servers, loadCliServers),
     });
 
@@ -438,12 +439,15 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
         commands,
         nodeId: "n1",
         dir: home.home,
-        cliServers: { hidden: async () => ["plugin:x:same"] },
+        cliServers: {
+          last: () => [],
+          known: async () => ({ listed: ["my server", "other"], hidden: ["plugin:x:same"] }),
+        },
         profile: { servers: [], loadCliServers, cliServersOff },
       });
     const prepared = await off(true, ["my server", "devpit"]);
     const path = prepared.settingsPath as string;
-    expect(prepared.strict).toBe(false);
+    expect(prepared).toMatchObject({ strict: false, expected: ["other"] });
     expect(await Bun.file(path).json()).toEqual({
       deniedMcpServers: [{ serverName: "my server" }, { serverName: "plugin:x:same" }],
     });

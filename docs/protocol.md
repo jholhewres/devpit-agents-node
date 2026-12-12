@@ -198,8 +198,9 @@ from running code or moving secrets on its own (ADR-0003):
   session, always. A name the process gets from the profile, from connections or
   devpit's own stays.
   What the CLI would start in the place of one left out (a plugin's copy of it) is
-  left out too; when the node could not learn which, the process loads none of
-  the CLI's own.
+  left out too; when the node cannot tell which, the process loads none of the
+  CLI's own. Nor does it when a server it is given could be taken for one of them
+  (`claude_ai_Mail` for `claude.ai Mail`).
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or
