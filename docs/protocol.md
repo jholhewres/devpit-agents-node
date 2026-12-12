@@ -132,8 +132,8 @@ done with the result. The node only reasons over the items, for a cloud it
 announced `nanobots` to.
 
 - Each run is one CLI process with the order's `model` and nothing else: no
-  tool, no MCP server, none of the operator's settings, no memory, an empty
-  folder. The node stops one whose CLI says it started with more
+  tool but those the order brings (below), no MCP server of the operator's, none
+  of their settings, no memory, an empty folder. The node stops one whose CLI says it started with more
   (`not_isolated`).
 - `items` (50 at most, 256 KiB of JSON) are data. `instruction` is the
   operator's. The items of a `result` hold exactly the `fields` asked for, every
@@ -152,6 +152,26 @@ announced `nanobots` to.
 - Other errors: `cli_missing`, `cli_error`, `node_error`. No message quotes an
   item, an answer or the CLI.
 - An agent hears of a result as input from the source `nanobot`: data.
+
+**Tools of a run.** None, unless the order brings `tools`; then only those, and
+every other one is refused, the CLI's own included. Each kind is a capability of
+its own, announced by a node where it works.
+
+- `nanobots.web`: `tools.web` lets the run search the web and open pages.
+  `since` asks for what was published from then on. A page is opened by the
+  node, over http(s), never at an address of the computer or of a private
+  network, after a redirect either. Nothing private goes with it: an order with
+  `web` and `items`, `answers` or `services` ends with `web_with_private`, and
+  such a run never ends with `ask`. `no_web`: the CLI here cannot search.
+- `nanobots.services`: `tools.services` is one MCP server of the cloud's, with a
+  token for this run, and the names of the tools it may call. The node forwards
+  only those, and only the ones that read. `service_unreachable`: the server did
+  not answer.
+- What a run with `web` gives as a link is an address it saw; any other is "".
+- `limits` are `calls` (20), `seconds` (600) and `tokens` (200,000). At one the
+  run is told to answer with what it has, and `nanobot.done` names it in
+  `reached`. `calls` there counts each tool's calls, never what went in or out:
+  `web_search` and `web_open` for the web, a service's tool by its own name.
 
 ### A full node (since 1.2)
 

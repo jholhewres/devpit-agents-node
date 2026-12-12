@@ -384,7 +384,13 @@ export const agentScope = z.discriminatedUnion("kind", [
 ]);
 export type AgentScope = z.infer<typeof agentScope>;
 
-/** Cloud → node: run one agent turn. */
+/** One MCP server of the cloud's that stands for outside services. */
+export const connectionServer = z.object({
+  name: connectionName,
+  url: plainUrl,
+  token: z.string().regex(/^[A-Za-z0-9._~+/=-]{16,256}$/),
+});
+
 /**
  * Since 1.2: the outside services the agent may use, as MCP servers of the
  * cloud's, which holds the services' keys. `token` is for this agent and this
@@ -393,19 +399,14 @@ export type AgentScope = z.infer<typeof agentScope>;
  * `connections`.
  */
 export const connections = z
-  .array(
-    z.object({
-      name: connectionName,
-      url: plainUrl,
-      token: z.string().regex(/^[A-Za-z0-9._~+/=-]{16,256}$/),
-    }),
-  )
+  .array(connectionServer)
   .max(4)
   .refine((all) => new Set(all.map((c) => c.name.toLowerCase())).size === all.length, {
     message: "duplicate server name",
   });
-export type ConnectionServer = z.infer<typeof connections>[number];
+export type ConnectionServer = z.infer<typeof connectionServer>;
 
+/** Cloud → node: run one agent turn. */
 export const turnStart = message("turn.start", {
   turnId: entityId,
   taskId: entityId.optional(),

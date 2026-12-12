@@ -4,6 +4,7 @@ import {
   decodeNodeToCloud,
   isToolName,
   NANOBOT_ITEMS_BYTES,
+  NANOBOT_LIMITS,
   NANOBOT_TOOLS,
 } from "@devpit/protocol";
 import messages from "./fixtures/messages.json";
@@ -41,6 +42,53 @@ describe("NanoBots (since 1.2)", () => {
     });
     for (const outcome of [{ kind: "run", command: "ls" }, { kind: "ask" }, "done"])
       expect(node({ outcome })).toMatchObject({ ok: false });
+  });
+
+  const services = {
+    name: "composio",
+    url: "https://agents.devpit.app/relay/nanobots/composio",
+    token: "t".repeat(32),
+    tools: ["GMAIL_FETCH_EMAILS"],
+  };
+
+  test("a run brings the tools it may use, and one without them has none", () => {
+    expect(cloud({})).toMatchObject({ ok: true });
+    for (const tools of [
+      {},
+      { web: true },
+      { web: true, since: "2026-12-12T00:00:00Z" },
+      { services },
+      // Refused by the node, which says why: a message that cannot be read is never answered.
+      { web: true, services },
+    ])
+      expect(cloud({ tools })).toMatchObject({ ok: true, message: { tools } });
+    for (const tools of [
+      { web: "yes" },
+      { web: false },
+      { web: true, since: "yesterday" },
+      { services: { ...services, tools: [] } },
+      { services: { ...services, tools: Array(41).fill("A") } },
+      { services: { ...services, tools: ["a tool"] } },
+      { services: { ...services, token: "short" } },
+      { services: { ...services, name: "devpit" } },
+      { services: { ...services, url: "https://user:pass@agents.devpit.app/mcp" } },
+    ])
+      expect(cloud({ tools })).toMatchObject({ ok: false });
+  });
+
+  test("a run's limits stay in their range, and those left out are the node's", () => {
+    expect(cloud({ limits: { calls: 5 } })).toMatchObject({ ok: true });
+    expect(cloud({ limits: NANOBOT_LIMITS })).toMatchObject({ ok: true });
+    for (const limits of [{ calls: 0 }, { calls: 61 }, { seconds: 601 }, { tokens: 500_001 }])
+      expect(cloud({ limits })).toMatchObject({ ok: false });
+  });
+
+  test("the end of a run says what it called and which limit it came to, no more", () => {
+    const calls = [{ tool: "web_search", ok: 3, failed: 1 }];
+    expect(node({ reached: ["calls"], calls })).toMatchObject({ ok: true });
+    expect(node({ reached: ["money"] })).toMatchObject({ ok: false });
+    const told = node({ calls: [{ ...calls[0], args: { query: "private" } }] });
+    expect(JSON.stringify(told)).not.toContain("private");
   });
 
   test("no session has the agents' tools, and they take nothing they do not name", () => {
