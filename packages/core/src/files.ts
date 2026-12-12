@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import {
@@ -9,7 +10,6 @@ import {
   readFile,
   readlink,
   rename,
-  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -159,7 +159,15 @@ const PROFILE_ENTRIES = [
   "plugins/known_marketplaces.json",
 ];
 /** Folders whose own entries are scripts it runs or text it follows; each entry is checked, not what is deeper. */
-const PROFILE_FOLDERS = ["hooks", "skills", "commands", "agents", "rules", "output-styles"];
+const PROFILE_FOLDERS = [
+  "hooks",
+  "skills",
+  "commands",
+  "agents",
+  "rules",
+  "output-styles",
+  "shell-snapshots",
+];
 
 /**
  * Refuses a Claude Code profile another account could change: the CLI runs the
@@ -260,35 +268,31 @@ export async function writePrivateFile(path: string, data: string): Promise<void
   await rename(tmp, target);
 }
 
-/** A lock older than this was left by a process that ended: what it guards takes milliseconds. */
-const LOCK_MS = 10_000;
+/** How long one waits for another to be done: what it guards takes milliseconds. */
+const ALONE_MS = 20_000;
 
 /**
  * Runs a read, a decision and a write of one of the node's files while no
- * other process of the node does, so that neither undoes the other's.
+ * other process of the node does, so that neither undoes the other's. The
+ * lock is SQLite's on an empty file: the system lets go of it when its
+ * process ends, however it does, so none is ever left to be taken over.
  */
 export async function alone<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const lock = join(await privateDir(dirname(path)), `${basename(path)}.lock`);
-  const deadline = Date.now() + 2 * LOCK_MS;
-  for (;;) {
-    try {
-      await writeFile(lock, "", { mode: 0o600, flag: "wx" });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const since = (await lstat(lock).catch(() => undefined))?.mtimeMs;
-    if (since !== undefined && Math.abs(Date.now() - since) > LOCK_MS) {
-      await rm(lock, { force: true });
-      continue;
-    }
-    if (Date.now() > deadline) throw new Error(`${path} is being changed by another process.`);
-    await Bun.sleep(10 + Math.random() * 20);
-  }
+  const lock = new Database(join(await privateDir(dirname(path)), `${basename(path)}.lock`));
   try {
+    for (const deadline = Date.now() + ALONE_MS; ; ) {
+      try {
+        lock.exec("BEGIN EXCLUSIVE");
+        break;
+      } catch (error) {
+        if (!(error as { code?: string }).code?.startsWith("SQLITE_BUSY")) throw error;
+        if (Date.now() > deadline) throw new Error(`${path} is being changed by another process.`);
+      }
+      await Bun.sleep(10 + Math.random() * 20);
+    }
     return await work();
   } finally {
-    await rm(lock, { force: true });
+    lock.close();
   }
 }
 

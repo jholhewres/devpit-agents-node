@@ -66,6 +66,7 @@ async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
   );
   // The sessions closed before belong to that pairing too.
   await rm(ctx.paths.closedSessions, { force: true });
+  await rm(ctx.paths.ranTurns, { force: true });
   const sessions = closed.filter(Boolean).length;
   const unsure = closed.length - sessions;
   return { sessions, unsure, ...(still.length ? { still: still.join(",") } : {}) };
@@ -120,14 +121,10 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
     warnings.push(
       `The token of the pairing this replaces${existing ? ` (node ${existing.nodeId})` : ""} was not revoked: ${kept}. Revoke that computer in devpit Agents, under Computers.`,
     );
-  if (options.name) {
-    try {
-      const settings = new SettingsStore(ctx.paths.settings);
-      await settings.load();
-      await settings.setName(options.name);
-    } catch (error) {
-      warnings.push(`Paired, but the name was not saved: ${(error as Error).message}`);
-    }
+  try {
+    await new SettingsStore(ctx.paths.settings, result.credentials.nodeId).begin(options.name);
+  } catch (error) {
+    warnings.push(`Paired, but the name was not saved: ${(error as Error).message}`);
   }
   return { ...result, ...(warnings.length ? { warning: warnings.join("\n") } : {}) };
 }

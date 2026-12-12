@@ -11,12 +11,12 @@ beforeEach(async () => {
 afterEach(() => dir.cleanup());
 
 test("devflow h4: the settings file never holds a name settings.state cannot carry", async () => {
-  const store = new SettingsStore(join(dir.home, "settings.json"));
+  const store = new SettingsStore(join(dir.home, "settings.json"), "n1");
   await store.load();
   let saved = true;
   try {
     // U+202E (right-to-left override): accepted by the stored schema, refused by the wire's name(64).
-    await store.setName("desk\u202Egnp");
+    await store.begin("desk\u202Egnp");
   } catch {
     saved = false;
   }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writePrivateFile } from "@devpit/node-core";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
 const TOKEN = "tok_SECRET_q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2";
@@ -143,4 +144,15 @@ test("a command that finds the token open to other accounts says so, and closes 
   expect(said).not.toContain(TOKEN);
   expect((await stat(file)).mode & 0o777).toBe(0o600);
   expect(status()).not.toContain("could read this file");
+});
+
+test("pairing starts the settings over, and keeps the computer's name", async () => {
+  const settings = join(home, "settings.json");
+  const old = { version: 9007199254740991, name: "desk", limits: { maxSessions: 1 } };
+  await writePrivateFile(settings, JSON.stringify(old));
+  expect((await pairCli(cloudFlag())).code).toBe(0);
+  const kept = await Bun.file(settings).json();
+  expect(kept).toMatchObject({ version: 0, name: "desk" });
+  expect(kept.nodeId).toBeString();
+  expect(kept.limits).toBeUndefined();
 });

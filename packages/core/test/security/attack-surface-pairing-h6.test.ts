@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { nodePaths, SettingsStore, saveCredentials, unpair } from "@devpit/node-core";
+import {
+  nodePaths,
+  SettingsStore,
+  saveCredentials,
+  unpair,
+  writePrivateFile,
+} from "@devpit/node-core";
 import { tempHome } from "../helpers.ts";
 
 test("surface-pairing-h6: one cloud's settings version does not lock out the next pairing", async () => {
@@ -28,6 +34,26 @@ test("surface-pairing-h6: one cloud's settings version does not lock out the nex
       applied,
       "devflow-hole h6: the old cloud's version still blocks the next account's settings",
     ).toBe(true);
+  } finally {
+    await home.cleanup();
+  }
+});
+
+test("surface-pairing-h6: nor does a file from before 0.3.1, which names no pairing", async () => {
+  const home = await tempHome();
+  try {
+    const { settings } = nodePaths(join(home.home, "node"));
+    const old = { version: Number.MAX_SAFE_INTEGER, name: "studio", limits: { maxSessions: 1 } };
+    await writePrivateFile(settings, JSON.stringify(old));
+    // Updated without pairing again: it is this pairing's.
+    const updated = new SettingsStore(settings, "n1");
+    await updated.load();
+    expect(updated.version).toBe(old.version);
+    await writePrivateFile(settings, JSON.stringify(old));
+    await new SettingsStore(settings, "n2").begin();
+    const next = new SettingsStore(settings, "n2");
+    await next.load();
+    expect([next.version, next.name, next.limits.maxSessions]).toEqual([0, "studio", 8]);
   } finally {
     await home.cleanup();
   }

@@ -83,9 +83,14 @@ export class SettingsStore {
     };
   }
 
-  /** Keeps the name the operator gave at pairing; a later settings.set from the web still wins. */
-  async setName(name: string): Promise<void> {
-    await this.save(stored.parse({ ...this.value, name }));
+  /**
+   * Starts over for a new pairing: what another one set does not count. The
+   * name stays, or is the one the operator gave; a later settings.set still wins.
+   */
+  async begin(given?: string): Promise<void> {
+    const held = stored.safeParse(await readJson(this.path).catch(() => undefined));
+    const name = given ?? (held.success ? held.data.name : undefined);
+    await this.save(stored.parse({ nodeId: this.nodeId, version: 0, ...(name ? { name } : {}) }));
   }
 
   /** Applies a change only when its version is newer; returns whether it did. */
