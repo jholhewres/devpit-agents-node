@@ -396,6 +396,32 @@ describe("boundaries", () => {
     }
   });
 
+  test("session.state may say what stopped the last turn (since 1.2); what it cannot know is `unknown`", () => {
+    const state = { ...messages.nodeToCloud["session.state"], state: "idle" };
+    const at = "2026-12-12T21:22:50.465Z";
+    for (const interrupted of [
+      { at, by: "operator", via: "web", code: "key" },
+      { at, by: "operator", via: "computer", code: "key" },
+      { at, by: "unknown", code: "unknown" },
+      { at, by: "cli", code: "a_later_code" },
+    ]) {
+      const read = decodeNodeToCloud(JSON.stringify({ ...state, interrupted }));
+      expect(read).toMatchObject({ ok: true, message: { interrupted } });
+    }
+    for (const interrupted of [
+      { at, by: "unknown" },
+      { at, by: "node", code: "key" },
+      { at, by: "operator", via: "phone", code: "key" },
+      { at: "just now", by: "unknown", code: "unknown" },
+      { by: "unknown", code: "unknown" },
+      { at, by: "unknown", code: "" },
+      { at, by: "unknown", code: "x".repeat(41) },
+    ]) {
+      const read = decodeNodeToCloud(JSON.stringify({ ...state, interrupted }));
+      expect(read).toMatchObject({ ok: false });
+    }
+  });
+
   test("session.state may carry the open permission prompt and session.answer answers it (since 1.2); abuse shapes are refused", () => {
     const state = messages.nodeToCloud["session.state"];
     const answer = messages.cloudToNode["session.answer"];

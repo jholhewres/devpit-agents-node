@@ -762,15 +762,33 @@ export const sessionRead = message("session.read", {
 
 export const sessionStateKind = z.enum(["starting", "busy", "idle", "waiting", "ended", "error"]);
 
-/** Node → cloud: a session's state changed. */
+/**
+ * Since 1.2: why a session's last turn stopped before its end. `by` is what the
+ * node can tell, and `unknown` when it cannot: never a guess.
+ */
+export const sessionInterrupted = z.object({
+  at: instant,
+  by: z.enum(["operator", "agent", "cli", "unknown"]),
+  /** Where the operator's key came from: the web, or a terminal on the computer itself. */
+  via: z.enum(["web", "computer"]).optional(),
+  /** What stopped it, as a code. Known today: `key` and `unknown`. More may come. */
+  code: name(40),
+});
+
+/**
+ * Node → cloud: a session's state, or its level, changed. Sent too for every
+ * open session after each `welcome`.
+ */
 export const sessionState = message("session.state", {
   sessionId: entityId,
   state: sessionStateKind,
   /** What the CLI waits on, from its screen: data. */
   question: text(4000).optional(),
   error: errorInfo.optional(),
-  /** Since 1.2: the level the session runs at. */
+  /** Since 1.2: the level the session runs at, which the operator may change while it runs. */
   permission: permissionLevel.optional(),
+  /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
+  interrupted: sessionInterrupted.optional(),
   /** Since 1.2: the permission prompt it waits on, while the screen shows one. */
   ask: sessionAsk.optional(),
   /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */
