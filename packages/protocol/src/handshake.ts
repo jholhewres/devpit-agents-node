@@ -32,6 +32,11 @@ export const welcome = message("welcome", {
    * nothing changes.
    */
   approvalKeys: z.array(approvalKey).max(4).optional(),
+  /**
+   * Since 1.2: the public IP address the cloud sees this connection come from.
+   * The node opens no page there for a NanoBot: it is the operator's own router's.
+   */
+  address: z.union([z.ipv4(), z.ipv6()]).optional(),
   /** Since 1.2: what this cloud understands beyond 1.1, as the node's own in hello: `queue`. */
   capabilities: capabilities.optional(),
 });

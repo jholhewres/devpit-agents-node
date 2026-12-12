@@ -32,7 +32,8 @@
           "publicKey": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         }
       ],
-      "capabilities": ["queue"]
+      "capabilities": ["queue"],
+      "address": "198.51.100.7"
     },
     "refused": {
       "v": 1,
