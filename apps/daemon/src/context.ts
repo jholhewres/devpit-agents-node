@@ -1,12 +1,14 @@
 import {
   defaultHome,
   loadConfig,
+  loadCredentials,
   NODE_ENVS,
   type NodeConfig,
   type NodeEnv,
   type NodePaths,
   nodeEnv,
   nodePaths,
+  PRODUCTION_CLOUD_URL,
 } from "@devpit/node-core";
 
 /** What every command gets: where the node lives, its config and its output streams. */
@@ -49,7 +51,16 @@ export async function createContext(
   const which = nodeEnv(named);
   if (!which) throw new Error(`Unknown environment: use --env ${NODE_ENVS.join(" or --env ")}`);
   const paths = nodePaths(defaultHome(env, which));
-  return { env, nodeEnv: which, paths, config: await loadConfig(paths.config), out, err };
+  // One home named for both: a setting meant for the local test node would reach production's.
+  if (which === "dev" && env.DEVPIT_NODE_HOME) {
+    const paired = await loadCredentials(paths).catch(() => undefined);
+    if (paired?.cloud === PRODUCTION_CLOUD_URL)
+      throw new Error(
+        `${paths.home} (DEVPIT_NODE_HOME) is production's: give the dev node a home of its own.`,
+      );
+  }
+  const config = await loadConfig(paths.config);
+  return { env, nodeEnv: which, paths, config, out, err };
 }
 
 export type Command = (args: string[], ctx: CommandContext) => Promise<number>;

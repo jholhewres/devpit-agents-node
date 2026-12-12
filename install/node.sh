@@ -63,7 +63,9 @@ fi
 
 # What the node drives: tmux holds the sessions, git keeps project memory apart.
 missing=
-for tool in tmux git; do has "$tool" || missing="$missing $tool"; done
+tools="tmux git"
+case "$from" in "" | *://*) tools="$tools curl" ;; esac
+for tool in $tools; do has "$tool" || missing="$missing $tool"; done
 if [ -n "$missing" ]; then
   if [ "$(id -u)" = 0 ] && has apt-get; then
     say "Installing$missing..."
@@ -83,13 +85,8 @@ trap 'rm -rf "$scratch"' EXIT
 trap 'exit 1' INT TERM
 
 from_web() { # base, file
-  if has curl; then
-    curl -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/$2" "$1/$2"
-  elif has wget; then
-    wget -q --https-only -O "$scratch/$2" "$1/$2"
-  else
-    die "curl or wget is needed to download"
-  fi
+  has curl || die "curl is needed to download"
+  curl -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/$2" "$1/$2"
 }
 from_gh() { gh release download --repo "$REPO" --pattern "$1" --output "$scratch/$1" --clobber; }
 
@@ -117,8 +114,13 @@ mkdir "$scratch/version"
 mv "$scratch/$asset" "$scratch/version/devpit-node"
 chmod 755 "$scratch/version" "$scratch/version/devpit-node"
 [ "$("$scratch/version/devpit-node" --version)" = "$version" ] || die "the binary does not run here"
-rm -rf "$root/versions/$version"
-mv "$scratch/version" "$root/versions/$version"
+if [ -f "$root/versions/$version/devpit-node" ]; then
+  # Open sessions call this very file: it is replaced in one rename, never missing.
+  mv -f "$scratch/version/devpit-node" "$root/versions/$version/devpit-node"
+else
+  rm -rf "$root/versions/$version"
+  mv "$scratch/version" "$root/versions/$version"
+fi
 ln -sfn "versions/$version" "$scratch/current"
 mv -T "$scratch/current" "$root/current"
 ln -sfn "$root/current/devpit-node" "$bin/devpit-node"
@@ -134,6 +136,13 @@ if [ -n "$service" ]; then
   # The service looks for tmux, git and claude on the PATH it is installed with.
   PATH="$bin:$PATH" "$bin/devpit-node" --env "$env_name" service install
   [ "$(id -u)" = 0 ] && exit 0
+fi
+if [ "$(id -u)" = 0 ]; then
+  say ""
+  say "The node does not run as root: run it as an account of its own, for example"
+  say "  useradd --system --create-home --shell /bin/bash devpit-node"
+  say "  sudo -iu devpit-node $node pair, then $node run"
+  exit 0
 fi
 say ""
 say "Next:"

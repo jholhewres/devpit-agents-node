@@ -84,7 +84,8 @@ export function systemdUnit(
     "",
     "[Service]",
     "Type=simple",
-    ...(user ? [`User=${user}`] : []),
+    // Agents on a server never reach root through sudo or a setuid program.
+    ...(user ? [`User=${user}`, "NoNewPrivileges=yes"] : []),
     `ExecStart=${command.map((part) => systemdQuote(part, true)).join(" ")}`,
     ...Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`),
     "Restart=always",
@@ -112,6 +113,26 @@ const systemctl = (scope: Scope, ...args: string[]) => [
   ...(scope === "user" ? ["--user"] : []),
   ...args,
 ];
+
+/**
+ * What root passes to a command it runs as the node's account: agents run as
+ * that account too and can read its processes' environment, so never root's own.
+ */
+export function accountEnv(ctx: CommandContext): Record<string, string> {
+  return {
+    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    LANG: ctx.env.LANG || "C.UTF-8",
+  };
+}
+
+/** How systemd last saw an installed service's process end. */
+export async function lastEnd(ctx: CommandContext, state: ServiceState): Promise<string> {
+  const shown = await exec(
+    systemctl(state.scope, "show", state.unit, "-p", "Result", "-p", "ExecMainStatus"),
+    { env: ctx.env, timeoutMs: 10_000 },
+  ).catch(() => undefined);
+  return (shown?.stdout ?? "").trim().replace(/\s+/g, ", ");
+}
 
 async function step(ctx: CommandContext, cmd: string[]): Promise<boolean> {
   const result = await exec(cmd, { env: ctx.env, timeoutMs: 30_000 });
@@ -263,7 +284,7 @@ async function installSystem(ctx: CommandContext, named: string | undefined): Pr
   }
   const [binary = ""] = command;
   const reach = await exec(["runuser", "-u", user, "--", binary, "--version"], {
-    env: ctx.env,
+    env: accountEnv(ctx),
     cwd: "/",
     timeoutMs: 10_000,
   });

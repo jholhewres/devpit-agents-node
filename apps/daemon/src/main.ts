@@ -29,7 +29,7 @@ Commands:
   service <install|uninstall|status> Run the node as a service: your own (systemd --user),
                                      or with sudo a server's, under its own account
                                      (--user NAME for an existing one)
-  update [--check] [--from DIR|URL] [--force]
+  update [--check] [--from DIR|URL] [--force] [--no-rollback]
                                      Install the latest release and restart the service;
                                      goes back by itself when the new one does not come up
   secrets [list|set NAME [--for ORIGIN]|allow NAME ORIGIN|remove NAME]
@@ -76,6 +76,9 @@ const COMMANDS: Record<string, Command> = {
   permissions: permissionsCommand,
   update: updateCommand,
 };
+
+/** What would make a node of root's own. */
+const ROOTLESS = new Set(["run", "pair"]);
 
 export async function main(args: string[]): Promise<number> {
   const { argv, env } = takeEnvFlag(args);
@@ -133,6 +136,13 @@ export async function main(args: string[]): Promise<number> {
     if (owner && command !== "service" && command !== "update") {
       const line = `${commandFor(ctx.nodeEnv)} ${argv.join(" ")}`;
       ctx.err(`This computer's node runs as ${owner}. Run: sudo -iu ${owner} ${line}`);
+      return 1;
+    }
+    // Agents would run as root too: never, whatever is installed (ADR-0003).
+    if (process.getuid?.() === 0 && ROOTLESS.has(command)) {
+      ctx.err(
+        "The node does not run as root. Install its service (devpit-node service install), or use an account of its own.",
+      );
       return 1;
     }
     return await run(rest, ctx);

@@ -131,6 +131,12 @@ describe.if(enabled)("a clean Ubuntu server", () => {
     const asRoot = await sh("devpit-node pair");
     expect(asRoot.code).toBe(1);
     expect(asRoot.err).toContain("sudo -iu devpit-node devpit-node pair");
+    // Nor does it make one where no service says so.
+    for (const command of ["run", "pair"]) {
+      const r = await sh(`devpit-node --env dev ${command}`);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("does not run as root");
+    }
   }, 300_000);
 
   test("doctor says what is missing and how to fix it", async () => {
@@ -231,6 +237,10 @@ describe.if(enabled)("a clean Ubuntu server", () => {
     expect((await sh("devpit-node update --from http://127.0.0.1:8787")).code).toBe(1);
     expect((await sh("sh /releases/first/node.sh --from /releases/tampered")).code).toBe(1);
     expect((await sh("ls -A /opt/devpit-node | grep staging")).out).toBe("");
+    const log = (await sh("cat /opt/devpit-node/updates.log")).out;
+    expect(log).toMatch(/0\.2\.0 to 99\.0\.0 from \/releases\/next: done/);
+    expect(log).toMatch(/to 99\.0\.1 from \/releases\/broken: undone: .*ExecMainStatus=1/);
+    expect(log).toMatch(/to 99\.0\.2 from \/releases\/tampered: refused: .*checksum/);
     expect((await sh("devpit-node --version")).out.trim()).toBe("99.0.0");
     expect(await pid()).toBe(node);
   }, 90_000);

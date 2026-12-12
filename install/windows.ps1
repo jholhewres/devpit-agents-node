@@ -62,10 +62,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not install tmux, git and curl in WSL.' 
 $script = Join-Path $PSScriptRoot 'node.sh'
 $source = if ($From) { (Resolve-Path $From).Path } else { '' }
 if (-not (Test-Path $script)) { throw "node.sh was not found beside this script ($script)." }
-$scriptInWsl = (wsl.exe -d $Distro -- wslpath -a "$($script -replace '\\', '/')").Trim()
-$arguments = @('-d', $Distro, '--', 'sh', $scriptInWsl, '--env', $Environment)
+$scriptInWsl = (wsl.exe -d $Distro --exec wslpath -a "$($script -replace '\\', '/')").Trim()
+$arguments = @('-d', $Distro, '--exec', 'sh', $scriptInWsl, '--env', $Environment)
 if ($source) {
-  $arguments += @('--from', (wsl.exe -d $Distro -- wslpath -a "$($source -replace '\\', '/')").Trim())
+  $arguments += @('--from', (wsl.exe -d $Distro --exec wslpath -a "$($source -replace '\\', '/')").Trim())
 }
 & wsl.exe @arguments
 if ($LASTEXITCODE -ne 0) { throw 'The node was not installed; see the message above.' }

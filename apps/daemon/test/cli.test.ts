@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { resolveCloud } from "@devpit/node-core";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
-import { systemdUnit } from "../src/commands/service.ts";
-import { takeEnvFlag } from "../src/context.ts";
+import { accountEnv, systemdUnit } from "../src/commands/service.ts";
+import { type CommandContext, takeEnvFlag } from "../src/context.ts";
 import { holdInstance } from "../src/instance.ts";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
@@ -132,9 +132,26 @@ describe("service", () => {
       { user: "devpit-node" },
     );
     expect(unit).toContain("\nUser=devpit-node\n");
+    expect(unit).toContain("\nNoNewPrivileges=yes\n");
     expect(unit).toContain("WantedBy=multi-user.target");
     for (const user of ["", "a b", "x\nExecStartPre=/bin/evil", "%u", "-x"])
       expect(() => systemdUnit(["/x"], {}, { user })).toThrow();
+  });
+
+  test("abuse case: what root runs as the node's account carries none of root's environment", () => {
+    const env = { PATH: "/root/bin", GH_TOKEN: "secret", LANG: "pt_BR.UTF-8" };
+    expect(accountEnv({ env } as unknown as CommandContext)).toEqual({
+      PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      LANG: "pt_BR.UTF-8",
+    });
+  });
+
+  test("abuse case: --env dev never changes the home production is paired in", async () => {
+    await pairedHome("wss://agents.devpit.app/node");
+    const r = cli(["--env", "dev", "permissions", "ceiling", "full"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("is production's");
+    expect(cli(["permissions", "show"]).out).toContain("ceiling  default");
   });
 
   test("a system-wide install without root is refused, and writes nothing", async () => {

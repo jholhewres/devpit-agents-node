@@ -957,3 +957,22 @@ ADRs in `docs/adr/`. Newest last.
   - Windows is WSL2, with a scheduled task that holds the distribution open
     from log on. Starting before log on is left out: WSL distributions belong
     to a user, and running one without a session needs the stored password.
+- 2026-12-11 · Review of card #1 (f732ffc..f2433da, security axis: approved,
+  3 medium and 10 low findings). Fixed:
+  - A session keeps the account that opened it. A node paired again with
+    another account ends those sessions and reports nothing of them.
+  - The node refuses `run` and `pair` as root, whatever is installed, and a
+    system unit has `NoNewPrivileges`.
+  - What root runs as the node's account gets a fresh environment: agents run
+    as that account and could read root's.
+  - Every hop of a download stays on https. The installer needs curl, since
+    wget does not hold redirects to https.
+  - Each update attempt goes to `updates.log` beside the versions, with how
+    systemd saw the service end. `--no-rollback` keeps a version anyway, as a
+    process of the agents' account can make the check fail.
+  - `--env dev` refuses a DEVPIT_NODE_HOME paired with production.
+  - A release is built in a job that cannot publish.
+  Left as it is: releases are not signed yet (N5.1); the README says so.
+- 2026-12-11 · A permission prompt could get two ids when the screen poll and a
+  hook read it at once, and an answer to the first was refused as closed. The
+  read now decides with nothing awaited in between.

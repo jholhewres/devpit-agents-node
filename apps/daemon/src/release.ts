@@ -41,17 +41,31 @@ function folderSource(dir: string): Source {
   };
 }
 
+/** GitHub's latest-release address takes two. */
+const MAX_HOPS = 5;
+
+/** Fetches following redirects one at a time, so no hop ever leaves https. */
+export async function fetchHttps(url: string, doFetch: typeof fetch = fetch): Promise<Response> {
+  const signal = AbortSignal.timeout(DOWNLOAD_MS);
+  let at = url;
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    if (!at.startsWith("https://")) throw new Error("redirected off https");
+    const answer = await doFetch(at, { redirect: "manual", signal });
+    const next = answer.headers.get("location");
+    if (answer.status < 300 || answer.status >= 400 || !next) return answer;
+    await answer.body?.cancel().catch(() => {});
+    at = new URL(next, at).href;
+  }
+  throw new Error("too many redirects");
+}
+
 function webSource(base: string): Source {
   if (!base.startsWith("https://")) throw new Error("Updates come over https or from a folder.");
   return {
     name: base,
     async get(file, to, max) {
-      const answer = await fetch(`${base.replace(/\/+$/, "")}/${file}`, {
-        signal: AbortSignal.timeout(DOWNLOAD_MS),
-      });
+      const answer = await fetchHttps(`${base.replace(/\/+$/, "")}/${file}`);
       if (!answer.ok || !answer.body) throw new Error(`${file}: the server said ${answer.status}`);
-      // A redirect never leaves https.
-      if (!answer.url.startsWith("https://")) throw new Error(`${file}: redirected off https`);
       const out = Bun.file(to).writer();
       let size = 0;
       try {

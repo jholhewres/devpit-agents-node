@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { mkdir, readdir, realpath, stat, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -127,7 +136,7 @@ afterEach(async () => {
 
 /** A Sessions as a restarted node makes it, on `on` (the test's node unless given). */
 function restarted(
-  on: { node?: DevpitNode; mcp?: McpServer; commands?: McpCommands } = {},
+  on: { node?: DevpitNode; mcp?: McpServer; commands?: McpCommands; accountId?: string } = {},
 ): Sessions {
   sessions = new Sessions({
     node: on.node ?? node,
@@ -137,7 +146,7 @@ function restarted(
     secrets: new SecretStore(nodePaths(join(root, "node")).secrets),
     sessionsDir: nodePaths(join(root, "node")).sessions,
     permissions: new PermissionPolicy(nodePaths(join(root, "node")).permissions),
-    accountId: "acc1",
+    accountId: on.accountId ?? "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
     hookCommand: [process.execPath, daemonMain, "hook"],
@@ -303,6 +312,22 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await eventually(async () => !(await tmux.list()).length, 5000);
   }, 40_000);
 
+  test("abuse case: a node paired again with another account ends the first one's sessions and says nothing of them", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    await sessions.detach();
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    const before = cloud.received.length;
+    const again = restarted({ accountId: "acc2" });
+    await again.restore();
+    expect(again.tmuxName("s1")).toBeUndefined();
+    expect(await tmux.list()).toEqual([]);
+    expect(await readdir(join(root, "node", "sessions"))).not.toContain("s1");
+    await sleep(300);
+    const told = cloud.received.slice(before).map((r) => r.message.type);
+    expect(told.filter((type) => type.startsWith("session."))).toEqual([]);
+  }, 30_000);
+
   test("a restored session saved without a level runs at default, held to the ceiling", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
@@ -431,6 +456,25 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         action?: { kind: string; inScope: boolean; summary: string };
       };
     const chose = () => Bun.file(join(root, "claude.chose")).text();
+
+    test("a dialog read twice at once keeps one id, so an answer to it is never late", async () => {
+      // The screen poll and the Notification hook both read it while the policy is slow to answer.
+      const slow = spyOn(PermissionPolicy.prototype, "get").mockImplementation(async () => {
+        await sleep(600);
+        return { default: "default", ceiling: "default" };
+      });
+      try {
+        cloud.send(start({ brief: "please-permission" }));
+        await asked();
+        await sleep(2500);
+      } finally {
+        slow.mockRestore();
+      }
+      const ids = cloud
+        .messages("session.state")
+        .flatMap((m) => (m.sessionId === "s1" && m.ask ? [m.ask.id] : []));
+      expect(new Set(ids).size).toBe(1);
+    }, 20_000);
 
     test("with typing off, the operator's answer picks the option on screen; free typing stays refused", async () => {
       typing = false;

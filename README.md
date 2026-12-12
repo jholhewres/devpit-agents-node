@@ -61,7 +61,8 @@ With root the node goes in `/opt/devpit-node` as a system service, under an
 account of its own (`devpit-node`, home `/var/lib/devpit-node`). Agents can do
 on the server what that account can, so give it access to the folders it needs
 and nothing else. `sudo devpit-node service install --user NAME` uses an
-account you already have. It never runs as root.
+account you already have. The node refuses to run as root, and its sessions
+cannot use `sudo`.
 
 Pairing needs no browser on the server: open the link on any device and check
 the code.
@@ -129,7 +130,8 @@ devpit-node update               # sudo, on a server
 ```
 
 An update is checked against the release's checksums and started once before it
-is put in use. If the service does not come back, and connect when it was
+is put in use. The checksums come with the release and nothing is signed yet:
+they catch a broken download, not a release someone replaced on GitHub. If the service does not come back, and connect when it was
 connected before, the node goes back to the version it had. The web shows each
 node's version.
 

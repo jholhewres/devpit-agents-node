@@ -104,6 +104,8 @@ const meta = z.object({
   channel: z.string().optional(),
   /** The permission level it runs at. */
   level: permissionLevel.optional(),
+  /** The account that opened it. */
+  accountId: z.string().optional(),
 });
 
 type Live = {
@@ -404,6 +406,14 @@ export class Sessions {
       const reachable = data.data.channel === this.channel.path;
       // One started before levels ran at default.
       const permitted = !above(data.data.level ?? "default", ceiling);
+      // Paired again with another account: what the first one opened is not the second's.
+      const foreign = (data.data.accountId ?? this.options.accountId) !== this.options.accountId;
+      if (foreign) {
+        this.log.warn("session was opened by another account; ended", { sessionId: id });
+        await this.options.tmux.kill(name);
+        await rm(dir, { recursive: true, force: true });
+        continue;
+      }
       if (!running.has(name) || !allowed || !reachable || !permitted) {
         if (running.has(name)) {
           this.log.warn(
@@ -686,6 +696,7 @@ export class Sessions {
           brief,
           channel: this.channel.path,
           level,
+          accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
       const command = [
@@ -865,6 +876,7 @@ export class Sessions {
           transcript,
           channel: this.channel.path,
           ...(s.level ? { level: s.level } : {}),
+          accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       ).catch(() => {});
     }
@@ -918,6 +930,9 @@ export class Sessions {
    * a new id; one gone clears it. Unless `quiet`, a change is reported at once.
    */
   private async readAsk(s: Live, quiet = false): Promise<void> {
+    // Nothing is awaited past here: the screen poll and a hook may read one dialog at once,
+    // and it must keep the id the first of them gave it.
+    const { ceiling } = await this.options.permissions.get();
     const parsed = parseAsk(await this.options.tmux.screen(s.name));
     const recent =
       parsed !== undefined &&
@@ -942,7 +957,6 @@ export class Sessions {
     // Another dialog in its place: the one before was on screen until it was last seen.
     if (s.ask) s.requests.closeBefore(s.askSeenAt ?? now);
     s.askSeenAt = now;
-    const { ceiling } = await this.options.permissions.get();
     // A switch to a mode past the ceiling is never offered.
     const options = parsed.options.filter((o) => !o.grants || !above(o.grants, ceiling));
     s.ask = {

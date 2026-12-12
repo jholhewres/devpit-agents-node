@@ -6,6 +6,7 @@ import { layoutAt, layoutOf } from "../src/install.ts";
 import {
   checksumOf,
   compareVersions,
+  fetchHttps,
   latestRelease,
   releaseSources,
   stage,
@@ -74,6 +75,28 @@ describe("release", () => {
     const path = await release("1.2.6");
     await writeFile(join(path, "VERSION"), "../../etc\n");
     await expect(latestRelease(releaseSources(path, {}), dir)).rejects.toThrow("No release found");
+  });
+
+  test("abuse case: no hop of a download leaves https, even when the last one is back on it", async () => {
+    const hops: Record<string, string> = {
+      "https://mirror.example/VERSION": "http://mirror.example/VERSION",
+      "http://mirror.example/VERSION": "https://evil.example/VERSION",
+      "https://github.example/VERSION": "/real/VERSION",
+      "https://loop.example/": "https://loop.example/",
+    };
+    const asked: string[] = [];
+    const web = (async (url: string) => {
+      asked.push(url);
+      const to = hops[url];
+      return to
+        ? new Response(null, { status: 302, headers: { location: to } })
+        : new Response("1");
+    }) as unknown as typeof fetch;
+    await expect(fetchHttps("https://mirror.example/VERSION", web)).rejects.toThrow("off https");
+    expect(asked).toEqual(["https://mirror.example/VERSION"]);
+    expect(await (await fetchHttps("https://github.example/VERSION", web)).text()).toBe("1");
+    expect(asked.at(-1)).toBe("https://github.example/real/VERSION");
+    await expect(fetchHttps("https://loop.example/", web)).rejects.toThrow("too many");
   });
 
   test("abuse case: a release never comes over plain http or another scheme", () => {

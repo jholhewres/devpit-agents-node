@@ -1,4 +1,13 @@
-import { mkdtemp, readdir, readFile, readlink, rename, rm, symlink } from "node:fs/promises";
+import {
+  appendFile,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -8,7 +17,14 @@ import { isCompiled, type Layout, layoutOf } from "../install.ts";
 import { nodeArch, nodeOs } from "../platform.ts";
 import { assetName, compareVersions, latestRelease, releaseSources, stage } from "../release.ts";
 import { VERSION } from "../version.ts";
-import { restartService, type ServiceState, serviceState, unitPath } from "./service.ts";
+import {
+  accountEnv,
+  lastEnd,
+  restartService,
+  type ServiceState,
+  serviceState,
+  unitPath,
+} from "./service.ts";
 import type { StatusReport } from "./status.ts";
 
 /** How long a restarted node has to come back as it was before the update is undone. */
@@ -40,7 +56,11 @@ async function report(
 ): Promise<StatusReport | undefined> {
   const unit = await readFile(unitPath(ctx, state.scope, which), "utf8").catch(() => "");
   const home = /^Environment="DEVPIT_NODE_HOME=([^"\\%]+)"$/m.exec(unit)?.[1];
-  const env = { ...ctx.env, DEVPIT_AGENTS_ENV: undefined, DEVPIT_NODE_HOME: home };
+  let env: Record<string, string | undefined> = {
+    ...ctx.env,
+    DEVPIT_AGENTS_ENV: undefined,
+    DEVPIT_NODE_HOME: home,
+  };
   const status = [layout.binary, "--env", which, "status", "--json"];
   let command = status;
   if (state.user) {
@@ -49,6 +69,7 @@ async function report(
     if (!userHome) return undefined;
     const set = [`HOME=${userHome}`, ...(home ? [`DEVPIT_NODE_HOME=${home}`] : [])];
     command = ["runuser", "-u", state.user, "--", "env", ...set, ...status];
+    env = accountEnv(ctx);
   }
   const said = await exec(command, { env, cwd: "/", timeoutMs: 15_000 }).catch(() => undefined);
   try {
@@ -108,11 +129,19 @@ async function switchTo(
     const ok =
       (await restartService(ctx, service.state)) && (await healthy(ctx, layout, service, version));
     if (!ok) {
-      bad.push(service.state.unit);
+      bad.push(`${service.state.unit} (${await lastEnd(ctx, service.state)})`);
       break;
     }
   }
   return bad;
+}
+
+/** One line per attempt, beside the versions: what was installed, from where and how it went. */
+async function record(layout: Layout, line: string): Promise<void> {
+  await appendFile(
+    join(layout.root, "updates.log"),
+    `${new Date().toISOString()} ${line.replace(/\s+/g, " ")}\n`,
+  ).catch(() => {});
 }
 
 /** Keeps the version in use and the one before it. */
@@ -130,6 +159,8 @@ export const updateCommand: Command = async (args, ctx) => {
       from: { type: "string" },
       check: { type: "boolean", default: false },
       force: { type: "boolean", default: false },
+      // Keeps the new version even when the service does not come back well.
+      "no-rollback": { type: "boolean", default: false },
     },
   });
   const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
@@ -162,15 +193,25 @@ export const updateCommand: Command = async (args, ctx) => {
       return 1;
     }
     ctx.out(`Installing ${version} from ${release.source.name}...`);
-    await stage(layout, release, assetName(nodeOs(), nodeArch()));
+    const from = `${before ?? "none"} to ${version} from ${release.source.name}`;
+    try {
+      await stage(layout, release, assetName(nodeOs(), nodeArch()));
+    } catch (error) {
+      await record(layout, `${from}: refused: ${(error as Error).message}`);
+      throw error;
+    }
     const services = await running(ctx, layout);
     const bad = await switchTo(ctx, layout, services, version);
     if (bad.length) {
       ctx.err(`${bad.join(", ")} did not come back well on ${version}.`);
-      if (!before) return 1;
+      if (!before || values["no-rollback"]) {
+        await record(layout, `${from}: kept, though not well: ${bad.join(", ")}`);
+        return 1;
+      }
       ctx.err(`Going back to ${before}.`);
       const still = await switchTo(ctx, layout, services, before);
       await rm(join(layout.versions, version), { recursive: true, force: true });
+      await record(layout, `${from}: undone: ${bad.join(", ")}`);
       ctx.err(
         still.length
           ? `${still.join(", ")} is not well on ${before} either: run \`devpit-node doctor\`.`
@@ -179,6 +220,7 @@ export const updateCommand: Command = async (args, ctx) => {
       return 1;
     }
     await prune(layout, [version, before]);
+    await record(layout, `${from}: done`);
     ctx.out(`Updated ${before ?? VERSION} to ${version}.`);
     if (!services.length) ctx.out("No service runs this node: restart it to use the new version.");
     return 0;
