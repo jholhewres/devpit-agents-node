@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { type Mask, maskSecrets } from "../../src/mask.ts";
+import { masking } from "../../src/mask.ts";
 import { callOf } from "../../src/sessions/call.ts";
 
 test("surface-local-h6: a known secret of several lines is told in an edit's diff", () => {
   const held = ["first-line-of-mine", "second-line-of-mine"].join("\n");
-  const mask: Mask = (text, as) => maskSecrets(text, { known: [held], as });
+  const mask = masking([held]);
   const input = { file_path: "/w/notes", content: `before\n${held}\nafter\n` };
   const diff =
     callOf(

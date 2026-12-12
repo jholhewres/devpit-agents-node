@@ -47,24 +47,27 @@ const CHANGES: Record<string, string[]> = {
 
 /**
  * Texts whose lines all end as on Windows, without the sign of it. Where only
- * some do, it stays to be seen: changing it changes the file.
+ * some do, or one of them does not say, it stays to be seen: changing it
+ * changes the file.
  */
 function sameEnds(...texts: string[]): string[] {
-  const some = texts.some((text) => text.includes("\r\n"));
-  return some && !texts.some((text) => /(?<!\r)\n/.test(text))
+  return texts.every((text) => !text || (text.includes("\r\n") && !/(?<!\r)\n/.test(text)))
     ? texts.map((text) => text.replaceAll("\r\n", "\n"))
     : texts;
 }
 
-/** One text and what it becomes, as a diff's lines with the secrets in them hidden. */
+/**
+ * One text and what it becomes, as a diff's lines with the secrets in them
+ * hidden. Nothing when what is hidden could be what runs.
+ */
 function changed(from: string, to: string, mask: Mask): string[] | undefined {
   // A line a secret has a part in is hidden the same wherever it is: a secret of several lines is
   // found while they stand together, and not among those another line was put between.
   const says = new Map<string, string>();
   for (const text of [from, to]) {
-    const told = mask(text, "lines").split("\n");
+    const told = mask(text, "file")?.split("\n");
     const lines = text.split("\n");
-    if (told.length !== lines.length) return undefined;
+    if (told?.length !== lines.length) return undefined;
     for (const [i, line] of lines.entries()) {
       const said = told[i] as string;
       if (said !== line) says.set(line, (says.get(line) ?? said) === said ? said : HIDDEN);
@@ -87,9 +90,13 @@ function diffOf(tool: string, input: Record<string, unknown>, mask: Mask): strin
   if (others.some((name) => Object.hasOwn(input, name) !== own.includes(name))) return undefined;
   if (tool === "Write") {
     if (typeof input.content !== "string") return undefined;
-    return linesOf(mask(sameEnds(input.content)[0] ?? "", "lines"))
-      .map((l) => `+${l}`)
-      .join("\n");
+    const told = mask(sameEnds(input.content)[0] ?? "", "file");
+    return (
+      told &&
+      linesOf(told)
+        .map((l) => `+${l}`)
+        .join("\n")
+    );
   }
   const changes = (tool === "MultiEdit" ? input.edits : [input]) as Record<string, unknown>[];
   if (!Array.isArray(changes)) return undefined;

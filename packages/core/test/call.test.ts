@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec } from "../src/exec.ts";
-import { HIDDEN, type Mask, maskSecrets, maskTold } from "../src/mask.ts";
+import { HIDDEN, masking, maskTold } from "../src/mask.ts";
 import { classifyRequest, type ToolRequest } from "../src/sessions/action.ts";
 import { callOf, checkoutOf } from "../src/sessions/call.ts";
 import { tempHome } from "./helpers.ts";
@@ -85,7 +85,7 @@ describe("what the operator reads of a call", () => {
 
   test("abuse case: a secret of several lines is not told by an edit that changes one of them", () => {
     const known = ["one of mine", "two of mine", "three of mine"];
-    const mask: Mask = (text, as) => maskSecrets(text, { known: [known.join("\n")], as });
+    const mask = masking([known.join("\n")]);
     const input = {
       file_path: "/w/a",
       old_string: known.join("\n"),
@@ -125,17 +125,19 @@ describe("what the operator reads of a call", () => {
       told(request("Edit", { file_path: "/w/a", old_string, new_string }))?.diff;
     expect(edit("set -e\n./go\n", "set -e\r\n./go\n")).toBe("-set -e\n+set -e\\u{d}\n ./go");
     expect(edit("a\r\nb\r\n", "a\r\nc\r\n")).toBe(" a\n-b\n+c");
+    // What it was does not say how its lines end: `./go` becomes another file's name.
+    expect(edit("./go", "./go\r\necho done")).toBe("-./go\n+./go\\u{d}\n+echo done");
   });
 
-  test("a private key put in a file has one hidden line for each of its own", () => {
+  test("a private key put in a file is not drawn", () => {
     const body = Array.from({ length: 3 }, (_, i) => `${i}`.padEnd(64, "aB3"));
     const key = ["-----BEGIN PRIVATE KEY-----", ...body, "-----END PRIVATE KEY-----"].join("\n");
-    const lines = told(request("Write", { file_path: "/w/k.pem", content: `${key}\n` }))?.diff;
-    expect(lines?.split("\n")).toEqual([
-      "+-----BEGIN PRIVATE KEY-----",
-      ...body.map(() => `+${HIDDEN}`),
-      "+-----END PRIVATE KEY-----",
-    ]);
+    expect(told(request("Write", { file_path: "/w/k.pem", content: `${key}\n` }))).toEqual({
+      tool: "Write",
+      file: "/w/k.pem",
+      cut: ["diff"],
+      folder: "/w",
+    });
   });
 
   test("drawing an edit takes a time that grows with its lines, not with their square", () => {

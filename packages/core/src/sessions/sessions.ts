@@ -27,7 +27,7 @@ import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { type Mask, maskSecrets, secretsIn } from "../mask.ts";
+import { masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
@@ -1569,7 +1569,7 @@ export class Sessions {
   private bind(s: Live, ask: NonNullable<Live["ask"]>, shown = ask.parsed): boolean {
     const tokens = [s.token, ...(s.start.connections ?? []).map((c) => c.token)];
     const secrets = [...this.ownSecrets, ...this.envSecrets, ...tokens];
-    const mask: Mask = (text, as) => maskSecrets(text, { known: secrets, as });
+    const mask = masking(secrets);
     const folder = folderOf(s);
     const taken = s.requests.take(shown, folder, mask);
     if (!taken) {

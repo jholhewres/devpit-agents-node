@@ -89,7 +89,7 @@ export function tellCommand(
 ): { text: string } | { text?: undefined; why: string } {
   const long = { why: "it is too long" };
   if (command.length > COMMAND_MAX) return long;
-  if (mask(command, "command") !== command) return { why: "it may hold a secret" };
+  if (mask(command, "command") === undefined) return { why: "it may hold a secret" };
   const text = visible(command).toWellFormed();
   return text.length > COMMAND_MAX ? long : { text };
 }

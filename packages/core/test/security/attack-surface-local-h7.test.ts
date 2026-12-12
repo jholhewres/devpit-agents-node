@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { maskSecrets } from "../../src/mask.ts";
+import { maskTold } from "../../src/mask.ts";
 
 /** How many characters are walked back over to find where the line begins. */
 function walked(chars: number): number {
@@ -13,7 +13,7 @@ function walked(chars: number): number {
     return found;
   };
   try {
-    maskSecrets(text);
+    maskTold(text);
   } finally {
     String.prototype.lastIndexOf = own;
   }
