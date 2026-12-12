@@ -94,6 +94,11 @@ describe("addresses a page may be at", () => {
     expect(isPublicAddress("203.1.2.9", ownNetworks("203.1.2.9"))).toBe(false);
     expect(isPublicAddress("::ffff:203.1.2.9", ownNetworks("203.1.2.9"))).toBe(false);
     expect(isPublicAddress("203.1.2.10", ownNetworks("203.1.2.9"))).toBe(true);
+    // One of IPv4 as a server that hears both writes it.
+    for (const written of ["::ffff:203.1.2.9", "::ffff:cb01:209"]) {
+      expect(isPublicAddress("203.1.2.9", ownNetworks(written))).toBe(false);
+      expect(isPublicAddress("1.1.1.1", ownNetworks(written))).toBe(true);
+    }
     const six = ownNetworks("2a00:1450:1:2::9");
     expect(isPublicAddress("2a00:1450:1:ffff::1", six)).toBe(false);
     expect(isPublicAddress("2a00:1450:2::1", six)).toBe(true);

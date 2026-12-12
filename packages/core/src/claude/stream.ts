@@ -41,6 +41,8 @@ export type StreamItem =
    * it wrote, not what it read again. Told again, by the same id, with each part of it.
    */
   | { kind: "spent"; id: string; tokens: number }
+  /** The addresses that a search of the CLI's own found, before its `tool_result`. */
+  | { kind: "found"; toolUseId: string; urls: string[] }
   /** What the CLI says it started with: its tools and permission mode. */
   | { kind: "setup"; tools?: string[]; permissionMode?: string };
 
@@ -190,6 +192,17 @@ export function parseStreamLine(line: string): StreamItem[] {
   if (type === "user") {
     const content = obj(value.message)?.content;
     if (!Array.isArray(content)) return [];
+    const { results } = obj(value.tool_use_result) ?? {};
+    const toolUseId = str(obj(content[0])?.tool_use_id);
+    if (Array.isArray(results) && content.length === 1 && toolUseId)
+      items.push({
+        kind: "found",
+        toolUseId: toolUseId.slice(0, 128),
+        // Beside them are texts of the model that searched, which are none of the web's.
+        urls: results
+          .flatMap((result) => obj(result)?.content ?? [])
+          .flatMap((page) => str(obj(page)?.url) ?? []),
+      });
     for (const part of content.map(obj)) {
       if (part?.type !== "tool_result") continue;
       items.push({

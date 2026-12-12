@@ -204,6 +204,19 @@ describe("abuse cases: what is not opened", () => {
       expect(await refused(address, here)).toBe(why);
   });
 
+  test("a redirect goes only where the caller lets it", async () => {
+    const asks: string[] = [];
+    const to = (path: string) => at(`/r?to=${encodeURIComponent(path)}`);
+    const mayGo = (address: string) => asks.push(address) > 0 && !address.includes("away");
+    expect((await openPage(to(at("/plain")), { ...here, mayGo })).text).toBe("one\ntwo");
+    expect(asks).toEqual([at("/plain")]);
+    const n = asked.length;
+    expect(await refused(to(at("/away?me=someone")), { ...here, mayGo })).toBe(
+      "The page sends on to another site, which is not opened.",
+    );
+    expect(asked.slice(n).map((each) => each.path)).toEqual(["/r"]);
+  });
+
   test("the address the internet sees this computer at is closed, and told as such", async () => {
     const lookup = async () => [{ address: "203.1.2.9" }];
     const error = await openPage("http://router.example/", { lookup, outside: "203.1.2.9" }).catch(

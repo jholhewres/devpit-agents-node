@@ -59,23 +59,23 @@ const said = (text: string, isError = false): Answered => ({
   isError,
 });
 
-/** One address whatever its scheme, its fragment or a slash at its end; none when it is no address. */
+/**
+ * One address whatever its scheme, its fragment or a slash at its end; none when
+ * it is no address, or has a user in it, for which one is easily taken.
+ */
 function plain(address: string): string | undefined {
   const given = /^www\./i.test(address) ? `https://${address}` : address;
   if (given.length > MAX_ADDRESS || !URL.canParse(given)) return undefined;
-  const { host, pathname, search } = new URL(given);
+  const { host, pathname, search, username, password } = new URL(given);
+  if (!host || username || password) return undefined;
   let end = pathname.length;
   while (end > 0 && pathname[end - 1] === "/") end--;
   return `${host}${pathname.slice(0, end)}${search}`;
 }
 
-/** The sites a job names in the operator's words: `example.com`, or a whole address. */
-function sitesIn(job: string): Set<string> {
-  const named = job.match(/(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}/gu) ?? [];
-  return new Set(
-    named.flatMap((name) => (URL.canParse(`https://${name}`) ? siteOf(`https://${name}`) : [])),
-  );
-}
+/** A page or a site as an operator writes it, `example.com/news`; not where a mail goes. */
+const NAMED =
+  /(?<![\p{L}\p{N}@.-])(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:\/[^\s"<>\\[\]]*)?/gu;
 const siteOf = (address: string) => new URL(address).hostname.replace(/^www\./, "");
 
 /** What one run may call, what it called and the addresses it saw. */
@@ -89,11 +89,16 @@ export class ToolRun {
   private readonly counts = new Map<string, { ok: number; failed: number }>();
   private readonly spent = new Map<string, number>();
   private readonly searches = new Set<string>();
-  /** The addresses it was given, each as it was first written. */
+  /** The addresses it was given, each as it was first written: these may be opened. */
   private readonly seen = new Map<string, string>();
+  /**
+   * Of the sites the job names, those on pages whose address the model put
+   * together: it may tell of them, but what it put there could be in them.
+   */
+  private readonly shown = new Set<string>();
   private readonly closing = new AbortController();
   private readonly lanes: Promise<unknown>[] = Array(PAGES_AT_ONCE).fill(Promise.resolve());
-  private readonly sites: Set<string>;
+  private readonly sites = new Set<string>();
   private pages = 0;
   private made = 0;
   private logged = 0;
@@ -111,8 +116,13 @@ export class ToolRun {
       onRefused: (why: string, fields?: Record<string, string>) => void;
     },
   ) {
-    this.sites = sitesIn(options.job);
     this.see(options.job);
+    for (const [written] of options.job.matchAll(NAMED)) {
+      const address = `https://${withoutEnd(written)}`;
+      if (!URL.canParse(address)) continue;
+      this.give(address);
+      this.sites.add(siteOf(address));
+    }
   }
 
   get web(): boolean {
@@ -184,27 +194,39 @@ export class ToolRun {
     return refusal;
   }
 
-  /** What a search of the CLI's gave; false when it was made without asking the node. */
-  searched(id: string, ok: boolean, text: string): boolean {
+  /**
+   * The addresses a search of the CLI's found; never those in its text, which
+   * repeats what was searched for. False when it was made without asking the
+   * node, or does not say what it found.
+   */
+  searched(id: string, ok: boolean, found?: string[]): boolean {
     if (!this.searches.delete(id)) return !ok;
     this.count(SEARCHED, ok);
-    if (ok) this.see(text);
-    return true;
+    for (const address of found ?? []) this.give(address);
+    return !ok || found !== undefined;
   }
 
-  /** Takes note of every address in a text. */
+  private give(address: string): void {
+    const key = plain(address);
+    if (key && !this.seen.has(key)) this.seen.set(key, address);
+  }
+
+  /** Takes note of every address in a text that the model had no part in. */
   private see(text: string): void {
-    for (const [written] of text.matchAll(ADDRESSES))
-      for (const address of [written, withoutEnd(written)]) {
-        const key = plain(address);
-        if (key && !this.seen.has(key)) this.seen.set(key, address);
-      }
+    for (const [written] of text.matchAll(ADDRESSES)) {
+      this.give(written);
+      this.give(withoutEnd(written));
+    }
   }
 
-  /** Whether a search or a page gave the run this address. */
+  /** Whether the run was given this address, and may tell of it. */
   saw(address: string): boolean {
     const key = plain(address);
-    return key !== undefined && this.seen.has(key);
+    return key !== undefined && (this.seen.has(key) || this.shown.has(key));
+  }
+
+  private named(address: string): boolean {
+    return URL.canParse(address) && plain(address) !== undefined && this.sites.has(siteOf(address));
   }
 
   async call(name: string, args: Record<string, unknown>): Promise<Answered | undefined> {
@@ -234,24 +256,31 @@ export class ToolRun {
     if (typeof url !== "string" || !URL.canParse(url))
       return said("Give the page's whole address as `url`.", true);
     // As it was given, not as the model writes it: the slashes at its end could tell something too.
-    const address = this.seen.get(plain(url) ?? "") ?? (this.sites.has(siteOf(url)) ? url : "");
-    if (!address) {
+    const given = this.seen.get(plain(url) ?? "");
+    if (!given && !this.named(url)) {
       this.refused("a page whose address nothing gave it");
       return said(
-        "Not opened: no search and no page gave that address, and the job does not name its site. Open one that they gave, written exactly the same.",
+        "Not opened. These are: what a search found, the links of a page opened from there, and the sites the job names. Search for it and open what is found, written exactly the same.",
         true,
       );
     }
+    // What the model put in an address stays on the sites the operator named.
+    const mayGo = (to: string) => this.named(to) || this.seen.has(plain(to) ?? "");
     const lane = this.pages++ % this.lanes.length;
     const page = (this.lanes[lane] as Promise<unknown>).then(() =>
-      read(address, { signal: this.signal }),
+      read(given ?? new URL(url).href, { signal: this.signal, ...(given ? {} : { mayGo }) }),
     );
     this.lanes[lane] = page.catch(() => {});
     try {
-      const text = pageText(await page).slice(0, ANSWER_TEXT);
-      // It may have been sent on from the address it was asked for.
-      this.see(`${address} ${text}`);
-      return said(markData(text, "web:page"));
+      const found = await page;
+      const addresses = [found.url, ...found.links.map((link) => link.url)];
+      if (given) {
+        for (const address of addresses) this.give(address);
+        this.see(`${found.title} ${found.text}`);
+      } else
+        for (const address of addresses)
+          if (this.named(address)) this.shown.add(plain(address) as string);
+      return said(markData(pageText(found).slice(0, ANSWER_TEXT), "web:page"));
     } catch (error) {
       if (error instanceof PageError && error.closed)
         this.refused("a page at an address that is not open to the web");

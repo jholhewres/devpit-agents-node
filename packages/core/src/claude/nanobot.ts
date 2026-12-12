@@ -1,7 +1,7 @@
 import { type NanobotOutcome, type NanobotStart, nanobotOutcome } from "@devpit/protocol";
 import { z } from "zod";
 import { flatten, markData, markRelayed } from "../mcp/data.ts";
-import { withoutEnd } from "../web/address.ts";
+import { safeField, safeText } from "../web/links.ts";
 
 const MAX_TEXT = 2000;
 const MAX_ITEMS = 50;
@@ -174,25 +174,6 @@ const answered = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** What a browser would run, or open elsewhere than the web, and spellings of an address that are not plain. */
-const NOT_WEB =
-  /\b(?:javascript|vbscript):\S+|\bdata:(?:[a-z]+\/|[;,])\S*|\b(?:file|intent|view-source):\/\S*|\bhttps?:(?!\/\/[^\s/\\])\S+|^[/\\]{2}\S+$/gi;
-
-/** A text without the addresses that `saw` does not know: a model may make one up. */
-function known(text: string, saw: (address: string) => boolean): string {
-  // Browsers read an address past the line breaks and tabs in it.
-  const joined = text.replace(/[\t\r\n]+/g, "");
-  const plain = joined !== text && !/\s/.test(joined) ? joined : text;
-  return plain
-    .replace(NOT_WEB, "")
-    .replace(/(?:https?:\/\/|\bwww\.)[^\s"<>\\[\]]+/gi, (written) => {
-      const least = withoutEnd(written).length;
-      // As it is written, or without some of what may only end the sentence.
-      const ends = [0, 1, 2, 3].map((n) => written.length - n).filter((end) => end > least);
-      return [...ends, least].some((end) => saw(written.slice(0, end))) ? written : "";
-    });
-}
-
 /**
  * A run's outcome from what the model wrote, held to the fields asked for; or
  * what is wrong with it, in words that quote none of it. With `saw` it is a run
@@ -204,10 +185,7 @@ export function readOutcome(
   saw?: (address: string) => boolean,
 ): { outcome: NanobotOutcome } | { wrong: string } {
   // Cut first: what a model writes may be long, and each of its addresses is looked up.
-  const kept = (value: string) => {
-    const text = value.slice(0, MAX_TEXT);
-    return saw ? known(text, saw).trim() : text;
-  };
+  const cut = (value: string) => value.slice(0, MAX_TEXT);
   let data: unknown;
   try {
     // Some models fence the object, or say a word before it.
@@ -238,10 +216,12 @@ export function readOutcome(
     return { wrong: `an item has a field other than ${names.join(", ")}` };
   return checked({
     kind: "result",
-    summary: kept((said.data.summary ?? "").trim()),
+    summary: safeText(cut((said.data.summary ?? "").trim()), saw),
     items: items
       .map((item) =>
-        Object.fromEntries(names.map((name) => [name, kept(String(item[name] ?? ""))])),
+        Object.fromEntries(
+          names.map((name) => [name, safeField(cut(String(item[name] ?? "")), saw)]),
+        ),
       )
       .filter((item) => Object.values(item).some(Boolean)),
   });

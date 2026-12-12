@@ -51,6 +51,8 @@ export type PageOptions = {
   timeoutMs?: number;
   /** The address the internet sees this computer at, when it is known: no page is opened there. */
   outside?: string;
+  /** Whether a redirect may lead to an address; without it, to any of the web's. */
+  mayGo?: (address: string) => boolean;
   /** Every address a name has (tests). */
   lookup?: (host: string) => Promise<{ address: string }[]>;
   /** Whether a page may be at an address and port (tests). */
@@ -94,6 +96,8 @@ export async function openPage(address: string, options: PageOptions = {}): Prom
       if (status >= 300 && status < 400 && next) {
         res.destroy();
         url = webAddress(next, url.href);
+        if (options.mayGo?.(url.href) === false)
+          throw new PageError("The page sends on to another site, which is not opened.");
         continue;
       }
       if (status !== 200) {

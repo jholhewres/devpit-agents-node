@@ -158,28 +158,36 @@ const WEB_WORDS = new Set(
     " ",
   ),
 );
-const PLACE_WORDS = new Set([
-  ...WEB_WORDS,
-  "LINK",
-  "LINKS",
-  "DOMAIN",
-  "DOMAINS",
-  "ENDPOINT",
-  "HOST",
-]);
+const PLACE_WORDS = new Set(
+  [...WEB_WORDS].concat("LINK LINKS HREF SRC DOMAIN DOMAINS ENDPOINT HOST FEED".split(" ")),
+);
+const PLACE_FORMATS =
+  /^(?:ur[il]|iri|uri-reference|iri-reference|uri-template|(?:idn-)?hostname)$/i;
+/** Of a schema, what is read: one that has more is taken for one that has a place in it. */
+const MAX_SCHEMA = 5000;
 
 /**
  * Whether a tool may go to an address its caller gives: what the caller knows
  * could leave with it, though the tool only reads.
  */
 export function goesAnywhere(tool: { name: string; inputSchema: unknown }): boolean {
-  const { properties } = Object(tool.inputSchema) as { properties?: unknown };
-  return (
-    wordsOf(tool.name).some((word) => WEB_WORDS.has(word)) ||
-    Object.keys(Object(properties)).some((name) =>
-      wordsOf(name).some((word) => PLACE_WORDS.has(word)),
-    )
-  );
+  if (wordsOf(tool.name).some((word) => WEB_WORDS.has(word))) return true;
+  // All of it, whatever an input is nested in.
+  const parts = [tool.inputSchema];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts.length > MAX_SCHEMA) return true;
+    const part = parts[i];
+    if (typeof part !== "object" || part === null) continue;
+    const { properties, format, $ref } = part as Record<string, unknown>;
+    if (typeof format === "string" && PLACE_FORMATS.test(format)) return true;
+    // Kept somewhere else: what it takes is not known.
+    if (typeof $ref === "string" && !$ref.startsWith("#")) return true;
+    const names = typeof properties === "object" ? Object.keys(Object(properties)) : [];
+    if (names.some((name) => wordsOf(name).some((word) => PLACE_WORDS.has(word)))) return true;
+    if (names.some((name) => /^(?:site|server)$/i.test(name))) return true;
+    for (const inner of Object.values(part)) parts.push(inner);
+  }
+  return false;
 }
 
 /** Whether a call of this tool only reads: its server must say so and its name agree. */

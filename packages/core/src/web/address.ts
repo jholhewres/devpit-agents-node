@@ -79,9 +79,11 @@ const SITE_BITS = 48;
  */
 export function ownNetworks(outside?: string): BlockList {
   const own = new BlockList();
-  const version = isIP(outside ?? "");
-  if (outside && version === 4) own.addAddress(outside, "ipv4");
-  if (outside && version === 6 && !outside.includes("%")) own.addSubnet(outside, SITE_BITS, "ipv6");
+  const seen =
+    outside && isIP(outside) === 6 && CARRY4.check(outside, "ipv6") ? carried(outside) : outside;
+  const version = isIP(seen ?? "");
+  if (seen && version === 4) own.addAddress(seen, "ipv4");
+  if (seen && version === 6 && !seen.includes("%")) own.addSubnet(seen, SITE_BITS, "ipv6");
   for (const { address, cidr, family } of Object.values(networkInterfaces()).flatMap(
     (i) => i ?? [],
   )) {

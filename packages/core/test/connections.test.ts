@@ -282,11 +282,20 @@ describe("a connection's tools", () => {
       ["TOOL_FETCH", takes("imageUrls")],
       ["getPage", takes("page_link")],
       ["NOTION_GET", takes("callback_uri")],
+      ["NOTION_GET", takes("site")],
+      ["TOOL_FETCH", { properties: { request: takes("url") } }],
+      ["TOOL_FETCH", { properties: { all: { type: "array", items: takes("href") } } }],
+      ["TOOL_FETCH", { anyOf: [takes("id"), { allOf: [takes("feedUrl")] }] }],
+      ["TOOL_FETCH", { properties: { to: { $ref: "#/$defs/to" } }, $defs: { to: takes("link") } }],
+      ["TOOL_FETCH", { properties: { to: { $ref: "https://a.example/schema" } } }],
+      ["TOOL_FETCH", { properties: { to: { type: "string", format: "uri" } } }],
+      ["TOOL_FETCH", { properties: { id: { enum: Array(6000).fill(1) } } }],
     ] as const)
       expect(`${name} ${goesAnywhere({ name, inputSchema: schema })}`).toBe(`${name} true`);
     for (const [name, schema] of [
       ["GMAIL_FETCH_EMAILS", takes("query", "max_results")],
       ["GITHUB_LIST_ISSUES", takes("owner", "repo", "curl")],
+      ["GMAIL_FETCH", takes("page", "page_token", "address", "site_id")],
       ["NOTES_GET", undefined],
       ["NOTES_GET", { properties: null }],
     ] as const)

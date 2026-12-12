@@ -1544,6 +1544,13 @@ ADRs in `docs/adr/`. Newest last.
     out (measured with 2.1.346). So a run on the web opens only an address that a
     search or a page gave it, exactly as it was given, or one on a site the
     operator's instruction names. Pages the model knows by heart need a search first.
+    - What a search gave is read from the list the CLI reports beside its text: the
+      text repeats what was searched for. A CLI without that list has no web here.
+    - On a named site the model may put an address together, so nothing on such a
+      page counts as given, and it may be sent on only within the named sites.
+  - Every field of a result is held to be a link in whole, as a browser would read
+    it, and the summary to be Markdown: what would run, and on the web any address
+    that was not given, is taken out (`web/links.ts`).
   - What is left: a page may offer many addresses and ask for one of them, which
     tells its owner a little with each call; a search goes to Anthropic's own
     service, whose account it is. The instruction may go out in both.

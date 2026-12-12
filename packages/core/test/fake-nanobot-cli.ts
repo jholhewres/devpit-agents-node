@@ -8,8 +8,12 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 export type Step =
   /** What it says it started with, in place of what it was given. */
   | { start: { tools?: string[]; servers?: string[]; mode?: string } }
-  /** A search of the CLI's own; with `unasked` it does not ask the hook. */
-  | { search: string; unasked?: true }
+  /**
+   * A search of the CLI's own and the text it gives, where the line `Links: ` has
+   * what was found. With `unasked` it does not ask the hook; with `untold` it says
+   * what it found in the text alone.
+   */
+  | { search: string; query?: string; unasked?: true; untold?: true }
   /** A tool of the node's MCP server, by the name there. */
   | { call: string; args?: Record<string, unknown> }
   /** A tool the CLI was not given, which it refuses unless `ran`. */
@@ -78,11 +82,12 @@ async function main(): Promise<void> {
         content: [{ type: "tool_use", id, name, input }],
       },
     });
-  const gives = (id: string, isError: boolean, content: unknown) => {
+  const gives = (id: string, isError: boolean, content: unknown, found?: object) => {
     appendFileSync(`${log}.results`, `${JSON.stringify({ isError, content })}\n`);
     out({
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content }] },
+      ...(found ? { tool_use_result: found } : {}),
     });
   };
   for await (const line of console) {
@@ -95,11 +100,21 @@ async function main(): Promise<void> {
     for (const step of steps) {
       const id = `tu${++ids}`;
       if ("search" in step) {
-        uses(id, "WebSearch", { query: "x" });
-        const body = { tool_name: "WebSearch", tool_use_id: id, tool_input: { query: "x" } };
+        const { query = "x" } = step;
+        uses(id, "WebSearch", { query });
+        const body = { tool_name: "WebSearch", tool_use_id: id, tool_input: { query } };
         const asked = step.unasked || !hook ? {} : await post(hook, body);
         const refusal = asked.hookSpecificOutput?.permissionDecisionReason;
-        gives(id, refusal !== undefined, refusal ?? step.search);
+        const links = /^Links: (\[.*\])/.exec(step.search)?.[1];
+        // As 2.1.346 does: the query again, and beside what was found the searching model's words.
+        gives(
+          id,
+          refusal !== undefined,
+          refusal ?? `Web search results for query: "${query}"\n\n${step.search}`,
+          refusal === undefined && !step.untold
+            ? { query, results: [{ content: JSON.parse(links ?? "[]") }, step.search] }
+            : undefined,
+        );
       } else if ("call" in step) {
         uses(id, `mcp__run__${step.call}`, step.args ?? {});
         const params = { name: step.call, arguments: step.args ?? {} };

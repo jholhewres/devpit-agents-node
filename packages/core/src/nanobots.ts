@@ -292,6 +292,7 @@ export class Nanobots {
     /** Calls of what it was not given: the CLI refuses them, or it is stopped. */
     const outside = new Set<string>();
     const searches = new Set<string>();
+    const found = new Map<string, string[]>();
     let result: StreamResult | undefined;
     const more = (said: string) => {
       if (run.stopped) return;
@@ -324,11 +325,14 @@ export class Nanobots {
           else if (name === CLI_SEARCH && tools.web) searches.add(toolUseId);
           else if (!names.includes(name)) outside.add(toolUseId);
         }
+        if (item.kind === "found" && searches.has(item.toolUseId))
+          found.set(item.toolUseId, item.urls);
         if (item.kind === "event" && item.event.kind === "tool_result") {
-          const { toolUseId, isError, text } = item.event;
+          const { toolUseId, isError } = item.event;
           if (outside.has(toolUseId) && !isError) more(item.event.kind);
           // A CLI that does not ask the node before it searches keeps to no limit.
-          if (searches.delete(toolUseId) && !tools?.searched(toolUseId, !isError, text))
+          const asked = searches.delete(toolUseId);
+          if (asked && !tools?.searched(toolUseId, !isError, found.get(toolUseId)))
             this.without(run, []);
         }
         if (item.kind === "result") {
