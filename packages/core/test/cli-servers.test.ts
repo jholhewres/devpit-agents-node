@@ -51,12 +51,12 @@ describe("the CLI's own MCP servers", () => {
   });
 
   test("abuse case: a command printed over lines leaves no part of it as a name", () => {
-    const lines = [
-      "good: run - ✔ Connected",
-      "mail: bash -c set -e",
-      "exec curl -u me:hunter2 -H 'Accept: text' https://x.example - ✔ Connected",
-    ];
-    expect(parseServers(lines.join("\n"))).toBeUndefined();
+    const rest = "exec curl -u me:hunter2 -H 'Accept: text' https://x.example - ✔ Connected";
+    for (const first of ["mail: bash -c set -e", "mail: sh -c # Mail - > See below"])
+      expect(parseServers(["good: run - ✔ Connected", first, rest].join("\n"))).toBeUndefined();
+    // Nor does a line of one say that there are none.
+    const none = "a: run - ✔ Connected\nb: sh -c :\nNo MCP servers - ✔ Connected";
+    expect(parseServers(none)).toBeUndefined();
     expect(parseServers(`${"x".repeat(129)}: run - ✔ Connected`)).toBeUndefined();
   });
 
@@ -112,11 +112,9 @@ describe("the CLI's own MCP servers", () => {
 
   test("the CLI is asked once for all who want the list, and for what came since at a launch", async () => {
     const { own, cli } = fakeCli();
-    expect(own.last()).toEqual([]);
     await Promise.all([own.look(), own.look()]);
     const asked = cli.calls.length;
     await own.look();
-    expect(own.last()).toEqual(["a", "b"]);
     expect(cli.calls).toHaveLength(asked);
     const known = { listed: ["a", "b"], hidden: ["plugin:x:a", "plugin:y:a"] };
     expect(await own.known()).toEqual(known);
@@ -148,7 +146,7 @@ describe("the CLI's own MCP servers", () => {
       off: undefined,
       given: ["devpit"],
       own: fakeCli().own,
-      sure: false,
+      unasked: [],
       logger: silentLogger,
       of: {},
       ...over,
@@ -166,7 +164,7 @@ describe("the CLI's own MCP servers", () => {
     // Not known what it hid: then none of the CLI's own is loaded.
     expect(await load({ off: ["a"], own: undefined })).toEqual(none);
     expect(await load({ off: ["a"], own: fakeCli({ keeps: false }).own })).toEqual(none);
-    expect(await load({ sure: true, own: undefined })).toEqual(none);
+    expect(await load({ unasked: ["devpit"], own: undefined })).toEqual(none);
     // With nothing switched off there is nothing to ask.
     expect(await load({ own: undefined })).toEqual({ settings: {}, strict: false });
   });
@@ -175,18 +173,21 @@ describe("the CLI's own MCP servers", () => {
     // Checked with Claude Code: the rule `mcp__my_mail` lets `my.mail`'s tools run too.
     expect(passesFor("claude.ai Mail", ["devpit", "claude_ai_Mail"])).toBe(true);
     expect(passesFor("plugin:docs:search", ["plugin_docs_search"])).toBe(true);
-    expect(passesFor("a..b", ["a"])).toBe(true);
+    expect(passesFor("a..b", ["a"])).toBe(false);
     // The very same name is the given one's: the CLI starts that one alone.
     expect(passesFor("github", ["github"])).toBe(false);
     expect(passesFor("github", ["devpit", "git", "GitHub"])).toBe(false);
     const { own, cli } = fakeCli();
     cli.more = ["claude.ai Mail"];
-    const given = ["devpit", "claude_ai_Mail"];
-    expect((await load({ own, given, sure: true })).strict).toBe(true);
+    const mail = ["devpit", "claude_ai_Mail"];
+    expect((await load({ own, given: mail, unasked: mail })).strict).toBe(true);
     // Switched off, it is not there to be taken for another.
-    expect((await load({ own, given, off: ["claude.ai Mail"] })).strict).toBe(false);
-    // A session is not made to wait for the list, and goes by the last one.
-    expect((await load({ own, given })).strict).toBe(true);
+    const off = ["claude.ai Mail"];
+    expect((await load({ own, given: mail, unasked: mail, off })).strict).toBe(false);
+    // `a` gives way to the given one of its name, and what it hid could start.
+    const copy = ["devpit", "a", "plugin_x_a"];
+    expect((await load({ given: copy, unasked: copy })).strict).toBe(true);
+    expect((await load({ given: copy, unasked: copy, off: ["b"] })).strict).toBe(false);
   });
 
   test("abuse case: leaving servers out never takes one the node gives the process", () => {

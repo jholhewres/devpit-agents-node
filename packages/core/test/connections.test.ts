@@ -229,16 +229,12 @@ describe("a connection's tools", () => {
     expect(logged.join("\n")).not.toContain("send it now");
   });
 
-  test("abuse case: no part of the address is told, its query and property names included", async () => {
-    const server = servers()[0] as ConnectionServer;
-    const url = `${server.url}?key=k-secret`;
-    const token = mcp.grant({ category: "assistant", accountId: "acc1", agentId: "ag1" });
-    mcp.connect(token, [{ ...server, url }]);
-    const text = `${url} key=k-secret`;
-    service.result = { content: [{ type: "text", text, [service.token]: { [url]: 1 } }] };
-    const said = JSON.stringify(await ask(token, "tools/call", { name: "GMAIL_FETCH" }));
+  test("abuse case: the address and the token are not told as a property's name either", async () => {
+    const { url } = servers()[0] as ConnectionServer;
+    service.result = { content: [{ type: "text", text: url, [service.token]: { [url]: 1 } }] };
+    const said = JSON.stringify(await ask(process_(), "tools/call", { name: "GMAIL_FETCH" }));
     expect(said).toContain("[hidden]");
-    for (const secret of [service.token, "/relay/", "k-secret"]) expect(said).not.toContain(secret);
+    for (const secret of [service.token, "/relay/"]) expect(said).not.toContain(secret);
   });
 
   test("a slow answer is not cut short, over either listener", async () => {

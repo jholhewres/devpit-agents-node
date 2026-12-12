@@ -248,7 +248,7 @@ export type SessionsOptions = {
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "known" | "last">;
+  cliServers?: Pick<CliServers, "known">;
   sessionsDir: string;
   /** What opening a closed session again needs; without it, none can be. */
   closed?: ClosedSessions;
@@ -1009,12 +1009,15 @@ export class Sessions {
       const own = await ownServers({
         off: start.mcp.cliServersOff,
         given: prepared.servers,
+        // Only devpit's and the connections' run unasked, and no other server can have their names.
+        unasked: [],
         own: this.options.cliServers,
-        sure: false,
         folder: sources === "all" ? folder.path : undefined,
         logger: this.log,
         of: { agentId: start.agentId, sessionId: start.sessionId },
       });
+      // Asking the CLI took a while: its folder may be allowed no more.
+      if (await abandoned(false)) return;
       const settingsPath = join(dir, "settings.json");
       // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
       await writePrivateFile(

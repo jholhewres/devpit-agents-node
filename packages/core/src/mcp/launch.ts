@@ -110,7 +110,7 @@ export async function prepareMcp(input: {
   /** The operator's MCP allowances (stdio commands, http origins, cli-servers); without it, those are refused. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "known" | "last">;
+  cliServers?: Pick<CliServers, "known">;
   /** Where a refused launch is recorded; the MCP server's logger when left out. */
   logger?: Logger;
   /**
@@ -188,9 +188,9 @@ export async function prepareMcp(input: {
       ? await ownServers({
           off: input.profile.cliServersOff,
           given: servers,
+          // In a turn the tools of every server it is given run unasked.
+          unasked: servers,
           own: input.cliServers,
-          // The tools of every server it is given run unasked.
-          sure: true,
           logger: input.logger ?? silentLogger,
           of: { agentId: input.identity.agentId, turnId: input.identity.turnId },
         })

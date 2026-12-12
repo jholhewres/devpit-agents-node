@@ -416,7 +416,7 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
       commands,
       nodeId: "n1",
       dir: home.home,
-      cliServers: { last: () => [], known: async () => ({ listed: [], hidden: [] }) },
+      cliServers: { known: async () => ({ listed: [], hidden: [] }) },
       profile: profile(servers, loadCliServers),
     });
 
@@ -440,7 +440,6 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
         nodeId: "n1",
         dir: home.home,
         cliServers: {
-          last: () => [],
           known: async () => ({ listed: ["my server", "other"], hidden: ["plugin:x:same"] }),
         },
         profile: { servers: [], loadCliServers, cliServersOff },

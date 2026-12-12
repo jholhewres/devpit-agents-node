@@ -79,8 +79,9 @@ web. The cloud keeps the services' keys and serves their tools over MCP.
 - `turn.start` and `session.start` may carry `connections`, at most 4
   (`name`, `url`, `token`), and only to a node that announces `connections`.
   The token is good for that agent and that turn or session. A `url` must be on
-  the origin the node is paired with. Names start with `composio`, which no
-  profile server may take.
+  the origin the node is paired with, with no query or fragment. A name is
+  `composio` and then only lower-case letters and digits, which no profile
+  server may take and no other server's tools can be mistaken for.
 - The node keeps `url` and `token` to itself. The CLI reaches each server at the
   node, as it reaches the devpit MCP, with the process's own token; the node
   forwards the request. So neither is in the CLI's config, a log, a prompt, a
@@ -113,6 +114,7 @@ most an hour and is good for 1 to 5 uses. `argsDigest` is the SHA-256, in hex,
 of `canonicalJson(args)`, `{}` when the call has none. `welcome.approvalKeys`
 lists the cloud's public keys. The node keeps to the ones it was first given
 (ADR-0003, amendment of 2026-12-12).
+An empty list withdraws them all; without the field nothing changes.
 
 The cloud's server checks every write again, and records each call (agent,
 service, tool, outcome), never its content. `turn.event` carries such a call

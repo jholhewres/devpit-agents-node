@@ -172,7 +172,9 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   const text = (key: string) =>
     typeof toolInput[key] === "string" ? (toolInput[key] as string) : undefined;
   const own = [DEVPIT_MCP_NAME, ...(input.connections ?? [])];
-  if (own.some((name) => tool.startsWith(`mcp__${name}__`))) return undefined;
+  // `mcp__devpit__x__read` may be a tool of a server of the operator's named `devpit__x`.
+  const [, server, ...rest] = tool.split("__");
+  if (tool.startsWith("mcp__") && rest.length === 1 && own.includes(server ?? "")) return undefined;
   if (tool.startsWith("mcp__"))
     return {
       decision: "ask",

@@ -9,15 +9,16 @@ const FRESH_MS = 6 * 60 * 60_000;
 const RETRY_MS = 5 * 60_000;
 const MAX_ROUNDS = 4;
 
-/** How a line of the list ends: a mark and what it means, such as `✔ Connected`. */
-const STATUS = / - [^\p{L}\p{N}\s]\uFE0F? \p{Lu}.*$/u;
-/** A server the CLI did not start to see how it is: in a folder not trusted, or not approved. */
-const NOT_STARTED = / - (?:- Not |⏸)/;
+/** How a line of the list ends, as Claude Code 2.1.346 writes it, for a server it tried. */
+const TRIED =
+  / - (?:✔ Connected|✘ (?:Failed to connect|Connection error)|! (?:Needs authentication|Connected))(?: .*)?$/u;
+/** And for one it did not: in a folder not trusted, not approved, not set up or disabled. */
+const NOT_TRIED = / - (?:- Not (?:checked|configured)|⏸ Pending approval|⊘ Disabled)(?: .*)?$/u;
 
 /** One line of the list: `NAME: WHAT IT RUNS [(HTTP|SSE)] - HOW IT IS`. */
 function serverIn(line: string): CliServer | undefined {
   const at = line.indexOf(": ");
-  if (at < 1 || !STATUS.test(line.slice(at))) return undefined;
+  if (at < 1 || !(TRIED.test(line) || NOT_TRIED.test(line))) return undefined;
   const name = line.slice(0, at).trim();
   const target = line.slice(at + 2);
   const marks = [...target.matchAll(/ \((HTTP|SSE)\) - /g)];
@@ -39,15 +40,18 @@ function serverIn(line: string): CliServer | undefined {
 export function parseServers(
   printed: string,
 ): { servers: CliServer[]; started: boolean } | undefined {
-  if (/^no mcp servers/im.test(printed)) return { servers: [], started: false };
+  const said = printed
+    .split("\n")
+    .filter((line) => line.trim() && !line.startsWith("Checking MCP server"));
+  if (said.length === 1 && said[0]?.startsWith("No MCP servers"))
+    return { servers: [], started: false };
   const found = new Map<string, CliServer>();
   let started = false;
-  for (const line of printed.split("\n")) {
-    if (!line.trim() || line.startsWith("Checking MCP server")) continue;
+  for (const line of said) {
     const server = serverIn(line);
     if (!server) return undefined;
     found.set(server.name, server);
-    started ||= server.transport === "stdio" && !NOT_STARTED.test(line);
+    started ||= server.transport === "stdio" && !NOT_TRIED.test(line);
   }
   return found.size ? { servers: [...found.values()], started } : undefined;
 }
@@ -103,11 +107,6 @@ export class CliServers {
       await this.asking;
     }
     return this.found;
-  }
-
-  /** The names listed last, asking nothing. */
-  last(): string[] {
-    return (this.found?.servers ?? []).map((s) => s.name);
   }
 
   /**
@@ -213,7 +212,7 @@ export function toolPrefix(server: string): string {
  */
 export function passesFor(own: string, given: string[]): boolean {
   // Of two with the very same name the CLI starts the one it is given.
-  return !given.includes(own) && given.some((name) => toolPrefix(own).startsWith(toolPrefix(name)));
+  return !given.includes(own) && given.some((name) => toolPrefix(own) === toolPrefix(name));
 }
 
 /**
@@ -239,32 +238,33 @@ export type OwnLoaded = {
 
 /**
  * Which of the CLI's own servers a process loads: all but those switched off
- * for it and what they hid. None when the node cannot tell what those hid, for
- * one could start in the place of a server switched off, and none when one
- * passes for a server the process is given, whose tools run unasked.
- *
- * `sure`: without knowing them all, load none even with nothing switched off.
+ * for it and what they hid. None when the node cannot tell what it has, for one
+ * could start in the place of a server switched off, or pass for one of
+ * `unasked`: the servers the process is given whose tools run unasked and whose
+ * names another could have.
  */
 export async function ownServers(input: {
   off: string[] | undefined;
   given: string[];
-  own: Pick<CliServers, "known" | "last"> | undefined;
-  sure: boolean;
+  unasked: string[];
+  own: Pick<CliServers, "known"> | undefined;
   folder?: string | undefined;
   logger: Logger;
   /** Whose launch it is, for the log. */
   of: Record<string, string | undefined>;
 }): Promise<OwnLoaded> {
-  const { off = [], given, own, logger, of } = input;
+  const { off = [], given, unasked, own, logger, of } = input;
   const none = (why: string): OwnLoaded => {
     logger.warn("loading none of the CLI's own MCP servers", { ...of, why });
     return { settings: {}, strict: true, expected: [] };
   };
-  const ask = input.sure || off.length > 0;
+  const ask = unasked.length > 0 || off.length > 0;
   const known = ask ? await own?.known(off.length ? input.folder : undefined) : undefined;
   if (ask && !known) return none("what the CLI has could not be told");
-  const left = (known?.listed ?? own?.last() ?? []).filter((name) => !off.includes(name));
-  if (left.some((name) => passesFor(name, given)))
+  const left = (known?.listed ?? []).filter((name) => !off.includes(name));
+  // One kept back starts when the one it repeats gives way to a given one of its name.
+  const may = off.length ? left : [...left, ...(known?.hidden ?? [])];
+  if (may.some((name) => passesFor(name, unasked)))
     return none("one of them has the name of a server the node gives");
   logger.info("loading the CLI's own MCP servers", {
     ...of,

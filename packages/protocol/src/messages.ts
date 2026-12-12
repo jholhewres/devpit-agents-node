@@ -144,6 +144,17 @@ const serverName = z
 /** What a connections server's name starts with: never a profile server's. */
 export const CONNECTIONS_NAME = "composio";
 const ofConnections = (name: string) => name.toLowerCase().startsWith(CONNECTIONS_NAME);
+/**
+ * A connections server's own name: letters and digits alone. Claude Code writes
+ * any other character of a server's name as `_` in its tools' names, so no other
+ * server of the operator's can pass for one named like this.
+ */
+const connectionName = z
+  .string()
+  .max(64)
+  .regex(new RegExp(`^${CONNECTIONS_NAME}[a-z0-9]*$`));
+/** Nothing in it but where the server is: the token goes apart. */
+const plainUrl = webUrl.refine((url) => !/[?#]/.test(url), { message: "no query or fragment" });
 const profileServerName = serverName.refine((n) => !ofConnections(n), {
   message: "reserved name",
 });
@@ -333,8 +344,8 @@ export type AgentScope = z.infer<typeof agentScope>;
 export const connections = z
   .array(
     z.object({
-      name: serverName.refine(ofConnections, { message: "not a connections server" }),
-      url: webUrl,
+      name: connectionName,
+      url: plainUrl,
       token: z.string().regex(/^[A-Za-z0-9._~+/=-]{16,256}$/),
     }),
   )

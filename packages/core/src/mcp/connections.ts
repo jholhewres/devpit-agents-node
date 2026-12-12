@@ -270,12 +270,8 @@ class Line {
       throw error instanceof Unanswered ? error : new Unanswered("the answer was cut short");
     });
     // Whatever it quotes, the process is not told where the cloud's server is nor with which token.
-    const { pathname, search } = new URL(this.server.url);
-    // The longest first, so no part of one is left when another holds it.
-    const secrets = [this.server.url, pathname + search, pathname, search.slice(1)]
-      .filter((text) => text.length > 1)
-      .concat(this.server.token)
-      .sort((a, b) => b.length - a.length);
+    const { pathname } = new URL(this.server.url);
+    const secrets = [this.server.token, ...(pathname.length > 1 ? [pathname] : [])];
     const clean = (text: string) => secrets.reduce((t, s) => t.replaceAll(s, "[hidden]"), text);
     for (const message of messagesIn(type, body, clean)) {
       const answer = answerShape.safeParse(message);

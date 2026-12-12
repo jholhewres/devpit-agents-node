@@ -1131,9 +1131,11 @@ ADRs in `docs/adr/`. Newest last.
     `GitHub` from `github`, and so does the node.
   - Found in review and confirmed with the CLI: a rule that lets the given server
     `my_mail` run unasked lets the operator's `my.mail` too, and the cloud picks
-    the names of a profile's servers. So a process given a server that one of the
-    CLI's own could pass for loads none of those, and a turn whose CLI reports
-    such a pair, or a server it was to do without, is stopped.
+    the names of a profile's servers. So a turn given a server that one of the
+    CLI's own could pass for loads none of those, and one whose CLI reports such
+    a pair, or a server it was to do without, is stopped. In a session only
+    devpit's and the connections' tools run unasked: a connection's name is
+    letters and digits alone, which no other server's name turns into.
   - With the setting sources `all`, a folder may enable plugins of its own: the
     names of every installed plugin's servers are denied there too. What a folder
     itself brings (its `.mcp.json`, servers added for it alone) is not in the

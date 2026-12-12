@@ -82,7 +82,7 @@ export type TurnsOptions = {
   /** The operator's MCP allowances: stdio commands and http origins. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "known" | "last">;
+  cliServers?: Pick<CliServers, "known">;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;

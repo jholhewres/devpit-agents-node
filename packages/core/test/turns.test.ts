@@ -80,7 +80,6 @@ beforeEach(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
     cliServers: {
-      last: () => ["my server"],
       known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
     },
     memory: async () => memoryText,

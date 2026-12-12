@@ -103,7 +103,6 @@ beforeEach(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
     cliServers: {
-      last: () => ["github"],
       known: async () => hiddenServers && { listed: ["github"], hidden: hiddenServers },
     },
     hookCommand: [process.execPath, daemonMain, "hook"],

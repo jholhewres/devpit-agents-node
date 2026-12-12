@@ -54,6 +54,21 @@ describe("the level guard", () => {
     expect(odd?.reason).not.toContain("\u001b");
   });
 
+  test("abuse case: a server of the operator's that begins like devpit's is asked about", () => {
+    const tool = (name: string) =>
+      guard({
+        level: "read-only",
+        folder,
+        tool: name,
+        toolInput: {},
+        cwd: folder,
+        connections: ["composio"],
+      })?.decision;
+    expect(tool("mcp__composio__GMAIL_FETCH_EMAILS")).toBeUndefined();
+    for (const name of ["devpit__x", "composio__x", "composio_x"])
+      expect(tool(`mcp__${name}__ping`)).toBe("ask");
+  });
+
   test("reads and edits inside the folder are left to the CLI at its level", () => {
     expect(call("Read", { file_path: join(folder, "src", "a.ts") })).toBeUndefined();
     expect(call("Grep", { pattern: "x" })).toBeUndefined();

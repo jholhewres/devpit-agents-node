@@ -187,8 +187,14 @@ describe("connections and their approvals (since 1.2)", () => {
         [{ ...server, token: `${"t".repeat(20)}\r\nX-Evil: 1` }],
         [{ ...server, name: "devpit" }],
         [{ ...server, name: "crm" }],
-        [server, { ...server, name: "Composio" }],
-        ["", "-a", "-b", "-c", "-d"].map((s) => ({ ...server, name: `composio${s}` })),
+        // `composio.mail` of the operator's own CLI has the tools `mcp__composio_mail__*`.
+        ...["Composio", "composio_mail", "composio-x", "composio__x"].map((name) => [
+          { ...server, name },
+        ]),
+        [{ ...server, url: `${server.url}?key=x` }],
+        [{ ...server, url: `${server.url}#x` }],
+        [server, server],
+        ["", "a", "b", "c", "d"].map((s) => ({ ...server, name: `composio${s}` })),
       ])
         expect(ok(bad)).toBe(false);
     }

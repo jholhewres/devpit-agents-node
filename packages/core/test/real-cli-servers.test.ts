@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   CliServers,
+  ConnectionRelay,
   childEnv,
   claudeTurnArgs,
   DevpitNode,
@@ -79,8 +80,8 @@ test.if(enabled)(
     const { settings, strict, expected } = await ownServers({
       off: servers.map((s) => s.name),
       given: [],
+      unasked: ["devpit"],
       own,
-      sure: true,
       logger: silentLogger,
       of: {},
     });
@@ -130,7 +131,11 @@ test.if(enabled && Bun.which("tmux") !== null)(
       JSON.stringify({
         hasCompletedOnboarding: true,
         theme: "dark",
-        mcpServers: { kept: server("kept"), "switched off": server("off") },
+        mcpServers: {
+          kept: server("kept"),
+          "switched off": server("off"),
+          composio: server("theirs"),
+        },
         projects: { [work]: { hasTrustDialogAccepted: true } },
       }),
     );
@@ -157,7 +162,17 @@ test.if(enabled && Bun.which("tmux") !== null)(
       detect: async () => ({ clis: [], tmux: { installed: true } }),
     });
     await node.allowList.add(work);
-    const mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
+    const relay = cloud.url.replace(/^ws(.*)\/node$/, "http$1");
+    const mcp = new McpServer({
+      forward: forwardThrough(node.connection),
+      version: "0.1.0",
+      connections: new ConnectionRelay({
+        cloud: relay,
+        version: "0.1.0",
+        permit: async () => ({ ok: false, message: "no" }),
+        logger: silentLogger,
+      }),
+    });
     mcp.start();
     const tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
     const main = new URL("../../../apps/daemon/src/main.ts", import.meta.url).pathname;
@@ -192,6 +207,9 @@ test.if(enabled && Bun.which("tmux") !== null)(
         purpose: "task",
         brief: "Nothing to do.",
         mcp: { servers: [], loadCliServers: false, cliServersOff: ["switched off"] },
+        connections: [
+          { name: "composio", url: `${relay}/relay/connections/composio`, token: "t".repeat(20) },
+        ],
       });
       await eventually(() => started("kept"), 60_000).catch(async (error) => {
         console.log((await tmux.capture("dp-real1", 60).catch(() => [])).join("\n"));
@@ -200,6 +218,8 @@ test.if(enabled && Bun.which("tmux") !== null)(
       // They are started together: what is to come has come by now.
       await Bun.sleep(3000);
       expect(await started("off")).toBe(false);
+      // A connection's server takes the place of the operator's own of its name.
+      expect(await started("theirs")).toBe(false);
       expect(await configHash(profile, state, work)).toBe(before);
     } finally {
       for (const name of await tmux.list()) await tmux.kill(name);
