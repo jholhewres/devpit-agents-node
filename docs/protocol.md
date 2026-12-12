@@ -146,7 +146,7 @@ announced `nanobots` to.
   minutes and until it restarts. So a cloud whose connection dropped, or that
   heard nothing, sends it again.
 - A lost connection stops no run. `nanobot.cancel` does, and answers `cancelled`.
-  After 10 minutes a run ends with `timeout`.
+  After 10 minutes, or its own `seconds`, a run ends with `timeout`.
 - The error `limit` is no end: as many wait as may, so send it again later. Two
   run at once, and none starts while agents' turns take all their places.
 - Other errors: `cli_missing`, `cli_error`, `node_error`. No message quotes an
@@ -164,16 +164,28 @@ its own, announced by a node where it works.
   node, over http(s), never at an address of the computer or of a private
   network, after a redirect either. Nothing private goes with it: an order with
   `web` and `items`, `answers` or `services` ends with `web_with_private`, and
-  such a run never ends with `ask`. `no_web`: the CLI here cannot search.
+  such a run never ends with `ask`. `no_web`: the CLI here cannot search, or
+  does not ask the node before it does; the node's next `hello` no longer
+  announces it.
 - `nanobots.services`: `tools.services` is one MCP server of the cloud's, with a
   token for this run, and the names of the tools it may call. The node forwards
-  only those, and only the ones that read. `service_unreachable`: the server did
-  not answer.
-- What a run with `web` gives as a link is an address it saw; any other is "".
-- `limits` are `calls` (20), `seconds` (600) and `tokens` (200,000). At one the
-  run is told to answer with what it has, and `nanobot.done` names it in
-  `reached`. `calls` there counts each tool's calls, never what went in or out:
-  `web_search` and `web_open` for the web, a service's tool by its own name.
+  only those, and only the ones that read: a write is never asked about, it is
+  refused. What they return is cut at 60,000 characters and is text alone.
+  `service_unreachable`: the server did not answer. `mcp_not_allowed`: it is not
+  at the cloud this node is paired with.
+- `no_tools`: none of the tools named is there and reads, or the CLI did not take them.
+- An address in what a run with `web` gives is one that a search or a page gave
+  it; any other is taken out, so a link may be "".
+- `limits` are `calls` (20), `seconds` (600) and `tokens` (200,000): what the
+  model reads for the first time and what it writes, not what it reads again. At
+  one no call is made any more and the run is told to answer with what it has;
+  `nanobot.done` names it in `reached`, as it does when every call was made. For `seconds` that is a minute before
+  the end (a third of the time, when that is less), which is `timeout`.
+  `no_answer`: it went on calling. `usage.inputTokens` of a run with tools counts
+  the same way.
+- `calls` in `nanobot.done` counts each tool's calls that were made, never what
+  went in or out: `web_search` and `web_open` for the web, a service's tool by
+  its own name.
 
 ### A full node (since 1.2)
 
