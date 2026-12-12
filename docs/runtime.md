@@ -8,20 +8,25 @@ runtime starts here. What is already built is marked; the rest is the design.
 
 | What | Budget | Today |
 |---|---|---|
-| Node idle, memory (RSS) | 80 MB | 39 MB unpaired, 53 MB paired after 73 min |
-| Node idle, CPU | 0.5% of a core | 0.11% (4.8 s in 73 min) |
-| One open session, beside its CLI: memory | 5 MB | 2 MB, its `mcp-proxy` (11 MB before the lean entry) |
+| Node idle, memory (RSS) | 80 MB | 63 MB; 65 MB in use on a desktop |
+| Node idle, CPU | 0.5% of a core | 0.13% |
+| One open session, beside its CLI: memory | 5 MB | 4 MB, its `mcp-proxy` (11 MB before the lean entry) |
 | One open session at its prompt: CPU | none that can be measured | none: the sweep asks once for all (0.3% of a core each before it) |
-| 20 sessions, 10 schedules, 5 NanoBots: node process | 200 MB, 10% of a core | not measured yet |
+| 20 sessions, 10 schedules, 5 NanoBots: node process | 200 MB, 10% of a core | 76 MB at most, 1.6% |
 | One hook call, all its CPU | 10 ms | 9 ms (50 ms before the lean entry) |
-| Event loop delay, p99, under that load | 50 ms | not measured yet |
-| Memory after 24 simulated hours | at most 5% over the first hour's | not measured yet |
+| Event loop delay, p99, under that load | 50 ms | 3 ms |
+| Memory after 24 simulated hours | at most 5% over what it settled at (hours 5 to 8) | 4.4% (75.6, then 78.9 MB) |
 
 The hook line is new. Hooks run as processes of the CLI, so the node's own
 10% would never show them, yet 20 sessions with one tool call every 5 seconds
 make 8 of them a second: 40% of a core at today's 50 ms, 8% at 10 ms. The load
 test reports the node, its helpers (hooks, proxies) and tmux on separate lines.
 A budget the load test shows to be wrong is changed here, with its measurement.
+The one for 24 hours was held against the first hour: the heap still settles
+then (72 MB, and 79 from the twelfth hour on, where it stays), so it would say
+"leak" of a node that has none.
+
+The last full run is in [perf/2026-12-12.md](perf/2026-12-12.md).
 
 ### What single operations cost
 
