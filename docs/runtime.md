@@ -74,7 +74,7 @@ the core stays embeddable. It holds one record per thing that runs:
 
 | Field | |
 |---|---|
-| `id`, `kind` | `session`, `turn`, `extraction` (a NanoBot's) or `service` (Anchored) |
+| `id`, `kind` | `session`, `turn` or `extraction` (a NanoBot's) |
 | `owner` | The agent, and the task or session it works for |
 | `priority` | See below |
 | `state` | `queued`, `starting`, `running`, `ending`, `ended` |
@@ -85,8 +85,13 @@ the core stays embeddable. It holds one record per thing that runs:
 Features ask it for a slot, start through it and end through it. They keep
 their own logic (what a prompt is, when a turn is over) and no process
 handling. Short commands (`tmux`, `git`, `--version`) are not records: they go
-through `exec`, which has a timeout and an output limit (built), at most 8 at
-once. tmux is not one of those 8: it has a lane of its own, below.
+through `exec`, which has a timeout and an output limit (built). Reading
+repositories, the only thing that could start many, runs at most 8 at once
+(built). tmux has a lane of its own, below.
+
+Anchored is no record either. The node starts it, it ends after 10 idle minutes
+(built) and, as it reads its questions from the node, it ends by itself 0.1 s
+after a node that dies (measured).
 
 ### Who may be ended, and how
 
@@ -94,7 +99,6 @@ once. tmux is not one of those 8: it has a lane of its own, below.
 |---|---|---|
 | Session | A pane on the node's tmux server; outlives the node on purpose | `/exit` when idle, then SIGTERM, then SIGKILL, to its tree |
 | Turn, extraction | A process group of its own | SIGTERM to the group and all descendants, SIGKILL after 5 s |
-| Service | A process group of its own | The same, also after 10 idle minutes; started again on demand |
 
 A session's tree is the pane's process, all descendants, and what shares its
 terminal session, looked at before anything is asked to stop: a process whose
@@ -127,7 +131,7 @@ SIGKILL. The node never signals itself or pid 1.
 `kill -9` on the node leaves tmux and its sessions, and the CLIs of turns.
 
 - **Sessions** are taken back from tmux at the next start (built).
-- **Turns** (and extractions and services, once they run through it) are ended
+- **Turns and extractions** are ended (built)
   at the next start, since nobody reads their output any more. The supervisor writes each group's pid and start
   time to `run/owned.json` (0600) before the CLI gets its input, with the id of
   this boot: after a restart of the computer the file says nothing.
@@ -321,6 +325,9 @@ at rest.
 
 ## Load tests
 
+Built, in `apps/daemon/test/load`: `DEVPIT_TEST_LOAD=all bun test
+apps/daemon/test/load/load.test.ts`, or the names of some.
+
 In a container with limited CPU and memory, with a fake CLI. Never on the
 operator's computer itself, never with the real Claude Code. The fake CLI draws
 a real prompt, streams text, calls tools, fires the real hooks, asks for
@@ -333,17 +340,17 @@ permission and writes a JSONL transcript, at a pace the scenario sets.
 | tmux stuck (stopped with a signal) | The loop keeps turning; nothing is called lost; it recovers |
 | Slow git | Turns start as fast as without it |
 | Full disk | Running work goes on; new work is refused with the reason |
-| Cloud offline, then back with a batch | Bounded memory; one scheduled batch is taken |
-| `kill -9` on the node with sessions and turns | After the restart: sessions back, no turn's process left |
+| Cloud offline, then back | Bounded memory; what waited goes out in slices and the connection holds. One scheduled batch is taken: tested with card #5, which brings it |
+| `kill -9` on the node with sessions and turns | After the restart: sessions back, no turn's process left; a message cut before its Enter is told, never sent by itself |
 | Schedules all at once, and agents writing to each other without end | Order by class; the operator's turn still starts at once |
 | Idle sessions | Closed at their limit, with no process left |
 | 24 simulated hours | Memory within its budget |
 
-Each run writes memory, CPU, threads, open files and loop delay to
-`docs/perf/`. CI runs a short one (5 sessions, 2 streams, under 2 minutes). It
-fails on memory, process count and the number of commands started, which do not
-depend on the machine; CPU and delay get a wide margin there, since CI machines
-vary.
+`DEVPIT_LOAD_REPORT=<file>` writes memory, CPU, threads, open files and loop
+delay as a page for `docs/perf/`. CI runs a short one, `ci` (5 sessions, 2
+streams, under 2 minutes). It fails on memory, process count and the number of
+commands started, which do not depend on the machine; CPU and delay get a wide
+margin there, since CI machines vary.
 
 ## Order of work
 
