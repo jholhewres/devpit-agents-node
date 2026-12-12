@@ -281,7 +281,17 @@ describe("the level guard", () => {
   });
 
   test("abuse case: what only zsh expands is asked about", () => {
-    for (const command of ["cat =deploy", "grep x =deploy", "cat ^a", "ls src/^a", "cat 'u''p'"])
+    for (const command of [
+      "cat =deploy",
+      "grep x =deploy",
+      "cat ^a",
+      "ls src/^a",
+      "cat 'u''p'",
+      "cat 'a '' b'",
+      "cat x==ls",
+      "cat x:=ls",
+      'cat "x="=ls',
+    ])
       expect(bash(command)).toBe("ask");
     for (const command of ["grep '=x' src", "git log --since=2026-01-01", "grep 'a^b' src"])
       expect(bash(command)).toBeUndefined();

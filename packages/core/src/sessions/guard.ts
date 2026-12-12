@@ -294,6 +294,7 @@ export function words(line: string): string[] | undefined {
   const out: string[] = [];
   const piece = /([ \t]+)|'([^']*)'|"([^"]*)"|([^ \t'"]+)/y;
   let word: string | undefined;
+  let quoted = false;
   for (let at = 0; at < command.length; at = piece.lastIndex) {
     piece.lastIndex = at;
     const m = piece.exec(command);
@@ -302,12 +303,20 @@ export function words(line: string): string[] | undefined {
     if (m[1] !== undefined) {
       if (word !== undefined) out.push(word);
       word = undefined;
+      quoted = false;
       continue;
     }
+    // So may a quote that opens right where another closed: `'a '' b'`.
+    if (quoted && m[2] !== undefined) return undefined;
+    quoted = m[2] !== undefined;
     if (m[3] !== undefined && /[$`\\]/.test(m[3])) return undefined;
     if (m[4] !== undefined && SHELL.test(m[4])) return undefined;
-    // zsh: `=name` is the path of that program, and `^` another wildcard.
-    if (m[4] !== undefined && ((word === undefined && m[4].startsWith("=")) || m[4].includes("^")))
+    // zsh: `=name` is the path of that program, also after a `=` or a `:` when it
+    // is set to, and `^` another wildcard.
+    if (
+      m[4] !== undefined &&
+      (/(?:^|[=:])=/.test(`${word?.at(-1) ?? ""}${m[4]}`) || /\^/.test(m[4]))
+    )
       return undefined;
     word = (word ?? "") + (m[2] ?? m[3] ?? m[4] ?? "");
   }
