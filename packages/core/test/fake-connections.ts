@@ -70,6 +70,8 @@ export class FakeConnections {
   delayMs = 0;
   pageSize = 100;
   tools = SERVICE_TOOLS;
+  /** Answered instead of a result, to every request after `initialize`. */
+  error: { code: number; message: string } | undefined;
   result: Record<string, unknown> = { content: [{ type: "text", text: "a letter" }] };
 
   readonly answer = async (req: Request): Promise<Response> => {
@@ -99,7 +101,12 @@ export class FakeConnections {
   };
 
   private say(rpc: Rpc, result: object, headers: Record<string, string> = {}): Response {
-    const body = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result });
+    const failed = rpc.method !== "initialize" && this.error;
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: rpc.id,
+      ...(failed ? { error: this.error } : { result }),
+    });
     if (!this.events) return Response.json(JSON.parse(body), { headers });
     const note = JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: {} });
     return new Response(`event: message\ndata: ${note}\n\nevent: message\ndata: ${body}\n\n`, {

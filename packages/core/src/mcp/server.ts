@@ -450,7 +450,10 @@ export class McpServer {
     const { agentId, taskId, sessionId, turnId } = identity;
     if (!connections || !agentId) return rpcError(id, -32001, "No such connection.");
     const busy = this.enter(token);
-    if (busy) return rpcError(id, -32000, busy);
+    if (busy) {
+      this.refused("too many calls in flight", { server: name, ...caller(identity) });
+      return rpcError(id, -32000, busy);
+    }
     try {
       const answer = await connections.answer(
         token,

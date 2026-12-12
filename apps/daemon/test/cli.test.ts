@@ -442,10 +442,23 @@ describe("approvals", () => {
     expect(cli(["approvals"]).out).toContain("No approval key yet");
     await keys({ nodeId: "n1", keys: [key("k1")] });
     expect(cli(["approvals", "show"]).out).toBe(`Trusted: k1 ${key("k1").publicKey}\n`);
-    expect(cli(["approvals", "trust-key"]).out).toContain("names no key other than");
+    expect(cli(["approvals", "trust-key", key("k1").publicKey]).code).toBe(1);
+    await keys({ nodeId: "n1", keys: [key("k1")], offered: [key("k1"), key("k2")] });
+    const shown = cli(["approvals"]).out;
+    expect(shown).toContain(`Refused: k2 ${key("k2").publicKey}\n`);
+    expect(shown).toContain(`approvals trust-key ${key("k2").publicKey}\n`);
+    // Only the key the operator saw: one that came since is not it.
+    expect(cli(["approvals", "trust-key", key("k3").publicKey])).toMatchObject({
+      code: 1,
+      out: "",
+    });
+    expect(cli(["approvals", "trust-key", key("k2").publicKey]).out).toContain(
+      "Trusted from now on: k1",
+    );
     await keys({ nodeId: "n1", keys: [key("k1")], offered: [key("k2")] });
-    expect(cli(["approvals"]).out).toContain(`Refused: k2 ${key("k2").publicKey}`);
-    expect(cli(["approvals", "trust-key"]).out).toContain("Trusted from now on: k2");
+    expect(cli(["approvals", "trust-key", key("k2").publicKey]).out).toContain(
+      "Trusted from now on: k2",
+    );
     expect(cli(["approvals"]).out).toBe(`Trusted: k2 ${key("k2").publicKey}\n`);
     expect((await stat(join(home, "approval-keys.json"))).mode & 0o777).toBe(0o600);
   });
@@ -454,8 +467,8 @@ describe("approvals", () => {
     await pairedHome();
     await keys({ nodeId: "n0", keys: [key("k1")], offered: [key("k2")] });
     expect(cli(["approvals"]).out).toContain("No approval key yet");
-    expect(cli(["approvals", "trust-key"]).out).toContain("names no key other than");
-    expect(cli(["approvals", "trust-key", "k2"]).code).toBe(2);
+    expect(cli(["approvals", "trust-key", key("k2").publicKey]).code).toBe(1);
+    expect(cli(["approvals", "trust-key"]).code).toBe(2);
     expect(cli(["approvals", "forget"]).code).toBe(2);
   });
 });

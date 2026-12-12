@@ -96,8 +96,9 @@ Until devices are enrolled, the cloud signs an approval from the operator's
 click, with an Ed25519 key of its own. `welcome` names that key. The node keeps
 to the key it was given first after pairing, in a file of its own (0600), and
 refuses an approval signed with any other, also after a reconnect. When the
-cloud's key really changed, the operator says so on the node
-(`devpit-node approvals trust-key`). Pairing again starts over.
+cloud's key really changed, the operator says so on the node, naming the key
+(`devpit-node approvals trust-key KEY`). A key the cloud stops naming is out at
+once, with the approvals it signed. Pairing again starts over.
 
 This holds against someone who can send the node messages without the key, an
 altered or repeated approval, and text claiming the operator agreed. It does not

@@ -85,16 +85,19 @@ web. The cloud keeps the services' keys and serves their tools over MCP.
   forwards the request. So neither is in the CLI's config, a log, a prompt, a
   command line or an event.
 - A tool is a read only when the server's list says `readOnlyHint` and its name
-  has no word of a write (`SEND`, `CREATE`, `DELETE`...). Any other call needs an
-  approval, in turns and sessions alike, whatever the agent's level.
+  has a word of a read (`GET`, `LIST`, `FETCH`...) and none of a write (`SEND`,
+  `CREATE`, `DELETE`...). Any other call needs an approval, in turns and sessions
+  alike, whatever the agent's level.
 
 A write goes like this:
 
-1. The node looks for an approval it holds: same node, agent and tool; same
+1. The node looks for an approval it holds: same node, agent, server
+   (`composio` when the approval names none) and tool; same
    task, session and arguments (`argsDigest`) when the approval names them; not
    expired and not used up. With one, it counts the use on disk, then forwards.
 2. With none it sends `approval.request` with the arguments (an object, at most
-   256 KiB as JSON; a larger call is refused on the node). The cloud computes
+   256 KiB as JSON; a larger call is refused on the node, and so is an eleventh
+   one while ten of that turn or session wait for the operator). The cloud computes
    the digest itself and shows the operator what the arguments hold.
 3. The cloud answers at once: `approval.grant` when the operator pre-approved
    that tool for that agent, else `approval.answer`. The node waits 10 seconds,

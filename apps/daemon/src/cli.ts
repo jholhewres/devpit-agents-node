@@ -53,7 +53,7 @@ Commands:
   permissions assistant-answers [allow|deny]
                                      Whether the Assistant may answer permission prompts
                                      for you (deny by default)
-  approvals [show|trust-key]         The key your approvals are signed with; trust-key
+  approvals [show|trust-key KEY...]  The key your approvals are signed with; trust-key
                                      takes the new one when devpit Agents changed it
   settings sources [user|all]        Which CLI settings sessions load: the operator's own,
                                      or also the folder's (all, the default)

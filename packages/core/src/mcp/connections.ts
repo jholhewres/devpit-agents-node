@@ -12,6 +12,24 @@ const ANSWER_MAX = 8 * 1024 * 1024;
 const MAX_TOOLS = 1000;
 const MAX_PAGES = 20;
 
+/** A read's name has one of these. */
+const READ_WORDS = new Set([
+  "GET",
+  "LIST",
+  "FETCH",
+  "SEARCH",
+  "READ",
+  "FIND",
+  "QUERY",
+  "LOOKUP",
+  "RETRIEVE",
+  "DESCRIBE",
+  "VIEW",
+  "SHOW",
+  "COUNT",
+  "COMPARE",
+  "DOWNLOAD",
+]);
 /** A tool whose name has one of these writes, whatever its server says of it. */
 const WRITE_WORDS = new Set([
   "SEND",
@@ -30,6 +48,22 @@ const WRITE_WORDS = new Set([
   "MERGE",
   "INVITE",
   "CANCEL",
+  "FORWARD",
+  "MODIFY",
+  "EDIT",
+  "MARK",
+  "TRASH",
+  "UNTRASH",
+  "REPLACE",
+  "RENAME",
+  "TRANSFER",
+  "ENABLE",
+  "DISABLE",
+  "EXECUTE",
+  "RERUN",
+  "SUBMIT",
+  "APPROVE",
+  "ACCEPT",
 ]);
 
 const toolShape = z.object({
@@ -62,16 +96,18 @@ const callResult = z.object({
   isError: z.boolean().optional(),
 });
 
-/** Whether a call of this tool only reads: its server must say so, and nothing may speak against it. */
+/** Whether a call of this tool only reads: its server must say so and its name agree. */
 export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
   const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
+  const words = tool.name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/);
   return (
     readOnlyHint === true &&
     destructiveHint !== true &&
-    !tool.name
-      .toUpperCase()
-      .split(/[_-]/)
-      .some((word) => WRITE_WORDS.has(word))
+    words.some((word) => READ_WORDS.has(word)) &&
+    !words.some((word) => WRITE_WORDS.has(word))
   );
 }
 
@@ -81,8 +117,18 @@ export type ConnectionAnswer =
   | { result: Record<string, unknown> }
   | { error: { code: number; message: string } };
 
-/** A refusal whose text may go to the process: it never holds an address or a token. */
+/** A refusal in the node's own words, which may go to the process and the log. */
 class Unanswered extends Error {}
+
+/** An error the server wrote: its text may quote anyone, so it is data, and never logged. */
+class ServerError extends Error {
+  constructor(
+    readonly code: number,
+    text: string,
+  ) {
+    super(text);
+  }
+}
 
 /** The messages an answer holds: one JSON body, or the data of an event stream. */
 function messagesIn(type: string, body: string): unknown[] {
@@ -118,7 +164,7 @@ async function bodyOf(response: Response): Promise<string> {
 const answerShape = z.object({
   id: z.number(),
   result: z.record(z.string(), z.unknown()).optional(),
-  error: z.object({ message: z.string() }).optional(),
+  error: z.object({ code: z.number().catch(0), message: z.string().catch("") }).optional(),
 });
 
 /** One process's line to one connections server: the node is the client, the process never is. */
@@ -164,11 +210,16 @@ class Line {
     const body = await bodyOf(response).catch((error: Error) => {
       throw error instanceof Unanswered ? error : new Unanswered("the answer was cut short");
     });
-    for (const message of messagesIn(type, body)) {
+    // Whatever it quotes, the process is not told where the cloud's server is nor with which token.
+    const hidden = body
+      .replaceAll(this.server.token, "[hidden]")
+      .replaceAll(this.server.url, "[hidden]");
+    for (const message of messagesIn(type, hidden)) {
       const answer = answerShape.safeParse(message);
       if (!answer.success || answer.data.id !== id) continue;
       if (answer.data.result) return answer.data.result;
-      if (answer.data.error) throw new Unanswered(flatten(answer.data.error.message).slice(0, 300));
+      const { error } = answer.data;
+      if (error) throw new ServerError(error.code, flatten(error.message).slice(0, 2000));
     }
     throw new Unanswered(`devpit Agents answered ${response.status}`);
   }
@@ -238,8 +289,8 @@ class Line {
   }
 }
 
-const said = (text: string, isError = true): ConnectionAnswer => ({
-  result: { content: [{ type: "text", text }], isError },
+const said = (...texts: string[]): ConnectionAnswer => ({
+  result: { content: texts.map((text) => ({ type: "text", text })), isError: true },
 });
 
 /** A tool's answer as its process reads it: what others wrote is marked as data. */
@@ -336,28 +387,35 @@ export class ConnectionRelay {
         }));
         return { result: { tools } };
       } catch (error) {
-        const why = error instanceof Unanswered ? error.message : "the node failed";
+        const why =
+          error instanceof Unanswered
+            ? error.message
+            : error instanceof ServerError
+              ? `its server answered an error (${error.code})`
+              : "the node failed";
         this.log.warn("could not list a connection's tools", { server: name, why });
         return { error: { code: -32002, message: `The connection did not answer: ${why}.` } };
       }
     }
     if (method !== "tools/call") return { error: { code: -32601, message: "Method not found" } };
     const call = toolCall.safeParse(params);
-    if (!call.success)
-      return { error: { code: -32602, message: "A tool's name, and its arguments as an object." } };
-    const tool = call.data.name;
-    const args = (call.data.arguments ?? {}) as Record<string, unknown>;
+    const tool = call.data?.name;
     /** Which tool, for whom and how it went: never what it was asked or said. */
     const record = (outcome: "ok" | "failed" | "refused", fields: Record<string, string> = {}) =>
       this.log.info("connection call", {
         server: name,
-        tool,
+        ...(tool ? { tool } : {}),
         outcome,
         ...fields,
         agentId: caller.agentId,
         ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
         ...(caller.turnId ? { turnId: caller.turnId } : {}),
       });
+    if (!call.success || !tool) {
+      record("refused", { why: "bad arguments" });
+      return { error: { code: -32602, message: "A tool's name, and its arguments as an object." } };
+    }
+    const args = (call.data.arguments ?? {}) as Record<string, unknown>;
     try {
       const known = await line.tool(tool);
       if (!known) {
@@ -373,13 +431,21 @@ export class ConnectionRelay {
         }
         connection = permit.grant.connection;
         // It may have been stopped while it waited.
-        if (this.lines.get(token)?.get(name) !== line) return said(`${tool} did not run.`);
+        if (this.lines.get(token)?.get(name) !== line) {
+          record("refused", { why: "stopped while it waited" });
+          return said(`${tool} did not run.`);
+        }
       }
       const { failed, answer } = marked(await line.call(tool, args), `${name}:${tool}`);
       record(failed ? "failed" : "ok", connection ? { connection } : {});
       return answer;
     } catch (error) {
       record("failed");
+      if (error instanceof ServerError)
+        return said(
+          `${tool} failed at the service. If it writes, check before trying again. What it answered:`,
+          markData(error.message, `${name}:${tool}`),
+        );
       if (error instanceof Unanswered)
         return said(
           `${tool} did not answer: ${error.message}. If it writes, check before trying again.`,

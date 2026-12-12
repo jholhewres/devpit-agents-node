@@ -50,6 +50,8 @@ export const approvalGrant = z
     kind: z.literal("connection"),
     connection: connectionSlug,
     tool: connectionTool,
+    /** The connections server the call goes to; without it, `composio`. */
+    server: z.string().min(1).max(64).optional(),
     argsDigest: argsDigest.optional(),
     /** A click of the operator's, on the card or when they pre-approved the tool: never text. */
     basis: z.object({ kind: z.literal("click"), ref: entityId, by: entityId }).strict(),

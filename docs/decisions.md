@@ -1073,10 +1073,12 @@ ADRs in `docs/adr/`. Newest last.
     on the first list or call. It gives the CLI each tool's name, title,
     description, input and whether it only reads; server instructions and output
     schemas are dropped.
-  - Only `readOnlyHint` with no word of a write in the name makes a read. A read
-    taken for a write costs one approval; the other way round, a message sent.
+  - Only `readOnlyHint` with a word of a read in the name, and none of a write,
+    makes a read. A read taken for a write costs one approval; the other way
+    round, a message sent.
   - What a tool returns is marked as data (text, and anything not an image or a
-    sound). `structuredContent` is dropped: the CLI would show it unmarked.
+    sound), and so is an error the service wrote, which is not logged either.
+    `structuredContent` is dropped: the CLI would show it unmarked.
   - An approval's use is on disk before the call goes out. If the call then
     fails, the approval is spent all the same: whether the service acted is not
     known. The agent is told to check before it tries again.
@@ -1085,8 +1087,12 @@ ADRs in `docs/adr/`. Newest last.
   - The node waits 10 s for the cloud's word on a write, then tells the agent it
     did not run. The operator's click reaches the agent later, through the cloud.
   - The first key `welcome` names after pairing is kept; `devpit-node approvals`
-    shows it, and `trust-key` takes a new one. An unpair deletes the key and the
-    approvals.
+    shows it, and `trust-key` takes a new one, named in full so that the operator
+    trusts the one they saw. Every change of the trusted keys is logged. An
+    approval goes with the key that signed it. An unpair deletes both.
+  - One turn or session may have ten different writes waiting on the operator.
+    What an agent reads can steer it, and tiring the operator into a click is an
+    attack. Each counts for an hour at most, as the node is not told of a no.
   - At every permission level the node's check decides these calls alone: the
     CLI does not ask as well. The level is about this computer.
   - Limit accepted: a program of a session runs as the operator and can read
