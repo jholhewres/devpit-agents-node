@@ -20,15 +20,20 @@ Security fixes, from an attack on the node.
   of running programs, where another account could take it.
 - A permission prompt shows every character that cannot be seen, and odd spaces,
   as its code. An edit is drawn by what its tool does, and not at all when it
-  also says something else.
+  also says something else. A line break that only one of the two texts ends with
+  is shown as a change.
 - More passwords are hidden before they leave the computer: those with a shell's
-  sign in a settings file, those of more programs (`redis-cli`, `podman`,
-  `mariadb`, `zip`...), and a secret of yours that has several lines.
+  sign in a settings file or escaped in a command, those of more programs
+  (`redis-cli`, `podman`, `mariadb`, `mongosh`, `sqlcmd`, `zip`...), and a
+  secret of yours that has several lines, or a part of it.
 - A long line in a prompt or on a session's screen no longer holds the node.
 - One agent can no longer fill the queue of the node's own tools.
 - Control characters in a log line are written as their code.
 - The Claude Code profile is refused when anything directly in it can be changed
-  by another account, such as the folder of its shell snapshots.
+  by another account, and so is one with a shell snapshot another account can.
+- A message to an agent never runs twice: one the cloud sends again after a lost
+  connection, or after the node started again, is refused with the code
+  `already_ran` and how it ended.
 
 ## 0.3.0
 

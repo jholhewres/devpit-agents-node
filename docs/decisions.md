@@ -1420,9 +1420,10 @@ ADRs in `docs/adr/`. Newest last.
     it was used is the node's own note: a program of the same account can still
     put a used one back, and the cloud's record is what stops that. One kept by
     an earlier version has no signature and is dropped: the write asks again.
-  - The approval keys are changed under a lock file, since the node (a welcome)
-    and the operator's command both do: comparing before the write left a gap.
-    One older than 10 seconds was left by a program that ended.
+  - The approval keys are changed under a lock, since the node (a welcome) and
+    the operator's command both do: comparing before the write left a gap. It is
+    SQLite's on an empty file, which the system lets go of when a program ends:
+    a lock file of our own had to be judged stale, and two could take it over.
   - The settings file names its pairing. Another one starts from version 0 with
     no limits, and keeps the computer's name.
   - A file with a secret that others can read is closed, not refused: the node
@@ -1436,10 +1437,21 @@ ADRs in `docs/adr/`. Newest last.
   - macOS has no way here to tell whose connection the page has, so there the
     one-use link goes to the browser in a 0600 file. Not tried on a Mac: no
     release for it yet.
+  - What an edit adds, takes away and leaves is told from its raw texts, and only
+    then are secrets hidden, line by line: compared after hiding, two different
+    lines that were both hidden read as one that did not change.
+  - A turn is noted, on disk, right before its CLI is given the message, not when
+    the CLI first speaks: between the two it may already act. The last 500 are
+    kept with how each ended, and never what was said. The cloud sends again only
+    turns that were open when the link ended, and a node runs at most its turn
+    limit at once, so 500 covers that many times over. Not on a clock: a link may
+    be down for days. When the file cannot be written the turn still runs, known
+    to this process alone.
   - An edit that has the fields of two tools is not drawn. Whether the CLI drops
     the extra field was not checked; not drawing holds either way.
-  - In a file, what looks like a secret is hidden past a shell's sign too; a
-    piece that reads as a plain word is not. In commands, any word that looks
+  - In a file, what looks like a secret is hidden past a shell's sign too, short
+    pieces included unless the word calls something or a shell would run the
+    piece; one that reads as a plain word is not. In commands, any word that looks
     random was not made a reason to withhold: ids and hashes are too common.
   - The node's own tools count among the 8 calls a process may have waiting:
     they ask tmux in the queue the operator's screens are in.
