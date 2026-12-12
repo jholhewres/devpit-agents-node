@@ -211,7 +211,7 @@ export class Turns {
       new Supervisor({ limit: () => options.node.settings.limits.maxTurns, logger: this.log });
     options.node.on("turn.start", (m) => this.start(m));
     options.node.on("turn.cancel", (m) => this.cancel(m.turnId));
-    options.node.count("turns", () => this.running.size);
+    options.node.count("turns", () => this.supervisor.count("turn"));
     // A turn belongs to the connection it started on: when that drops, the cloud
     // fails it as node_lost, so its CLI is stopped and nothing more is sent about it.
     options.node.onDisconnect(() => this.loseAll());

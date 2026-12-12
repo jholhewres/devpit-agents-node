@@ -43,6 +43,8 @@
 - The Assistant can make a project of a folder this computer allows.
 - `devpit-node approvals`: the key your approvals are signed with, and
   `trust-key` to take a new one.
+- `devpit-node status` shows the sessions and turns that run now. It showed those
+  of the last time the connection changed.
 - Looking after idle sessions costs one question to tmux every 5 seconds,
   whatever their number.
 

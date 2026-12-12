@@ -8,7 +8,7 @@ import {
   readRuntimeState,
   SettingsStore,
 } from "@devpit/node-core";
-import { FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
 const credentials: Credentials = {
@@ -117,6 +117,27 @@ describe("settings", () => {
     const state = await readRuntimeState(nodePaths(home.home).state);
     expect(state).toMatchObject({ pid: process.pid, connection: "online", nodeId: "n1" });
     expect(await Bun.file(nodePaths(home.home).state).text()).not.toContain("SECRET");
+  });
+});
+
+describe("what runs, in the state file", () => {
+  test("is written when it changes, and not again while it is the same or after the stop", async () => {
+    const path = nodePaths(home.home).state;
+    let turns = 0;
+    node.count("turns", () => turns);
+    await until(() => Bun.file(path).size > 0);
+    const first = await readRuntimeState(path);
+    expect(first).toMatchObject({ connection: "online", turns: 0 });
+    node.recount();
+    turns = 2;
+    node.recount();
+    await eventually(async () => (await readRuntimeState(path))?.turns === 2);
+    expect(await readRuntimeState(path)).toMatchObject({ connection: "online", nodeId: "n1" });
+    await node.stop();
+    turns = 5;
+    node.recount();
+    await Bun.sleep(50);
+    expect((await readRuntimeState(path))?.turns).toBe(2);
   });
 });
 

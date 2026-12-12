@@ -220,6 +220,8 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     });
     expect(call.args).toEqual({ status: "done", summary: "Fixed the failing test" });
     await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle", 20_000);
+    // Said as it is now, and not as it was when the node connected.
+    await eventually(async () => /Sessions: +1\nTurns: +0\n/.test(cli(["status"]).out), 10_000);
     expect(tmux(["list-sessions", "-F", "#{session_name}"])).toContain("dp-s1");
     await eventually(
       async () =>
@@ -309,6 +311,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
   test("session.stop ends the session and its tmux session", async () => {
     cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
     const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 15_000);
+    await eventually(async () => /Sessions: +0\n/.test(cli(["status"]).out), 10_000);
     expect(ended.reason).toBe("stopped");
     expect(tmux(["list-sessions", "-F", "#{session_name}"])).not.toContain("dp-s1");
   }, 30_000);

@@ -207,6 +207,7 @@ export async function features(
       })[kind],
     logger,
   });
+  supervisor.onChange(() => node.recount());
   const turnsDir = join(ctx.paths.run, "agents");
   const nanobotsDir = join(ctx.paths.run, "nanobots");
   // Nobody reads what the turns and NanoBots of a node that died still say.

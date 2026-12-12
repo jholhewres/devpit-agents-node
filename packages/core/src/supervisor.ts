@@ -103,6 +103,7 @@ export class Work {
 export class Supervisor {
   private readonly works = new Set<Work>();
   private readonly freed: (() => void)[] = [];
+  private readonly changed: (() => void)[] = [];
   private readonly log: Logger;
   private readonly boot = bootId();
   /** Writes of the record, one at a time; each writes what runs by then. */
@@ -128,6 +129,11 @@ export class Supervisor {
     this.freed.push(listener);
   }
 
+  /** Calls back each time work is taken or is over. */
+  onChange(listener: () => void): void {
+    this.changed.push(listener);
+  }
+
   /** Takes a place for new work; undefined when as many of its kind run as may. */
   open(kind: WorkKind, id: string, agentId: string): Work | undefined {
     if (this.full(kind)) return undefined;
@@ -138,6 +144,7 @@ export class Supervisor {
   adopt(kind: WorkKind, id: string, agentId: string): Work {
     const work = new Work(kind, id, agentId, this);
     this.works.add(work);
+    for (const listener of this.changed) listener();
     return work;
   }
 
@@ -145,7 +152,7 @@ export class Supervisor {
     if (!this.works.delete(work)) return;
     // Left in the file, it would only be looked for in vain.
     if (work.kind !== "session") this.record().catch(() => {});
-    for (const listener of this.freed) listener();
+    for (const listener of [...this.changed, ...this.freed]) listener();
   }
 
   /** Writes down the groups that run. Sessions are not among them: tmux keeps those. */

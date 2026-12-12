@@ -361,7 +361,7 @@ export class Sessions {
         lines,
       });
     });
-    node.count("sessions", () => this.live.size);
+    node.count("sessions", () => this.supervisor.count("session"));
     node.measure(() => this.use());
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
     mcp.guard("project_profile_save", (_args, identity) => {

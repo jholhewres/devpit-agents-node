@@ -61,7 +61,9 @@ export class DevpitNode {
   private allowListListeners = new Set<(change: AllowListChange) => void>();
   private readonly startedAt = Date.now();
   private stateWrite: Promise<void> = Promise.resolve();
-  private lastState: ConnectionState["kind"] = "idle";
+  private lastState: ConnectionState = { kind: "idle" };
+  /** The counts the state file has; none before its first write and after the stop. */
+  private written: { sessions: number; turns: number } | undefined;
   private disconnectListeners: (() => void)[] = [];
   private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
@@ -89,8 +91,8 @@ export class DevpitNode {
         this.sendHealth();
       },
       onState: (state) => {
-        const was = this.lastState;
-        this.lastState = state.kind;
+        const was = this.lastState.kind;
+        this.lastState = state;
         if (was === "online" && state.kind !== "online") {
           for (const listener of this.disconnectListeners) listener();
         }
@@ -155,6 +157,7 @@ export class DevpitNode {
     if (this.healthTimer) clearInterval(this.healthTimer);
     this.unwatch?.();
     this.connection.stop();
+    this.written = undefined;
     // A start after this reads the files again.
     this.loading = undefined;
     await this.stateWrite;
@@ -197,6 +200,14 @@ export class DevpitNode {
   /** Lets features report what they run, for health and status. */
   count(kind: "sessions" | "turns", get: () => number): void {
     this.counters[kind] = get;
+  }
+
+  /** What runs may have changed: `devpit-node status` reads the counts from the state file. */
+  recount(): void {
+    const { written, counters } = this;
+    if (!written) return;
+    if (written.sessions !== counters.sessions() || written.turns !== counters.turns())
+      this.persistState(this.lastState);
   }
 
   /** False when the message was dropped (over the size limit). Throws when it fails its schema. */
@@ -325,6 +336,8 @@ export class DevpitNode {
 
   private persistState(state: ConnectionState): void {
     const now = new Date().toISOString();
+    const counts = { sessions: this.counters.sessions(), turns: this.counters.turns() };
+    this.written = counts;
     const value = {
       pid: process.pid,
       startedAt: new Date(this.startedAt).toISOString(),
@@ -335,8 +348,7 @@ export class DevpitNode {
         ? { nodeId: state.nodeId }
         : { nodeId: this.options.credentials.nodeId }),
       ...(state.kind === "refused" ? { refusedReason: state.reason } : {}),
-      sessions: this.counters.sessions(),
-      turns: this.counters.turns(),
+      ...counts,
     };
     this.stateWrite = this.stateWrite
       .then(() => writeRuntimeState(this.options.paths.state, value))
