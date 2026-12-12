@@ -16,7 +16,7 @@ const suffix = values.target ? `-${values.target.replace(/^bun-/, "")}` : "";
 const outfile = values.outfile ?? `${root}dist/devpit-node${suffix}`;
 
 const args = [
-  "bun",
+  process.execPath,
   "build",
   "--compile",
   "--minify",

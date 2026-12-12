@@ -1,7 +1,7 @@
 // Builds a release's files into dist/release: `bun run release [--targets linux-x64,linux-arm64] [--out DIR]`.
 // The binaries, VERSION, SHA256SUMS and the installers, as `devpit-node update` and install/node.sh read them.
 import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
@@ -39,6 +39,8 @@ for (const target of values.targets.split(",")) {
   if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);
   files.push(file);
 }
+// Each binary has its source maps inside: the copies beside it are no part of a release.
+for (const file of await readdir(out)) if (file.endsWith(".map")) await rm(join(out, file));
 for (const file of ["node.sh", "windows.ps1"]) {
   await copyFile(join(root, "install", file), join(out, file));
   await chmod(join(out, file), 0o755);

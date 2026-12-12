@@ -7,13 +7,13 @@ on:
 permissions:
   contents: read
 
+# What the dependencies run, what makes the files and what publishes them are apart:
+# - `check` runs the tests, so the dependencies' code. Nothing of it is kept.
+# - `build` bundles the dependencies and runs none of them.
+# - `publish` alone may write to the repository, and runs only `gh`.
 jobs:
-  # Dependencies, tests and the build never run where a release can be published.
-  build:
+  check:
     runs-on: ubuntu-latest
-    outputs:
-      key: ${{ steps.files.outputs.key }}
-      digest: ${{ steps.files.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -25,9 +25,25 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun test
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.files.outputs.key }}
+      digest: ${{ steps.files.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: The tag is the version
         run: test "$GITHUB_REF_NAME" = "v$(bun -p 'require("./apps/daemon/package.json").version')"
-      - run: bun run release
+      # Not `bun run release`: that would look for programs among the dependencies' first.
+      - run: bun apps/daemon/scripts/release.ts
       - name: The changelog's section is the notes
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/release/notes.md
@@ -35,7 +51,8 @@ jobs:
       - name: Which files these are
         id: files
         run: |
-          echo "key=release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          # Not to be guessed: what ran in `check` cannot have left another under it.
+          echo "key=release-$(openssl rand -hex 16)" >> "$GITHUB_OUTPUT"
           echo "digest=$(cd dist/release && sha256sum * | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       # The cache, not an artifact: the quota of artifacts, once full, would stop a release.
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
