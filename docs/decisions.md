@@ -984,9 +984,19 @@ ADRs in `docs/adr/`. Newest last.
     or referrer, and it goes in a header, so a website cannot use it through
     the browser. The Host must be this computer's, against DNS rebinding.
   - On Linux the connection's account is read from the kernel's socket table:
-    only this one, root, and who ran sudo. The link shows in `ps` when a
-    browser is opened with it, so the token alone is not enough between
-    accounts. Elsewhere only the token guards it.
+    only this one, root, and who ran sudo. The client must be 127.0.0.1
+    itself: from 127.0.0.2 another account could use the browser's own port
+    and be taken for it. Elsewhere only the token guards the page.
+  - `--open` starts the browser with a link good for one use within 2 minutes,
+    not with the token: every account can read a program's arguments. On macOS
+    another account could still be first to use it; the operator's page then
+    does not open.
+  - The page's changes, and the requests it turns away, are printed in the
+    terminal that serves it; the node logs each change of level or consent.
+  - A node in a terminal also stops when its pairing is gone, and unpairing
+    waits for the running node to stop before it ends the sessions.
+  - A Claude Code profile must exist, be this account's and be writable by it
+    alone, when chosen and at each start: its settings name commands to run.
   - An agent's process runs as the same account and could run the CLI itself:
     the page gives it nothing it did not have.
   - stdio MCP commands and secrets are added in the terminal only; the page

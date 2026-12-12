@@ -133,6 +133,7 @@ const EN = {
   shut: "This page is closed. Run devpit-node screen again and open the new link.",
   connected: "Connected", notConnected: "Not connected", notRunning: "Paired, but the node is not running",
   saved: "Saved.", unpaired: "Unpaired.", notRevoked: "The token was not revoked in devpit Agents. Revoke this computer there too.",
+  stillRunning: "A node is still running with that pairing. Stop it: it can still open sessions.",
   add: "Add", remove: "Remove", none: "None", usual: "Claude Code's default",
   folders: ["Allowed folders", "Agents open sessions only inside these.", "/home/you/project"],
   "permissions.ceiling": ["Permission ceiling", "The most a session may do without asking. A request above it is refused."],
@@ -167,6 +168,7 @@ const PT = {
   shut: "Esta página foi encerrada. Rode devpit-node screen de novo e abra o novo link.",
   connected: "Conectado", notConnected: "Sem conexão", notRunning: "Pareado, mas o nó não está rodando",
   saved: "Salvo.", unpaired: "Despareado.", notRevoked: "O token não foi revogado no devpit Agents. Revogue este computador lá também.",
+  stillRunning: "Um nó ainda roda com esse pareamento. Pare-o: ele ainda pode abrir sessões.",
   add: "Adicionar", remove: "Remover", none: "Nenhum", usual: "Padrão do Claude Code",
   folders: ["Pastas permitidas", "Os agentes só abrem sessões dentro delas.", "/home/voce/projeto"],
   "permissions.ceiling": ["Teto de permissão", "O máximo que uma sessão pode fazer sem perguntar. Um pedido acima disso é recusado."],
@@ -197,9 +199,15 @@ const $ = (id) => document.getElementById(id);
 for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
 
 // The token comes after the #, which browsers send to no one; it leaves the address bar at once.
-const token = location.hash.slice(1) || sessionStorage.getItem("token") || "";
-sessionStorage.setItem("token", token);
+// A link the node opened by itself carries a code instead, good for one exchange.
+const given = location.hash.slice(1);
+const code = given.startsWith("open.") ? given.slice("open.".length) : "";
+let token = (code ? "" : given) || sessionStorage.getItem("token") || "";
 history.replaceState(null, "", location.pathname);
+async function enter() {
+  if (code) token = (await api("/api/open", { code })).token;
+  sessionStorage.setItem("token", token);
+}
 
 async function api(path, body) {
   const answer = await fetch(path, {
@@ -351,8 +359,9 @@ $("pair-cancel").onclick = () => act("/api/pair/cancel", {}, () => "");
 $("unpair").onclick = () => { $("unpair").hidden = true; $("unpair-ask").hidden = false; $("unpair-no").focus(); };
 const unasked = () => { $("unpair").hidden = false; $("unpair-ask").hidden = true; };
 $("unpair-no").onclick = unasked;
-$("unpair-yes").onclick = () => { unasked(); act("/api/unpair", {}, (r) => (r.revoked ? T.unpaired : T.unpaired + " " + T.notRevoked)); };
+$("unpair-yes").onclick = () => { unasked(); act("/api/unpair", {}, (r) => [T.unpaired, r.revoked ? "" : T.notRevoked, r.running ? T.stillRunning : ""].filter(Boolean).join(" ")); };
 (async () => {
+  await enter().catch(shut);
   while (!closed) {
     await refresh();
     await new Promise((r) => setTimeout(r, 2000));

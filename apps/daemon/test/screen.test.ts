@@ -177,6 +177,7 @@ describe("the local screen", () => {
     expect(await set("setting-sources", "user")).toEqual({ ok: true });
     expect(await set("mcp.cli-servers", "allow")).toEqual({ ok: true });
     expect(await set("mcp.origins.add", "https://mcp.example.com/x")).toEqual({ ok: true });
+    await mkdir(join(dir, "profile"), { mode: 0o700 });
     expect(await set("claude-profile", join(dir, "profile"))).toMatchObject({ ok: true });
     const { settings } = await state();
     expect(settings).toMatchObject({
@@ -291,6 +292,83 @@ describe("the local screen", () => {
     },
   );
 
+  test("abuse case: another address of this computer is refused, whatever account the port says", async () => {
+    const said: string[] = [];
+    // The account check alone would pass: the port is the browser's own.
+    const { token } = await open({
+      peer: async () => process.getuid?.(),
+      log: (l) => said.push(l),
+    });
+    const ask = async (from: string) => {
+      const proc = Bun.spawn([
+        "curl",
+        ...["-s", "-o", "/dev/null", "-w", "%{http_code}", "--interface", from],
+        ...["-H", `Authorization: Bearer ${token}`, `http://127.0.0.1:${screen?.port}/api/state`],
+      ]);
+      return new Response(proc.stdout).text();
+    };
+    expect(await ask("127.0.0.1")).toBe("200");
+    if (process.platform !== "linux") return;
+    expect(await ask("127.0.0.2")).toBe("403");
+    expect(said).toEqual(["Turned a request away: it came from another address."]);
+  });
+
+  test("abuse case: the link a browser is started with opens the page once, and never holds its token", async () => {
+    const said: string[] = [];
+    const { base, token, call } = await open({ log: (l) => said.push(l) });
+    const link = screen?.openLink() ?? "";
+    expect(link).not.toContain(token);
+    const code = link.split("#open.")[1] ?? "";
+    const enter = (body: unknown) =>
+      fetch(`${base}api/open`, { method: "POST", body: JSON.stringify(body) });
+    for (const bad of [{}, { code: "" }, { code: 1 }, { code: `${code}x` }, null])
+      expect((await enter(bad)).status).toBe(401);
+    expect(await (await enter({ code })).json()).toEqual({ token });
+    expect((await enter({ code })).status).toBe(401);
+    // The code is not the token.
+    const asToken = { authorization: `Bearer ${code}` };
+    expect((await call("/api/state", undefined, asToken)).status).toBe(401);
+    expect(said.join("\n")).toContain("its link was used already");
+    expect(said.join("\n")).not.toContain(token);
+  });
+
+  test("changes from the page are told in the terminal, without an address's secret", async () => {
+    const said: string[] = [];
+    const { set } = await open({ log: (l) => said.push(l) });
+    await set("permissions.ceiling", "auto");
+    await set("mcp.origins.add", "https://mcp.example.com/?key=SECRET");
+    await set("permissions.default", "full");
+    expect(said).toContain("Changed from the page: permissions.ceiling auto");
+    expect(said.join("\n")).not.toContain("SECRET");
+    expect(said.join("\n")).not.toContain("permissions.default");
+  });
+
+  test("abuse case: a profile folder another account could fill is refused, and checked again at start", async () => {
+    const { set } = await open();
+    expect(await set("claude-profile", join(dir, "later"))).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("does not exist"),
+    });
+    const shared = join(dir, "shared");
+    await mkdir(shared);
+    await chmod(shared, 0o777);
+    for (const folder of [shared, join(shared, "in")]) {
+      await mkdir(folder, { recursive: true });
+      expect(await set("claude-profile", folder)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining("can be changed by other accounts"),
+      });
+    }
+    const own = join(dir, "own");
+    await mkdir(own, { mode: 0o700 });
+    expect(await set("claude-profile", own)).toMatchObject({ ok: true });
+    await chmod(own, 0o777);
+    await paired();
+    const r = cli(["--env", "dev", "run"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("The Claude Code profile cannot be used");
+  });
+
   test("the account of a connection is read from its own live row only", () => {
     const row = (local: string, remote: string, state: string, uid: number) =>
       `   1: ${local} ${remote} ${state} 00000000:00000000 00:00000000 00000000  ${uid}        0 12345 1`;
@@ -331,7 +409,11 @@ describe("unpair", () => {
   test("revokes the token with the cloud, then deletes it and the key", async () => {
     await paired();
     const { call, state } = await open();
-    expect(await (await call("/api/unpair", {})).json()).toEqual({ ok: true, revoked: true });
+    expect(await (await call("/api/unpair", {})).json()).toEqual({
+      ok: true,
+      revoked: true,
+      running: false,
+    });
     expect(revoked).toEqual([{ auth: `Bearer ${TOKEN}` }]);
     for (const file of ["credentials.json", "node-key.pem"])
       expect(await Bun.file(join(home, file)).exists()).toBe(false);
@@ -358,6 +440,33 @@ describe("unpair", () => {
     expect(r.out + r.err).not.toContain("SECRET");
     expect(cli(["--env", "dev", "unpair"]).code).toBe(1);
   }, 20_000);
+
+  test("abuse case: a node running in a terminal stops when unpaired, though the cloud kept its token", async () => {
+    await paired();
+    revokeStatus = 500;
+    const env = { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" };
+    const node = Bun.spawn([process.execPath, main, "--env", "dev", "run"], {
+      env,
+      stderr: "ignore",
+    });
+    try {
+      const status = () => cli(["--env", "dev", "status", "--json"]).out;
+      await until(() => status().includes('"running":true'), 15_000);
+      // Not spawnSync: the cloud answers from this very process.
+      const unpairing = Bun.spawn([process.execPath, main, "--env", "dev", "unpair"], {
+        env,
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const err = await new Response(unpairing.stderr).text();
+      expect(await unpairing.exited).toBe(0);
+      expect(err).toContain("the cloud answered 500");
+      expect(err).not.toContain("still running");
+      expect(await node.exited).toBe(0);
+    } finally {
+      node.kill("SIGKILL");
+    }
+  }, 40_000);
 });
 
 describe("config and pair --screen", () => {

@@ -21,6 +21,7 @@ export async function serveScreen(
   // Under sudo the browser, or the ssh tunnel to it, belongs to who ran sudo.
   const sudo = Number(ctx.env.SUDO_UID);
   const screen = startScreen(ctx, {
+    log: ctx.err,
     ...rest,
     ...(port !== undefined ? { port } : {}),
     ...(Number.isInteger(sudo) && sudo > 0 ? { alsoUids: [sudo] } : {}),
@@ -30,7 +31,8 @@ export async function serveScreen(
   process.once("SIGTERM", stop);
   ctx.out(`This node's page, for this computer only: ${screen.url}`);
   ctx.out("It closes with Ctrl-C, or 15 minutes after you leave it.");
-  if (open && !openLink(ctx, screen.url)) ctx.err("No browser to open here: use the link.");
+  // Not the link above: every account here can read a program's arguments.
+  if (open && !openLink(ctx, screen.openLink())) ctx.err("No browser to open here: use the link.");
   started?.(screen);
   await screen.closed;
   process.off("SIGINT", stop);

@@ -7,6 +7,7 @@ import {
   commandLine,
   loadConfig,
   McpCommands,
+  ownFolder,
   PermissionPolicy,
   SecretStore,
   SettingSources,
@@ -120,6 +121,14 @@ const CHANGES: Record<string, Change> = {
   "claude-profile": async ({ paths }, value) => {
     if (value !== "default" && !isAbsolute(value))
       return no("A profile is an absolute folder, or default.");
+    // Claude Code runs the hooks this folder's settings name.
+    if (value !== "default") {
+      try {
+        await ownFolder(value);
+      } catch (error) {
+        return no((error as Error).message);
+      }
+    }
     await changeConfig(paths.config, { claudeConfigDir: value === "default" ? undefined : value });
     return {
       ok: true,

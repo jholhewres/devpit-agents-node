@@ -13,6 +13,7 @@ import {
   type Unpaired,
   unpair,
 } from "@devpit/node-core";
+import { readStatus } from "./commands/status.ts";
 import type { CommandContext } from "./context.ts";
 import { defaultName, nodeArch, nodeOs } from "./platform.ts";
 import { VERSION } from "./version.ts";
@@ -92,10 +93,31 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
   return result;
 }
 
-/** Revokes this node's token, deletes it and the key, and ends its sessions. */
+/** How long a running node has to see its pairing is gone and stop. */
+const STOP_MS = 15_000;
+
+/** Whether a node still runs for this home once it has had `ms` to stop. */
+async function stillRunning(ctx: CommandContext, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const { running, starting } = await readStatus(ctx);
+    if (!running && !starting) return false;
+    if (Date.now() >= deadline) return true;
+    await Bun.sleep(250);
+  }
+}
+
+/**
+ * Revokes this node's token, deletes it and the key, and ends its sessions. A
+ * running node holds the token in memory and could still open one, so it stops
+ * first; `running` says it did not.
+ */
 export async function unpairNode(
   ctx: CommandContext,
-): Promise<(Unpaired & { sessions: number }) | undefined> {
+  stopMs = STOP_MS,
+): Promise<(Unpaired & { sessions: number; running: boolean }) | undefined> {
   const result = await unpair({ paths: ctx.paths });
-  return result && { ...result, sessions: await endSessions(ctx) };
+  if (!result) return undefined;
+  const running = await stillRunning(ctx, stopMs);
+  return { ...result, running, sessions: await endSessions(ctx) };
 }

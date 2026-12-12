@@ -6,6 +6,7 @@ import {
   isAlive,
   type Logger,
   loadCredentials,
+  ownFolder,
   readRuntimeState,
   streamLogger,
 } from "@devpit/node-core";
@@ -16,7 +17,7 @@ import { defaultName, nodeArch, nodeOs } from "../platform.ts";
 import { VERSION } from "../version.ts";
 import { commandFor, EXIT_CONFIG } from "./service.ts";
 
-/** How often a service looks at whether the node was paired, paired again or unpaired. */
+/** How often a node looks at whether the node was paired, paired again or unpaired. */
 const PAIRING_POLL_MS = 2000;
 
 /** The stored pairing; a file the node refuses counts as none, said once. */
@@ -99,6 +100,18 @@ export const runCommand: Command = async (args, ctx) => {
     );
     return values.service ? EXIT_CONFIG : 1;
   }
+  // Checked again at each start: the CLI runs the hooks this folder's settings name.
+  const profile = ctx.config.claudeConfigDir;
+  if (profile) {
+    try {
+      await ownFolder(profile);
+    } catch (error) {
+      ctx.err(
+        `The Claude Code profile cannot be used: ${(error as Error).message} Choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
+      );
+      return values.service ? EXIT_CONFIG : 1;
+    }
+  }
   const instance = await holdInstance(ctx.paths.home);
   if (instance === "held") {
     ctx.err(`A node is already running for ${ctx.paths.home}.`);
@@ -134,13 +147,11 @@ export const runCommand: Command = async (args, ctx) => {
   logger.info("devpit-node running", { cloud: endpoint.ws, home: ctx.paths.home });
 
   const { token } = credentials;
-  const changed = values.service
-    ? await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token)
-    : await new Promise<undefined>((resolve) => {
-        if (ending.signal.aborted) resolve(undefined);
-        ending.signal.addEventListener("abort", () => resolve(undefined));
-      });
-  logger.info(changed ? "the pairing changed, starting again" : "stopping");
+  // Unpaired or paired again, the node never goes on with a token that is no longer its own.
+  const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token);
+  if (!changed) logger.info("stopping");
+  else if (values.service) logger.info("the pairing changed, starting again");
+  else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");
   await stopFeatures();
   await node.stop();
   if (instance !== "unsupported") await instance.release();

@@ -79,6 +79,8 @@ export const unpairCommand: Command = async (args, ctx) => {
   ctx.out(
     `Unpaired${result.nodeId ? ` (node ${result.nodeId})` : ""}: its token and key are deleted here, and ${result.sessions} session(s) ended.`,
   );
+  if (result.running)
+    ctx.err("A node is still running with that pairing. Stop it: it can still open sessions.");
   if (!result.revoked) {
     ctx.err(
       `Its token was not revoked in devpit Agents: ${result.reason}. Revoke this computer there too, under Computers.`,

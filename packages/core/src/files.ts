@@ -101,6 +101,22 @@ export async function privateDir(dir: string): Promise<string> {
 }
 
 /**
+ * Refuses a folder another account could change, or put files in: it must
+ * exist, be this account's and be writable by it alone, as every folder on the
+ * way. For one whose files this account runs; nothing is changed.
+ */
+export async function ownFolder(dir: string): Promise<void> {
+  if (!process.getuid) return;
+  const uid = process.getuid();
+  const { real, missing } = await resolveSafely(dir, uid);
+  if (missing.length > 0) throw new Error(`${dir} does not exist.`);
+  const info = await stat(real);
+  if (info.uid !== uid) throw new Error(`${dir} belongs to another account.`);
+  if (info.mode & 0o022)
+    throw new Error(`${dir} can be changed by other accounts (chmod go-w ${dir}).`);
+}
+
+/**
  * Writes a file only its owner can read (0600), atomically, in a folder no
  * other account can change, through that folder's real path.
  */

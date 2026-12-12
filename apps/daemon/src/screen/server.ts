@@ -12,6 +12,16 @@ import { peerUid } from "./peer.ts";
 const PAGE = pageText as unknown as string;
 /** Closed by itself when no page has asked for anything this long. */
 const IDLE_MS = 15 * 60_000;
+/** How long a browser has to open its link. */
+const OPEN_MS = 2 * 60_000;
+/** The same reason to turn requests away is told at most this often. */
+const REFUSAL_LOG_MS = 60_000;
+
+/** Compares in the same time whatever differs. */
+function same(given: string, expected: Buffer): boolean {
+  const bytes = Buffer.from(given);
+  return bytes.length === expected.length && timingSafeEqual(bytes, expected);
+}
 
 /** A request no page of this node makes. */
 class BadRequest extends Error {}
@@ -34,6 +44,8 @@ export type Screen = {
   closed: Promise<void>;
   /** Starts pairing, as the page's button does. */
   pair(options?: { cloud?: string | undefined; name?: string | undefined }): void;
+  /** A link that opens the page once, soon: for a browser's command line, which others can read. */
+  openLink(): string;
   stop(): void;
 };
 
@@ -46,6 +58,8 @@ export type ScreenOptions = {
   onCode?: (code: string, uri: string) => void;
   onPaired?: (nodeId: string) => void;
   onPairError?: (message: string) => void;
+  /** Told of each change made from the page and of requests turned away; never the token. */
+  log?: (line: string) => void;
 };
 
 /**
@@ -62,6 +76,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   const uids = new Set([process.getuid?.() ?? 0, 0, ...(options.alsoUids ?? [])]);
   let state: Pairing | undefined;
   let attempt: AbortController | undefined;
+  let once: { code: Buffer; until: number } | undefined;
   let lastSeen = Date.now();
   let resolveClosed: () => void = () => {};
   const closed = new Promise<void>((resolve) => {
@@ -119,7 +134,11 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     "POST /api/settings": async (body) => {
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
-      return changeSetting(ctx, key, value);
+      const changed = await changeSetting(ctx, key, value);
+      // An MCP address may carry a key in it.
+      if (changed.ok)
+        options.log?.(`Changed from the page: ${key}${key.startsWith("mcp.") ? "" : ` ${value}`}`);
+      return changed;
     },
     "POST /api/pair": async (body) => {
       const cloud = field(body, "cloud");
@@ -136,16 +155,27 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       attempt?.abort();
       state = undefined;
       const result = await unpairNode(ctx);
+      if (result) options.log?.("Unpaired from the page.");
       return result
-        ? { ok: true, revoked: result.revoked }
+        ? { ok: true, revoked: result.revoked, running: result.running }
         : { ok: false, reason: "This node is not paired." };
     },
+  };
+
+  const told = new Map<string, number>();
+  const tell = (why: string) => {
+    const now = Date.now();
+    if (now - (told.get(why) ?? 0) < REFUSAL_LOG_MS) return;
+    told.set(why, now);
+    options.log?.(`Turned a request away: ${why}.`);
   };
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
     maxRequestBodySize: 16 * 1024,
+    // Unpairing waits for the cloud, then for a running node to stop.
+    idleTimeout: 60,
     // Never an error page with the node's paths in it.
     development: false,
     error: () => new Response("error", { status: 500 }),
@@ -159,22 +189,39 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
       };
-      const refuse = (status: number) => new Response(null, { status, headers });
+      const refuse = (status: number, why?: string) => {
+        if (why) tell(why);
+        return new Response(null, { status, headers });
+      };
       const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
-      if (host !== "127.0.0.1" && host !== "localhost") return refuse(403);
+      if (host !== "127.0.0.1" && host !== "localhost") return refuse(403, "it named another host");
+      // All of 127.0.0.0/8 is this computer: from 127.0.0.2 another account may use
+      // the very port the operator's browser has, and would be taken for it below.
+      const client = srv.requestIP(req);
+      if (client?.address !== "127.0.0.1") return refuse(403, "it came from another address");
       if (process.platform === "linux") {
-        const client = srv.requestIP(req);
-        const uid = client ? await peer(client.port, srv.port ?? 0) : undefined;
-        if (uid === undefined || !uids.has(uid)) return refuse(403);
+        const uid = await peer(client.port, srv.port ?? 0);
+        if (uid === undefined || !uids.has(uid))
+          return refuse(403, `it came from another account (uid ${uid ?? "unknown"})`);
       }
       if (req.method === "GET" && url.pathname === "/")
         return new Response(PAGE.replaceAll("__NONCE__", nonce), {
           headers: { ...headers, "content-type": "text/html; charset=utf-8" },
         });
-      const given = Buffer.from(req.headers.get("authorization") ?? "");
-      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return refuse(401);
-      lastSeen = Date.now();
       const route = `${req.method} ${url.pathname}`;
+      if (route === "POST /api/open") {
+        const link = once;
+        const body: unknown = await req.json().catch(() => undefined);
+        const code: unknown = body && typeof body === "object" && Reflect.get(body, "code");
+        if (!link || Date.now() > link.until || typeof code !== "string" || !same(code, link.code))
+          return refuse(401, "its link was used already, or is old");
+        once = undefined;
+        lastSeen = Date.now();
+        return Response.json({ token }, { headers });
+      }
+      if (!same(req.headers.get("authorization") ?? "", expected))
+        return refuse(401, "it did not have this page's token");
+      lastSeen = Date.now();
       const action = Object.hasOwn(actions, route) ? actions[route] : undefined;
       if (!action) return refuse(404);
       try {
@@ -203,5 +250,11 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     resolveClosed();
   }
   const port = server.port ?? 0;
-  return { url: `http://127.0.0.1:${port}/#${token}`, port, closed, pair: startPairing, stop };
+  const base = `http://127.0.0.1:${port}/`;
+  const openLink = () => {
+    const code = randomBytes(32).toString("base64url");
+    once = { code: Buffer.from(code), until: Date.now() + OPEN_MS };
+    return `${base}#open.${code}`;
+  };
+  return { url: `${base}#${token}`, port, closed, pair: startPairing, openLink, stop };
 }
