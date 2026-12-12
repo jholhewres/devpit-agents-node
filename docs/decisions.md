@@ -1298,3 +1298,13 @@ ADRs in `docs/adr/`. Newest last.
     are passed over, and a malformed one hides no other.
   - The suite keeps the sockets of its tmux servers in a folder of its own,
     removed when it ends or by the next run. It had left 14 thousand in two days.
+- **Load tests (#10).** The node runs compiled, in a container with 4 CPUs and
+  8 GB, with a cloud and a Claude Code made up for it
+  (`apps/daemon/test/load`). What they found and is now fixed:
+  - A session's screen was read every second for its first minute, though only
+    its folder trust menu needs that: 6 commands of tmux a second with 5
+    sessions, 0.5 now.
+  - A node that dies between a message and its Enter left the session busy for
+    good. It is told as waiting, with the reason.
+  - In a container the computer's load was held against the container's cores,
+    so a busy host held back work on an idle node.

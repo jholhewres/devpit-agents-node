@@ -142,6 +142,7 @@ const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
   briefed: z.boolean().optional(),
+  unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
 });
 /** The session's state as the hook it last fired says, for one the node did not see. */
@@ -222,6 +223,8 @@ type Live = {
   ready: boolean;
   /** Typing into the pane, one text at a time. */
   typing: Promise<void>;
+  /** Text is being typed, its Enter not out yet: a node that dies then leaves it at the prompt. */
+  unsent?: boolean;
   /** What tmux did not take because it did not answer: typed once it does. */
   untyped: string[];
   /** Writes of its state file, one at a time. */
@@ -298,15 +301,15 @@ function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
-const HALF_TYPED =
-  "tmux stopped answering while a message was typed into this session. It may be at its prompt, not sent: look at its terminal.";
+const halfTyped = (what: string) =>
+  `${what} while a message was typed into this session. It may be at its prompt, not sent: look at its terminal.`;
 
 /** The profile goes with project memory: only to a session the node bound to its project. */
 function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean {
   return identity.projectId !== undefined && identity.projectId === start.project?.id;
 }
 
+/** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
 export class Sessions {
   private live = new Map<string, Live>();
   private readonly log: Logger;
@@ -454,16 +457,24 @@ export class Sessions {
     error?: { code: string; message: string },
   ): void {
     if (s.state !== state) s.since = Date.now();
+    // Started: the folder trust menu it was watched for shows no more.
+    if (s.state === "starting" && state !== "starting") s.attendUntil = 0;
     s.state = state;
     if (state === "waiting") this.attend(s, WAITING_MS);
     s.question = question;
     s.reported = (s.reported ?? 0) + 1;
-    // Kept for a node restart: an idle session fires no hook to say so again.
+    this.save(s);
+    this.report(s, error);
+  }
+
+  /** Kept for a node restart: an idle session fires no hook to say so again. */
+  private save(s: Live): void {
     const saved = JSON.stringify({
-      state,
+      state: s.state,
       briefed: s.briefed,
+      ...(s.unsent ? { unsent: true } : {}),
       ...(s.background ? { background: s.background } : {}),
-      ...(question ? { question: question.slice(0, 4000) } : {}),
+      ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
     });
     s.saving = s.saving
       .then(() =>
@@ -475,7 +486,6 @@ export class Sessions {
             ),
       )
       .catch(() => {});
-    this.report(s, error);
   }
 
   /** Sends a session's state as it stands. */
@@ -860,6 +870,8 @@ export class Sessions {
     const missed = await this.missedHook(id);
     if (missed) return { ...missed, briefed };
     const background = (saved.success && saved.data.background) || 0;
+    if (saved.success && saved.data.unsent)
+      return { state: "waiting", question: halfTyped("The node stopped"), briefed, background };
     if (!saved.success || saved.data.state === "error")
       return { state: "busy", briefed, background };
     if (saved.data.state === "starting")
@@ -1266,23 +1278,40 @@ export class Sessions {
 
   /** Types text into the pane and submits it; the session is busy from the moment it is called. */
   private type(s: Live, text: string): Promise<void> {
+    s.unsent = true;
     if (s.state !== "busy") this.state(s, "busy");
+    else this.save(s);
     // One that failed does not keep the next ones from being typed.
     s.typing = s.typing
       .catch(() => {})
       .then(async () => {
         // Never an Enter alone: at an empty prompt it would send whatever the CLI suggests.
-        if (s.ending || !text.trim()) return;
+        if (s.ending || !text.trim()) {
+          s.unsent = false;
+          this.save(s);
+          return;
+        }
+        // The one before it cleared it as it went in.
+        if (!s.unsent) {
+          s.unsent = true;
+          this.save(s);
+        }
+        await s.saving;
         await this.options.tmux.paste(s.name, withoutMentions(text));
         await Bun.sleep(150);
         await this.options.tmux.keys(s.name, "Enter");
+        s.unsent = false;
+        this.save(s);
       });
     return s.typing.catch((error: Error) => {
       this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message });
-      if (s.ending || !(error instanceof TmuxSilent)) return;
+      const silent = error instanceof TmuxSilent;
+      // Kept as unsent only while it waits for tmux: said here, a later node does not say it again.
+      s.unsent = silent && error.untouched;
+      if (s.ending || !silent) return this.save(s);
       if (error.untouched) s.untyped.push(text);
       // tmux may still type it, so it is not typed twice: the operator sees how it stands.
-      else this.state(s, "waiting", HALF_TYPED);
+      else this.state(s, "waiting", halfTyped("tmux stopped answering"));
     });
   }
 

@@ -882,6 +882,42 @@ describe.if(hasTmux)("looking after sessions", () => {
     expect(cloud.messages("session.ended")).toEqual([]);
   }, 60_000);
 
+  test("a node that dies before a message's Enter says so when it is back, and types nothing", async () => {
+    await open();
+    const enter = spyOn(tmux, "keys").mockImplementation(() => new Promise(() => {}));
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "cut short",
+    });
+    await until(() => enter.mock.calls.length > 0);
+    await sessions.detach();
+    enter.mockRestore();
+    const typed = spyOn(tmux, "paste");
+    sessions = newSessions();
+    await sessions.restore();
+    await until(() => lastState() === "waiting");
+    expect(cloud.messages("session.state").at(-1)?.question).toContain("The node stopped while");
+    expect(typed).not.toHaveBeenCalled();
+    typed.mockRestore();
+    // Sent from the terminal, it goes on as usual; and once sent, nothing is said of it again.
+    await tmux.keys("dp-s1", "Enter");
+    await until(() => lastState() === "idle", 10_000);
+    cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "whole" });
+    await eventually(async () =>
+      (await tmux.capture("dp-s1", 100)).join("\n").includes("GOT<<whole>>"),
+    );
+    await until(() => lastState() === "idle", 10_000);
+    await sessions.detach();
+    sessions = newSessions();
+    const told = cloud.messages("session.state").length;
+    await sessions.restore();
+    await until(() => cloud.messages("session.state").length > told);
+    expect(lastState()).toBe("idle");
+  }, 40_000);
+
   test("a message tmux may still type is not typed again: the operator is told", async () => {
     await open();
     const paste = spyOn(tmux, "paste").mockRejectedValue(new TmuxSilent(false));

@@ -450,6 +450,17 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(s).not.toContain("GOT<</clear");
   }, 30_000);
 
+  test("a session at work has its screen read only when it stands still", async () => {
+    cloud.send(start({ brief: "please-work" }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "busy"), 10_000);
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<"), 10_000);
+    const read = spyOn(tmux, "screen");
+    // 20 of the node's glances: it was read at each for the first minute.
+    await sleep(2000);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(3);
+    read.mockRestore();
+  }, 30_000);
+
   test("a Notification hook marks it waiting, its text marked as data", async () => {
     cloud.send(start({ brief: "please-ask" }));
     const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 10_000);
