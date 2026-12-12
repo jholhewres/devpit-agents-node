@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
+import { childEnv, saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { until } from "../../../packages/core/test/fake-cloud.ts";
 import { ChoiceLog } from "../src/choices.ts";
@@ -475,9 +475,10 @@ describe("the local screen", () => {
     await symlink("dots/../settings.json", settings);
     await refused(open777);
     await rm(settings);
-    for (const name of [".claude.json", "plugins", "hooks", "skills"]) {
+    await mkdir(join(own, "hooks"), { mode: 0o700 });
+    for (const name of [".claude.json", "CLAUDE.md", "plugins", "skills", "hooks/check.sh"]) {
       const entry = join(own, name);
-      if (name.endsWith(".json")) await writeFile(entry, "{}");
+      if (name.includes(".")) await writeFile(entry, "{}");
       else await mkdir(entry);
       await chmod(entry, 0o777);
       await refused(entry);
@@ -507,6 +508,13 @@ describe("the local screen", () => {
     const env = { HOME: dir, DEVPIT_NODE_HOME: home, CLAUDE_CONFIG_DIR: ".claude" };
     const ctx = await createContext(env, undefined, undefined, "dev");
     expect(ctx.env.CLAUDE_CONFIG_DIR).toBe(join(process.cwd(), ".claude"));
+    const empty = await createContext(
+      { ...env, CLAUDE_CONFIG_DIR: "" },
+      undefined,
+      undefined,
+      "dev",
+    );
+    expect(childEnv(empty.env)).not.toHaveProperty("CLAUDE_CONFIG_DIR");
   });
 
   test("a choice changed while the node was stopped is logged at its next start, and one it cannot read is told", async () => {

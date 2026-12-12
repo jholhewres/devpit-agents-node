@@ -52,7 +52,17 @@ export class ChoiceLog {
   }
 
   private async compare(): Promise<void> {
-    this.known ??= parseSeen(await readJson(this.path).catch(() => undefined));
+    this.known ??= parseSeen(
+      await readJson(this.path).catch((error: Error) => {
+        this.logger.warn(
+          "the choices last seen cannot be read: what changed before now is not known",
+          {
+            error: error.message,
+          },
+        );
+        return undefined;
+      }),
+    );
     let changed = false;
     for (const key of Object.keys(READERS) as (keyof LocalSettings)[]) {
       // The allow-list logs its own.

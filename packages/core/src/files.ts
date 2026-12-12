@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   open,
+  readdir,
   readFile,
   readlink,
   rename,
@@ -150,14 +151,13 @@ const PROFILE_ENTRIES = [
   "settings.json",
   "settings.local.json",
   ".claude.json",
+  "CLAUDE.md",
   "plugins",
   "plugins/installed_plugins.json",
   "plugins/known_marketplaces.json",
-  "hooks",
-  "skills",
-  "commands",
-  "agents",
 ];
+/** Folders whose own entries are scripts it runs or text it follows; each entry is checked, not what is deeper. */
+const PROFILE_FOLDERS = ["hooks", "skills", "commands", "agents", "rules", "output-styles"];
 
 /**
  * Refuses a Claude Code profile another account could change: the CLI runs the
@@ -181,6 +181,12 @@ export async function ownProfile(dir: string): Promise<boolean> {
   if (await writableByOthers(real, info, own))
     throw new Error(`${dir} can be changed by other accounts (chmod go-w ${dir}).`);
   for (const name of PROFILE_ENTRIES) await checkEntry(join(real, name), uid, own);
+  for (const name of PROFILE_FOLDERS) {
+    const folder = join(real, name);
+    await checkEntry(folder, uid, own);
+    for (const entry of await readdir(folder).catch(() => []))
+      await checkEntry(join(folder, entry), uid, own);
+  }
   return true;
 }
 

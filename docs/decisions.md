@@ -998,9 +998,10 @@ ADRs in `docs/adr/`. Newest last.
   - The Claude Code profile agents run with, named or the default, must be
     this account's and writable by it alone, links followed, when chosen, at
     `service install` and at each start, since it names commands to run: the
-    folder, its settings, `.claude.json`, the plugin lists, and its `plugins`,
-    `hooks`, `skills`, `commands` and `agents` folders. What a plugin holds
-    inside is not looked into. A group nobody else is in counts as this
+    folder, its settings, `.claude.json`, `CLAUDE.md`, the plugin lists, and
+    its `hooks`, `skills`, `commands`, `agents`, `rules` and `output-styles`
+    folders with each entry in them. Known limits: what a plugin or a skill holds deeper, a hook's script
+    kept elsewhere, and macOS access lists are not looked at. A group nobody else is in counts as this
     account, since Debian and Ubuntu give each user one, unless an access list
     is set; only `/etc/passwd` and `/etc/group` say who is in it.
   - The node logs every choice changed on this computer, from the page or the
