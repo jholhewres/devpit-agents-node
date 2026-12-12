@@ -921,6 +921,33 @@ describe.if(hasTmux)("looking after sessions", () => {
     expect(await shown()).not.toContain("CHOSE<<1>>");
   }, 60_000);
 
+  test("abuse case: a turn that ends with a prompt on screen has no waiting message typed over it", async () => {
+    await open();
+    const send = (text: string) =>
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "peer", text });
+    send("please-race");
+    const shown = async () => (await tmux.capture("dp-s1", 200)).join("\n");
+    await eventually(async () => (await shown()).includes("please-race"), 10_000);
+    send("queued one");
+    await Bun.write(join(root, "claude.wake"), "1");
+    await until(() => logged.some((l) => l.includes("a message waits")), 20_000);
+    await until(() => lastState() === "waiting", 20_000);
+    await Bun.sleep(1000);
+    expect(await shown()).not.toContain("CHOSE");
+    expect(logged.join("\n")).not.toContain("queued one");
+    cloud.send({
+      v: 1,
+      type: "session.answer",
+      sessionId: "s1",
+      id: "a1",
+      askId: cloud.messages("session.state").findLast((m) => m.ask)?.ask?.id as string,
+      choice: "no",
+      by: { kind: "operator", id: "u1", name: "Op" },
+    });
+    await eventually(async () => (await shown()).includes("queued one"), 20_000);
+    expect(await shown()).not.toContain("CHOSE<<1>>");
+  }, 60_000);
+
   test("a node that dies before a message's Enter says so when it is back, and types nothing", async () => {
     await open();
     const enter = spyOn(tmux, "keys").mockImplementation(() => new Promise(() => {}));

@@ -97,11 +97,15 @@ const TAIL_CHARS = 16_000;
 const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
 /** A Claude Code select menu: Enter would choose its highlighted option. */
 const MENU = /enter to confirm/i;
-/** Whether a screen shows a choice: any Enter would make it. */
-const menuOn = (screen: string[]): boolean => {
-  const text = screen.join("\n");
-  return parseAsk(screen) !== undefined || MENU.test(text) || TRUST_PROMPT.test(text);
-};
+/** Whether a screen shows a choice, whose footer is the last there is: any Enter would make it. */
+const menuOn = (screen: string[]): boolean =>
+  parseAsk(screen) !== undefined ||
+  MENU.test(
+    screen
+      .filter((line) => line.trim())
+      .slice(-3)
+      .join("\n"),
+  );
 const MINUTE_MS = 60_000;
 /** In a session's folder while it waits for a place to start. */
 const WAITS = "waits";
@@ -258,14 +262,22 @@ type Live = {
   typing: Promise<void>;
   /** Text is being typed, its Enter not out yet: a node that dies then leaves it at the prompt. */
   unsent?: boolean;
-  /** What tmux did not take because it did not answer: typed once it does. */
+  /** What could not be typed, as tmux did not answer or a prompt was on screen: typed once it can. */
   untyped: string[];
+  /** It was logged that one of them waits for a prompt. */
+  heldSaid?: boolean;
   /** Writes of its state file, one at a time. */
   saving: Promise<void>;
   /** States reported since this node tracked it. */
   reported?: number;
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
-  ask?: OpenAsk & { id: string; options: AskOption[]; call?: AskRequest | undefined };
+  ask?: OpenAsk & {
+    id: string;
+    options: AskOption[];
+    call?: AskRequest | undefined;
+    /** It fits more than one call that waits. */
+    unclear?: boolean;
+  };
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
   /** When the open dialog was last seen on screen. */
@@ -1315,8 +1327,13 @@ export class Sessions {
     else this.state(s, "idle");
   }
 
-  /** Types text into the pane and submits it; the session is busy from the moment it is called. */
-  private type(s: Live, text: string): Promise<void> {
+  /**
+   * Types text into the pane and submits it; the session is busy from the moment
+   * it is called. While a prompt or a menu shows the text is kept, as its Enter
+   * would answer it: `again` for one that was, which goes before the others.
+   */
+  private type(s: Live, text: string, again = false): Promise<void> {
+    const keep = () => (again ? s.untyped.unshift(text) : s.untyped.push(text));
     s.unsent = true;
     if (s.state !== "busy") this.state(s, "busy");
     else this.save(s);
@@ -1336,9 +1353,25 @@ export class Sessions {
           this.save(s);
         }
         await s.saving;
+        const screen = await this.options.tmux.screen(s.name);
+        if (!screen.length) throw new TmuxSilent(true);
+        if (menuOn(screen)) {
+          keep();
+          this.sayHeld(s);
+          return;
+        }
         await this.options.tmux.paste(s.name, withoutMentions(text));
         await Bun.sleep(150);
+        if (parseAsk(await this.options.tmux.screen(s.name))) {
+          this.log.warn("a prompt came up while a message was typed; it was not sent", {
+            sessionId: s.start.sessionId,
+          });
+          s.unsent = s.untyped.length > 0;
+          this.state(s, "waiting", halfTyped("A prompt came up"));
+          return;
+        }
         await this.options.tmux.keys(s.name, "Enter");
+        s.heldSaid = false;
         s.unsent = s.untyped.length > 0;
         this.save(s);
       });
@@ -1348,7 +1381,7 @@ export class Sessions {
       // Kept as unsent only while it waits for tmux: said here, a later node does not say it again.
       s.unsent = silent && error.untouched;
       if (s.ending || !silent) return this.save(s);
-      if (error.untouched) s.untyped.push(text);
+      if (error.untouched) keep();
       // tmux may still type it, so it is not typed twice: the operator sees how it stands.
       else this.state(s, "waiting", halfTyped("tmux stopped answering"));
     });
@@ -1462,9 +1495,10 @@ export class Sessions {
         s.ask = undefined;
         s.requests.clear();
         // One that tmux did not take came before those that wait their turn.
-        const next = s.untyped.shift() ?? s.queue.shift();
+        const kept = s.untyped.shift();
+        const next = kept ?? s.queue.shift();
         if (next !== undefined) {
-          await this.type(s, next);
+          await this.type(s, next, kept !== undefined);
           return;
         }
         this.state(s, "idle");
@@ -1536,7 +1570,14 @@ export class Sessions {
     const mask: Mask = (text, as) => maskSecrets(text, { known: secrets, as });
     const folder = folderOf(s);
     const taken = s.requests.take(shown, folder, mask);
-    if (!taken) return false;
+    if (!taken) {
+      if (s.requests.unclear && !ask.unclear)
+        this.log.info("a prompt fits more than one call that waits; it is told without its call", {
+          sessionId: s.start.sessionId,
+        });
+      ask.unclear = s.requests.unclear;
+      return false;
+    }
     const { request } = taken;
     const allowed = (path: string) => this.options.node.allowList.check(path).ok;
     // The guard's own reading, the one the CLI was answered with.
@@ -2045,17 +2086,24 @@ export class Sessions {
       await this.readAsk(s);
   }
 
-  /**
-   * Types what tmux did not take while it did not answer, one text at a time.
-   * Not while a prompt or a menu shows, which may have come up meanwhile: the
-   * text's Enter would answer it.
-   */
+  /** Types what was kept, one text at a time, once no prompt or menu shows. */
   private async typeHeld(s: Live): Promise<void> {
-    if (!s.untyped.length || s.ask) return;
-    const screen = await this.options.tmux.screen(s.name).catch(() => undefined);
-    if (!screen || menuOn(screen) || s.ending) return;
+    if (!s.untyped.length) return;
+    if (s.ask) return this.sayHeld(s);
+    const screen = await this.options.tmux.screen(s.name);
+    if (!screen.length || s.ending) return;
+    if (menuOn(screen)) return this.sayHeld(s);
     const text = s.untyped.shift();
-    if (text !== undefined) void this.type(s, text);
+    if (text !== undefined) void this.type(s, text, true);
+  }
+
+  /** Says once that a message was kept from answering what is on screen. */
+  private sayHeld(s: Live): void {
+    if (s.heldSaid) return;
+    s.heldSaid = true;
+    this.log.info("a message waits: a prompt or a menu is on the session's screen", {
+      sessionId: s.start.sessionId,
+    });
   }
 
   /** How its CLI ended, as the pane's shell wrote down: tmux may lose it. */

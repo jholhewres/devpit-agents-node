@@ -450,6 +450,9 @@ export class PermissionRequests {
     );
   }
 
+  /** The last dialog fits the newest request and another that waits too. */
+  unclear = false;
+
   /** The newest request and its reading, if it is new since the last dialog and this dialog shows it; taken once. */
   take(ask: ParsedAsk, folder: string, mask: Mask = maskTold): Taken | undefined {
     const newest = this.reports.at(-1);
@@ -461,6 +464,7 @@ export class PermissionRequests {
         ? !others.some((r) => this.rivals(ask, r, newest?.request))
         : !others.length;
     const report = shown && told ? newest : this.batch(ask);
+    this.unclear = shown !== undefined && !report;
     if (!report?.request) return undefined;
     const batched = report !== newest;
     if (!batched) this.taken = report.seq;

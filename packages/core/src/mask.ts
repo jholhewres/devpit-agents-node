@@ -8,13 +8,9 @@ export type Mask = (text: string, as?: "command") => string;
 /** With no secret given, those told by their look and their names. */
 export const maskTold: Mask = (text, as) => maskSecrets(text, { as });
 
-/** A line's end, in a file, in a diff or written out in a JSON. */
-const BREAK = "(?:\\r?\\n|\\\\r|\\\\n)+[-+ ]?";
 /** Keys and tokens told by their own look, wherever they are. */
 const KNOWN = new RegExp(
   [
-    // With the lines that are as wide as a key's, and the last one: no other line is taken for one.
-    `-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:${BREAK}[A-Za-z0-9+/=]{60,76}(?![A-Za-z0-9+/=]))+(?:${BREAK}[A-Za-z0-9+/=]{0,76}(?:${BREAK})?-----END [A-Z ]*PRIVATE KEY-----)?)?`,
     // Anthropic, OpenAI, Stripe and the many that took after them.
     "\\b(?:sk|pk|rk|whsec)[-_][A-Za-z0-9_-]{16,}",
     "\\bgh[pousr]_[A-Za-z0-9]{20,}",
@@ -32,10 +28,15 @@ const KNOWN = new RegExp(
     // One line of a key's body, when its first line is not there to tell.
     "(?<=^[-+ ])[A-Za-z0-9+/]{60,}={0,2}$|^[A-Za-z0-9/][A-Za-z0-9+/]{59,}={0,2}$",
     // Long and random: letters of both cases and digits, no path and no plain word.
-    "(?<![\\w/.-])(?=[A-Za-z0-9_-]{0,200}[a-z])(?=[A-Za-z0-9_-]{0,200}[A-Z])(?=(?:[A-Za-z_-]{0,200}[0-9]){4})[A-Za-z0-9_-]{40,}(?![\\w/.-])",
+    "(?:(?<=\\\\[nrt])|(?<![\\w/.\\\\-]))(?=[A-Za-z0-9_-]{0,200}[a-z])(?=[A-Za-z0-9_-]{0,200}[A-Z])(?=(?:[A-Za-z_-]{0,200}[0-9]){4})[A-Za-z0-9_-]{40,}(?![\\w/.-])",
   ].join("|"),
   "gm",
 );
+
+/** What a private key's lines come after, and one of them: in a file, in a diff or written out in a JSON. */
+const KEY = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/g;
+const KEY_LINE = /(?:\r?\n|\\r|\\n){1,4}[-+ ]?([A-Za-z0-9+/=]{1,76})(?![A-Za-z0-9+/=])/y;
+const KEY_END = /(?:\r?\n|\\r|\\n){1,4}[-+ ]?-----END /y;
 
 /**
  * The part of a name that says its value is a secret, up to the name's end:
@@ -70,19 +71,11 @@ const BEFORE_VALUE = [
   ),
 ];
 
-/** A password as a part of a word: another variable is none. */
-const PASSWORD = "(?!\\$[\\w{(])(?:[^\\s/@\"'$`]|\\$(?!\\())+";
-/** The same in a text that no shell reads: what comes after an operator could be a command. */
-const IN_TEXT = "(?!\\$[\\w{(])(?:[^\\s/@\"'$`;&|<>(){}\\\\]|\\$(?!\\())+";
-const inParts = (password: string) => [
-  // `https://user:password@host`; a user alone is no secret.
-  new RegExp(
-    `(\\b[a-z][a-z0-9+.-]{0,20}://[^\\s/:@"'$\`]{0,200}:)(${password})(?=[^\\s/@"'\`]*@)`,
-    "gi",
-  ),
+/** What comes before a secret that is a part of a word, or the word after. */
+const PARTS = [
   // `curl -u user:password`.
   new RegExp(
-    `((?:\\s(?:-u|--user)(?:${GAP}|=)|\\bcurl\\b[^;&|\\n]{0,400}?\\s-u)["']?[^\\s:="'$\`@/]{1,200}:)(${password})`,
+    `((?:\\s(?:-u|--user)(?:${GAP}|=)|\\bcurl\\b[^;&|\\n]{0,400}?\\s-u)["']?[^\\s:="'$\`@/]{1,200}:)((?!\\$[\\w{(])(?:[^\\s/@"'$\`]|\\$(?!\\())+)`,
     "g",
   ),
   // `Authorization: Bearer x`, or any scheme; a scheme alone when what follows looks like a key.
@@ -92,11 +85,44 @@ const inParts = (password: string) => [
   ),
   /(\b(?:bearer[ \t]{1,20}|(?:basic|token)[ \t]{1,20}(?=[a-z._~+/=-]{0,100}\d|[a-z._~+/=-]{24})))([a-z0-9._~+/=-]{8,})/gi,
 ];
-const PARTS = { command: inParts(PASSWORD), text: inParts(IN_TEXT) };
+const ADDRESS = /\b[a-z][a-z0-9+.-]{0,20}:\/\//gi;
 
-/** What stands where a secret would and is none: a plain word of settings, another variable, a path. */
+/** Each password of a `scheme://user:password@host`; a user alone is no secret. */
+function* passwordsInAddresses(text: string): Generator<Span> {
+  for (const { index, 0: scheme } of text.matchAll(ADDRESS)) {
+    const from = index + scheme.length;
+    let colon = -1;
+    let at = -1;
+    for (let i = from; i < text.length && !/[\s/"'`]/.test(text[i] as string); i++) {
+      if (text[i] === ":" && colon < 0) colon = i;
+      else if (text[i] === "@") at = i;
+    }
+    if (colon < 0 || at <= colon + 1 || /^\$[\w{(]/.test(text.slice(colon + 1, colon + 3)))
+      continue;
+    yield [colon + 1, at];
+  }
+}
+
+/** The lines of each private key, as wide as a key's are, and its last one. */
+function* linesOfKeys(text: string): Generator<Span> {
+  for (const { index, 0: head } of text.matchAll(KEY)) {
+    let at = index + head.length;
+    for (let first = true; ; first = false) {
+      KEY_LINE.lastIndex = at;
+      const line = KEY_LINE.exec(text)?.[1];
+      if (!line) break;
+      const to = KEY_LINE.lastIndex;
+      KEY_END.lastIndex = to;
+      if (line.length < 60 && (first || !KEY_END.test(text))) break;
+      yield [to - line.length, to];
+      at = to;
+    }
+  }
+}
+
+/** What stands where a secret would and is none: a plain word of settings or of a program, another variable, a path. */
 const PLAIN =
-  /^(?:|true|false|null|undefined|none|yes|no|on|off|required|\d{1,4}|\$\w+|\$\{\w+\}|(?:\.{1,2}|~)\/.*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
+  /^(?:|true|false|null|undefined|none|yes|no|on|off|required|string|number|boolean|unknown|any|void|never|object|new|await|async|typeof|function|(?:this|self|process\.env|import\.meta\.env)\.\w+|\d{1,4}|\$\w+|\$\{\w+\}|(?:\.{1,2}|~)\/.*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
 
 type Value = { from: number; to: number; end: number };
 const nothing = (at: number): Value => ({ from: at, to: at, end: at });
@@ -168,8 +194,8 @@ function without(spans: Span[], cuts: Span[]): Span[] {
   return out;
 }
 
-/** Whether `at` is past the start of one of them and before its end. */
-function inside(spans: Span[], at: number): boolean {
+/** The one of them that `at` is in: past its start and before its end. */
+function around(spans: Span[], at: number): Span | undefined {
   let [low, high] = [0, spans.length];
   while (low < high) {
     const middle = (low + high) >> 1;
@@ -177,7 +203,38 @@ function inside(spans: Span[], at: number): boolean {
     else high = middle;
   }
   const last = spans[low - 1];
-  return last !== undefined && at < last[1];
+  return last && at < last[1] ? last : undefined;
+}
+
+/** What a part of a text looks like when it is a secret and no word, program, flag or path. */
+const looksSecret = (part: string) =>
+  (/^[^-/{.][^/{.]{7,}$/.test(part) &&
+    /\d/.test(part) &&
+    /[A-Z]/.test(part) &&
+    /[a-z]/.test(part)) ||
+  /^[A-Za-z0-9+=_]{24,}$/.test(part);
+
+/**
+ * What may be hidden of a span that could be read as commands, whatever it was
+ * told to be: all of one word. Of more than one, those that look like a secret
+ * and, unless in a command, the first: no space and no operator is hidden.
+ */
+function* wordsOf(text: string, [from, to]: Span, shell: boolean): Generator<Span> {
+  const parts = [...text.slice(from, to).matchAll(/(?:[^\s;&|<>()`$]|\$(?!\())+/g)];
+  for (const [i, { index, 0: part }] of parts.entries())
+    if (part.length === to - from || (!shell && i === 0) || looksSecret(part))
+      yield [from + index, from + index + part.length];
+}
+
+/** Whether a quoted text is a JSON: a shell that was given it would read its strings as they are. */
+function isJson(text: string): boolean {
+  if (!/^'\s*[{[]/.test(text) || text.includes("$(") || text.includes("`")) return false;
+  try {
+    JSON.parse(text.slice(1, -1));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Where secrets are in a text, by their look and by what comes before them. */
@@ -185,30 +242,51 @@ function secretsOf(text: string, shell?: ShellReading): Span[] {
   const found: Span[] = [];
   /** Those told as whole words of a command: what runs inside one is taken out whole. */
   const words: Span[] = [];
+  const quoted = shell && joined(shell.quoted);
+  const apart = shell && joined([...shell.quoted, ...shell.nested, ...shell.bodies]);
+  const jsons = new Map<number, boolean>();
+  /** Whether what is at `at` is sure to be no command, so that all of it may be hidden. */
+  const surely = (at: number): boolean => {
+    if (!shell?.plain || !quoted) return !shell;
+    const quote = around(quoted, at);
+    if (!quote) return true;
+    const known = jsons.get(quote[0]) ?? isJson(text.slice(...quote));
+    jsons.set(quote[0], known);
+    return known;
+  };
   for (const m of text.matchAll(KNOWN)) found.push([m.index, m.index + m[0].length]);
-  for (const part of shell ? PARTS.command : PARTS.text)
-    for (const { index, 1: before = "", 2: held = "" } of text.matchAll(part))
-      if (!PLAIN.test(held))
-        found.push([index + before.length, index + before.length + held.length]);
-  const apart = shell && joined([...shell.quoted, ...shell.inputs, ...shell.nested]);
+  found.push(...linesOfKeys(text));
+  for (const span of passwordsInAddresses(text))
+    if (!PLAIN.test(text.slice(...span))) found.push(...wordsOf(text, span, shell !== undefined));
+  for (const part of PARTS)
+    for (const { index, 1: before = "", 2: held = "" } of text.matchAll(part)) {
+      if (PLAIN.test(held)) continue;
+      const at = index + before.length;
+      // Where the flag is, not the quotes of its own value.
+      if (shell && surely(index + 1)) {
+        const to = shell.wordEnd(index + before.search(/\S*$/));
+        words.push([at, Math.max(at, /["']/.test(text[to - 1] ?? "") ? to - 1 : to)]);
+      } else found.push(...wordsOf(text, [at, at + held.length], shell !== undefined));
+    }
   for (const before of BEFORE_VALUE) {
     before.lastIndex = 0;
     for (let m = before.exec(text); m; m = before.exec(text)) {
       const at = before.lastIndex;
+      // `TOKEN= run`: a shell gives it nothing, and runs what follows.
+      if (shell && /[^ \t]=[ \t]+$/.test(m[0])) continue;
       let { from, to, end } = valueAt(text, at, shell !== undefined);
       const held = text.slice(from, to);
       const secret = !PLAIN.test(held) && !(/^pwd$/i.test(m[1] ?? "") && /^[~/]/.test(held));
       // All of its word, whatever quotes and signs it is made of.
-      const last = shell && secret && apart && !inside(apart, at) ? shell.wordEnd(at) : end;
-      if (last > end && /[^,}\]]/.test(text.slice(end, last))) {
-        [from, to, end] = [at, last, last];
-        words.push([from, to]);
-      } else if (secret) found.push([from, to]);
+      const last = shell && secret && apart && !around(apart, at) ? shell.wordEnd(at) : end;
+      const list = last > end && /[^,}\]]/.test(text.slice(end, last)) ? words : found;
+      if (list === words) [from, to, end] = [at, last, last];
+      if (secret)
+        list.push(...(surely(at) ? [[from, to] as Span] : wordsOf(text, [from, to], true)));
       before.lastIndex = Math.max(at, end);
     }
   }
-  if (!shell) return found;
-  return [...found, ...without(joined(words), joined(shell.nested))];
+  return shell ? [...found, ...without(joined(words), joined(shell.nested))] : found;
 }
 
 /**
@@ -216,8 +294,9 @@ function secretsOf(text: string, shell?: ShellReading): Span[] {
  * given, those told by their look, and the values of names that say so. It
  * cannot know every secret; it hides a word too many before one too few.
  *
- * A `command` is read as a shell reads it: a program, an operator or a command
- * inside it is never hidden, whatever it looks like or comes after.
+ * Of a `command`, it never hides what runs: a program, an operator or a command
+ * inside it, as a shell reads it. Where that reading cannot be relied on, or a
+ * text in it may be run, it hides no more than one word at once.
  */
 export function maskSecrets(
   text: string,
@@ -228,16 +307,10 @@ export function maskSecrets(
     if (secret.length >= 6)
       for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
         given.push([at, at + secret.length]);
-  let found: Span[];
-  if (as === "command") {
-    const shell = readShell(text);
-    // What a command writes to a file or gives to a program is a text like any other.
-    const inputs = joined(shell.inputs);
-    found = without(joined(secretsOf(text, shell)), inputs);
-    for (const [from, to] of inputs)
-      for (const [a, b] of secretsOf(text.slice(from, to))) found.push([from + a, from + b]);
-    found = without(joined(found), joined(shell.runs));
-  } else found = secretsOf(text);
+  const shell = as === "command" ? readShell(text) : undefined;
+  const found = shell
+    ? without(joined(secretsOf(text, shell)), joined(shell.runs))
+    : secretsOf(text);
   let out = "";
   let done = 0;
   for (const [from, to] of joined([...given, ...found])) {

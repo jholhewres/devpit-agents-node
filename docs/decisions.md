@@ -1331,6 +1331,13 @@ ADRs in `docs/adr/`. Newest last.
     and so does the "password" of `https://me:a;./x;b@host`. The suite holds it
     against a real bash, on commands made up at random. A file's text is read by
     patterns alone, which stop at an operator.
+  - No reading of a shell is ever complete, so hiding does not rest on it alone.
+    When a command gives a text to something that may run it, leaves something
+    open or has what shells read differently, nothing longer than one word is
+    hidden: spaces and operators stay. The price is a password with a space or an
+    operator in such a command, which is then shown to the operator.
+  - A message is never typed while a prompt or a menu is on screen, whatever
+    asked for it: its Enter would answer. It waits, and the log says so.
   - Of two calls that wait, a dialog that fits both is told as neither.
   - A character that is invisible or turns the text around it is shown as its
     code.

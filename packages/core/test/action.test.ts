@@ -192,7 +192,8 @@ describe("what a permission request would let happen", () => {
   test("the summary hides secrets, and the kind is read from the whole command", () => {
     const { action } = read(bash(`API_TOKEN='${"h8Zk2pQ9"}vLx7 rm' sh -c "$X"`));
     expect(action).toMatchObject({ kind: "destructive" });
-    expect(action.summary).toBe(`API_TOKEN='[hidden]' sh -c "$X"`);
+    // A shell is given a text: more than one word is never hidden.
+    expect(action.summary).toBe(`API_TOKEN='[hidden] rm' sh -c "$X"`);
   });
 
   test("other tools are other, and the summary is bounded with no control character", () => {
