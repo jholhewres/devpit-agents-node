@@ -681,13 +681,58 @@ export const askAction = z.object({
   summary: label(500),
 });
 
+/**
+ * Since 1.2: the very call a permission prompt is about, as the CLI reported it
+ * to the node, so the operator reads what they approve. Secrets are hidden on
+ * the node (`[hidden]`). Absent when the node cannot tell which call the prompt
+ * shows: it never sends one it guesses. Data.
+ */
+export const askRequest = z.object({
+  /** The CLI's name for the tool: `Bash`, `Edit`, `mcp__server__tool`. */
+  tool: name(128),
+  /** What the session says the call is for: its own words, so never what the risk is read from. */
+  description: text(500).optional(),
+  /** The whole command. */
+  command: text(16_384).optional(),
+  /** The file it reads, edits or writes. */
+  file: text(4096).optional(),
+  /**
+   * What an edit changes: each line starts with ` `, `-` or `+`, and one that
+   * starts with `@@` parts two changes. A file written whole has `+` lines only.
+   */
+  diff: text(32_768).optional(),
+  /** Any other tool's arguments, as JSON text. */
+  input: text(16_384).optional(),
+  /** Which of them did not fit whole. */
+  cut: z
+    .array(z.enum(["command", "diff", "input"]))
+    .max(3)
+    .optional(),
+  /** The screen does not show all of the call, though it can be no other of this turn. */
+  partly: z.literal(true).optional(),
+  /** The folder it runs in, and the branch checked out there. */
+  folder: text(4096),
+  branch: label(255).optional(),
+  /** That folder is in a git worktree other than the repository's main one. */
+  worktree: z.literal(true).optional(),
+  /**
+   * What made it ask: the session's level, and the rule as a code. Known today:
+   * `command`, `edit`, `outside_folder`, `web`, `other_server`, `tool`, `unread`,
+   * and `cli` when Claude Code asked by itself. More may come.
+   */
+  why: z.object({ level: permissionLevel, rule: name(40).optional() }).optional(),
+});
+
 /** Since 1.2: the permission prompt a session waits on, as the node read it from the screen. */
 export const sessionAsk = z.object({
   /** New for each prompt, so a stale answer never lands on the next one. */
   id: entityId,
   kind: z.literal("permission"),
   options: z.array(askChoice).min(1).max(3),
+  /** The level `yes_auto` puts the session at. */
+  grants: z.enum(["default", "auto"]).optional(),
   action: askAction.optional(),
+  request: askRequest.optional(),
 });
 
 /**
@@ -942,6 +987,7 @@ export type SessionSend = z.infer<typeof sessionSend>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
 export type AskAction = z.infer<typeof askAction>;
+export type AskRequest = z.infer<typeof askRequest>;
 export type SessionStateKind = z.infer<typeof sessionStateKind>;
 export type LearnTarget = z.infer<typeof learnTarget>;
 export type ProjectRef = z.infer<typeof projectRef>;

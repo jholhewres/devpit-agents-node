@@ -468,6 +468,41 @@ describe("boundaries", () => {
     });
   });
 
+  test("a prompt carries the call it is about, whole or with what did not fit (since 1.2)", () => {
+    const state = messages.nodeToCloud["session.state"];
+    const ask = { id: "ask1", kind: "permission", options: ["yes", "yes_auto", "no"] };
+    const request = {
+      tool: "Bash",
+      description: "Run the tests",
+      command: "cd /w\nTOKEN=[hidden] bun test",
+      cut: ["command"],
+      partly: true,
+      folder: "/w",
+      branch: "feat/login",
+      worktree: true,
+      why: { level: "ask", rule: "command" },
+    };
+    const told = (more: object) =>
+      decodeNodeToCloud(JSON.stringify({ ...state, ask: { ...ask, ...more } }));
+    const whole = told({ grants: "auto", request });
+    expect(whole).toMatchObject({ ok: true, message: { ask: { grants: "auto", request } } });
+    // One that came later, for an older cloud: the code is told, whatever it is.
+    expect(told({ request: { ...request, why: { level: "ask", rule: "new_one" } } }).ok).toBe(true);
+    expect(told({ request: { tool: "Edit", folder: "/w", file: "/w/a", diff: "-a\n+b" } }).ok).toBe(
+      true,
+    );
+    for (const bad of [
+      { grants: "full" },
+      { request: { ...request, folder: undefined } },
+      { request: { ...request, tool: "" } },
+      { request: { ...request, command: "x".repeat(16_385) } },
+      { request: { ...request, diff: "x".repeat(32_769) } },
+      { request: { ...request, partly: false } },
+      { request: { ...request, why: { rule: "command" } } },
+    ])
+      expect(told(bad).ok).toBe(false);
+  });
+
   test("terminal.input may say who typed (since 1.2)", () => {
     const input = messages.cloudToNode["terminal.input"];
     expect(
