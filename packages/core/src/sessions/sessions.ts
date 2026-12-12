@@ -27,7 +27,7 @@ import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { maskSecrets, secretsIn } from "../mask.ts";
+import { type Mask, maskSecrets, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
@@ -97,6 +97,11 @@ const TAIL_CHARS = 16_000;
 const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
 /** A Claude Code select menu: Enter would choose its highlighted option. */
 const MENU = /enter to confirm/i;
+/** Whether a screen shows a choice: any Enter would make it. */
+const menuOn = (screen: string[]): boolean => {
+  const text = screen.join("\n");
+  return parseAsk(screen) !== undefined || MENU.test(text) || TRUST_PROMPT.test(text);
+};
 const MINUTE_MS = 60_000;
 /** In a session's folder while it waits for a place to start. */
 const WAITS = "waits";
@@ -1334,7 +1339,7 @@ export class Sessions {
         await this.options.tmux.paste(s.name, withoutMentions(text));
         await Bun.sleep(150);
         await this.options.tmux.keys(s.name, "Enter");
-        s.unsent = false;
+        s.unsent = s.untyped.length > 0;
         this.save(s);
       });
     return s.typing.catch((error: Error) => {
@@ -1456,7 +1461,8 @@ export class Sessions {
         s.background = typeof body.background === "number" ? body.background : 0;
         s.ask = undefined;
         s.requests.clear();
-        const next = s.queue.shift();
+        // One that tmux did not take came before those that wait their turn.
+        const next = s.untyped.shift() ?? s.queue.shift();
         if (next !== undefined) {
           await this.type(s, next);
           return;
@@ -1527,7 +1533,7 @@ export class Sessions {
   private bind(s: Live, ask: NonNullable<Live["ask"]>, shown = ask.parsed): boolean {
     const tokens = [s.token, ...(s.start.connections ?? []).map((c) => c.token)];
     const secrets = [...this.ownSecrets, ...this.envSecrets, ...tokens];
-    const mask = (text: string) => maskSecrets(text, secrets);
+    const mask: Mask = (text, as) => maskSecrets(text, { known: secrets, as });
     const folder = folderOf(s);
     const taken = s.requests.take(shown, folder, mask);
     if (!taken) return false;
@@ -1843,8 +1849,7 @@ export class Sessions {
     s.typedAt = Math.max(s.typedAt ?? 0, await this.options.tmux.lastInput(s.name));
     if (Date.now() - s.typedAt < quietMs) return "the operator typed";
     const screen = await this.options.tmux.screen(s.name);
-    const text = screen.join("\n");
-    if (parseAsk(screen) || MENU.test(text) || TRUST_PROMPT.test(text)) return "a menu is open";
+    if (menuOn(screen)) return "a menu is open";
     // Something may have come in while the node looked.
     return s.state !== "idle" || s.queue.length || s.ending ? "a message came in" : undefined;
   }
@@ -2026,7 +2031,7 @@ export class Sessions {
 
   private async lookAt(s: Live, pane: Pane): Promise<void> {
     if (pane.pid !== undefined && s.root?.pid !== pane.pid) await this.know(s, pane);
-    for (const text of s.untyped.splice(0)) void this.type(s, text);
+    await this.typeHeld(s);
     if (s.state === "idle") return this.closeIdle(s);
     if (s.state !== "busy" && s.state !== "waiting") return;
     const now = Date.now();
@@ -2038,6 +2043,19 @@ export class Sessions {
     const still = now - wroteAt >= 3 * (this.options.pollMs ?? GLANCE_MS);
     if ((unread && (still || s.state === "waiting")) || now - readAt >= READ_ANYWAY_MS)
       await this.readAsk(s);
+  }
+
+  /**
+   * Types what tmux did not take while it did not answer, one text at a time.
+   * Not while a prompt or a menu shows, which may have come up meanwhile: the
+   * text's Enter would answer it.
+   */
+  private async typeHeld(s: Live): Promise<void> {
+    if (!s.untyped.length || s.ask) return;
+    const screen = await this.options.tmux.screen(s.name).catch(() => undefined);
+    if (!screen || menuOn(screen) || s.ending) return;
+    const text = s.untyped.shift();
+    if (text !== undefined) void this.type(s, text);
   }
 
   /** How its CLI ended, as the pane's shell wrote down: tmux may lose it. */

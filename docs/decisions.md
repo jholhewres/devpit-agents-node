@@ -1323,9 +1323,15 @@ ADRs in `docs/adr/`. Newest last.
     whose dialog shows all of it.
   - Secrets are hidden on the node (`mask.ts`): those it keeps, those in its
     environment, those of the session, those with a known look, and the value of
-    any name that says so. A command in a secret's place (`TOKEN="$(…)"`) stays,
-    since it is what runs. It hides a word too many before one too few, and no
+    any name that says so. It hides a word too many before one too few, and no
     such rule knows every secret.
+  - Nothing that runs is hidden. A command is first read as a shell reads it
+    (`shell.ts`), and its programs, operators and inner commands are taken out of
+    what is to be hidden. Patterns alone were not enough: `TOKEN= ./x` runs `./x`,
+    and so does the "password" of `https://me:a;./x;b@host`. The suite holds it
+    against a real bash, on commands made up at random. A file's text is read by
+    patterns alone, which stop at an operator.
+  - Of two calls that wait, a dialog that fits both is told as neither.
   - A character that is invisible or turns the text around it is shown as its
     code.
   - The diff comes from the edit's own arguments. The file is not read, so it has
@@ -1343,6 +1349,9 @@ ADRs in `docs/adr/`. Newest last.
     the oldest by itself. The job that publishes checks them against a digest the
     other one gives it. Tests and the build still never hold the permission to
     publish.
+  - A cache is unpacked wherever its archive says, in the job that may publish.
+    So the job that packs it runs no code of a dependency: the tests have a job
+    of their own, before it, and the cache's name cannot be guessed there.
 - **A release is tested from the one before it.** `DEVPIT_TEST_FROM` gives the
   server test a published release's files: it installs that one, opens a session
   and updates to this version.

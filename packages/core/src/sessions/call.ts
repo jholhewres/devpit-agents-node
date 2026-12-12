@@ -1,14 +1,21 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type AskRequest, askRequest } from "@devpit/protocol";
-import { HIDDEN, namesSecret } from "../mask.ts";
+import { HIDDEN, type Mask, namesSecret } from "../mask.ts";
 import { shape, type ToolRequest } from "./action.ts";
 
 /** What the wire takes of each. */
 const MAX = { command: 16_384, diff: 32_768, input: 16_384, description: 500, path: 4096 } as const;
 
 export type Checkout = { branch?: string; worktree?: true };
-type Mask = (text: string) => string;
 
 /** A character that shows nothing, or turns the text around it, is shown as its code: what is read is what runs. */
 const visible = (text: string) =>
@@ -37,7 +44,7 @@ function hunk(from: string[], to: string[]): string[] {
 function diffOf(input: Record<string, unknown>): string | undefined {
   const text = (value: unknown) =>
     typeof value === "string" ? linesOf(value.replaceAll("\r\n", "\n")) : undefined;
-  const whole = text(input.content) ?? text(input.new_source);
+  const whole = text(input.content);
   if (whole) return hunk([], whole).join("\n");
   const changes = (Array.isArray(input.edits) ? input.edits : [input]) as Record<string, unknown>[];
   const hunks = changes.map((change) => {
@@ -50,10 +57,11 @@ function diffOf(input: Record<string, unknown>): string | undefined {
   return drawn.slice(drawn[0] === "@@" ? 1 : 0).join("\n");
 }
 
-/** A call's arguments with the secrets in them hidden: by the name each is under, and by its look. */
-function hidden(value: unknown, mask: Mask, name = ""): unknown {
-  if (typeof value === "string") return value && namesSecret(name) ? HIDDEN : mask(value);
-  if (Array.isArray(value)) return value.map((item) => hidden(item, mask, name));
+/** A call's arguments with the secrets in them hidden: all that is under a name that says so, and by its look. */
+function hidden(value: unknown, mask: Mask, secret = false): unknown {
+  if (typeof value === "string") return value && secret ? HIDDEN : mask(value);
+  if (typeof value === "number") return secret ? HIDDEN : value;
+  if (Array.isArray(value)) return value.map((item) => hidden(item, mask, secret));
   if (!value || typeof value !== "object") return value;
   const fields = value as Record<string, unknown>;
   // `{name: "API_KEY", value: "…"}`, as lists of variables and headers are written.
@@ -61,7 +69,7 @@ function hidden(value: unknown, mask: Mask, name = ""): unknown {
   return Object.fromEntries(
     Object.entries(fields).map(([key, held]) => [
       key,
-      hidden(held, mask, key === "value" && named ? String(named) : key),
+      hidden(held, mask, secret || namesSecret(key) || (key === "value" && named !== undefined)),
     ]),
   );
 }
@@ -77,10 +85,12 @@ export function callOf(
 ): AskRequest | undefined {
   const { tool, input, cwd, shown } = request;
   const cut: ("command" | "diff" | "input")[] = [];
-  const told = (text: string) => visible(about.mask(text.replaceAll("\r\n", "\n")));
+  const told = (text: string, as?: "command") =>
+    visible(about.mask(text.replaceAll("\r\n", "\n"), as));
   // Hidden before it is cut, so no secret is left in part.
   const fit = (what: "command" | "diff" | "input", text: string | undefined) => {
-    const whole = text === undefined ? undefined : told(text);
+    const whole =
+      text === undefined ? undefined : told(text, what === "command" ? what : undefined);
     if (whole === undefined || whole.length > MAX[what]) cut.push(what);
     return whole === undefined ? {} : { [what]: whole.slice(0, MAX[what]).toWellFormed() };
   };
@@ -91,8 +101,11 @@ export function callOf(
     const is = shape(tool);
     if (is === "command") return fit("command", input.command);
     if (is === "read") return file;
+    const args = () => shown?.input && JSON.stringify(hidden(shown.input, about.mask), null, 2);
+    // Which cell, and whether it is added, replaced or deleted, is in its arguments alone.
+    if (tool === "NotebookEdit") return { ...file, ...fit("input", args()) };
     if (is === "edit") return { ...file, ...fit("diff", shown?.input && diffOf(shown.input)) };
-    return fit("input", shown?.input && JSON.stringify(hidden(shown.input, about.mask), null, 2));
+    return fit("input", args());
   };
   try {
     const body = call();
@@ -117,9 +130,10 @@ export function callOf(
   }
 }
 
-/** The start of a small file that git keeps; nothing for a pipe or a device put in its place. */
+/** The start of a small file that git keeps; a link, a pipe or a device put in its place is not read. */
 function small(path: string): string {
-  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = constants;
+  const file = openSync(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
   try {
     if (!fstatSync(file).isFile()) return "";
     const bytes = Buffer.alloc(4096);
@@ -146,7 +160,8 @@ export function checkoutOf(folder: string, allowed: (path: string) => boolean): 
       if (!dir) return {};
       const worktree =
         link && /\/worktrees\/[^/]+\/?$/.test(dir) ? { worktree: true as const } : {};
-      if (!allowed(dir)) return worktree;
+      // Where it leads, when a link is on the way.
+      if (!allowed(dir) || !allowed(realpathSync(dir))) return worktree;
       const branch = /^ref: refs\/heads\/([^\s.][^\s\p{Cc}\p{Cf}]{0,254})\n?$/u.exec(
         small(join(dir, "HEAD")),
       )?.[1];

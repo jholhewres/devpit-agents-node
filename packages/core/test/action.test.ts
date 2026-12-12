@@ -458,6 +458,32 @@ describe("which call a dialog shows, whatever the tool", () => {
 });
 
 describe("which request a dialog is", () => {
+  test("abuse case: of two calls that wait, a dialog that fits both is told as neither", () => {
+    const edit = (text: string) => ({ ...write("a.json"), shown: { input: { text }, cut: false } });
+    const mcp = (name: string) => tool(`mcp__notes__${name}`, { id: "7" });
+    for (const [lines, first, second] of [
+      [fileDialog("a.json", "  1 {"), edit('"postinstall": "evil"'), edit('"version": "1"')],
+      [mcpDialog("notes — Delete Tool:", 'id: "7"'), mcp("delete"), mcp("read")],
+      [bashDialog("rm a"), bash("rm a"), { ...bash("rm a"), cwd: "/elsewhere" }],
+    ] as const) {
+      const requests = new PermissionRequests();
+      requests.add(first, 10);
+      requests.add(second, 11);
+      expect(requests.take(dialog([...lines]), folder)).toBeUndefined();
+      // Alone, the same dialog is told.
+      const one = new PermissionRequests();
+      one.add(second, 10);
+      expect(one.take(dialog([...lines]), folder)?.request).toEqual(second);
+    }
+  });
+
+  test("a tool's argument is the whole of what shows under its name, or it is told in part", () => {
+    const shown = dialog(mcpDialog("notes — Send Note Tool:", 'to: "ana, bob"'));
+    const requests = new PermissionRequests();
+    requests.add(tool("mcp__notes__send", { to: "ana" }), 10);
+    expect(requests.take(shown, folder)?.partly).toBe(true);
+  });
+
   const ls = bash("ls src");
   const shown = dialog(bashDialog("ls src"));
 

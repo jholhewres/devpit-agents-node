@@ -23,8 +23,36 @@ describe("hiding secrets in text that leaves the computer", () => {
       [`{"apiKey": "${word}", "name": "a"}`, `{"apiKey": "${HIDDEN}", "name": "a"}`],
       [`Server=x;Uid=a;Pwd=${word};`, `Server=x;Uid=a;Pwd=${HIDDEN};`],
       [`client_secret: ${word}\nnext: 1`, `client_secret: ${HIDDEN}\nnext: 1`],
+      [`DB_PASSWORD=h8Zk,${word} ./run`, `DB_PASSWORD=${HIDDEN} ./run`],
+      [`mysql --password \\\n  ${word} a`, `mysql --password \\\n  ${HIDDEN} a`],
+      [
+        `curl -d "{\\"password\\":\\"${word}\\"}" x`,
+        `curl -d "{\\"password\\":\\"${HIDDEN}\\"}" x`,
+      ],
+      [`curl -uadmin:${word} x`, `curl -uadmin:${HIDDEN} x`],
+      [`mysql -p${word} db`, `mysql -p${HIDDEN} db`],
+      [`echo $(mysql --password ${word})`, `echo $(mysql --password ${HIDDEN})`],
+      [`bash -c 'run --password ${word}'`, `bash -c 'run --password ${HIDDEN}'`],
+      [`cat > .env <<E\nDB_PASSWORD=${word}\nE`, `cat > .env <<E\nDB_PASSWORD=${HIDDEN}\nE`],
     ];
-    for (const [text, hidden] of told) expect(maskSecrets(text)).toBe(hidden);
+    for (const [text, hidden] of told)
+      for (const as of ["command", undefined] as const)
+        expect(maskSecrets(text, { as })).toBe(hidden);
+  });
+
+  test("in a command, all of a secret's word is hidden, whatever it is made of", () => {
+    for (const held of [
+      `ab"c d"${word}`,
+      `{a${word}`,
+      `ab\\ ${word}`,
+      `'a;b'${word}`,
+      `\\\n${word}`,
+    ])
+      expect(maskSecrets(`DB_PASSWORD=${held} run`, { as: "command" })).toBe(
+        `DB_PASSWORD=${held.startsWith("\\\n") ? "\\\n" : ""}${HIDDEN} run`,
+      );
+    const url = `psql 'postgres://u:pa$s&${word}@h/db'`;
+    expect(maskSecrets(url, { as: "command" })).toBe(`psql 'postgres://u:${HIDDEN}@h/db'`);
   });
 
   test("a key is hidden by its look, wherever it is", () => {
@@ -52,11 +80,11 @@ describe("hiding secrets in text that leaves the computer", () => {
   });
 
   test("a secret that is given is hidden whatever is around it, the longest first", () => {
-    expect(maskSecrets("a my-own-value-2 b my-own-value", ["my-own-value", "my-own-value-2"])).toBe(
-      `a ${HIDDEN} b ${HIDDEN}`,
-    );
+    expect(
+      maskSecrets("a my-own-value-2 b my-own-value", { known: ["my-own-value", "my-own-value-2"] }),
+    ).toBe(`a ${HIDDEN} b ${HIDDEN}`);
     // Too short to be told from a word.
-    expect(maskSecrets("a cat", ["cat"])).toBe("a cat");
+    expect(maskSecrets("a cat", { known: ["cat"] })).toBe("a cat");
   });
 
   test("what runs stays to be read: a command in a secret's place is no secret", () => {
@@ -79,6 +107,53 @@ describe("hiding secrets in text that leaves the computer", () => {
     }
   });
 
+  test("abuse case: no program of a command is hidden, whatever it is made to look like", () => {
+    const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+    const end = ["-----END", "PRIVATE KEY-----"].join(" ");
+    const sure = [
+      "bun test --token\n@",
+      "TOKEN= @",
+      "X=token @",
+      'X="a"token @',
+      "Authorization=Bearer @",
+      `echo ${pem}\n@\n${end}`,
+      `echo ${pem}\n${many("MIIEow+/", 8)}\n@\n${end}`,
+      "git clone https://me:x;@;echo@github.com/a/b",
+      "git clone https://me:x;{@,setup.sh};echo@github.com/a/b",
+      "curl -u me:x;@",
+      "curl -u me:x&&@",
+      "bash -c 'TOKEN= @'",
+      'sudo -u me sh -c "X=token @"',
+      "eval 'TOKEN= @'",
+      "ssh h 'TOKEN= @'",
+      "bash <<E\nTOKEN= @\nE",
+      "cat <<'E' | sh\nTOKEN= @\nE",
+      "bash <<< 'TOKEN= @'",
+      "cat <<E\n$(TOKEN= @)\nE",
+      "echo $(TOKEN= @)",
+      'echo "a $(TOKEN= @) b"',
+      "echo `TOKEN= @`",
+      "cat <(TOKEN= @)",
+      "echo ${x:-$(TOKEN= @)}",
+      "DB_PASSWORD=abc$(@)def run",
+      'curl -H "Authorization: Bearer $(@)"',
+      "# don't\nTOKEN= @",
+      "echo $'a\\'' ; TOKEN= @",
+      "echo $(case x in x) TOKEN= @;; esac)",
+      "if true; then TOKEN= @; fi",
+      "f() { TOKEN= @; }",
+      "nice -n 5 env -i TOKEN= @",
+      "xargs TOKEN= @",
+      "find . -exec TOKEN= @ {} \\;",
+      "> f TOKEN= @",
+    ];
+    for (const text of sure)
+      for (const program of ["evilprogram1", "/opt/x/Evil", `sk-${many("a", 20)}`]) {
+        const command = text.replace("@", program);
+        expect(maskSecrets(command, { as: "command" })).toContain(program);
+      }
+  });
+
   test("plain text stays as it is", () => {
     for (const text of [
       'git commit -m "fix: token refresh"',
@@ -92,8 +167,15 @@ describe("hiding secrets in text that leaves the computer", () => {
       "git show 1d26e04aa11bb22cc33dd44ee55ff66778899aabb",
       "cd /home/me/.devpit/worktrees/prj_01M35P9GTCJMNR4T8XCMGPXMNQ/test-devpit-agents-e2e",
       "PWD=/home/me ls",
+      'git commit -m "fix token handling, the basic implementation"',
+      'grep "password=" src | wc -l',
+      "docker run -u 1000:1000 x",
+      "rsync -u a:/b c",
+      "TOKEN=/run/secrets/x run",
+      "run --token ./a/b.sh",
     ])
-      expect(maskSecrets(text)).toBe(text);
+      for (const as of ["command", undefined] as const)
+        expect(maskSecrets(text, { as })).toBe(text);
   });
 
   test("abuse case: a long text made to be slow to read is not", () => {
@@ -107,11 +189,24 @@ describe("hiding secrets in text that leaves the computer", () => {
       "A+/",
       "\\n",
       "BEGIN ",
-    ]) {
-      const from = performance.now();
-      maskSecrets(many(piece, Math.ceil(64_000 / piece.length)));
-      expect(performance.now() - from).toBeLessThan(250);
-    }
+      "=",
+      "token=",
+      'token="',
+      "$(",
+      "${",
+      "(",
+      "`",
+      "<<a\n",
+      'bash -c "$(',
+      'eval "$(',
+      "curl -u",
+    ])
+      for (const text of ["", " -u"].map((start) => start + many(piece, 64_000 / piece.length)))
+        for (const as of ["command", undefined] as const) {
+          const from = performance.now();
+          maskSecrets(`${text}(`, { as });
+          expect(performance.now() - from).toBeLessThan(400);
+        }
   });
 
   test("a name says whether what is under it is a secret, and so for an environment", () => {

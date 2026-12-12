@@ -19,7 +19,8 @@ import { join } from "node:path";
  * (comma separated): `child`, `deaf` (ignores SIGTERM) and `daemon` (a terminal
  * session of its own), with every pid in $FAKE_CLAUDE_LOG.pids. FAKE_DEAF=1
  * ignores SIGTERM and `/exit`. `please-work` never ends its turn, and
- * `please-background` ends it with a task still running.
+ * `please-background` ends it with a task still running; `please-wake` too, and
+ * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
@@ -184,6 +185,16 @@ async function handle(text) {
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
   if (text.includes("please-work")) return;
   if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }
+  if (text.includes("please-wake")) {
+    await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] });
+    const timer = setInterval(async () => {
+      if (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".wake").exists())) return;
+      clearInterval(timer);
+      await permission();
+      await hook("Stop");
+    }, 50);
+    return;
+  }
   if (text.includes("please-permission")) { await permission(); await hook("Stop"); return; }
   await hook("Stop");
 }

@@ -882,6 +882,45 @@ describe.if(hasTmux)("looking after sessions", () => {
     expect(cloud.messages("session.ended")).toEqual([]);
   }, 60_000);
 
+  test("abuse case: a message kept while tmux hung never answers a prompt that came up meanwhile", async () => {
+    await open();
+    const send = (text: string) =>
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "peer", text });
+    send("please-wake");
+    const shown = async () => (await tmux.capture("dp-s1", 200)).join("\n");
+    await eventually(async () => (await shown()).includes("please-wake"), 10_000);
+    await until(() => lastState() === "idle");
+    const server = Number(
+      await Bun.$`tmux -L ${tmuxSocketFor(join(root, "node"))} display -p ${"#{pid}"}`.text(),
+    );
+    process.kill(server, "SIGSTOP");
+    try {
+      send("kept one");
+      await until(() => logged.some((l) => l.includes("typing failed")), 20_000);
+      await Bun.write(join(root, "claude.wake"), "1");
+      await Bun.sleep(1000);
+    } finally {
+      process.kill(server, "SIGCONT");
+    }
+    const ask = () => cloud.messages("session.state").findLast((m) => m.ask)?.ask;
+    await until(() => ask() !== undefined, 20_000);
+    await Bun.sleep(3000);
+    expect(await shown()).not.toContain("CHOSE");
+    expect(await shown()).not.toContain("kept one");
+    // Answered by the operator, the message goes in.
+    cloud.send({
+      v: 1,
+      type: "session.answer",
+      sessionId: "s1",
+      id: "a1",
+      askId: ask()?.id as string,
+      choice: "no",
+      by: { kind: "operator", id: "u1", name: "Op" },
+    });
+    await eventually(async () => (await shown()).includes("kept one"), 20_000);
+    expect(await shown()).not.toContain("CHOSE<<1>>");
+  }, 60_000);
+
   test("a node that dies before a message's Enter says so when it is back, and types nothing", async () => {
     await open();
     const enter = spyOn(tmux, "keys").mockImplementation(() => new Promise(() => {}));

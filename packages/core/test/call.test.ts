@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec } from "../src/exec.ts";
-import { maskSecrets } from "../src/mask.ts";
+import { maskTold } from "../src/mask.ts";
 import type { ToolRequest } from "../src/sessions/action.ts";
 import { callOf, checkoutOf } from "../src/sessions/call.ts";
 import { tempHome } from "./helpers.ts";
@@ -16,7 +16,7 @@ const request = (tool: string, input: Record<string, unknown>, cut = false): Too
   shown: { input, cut },
 });
 const told = (asked: ToolRequest, partly = false) =>
-  callOf(asked, { partly, checkout: {}, mask: maskSecrets });
+  callOf(asked, { partly, checkout: {}, mask: maskTold });
 
 describe("what the operator reads of a call", () => {
   test("a command is told whole, with its description and where it runs", () => {
@@ -27,7 +27,7 @@ describe("what the operator reads of a call", () => {
         partly: true,
         why,
         checkout: { branch: "feat/x", worktree: true },
-        mask: maskSecrets,
+        mask: maskTold,
       }),
     ).toEqual({
       tool: "Bash",
@@ -75,6 +75,14 @@ describe("what the operator reads of a call", () => {
     expect(JSON.parse(sent?.input ?? "")).toEqual({ to: "ana", text: "a\nb", urgent: true });
   });
 
+  test("a notebook's cell is told with what happens to it, never as lines added", () => {
+    const cell = { notebook_path: "/w/a.ipynb", cell_id: "c3", edit_mode: "delete" };
+    const call = told(request("NotebookEdit", { ...cell, new_source: "# Notes" }));
+    expect(call).toMatchObject({ tool: "NotebookEdit", file: "/w/a.ipynb" });
+    expect(call?.diff).toBeUndefined();
+    expect(JSON.parse(call?.input ?? "")).toEqual({ ...cell, new_source: "# Notes" });
+  });
+
   test("no secret is told, in any of it", () => {
     const secret = "h8Zk2pQ9" + "vLx7";
     const calls = [
@@ -85,6 +93,9 @@ describe("what the operator reads of a call", () => {
         headers: { Authorization: `Bearer ${secret}` },
         env: [{ name: "API_TOKEN", value: secret }],
         nested: { password: secret, list: [{ client_secret: secret }] },
+      }),
+      request("mcp__x__y", {
+        credentials: { user: "svc", value: secret, more: [{ raw: secret }] },
       }),
     ];
     for (const call of calls) {
@@ -152,6 +163,19 @@ describe("where a call runs", () => {
     const only = (folder: string) => (path: string) => path.startsWith(join(root, folder));
     expect(checkoutOf(join(root, "tree"), only("tree"))).toEqual({ worktree: true });
     expect(checkoutOf(join(root, "repo", "src"), only("repo/src"))).toEqual({});
+    // Nor through a link, at the file or at the folder.
+    for (const [name, at, to] of [
+      ["file", ".git/HEAD", "../../repo/.git/HEAD"],
+      ["folder", ".git", "../repo/.git"],
+    ] as const) {
+      await mkdir(join(root, name, at === ".git" ? "" : ".git"), { recursive: true });
+      await symlink(to, join(root, name, at));
+      expect(checkoutOf(join(root, name), only(name))).toEqual({});
+    }
+    await mkdir(join(root, "through"));
+    await symlink("../repo/.git", join(root, "through", "link"));
+    await writeFile(join(root, "through", ".git"), "gitdir: link\n");
+    expect(checkoutOf(join(root, "through"), only("through"))).toEqual({});
     const bad = join(root, "bad");
     await mkdir(join(bad, ".git"), { recursive: true });
     await exec(["mkfifo", join(bad, ".git", "HEAD")], { cwd: root, timeoutMs: 5000 });

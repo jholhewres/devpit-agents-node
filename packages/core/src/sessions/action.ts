@@ -1,6 +1,6 @@
 import { basename, isAbsolute, join } from "node:path";
 import type { AskAction } from "@devpit/protocol";
-import { maskSecrets } from "../mask.ts";
+import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, readsInside, words } from "./guard.ts";
 
@@ -64,8 +64,8 @@ const ANYWHERE: [RegExp, AskAction["kind"]][] = [
   [new RegExp(`${GIT}commit\\b`), "commit"],
 ];
 /** Text the wire carries as a label: no secret, no control, format or separator character, bounded. */
-function summaryOf(text: string, mask = maskSecrets): string {
-  return mask(text)
+function summaryOf(text: string, mask: Mask = maskTold, as?: "command"): string {
+  return mask(text, as)
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -125,7 +125,7 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
 export function classifyRequest(
   request: ToolRequest,
   folder: string,
-  mask = maskSecrets,
+  mask: Mask = maskTold,
 ): AskReading {
   const { tool, input, cwd } = request;
   if (tool === BASH) {
@@ -135,7 +135,7 @@ export function classifyRequest(
     const inScope = argsInside(command, cwd, folder);
     const program = words(command.trim())?.[0];
     return {
-      action: { kind, inScope, summary: summaryOf(command, mask) },
+      action: { kind, inScope, summary: summaryOf(command, mask, "command") },
       approvable: kind === "read" && inScope && program !== "git",
     };
   }
@@ -289,7 +289,8 @@ function showsCall(
   const inner = between(body);
   if (!inner || !/^Tool use\b/.test(body.find(Boolean) ?? "")) return undefined;
   const drawn = squashed(inner.map((l) => l.replace(MARK, "")).join(""));
-  const args = Object.values(shown?.input ?? {}).map((value) =>
+  const given = Object.entries(shown?.input ?? {});
+  const args = given.map(([, value]) =>
     squashed(typeof value === "string" ? value : (JSON.stringify(value) ?? "")),
   );
   const all = args.length > 0 && !shown?.cut && args.every((arg) => drawn.includes(arg));
@@ -299,12 +300,28 @@ function showsCall(
       body.findIndex((l) => SEPARATOR.test(l)),
     );
     if (!title.some((l) => l.endsWith("(MCP)") && from(l))) return undefined;
-    return all ? "exact" : "partly";
+    return all && shows(drawn, given) ? "exact" : "partly";
   }
   if (all) return "exact";
   return drawn === tool || args.some((arg) => arg.length > 3 && drawn.includes(arg))
     ? "partly"
     : undefined;
+}
+
+/** Whether a drawing is these arguments and nothing else, each under its name: `to: "ana"`. */
+function shows(drawn: string, given: [string, unknown][]): boolean {
+  let at = 0;
+  for (const [name, value] of given) {
+    if (!drawn.startsWith(squashed(`${name}:`), at)) return false;
+    at += squashed(`${name}:`).length;
+    const json = squashed(JSON.stringify(value) ?? "");
+    const forms =
+      typeof value === "string" ? [squashed(`"${value}"`), json, squashed(value)] : [json];
+    const form = forms.find((f) => drawn.startsWith(f, at));
+    if (form === undefined) return false;
+    at += form.length;
+  }
+  return at === drawn.length;
 }
 
 /** A dialog's text, whatever the width it is drawn at. */
@@ -434,12 +451,16 @@ export class PermissionRequests {
   }
 
   /** The newest request and its reading, if it is new since the last dialog and this dialog shows it; taken once. */
-  take(ask: ParsedAsk, folder: string, mask = maskSecrets): Taken | undefined {
+  take(ask: ParsedAsk, folder: string, mask: Mask = maskTold): Taken | undefined {
     const newest = this.reports.at(-1);
     const due = newest?.request && newest.seq > this.taken && newest.at > this.after;
     const shown = due ? renders(ask, newest.request as ToolRequest) : undefined;
-    const alone = this.reports.filter((report) => report.at > this.after).length === 1;
-    const report = shown === "exact" || (shown && alone) ? newest : this.batch(ask);
+    const others = this.reports.filter((r) => r.at > this.after && r !== newest);
+    const told =
+      shown === "exact"
+        ? !others.some((r) => this.rivals(ask, r, newest?.request))
+        : !others.length;
+    const report = shown && told ? newest : this.batch(ask);
     if (!report?.request) return undefined;
     const batched = report !== newest;
     if (!batched) this.taken = report.seq;
@@ -450,6 +471,18 @@ export class PermissionRequests {
     // An agent approves a command whose dialog shows all of it, and nothing else.
     const approvable = reading.approvable && !partly && !batched && request.tool === BASH;
     return { request, reading: { ...reading, approvable }, partly, batched };
+  }
+
+  /**
+   * Whether a dialog that shows all of the newest request could be about
+   * another that waits too. A command is told by its words, and runs where it
+   * was asked; of any other call the dialog may show what both have alike.
+   */
+  private rivals(ask: ParsedAsk, other: Report, newest?: ToolRequest): boolean {
+    const { request } = other;
+    if (newest?.tool === BASH)
+      return request !== undefined && request.cwd !== newest.cwd && couldBe(ask, other);
+    return couldBe(ask, other) && !Bun.deepEquals(request, newest);
   }
 
   /**
