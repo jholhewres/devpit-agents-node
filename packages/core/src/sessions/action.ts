@@ -193,6 +193,16 @@ export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly
   return undefined;
 }
 
+/** A dialog's text, whatever the width it is drawn at. */
+const flat = ({ body, question, options }: ParsedAsk) =>
+  squashed(
+    [
+      ...unmarked(body.filter((l) => !SEPARATOR.test(l))),
+      question,
+      ...options.map((o) => `${o.index}.${o.text}`),
+    ].join(""),
+  );
+
 /** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
 export function unboundReading(ask: ParsedAsk): AskReading {
   return {
@@ -235,6 +245,18 @@ export class PermissionRequests {
   clear(at = Date.now()): void {
     this.newest = undefined;
     this.closeBefore(at);
+  }
+
+  /**
+   * Whether `now` is the dialog last seen at `seenAt` as `before`, drawn again
+   * for a terminal of another size: no request came since, and it shows the one
+   * that was bound, or the same text but for where its lines break.
+   */
+  redrawn(now: ParsedAsk, before: ParsedAsk, seenAt: number): boolean {
+    const { newest } = this;
+    if (newest && newest.at > seenAt) return false;
+    if (newest?.request && newest.taken && renders(now, newest.request)) return true;
+    return flat(now) === flat(before);
   }
 
   /** The newest request's reading, if it is new since the last dialog and this dialog shows it; taken once. */

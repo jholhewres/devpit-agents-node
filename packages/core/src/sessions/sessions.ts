@@ -215,7 +215,6 @@ type Live = {
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
   ask?: {
     id: string;
-    fingerprint: string;
     options: AskOption[];
     parsed: ParsedAsk;
     /** Bound to the request the dialog shows; until then it reads as `other`. */
@@ -227,7 +226,7 @@ type Live = {
   /** When the open dialog was last seen on screen. */
   askSeenAt?: number;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
-  answered?: { fingerprint: string; at: number };
+  answered?: { parsed: ParsedAsk; at: number };
   /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
   askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
@@ -1269,8 +1268,10 @@ export class Sessions {
         this.attend(s, 10_000);
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
-        if (s.ask && !s.ask.bound && this.bind(s, s.ask))
+        if (s.ask && !s.ask.bound && this.bind(s, s.ask)) {
+          s.askSeenAt = Date.now();
           this.state(s, s.state, s.ask.parsed.question);
+        }
         return;
       }
       case "Notification": {
@@ -1310,8 +1311,9 @@ export class Sessions {
     s.readAt = readAt;
     const recent =
       parsed !== undefined &&
-      s.answered?.fingerprint === parsed.fingerprint &&
-      Date.now() - s.answered.at < 3000;
+      s.answered !== undefined &&
+      Date.now() - s.answered.at < 3000 &&
+      this.sameAsk(s, parsed, s.answered.parsed, s.answered.at);
     if (!parsed || recent) {
       if (!s.ask) return;
       s.askMissed = (s.askMissed ?? 0) + 1;
@@ -1324,8 +1326,11 @@ export class Sessions {
     }
     s.askMissed = 0;
     const now = Date.now();
-    if (s.ask?.fingerprint === parsed.fingerprint) {
+    if (s.ask && this.sameAsk(s, parsed, s.ask.parsed, s.askSeenAt ?? now)) {
       s.askSeenAt = now;
+      s.ask.parsed = parsed;
+      // At this size it may show what it could not before.
+      if (!s.ask.bound && this.bind(s, s.ask) && !quiet) this.state(s, s.state, parsed.question);
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -1335,7 +1340,6 @@ export class Sessions {
     const options = parsed.options.filter((o) => !o.grants || !above(o.grants, ceiling));
     s.ask = {
       id: `ask-${randomBytes(9).toString("base64url")}`,
-      fingerprint: parsed.fingerprint,
       options,
       parsed,
       reading: unboundReading(parsed),
@@ -1344,6 +1348,11 @@ export class Sessions {
     this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
     if (!quiet) this.state(s, "waiting", parsed.question);
+  }
+
+  /** Whether a dialog is the one seen before: the very same drawing, or it drawn again at another size. */
+  private sameAsk(s: Live, now: ParsedAsk, before: ParsedAsk, seenAt: number): boolean {
+    return now.fingerprint === before.fingerprint || s.requests.redrawn(now, before, seenAt);
   }
 
   /**
@@ -1409,12 +1418,13 @@ export class Sessions {
     if (s.ask !== ask)
       return refuse("ask_closed", "That permission prompt is no longer open.", action);
     s.ask = undefined;
-    s.answered = { fingerprint: ask.fingerprint, at: Date.now() };
+    const at = Date.now();
+    s.answered = { parsed: ask.parsed, at };
     // Another may follow it at once, or it may not have been taken.
     this.attend(s, 10_000);
-    s.requests.closeBefore(Date.now());
+    s.requests.closeBefore(at);
     // One answer at a time, after any typing in progress.
-    const chosen = this.choose(s, ask.fingerprint, option.index);
+    const chosen = this.choose(s, ask.parsed, at, option.index);
     s.typing = chosen.then(
       () => undefined,
       () => undefined,
@@ -1456,11 +1466,11 @@ export class Sessions {
   }
 
   /** Moves the dialog's selection to option `index` and confirms it, while it is still that dialog. */
-  private async choose(s: Live, fingerprint: string, index: number): Promise<boolean> {
+  private async choose(s: Live, ask: ParsedAsk, at: number, index: number): Promise<boolean> {
     await s.typing;
     for (let step = 0; step < 8; step++) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
-      if (!shown || shown.fingerprint !== fingerprint || shown.selected === undefined) return false;
+      if (!shown || !this.sameAsk(s, shown, ask, at) || shown.selected === undefined) return false;
       if (shown.selected === index) {
         await this.options.tmux.keys(s.name, "Enter");
         return true;

@@ -153,6 +153,12 @@ test.if(enabled)(
       if (process.env.SHOW) console.log((await tmux.screen("dp-real1")).join("\n"));
       told.push(ask.action?.summary ?? "");
       expect(told.at(-1)).toBe(command.replace(/\s+/g, " ").trim().slice(0, 480));
+      // Opening its page in the web gives the terminal another size, and the prompt is drawn anew.
+      await tmux.resize("dp-real1", 90, 30);
+      await sleep(7000);
+      if (process.env.SHOW) console.log((await tmux.screen("dp-real1")).join("\n"));
+      expect(asks()).toHaveLength(told.length);
+      await tmux.resize("dp-real1", 200, 50);
       cloud.send({
         v: 1,
         type: "session.answer",

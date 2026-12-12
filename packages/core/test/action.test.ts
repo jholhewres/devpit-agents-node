@@ -308,6 +308,28 @@ describe("which request a dialog is", () => {
     });
   });
 
+  test("a dialog drawn again at another size is the same one, until a request comes or its text differs", () => {
+    const long = bash("cat src/a.ts src/b.ts src/c.ts");
+    const wide = dialog(bashDialog("cat src/a.ts src/b.ts src/c.ts"));
+    const narrow = dialog(bashDialog("│ cat src/a.ts", "│  src/b.ts", "│  src/c.ts"));
+    const requests = new PermissionRequests();
+    // With no request bound, by its text alone.
+    expect(requests.redrawn(narrow, wide, 5)).toBe(true);
+    expect(requests.redrawn(dialog(bashDialog("cat src/a.ts")), wide, 5)).toBe(false);
+    requests.add(long, 10);
+    requests.take(wide, folder);
+    expect(requests.redrawn(narrow, wide, 20)).toBe(true);
+    // Cut at the top, it shows the end of the request it was bound to.
+    const [yes = "", no = "", keys = ""] = OPTIONS;
+    const end = [" │  src/b.ts", " │  src/c.ts", SEP, "", " Do you want to proceed?", yes, no];
+    expect(
+      requests.redrawn(parseAsk([...end, " ↑ 3 more lines", keys]) as ParsedAsk, wide, 20),
+    ).toBe(true);
+    // The same command asked about again is another prompt.
+    requests.add(long, 21);
+    expect(requests.redrawn(narrow, wide, 20)).toBe(false);
+  });
+
   test("abuse case: a report the node could not read still replaces the one before it", () => {
     const requests = new PermissionRequests();
     requests.add(ls, 10);

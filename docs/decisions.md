@@ -784,7 +784,9 @@ ADRs in `docs/adr/`. Newest last.
   whole binds as before. One broken or cut binds only when its report is the only
   one since the last prompt, since two commands may then look the same on screen,
   and no agent may approve it. Two prompts that were both cut were also taken
-  for one and the same; what shows of them now tells them apart.
+  for one and the same; what shows of them now tells them apart. The web's
+  terminal sets the pane's size, so opening it draws the prompt anew: it keeps
+  its id and its reading while no other request came and it shows the same one.
 - 2026-12-11 · Suggested prompts are off in every session the node launches
   (security; found in Academia: "push the branch feat/site-ajustes" sat as
   grey text in an idle session, one Enter from running). The switch, per

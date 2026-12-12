@@ -125,6 +125,12 @@ async function permission() {
   let at = 0;
   const step = ++prompts;
   const command = process.env.FAKE_COMMAND || "echo step-" + step;
+  // A command wider than the screen is broken, each piece marked, and drawn again when the width changes.
+  const pieces = () => {
+    const width = process.stdout.columns - 4;
+    if (command.length <= width || command.includes("\\n")) return command;
+    return command.match(new RegExp(".{1," + width + "}", "g")).map((piece) => "\\u2502 " + piece).join("\\n ");
+  };
   // Claude Code reports the exact call just before it shows the dialog.
   const report = () => hook("PermissionRequest", edit
       ? { tool_name: "Write", tool_input: { file_path: process.cwd() + "/a.txt", content: "hi" }, cwd: process.cwd() }
@@ -134,7 +140,7 @@ async function permission() {
   if (process.env.FAKE_LATE_REQUEST === "1") setTimeout(() => report(), 1500);
   const render = () =>
     process.stdout.write(
-      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : command) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +
+      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : pieces()) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +
         options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o).join("\\n") +
         "\\n\\n tab to amend \\u00b7 esc to cancel\\n",
     );
@@ -142,6 +148,7 @@ async function permission() {
   render();
   process.stdin.setRawMode(true);
   let typed = "";
+  process.stdout.on("resize", () => dialog && render());
   const chose = await new Promise((resolve) => {
     const on = (data) => {
       const keys = String(data);

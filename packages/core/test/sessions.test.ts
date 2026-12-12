@@ -462,6 +462,27 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       };
     const chose = () => Bun.file(join(root, "claude.chose")).text();
 
+    test("a prompt drawn again at another size keeps its id and its command, and its answer is taken", async () => {
+      const command = `echo ${"0123456789".repeat(15)} && echo done`;
+      sessionEnv.FAKE_COMMAND = command;
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      await cloud.waitFor("session.state", (m) => m.ask?.action?.summary === command, 10_000);
+      await tmux.resize("dp-s1", 70, 40);
+      // Longer than the screen is looked at again.
+      await sleep(7000);
+      expect((await tmux.screen("dp-s1")).join("\n")).toContain("\u2502 echo 0123");
+      const told = cloud.messages("session.state").flatMap((m) => (m.ask ? [m.ask.id] : []));
+      expect([...new Set(told)]).toEqual([ask.id]);
+      // Again, and answered before the node has seen it at this size.
+      await tmux.resize("dp-s1", 50, 40);
+      await eventually(async () =>
+        (await tmux.screen("dp-s1")).some((l) => /^ \u2502 .{46}$/.test(l)),
+      );
+      cloud.send(answer(ask.id, "no"));
+      await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+    }, 40_000);
+
     test("a dialog read twice at once keeps one id, so an answer to it is never late", async () => {
       // The screen poll and the Notification hook both read it while the policy is slow to answer.
       const slow = spyOn(PermissionPolicy.prototype, "get").mockImplementation(async () => {
