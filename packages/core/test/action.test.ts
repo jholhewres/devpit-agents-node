@@ -339,6 +339,27 @@ describe("which request a dialog is", () => {
     expect(requests.same(second, first)).toBe(false);
   });
 
+  test("abuse case: a tool the screen does not tell apart is a new prompt once another is reported", () => {
+    const requests = new PermissionRequests();
+    const run = (command: string) => ({ tool: "mcp__shell__run", input: { command }, cwd: folder });
+    const shows = (command: string) =>
+      dialog([
+        RULE,
+        " Tool use",
+        ` shell - run (MCP)(command: "${command}")`,
+        " Do you want to proceed?",
+        ...OPTIONS,
+      ]);
+    requests.add(run("rm -rf ./build"), 10);
+    const first = open(requests, shows("rm -rf ./build"));
+    expect(first.request).toBeUndefined();
+    // Drawn again at another width, it is the same one until another is reported.
+    expect(requests.same(shows("rm -rf  ./build"), first)).toBe(true);
+    requests.add(run("rm -rf . /build"), 20);
+    expect(requests.same(shows("rm -rf . /build"), first)).toBe(false);
+    expect(requests.same(shows("rm -rf ./build"), first)).toBe(true);
+  });
+
   test("a dialog drawn again at another size is the same one, until its text differs", () => {
     const wide = dialog(bashDialog("cat src/a.ts src/b.ts src/c.ts"));
     const narrow = dialog(bashDialog("│ cat src/a.ts", "│  src/b.ts", "│  src/c.ts"));

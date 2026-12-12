@@ -1,3 +1,4 @@
+import { nodeRuntime } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "./files.ts";
 
@@ -13,6 +14,8 @@ export const runtimeState = z.object({
   refusedReason: z.string().optional(),
   sessions: z.number().int().min(0),
   turns: z.number().int().min(0),
+  /** What the node itself costs, as of its last report. */
+  runtime: nodeRuntime.optional(),
 });
 export type RuntimeState = z.infer<typeof runtimeState>;
 

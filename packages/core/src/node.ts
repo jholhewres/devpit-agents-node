@@ -5,6 +5,7 @@ import {
   type Limits,
   type McpState,
   type NodeHealth,
+  type NodeRuntime,
   type NodeSettings,
   type NodeToCloud,
   PROTOCOL_MAJOR,
@@ -57,6 +58,8 @@ export class DevpitNode {
   private handlers = new Map<string, MessageHandler>();
   private counters = { sessions: () => 0, turns: () => 0 };
   private use: () => Promise<SessionUse[]> = async () => [];
+  private runtime: (() => Promise<NodeRuntime>) | undefined;
+  private lastRuntime: NodeRuntime | undefined;
   private healthTimer: ReturnType<typeof setInterval> | undefined;
   private unwatch: (() => void) | undefined;
   private allowListListeners = new Set<(change: AllowListChange) => void>();
@@ -199,6 +202,11 @@ export class DevpitNode {
     this.use = get;
   }
 
+  /** Lets the node report what it costs itself, for health and status. */
+  describe(get: () => Promise<NodeRuntime>): void {
+    this.runtime = get;
+  }
+
   /** Lets features report what they run, for health and status. */
   count(kind: "sessions" | "turns", get: () => number): void {
     this.counters[kind] = get;
@@ -301,6 +309,8 @@ export class DevpitNode {
 
   async sendHealth(): Promise<void> {
     const sessionUse = await this.use().catch(() => []);
+    const runtime = await this.runtime?.().catch(() => undefined);
+    if (runtime) this.noteRuntime(runtime);
     const [load1] = loadavg();
     this.send({
       v: PROTOCOL_MAJOR,
@@ -316,7 +326,24 @@ export class DevpitNode {
       sessions: this.counters.sessions(),
       turns: this.counters.turns(),
       sessionUse: sessionUse.slice(0, 64),
+      ...(runtime ? { runtime } : {}),
     });
+  }
+
+  /** Kept for `devpit-node status`; written only when it would read differently there. */
+  private noteRuntime(runtime: NodeRuntime): void {
+    const before = this.lastRuntime;
+    const coarse = ({ memoryBytes, cpuPercent, sessionsByState, queue, pressure }: NodeRuntime) =>
+      JSON.stringify([
+        Math.round(memoryBytes / 2 ** 23),
+        Math.round(cpuPercent),
+        sessionsByState,
+        queue,
+        pressure,
+      ]);
+    if (before && coarse(before) === coarse(runtime)) return;
+    this.lastRuntime = runtime;
+    if (this.written) this.persistState(this.lastState);
   }
 
   private capabilities(): string[] {
@@ -373,6 +400,7 @@ export class DevpitNode {
         : { nodeId: this.options.credentials.nodeId }),
       ...(state.kind === "refused" ? { refusedReason: state.reason } : {}),
       ...counts,
+      ...(this.lastRuntime ? { runtime: this.lastRuntime } : {}),
     };
     this.stateWrite = this.stateWrite
       .then(() => writeRuntimeState(this.options.paths.state, value))

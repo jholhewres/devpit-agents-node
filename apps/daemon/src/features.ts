@@ -14,12 +14,14 @@ import {
   cloudEndpoint,
   type DevpitNode,
   forwardThrough,
+  freeNow,
   InMemoryBackend,
   inScope,
   type Logger,
   McpCommands,
   McpServer,
   Memory,
+  Meter,
   Nanobots,
   outsideScope,
   PermissionPolicy,
@@ -203,6 +205,7 @@ export async function features(
   );
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
+  const resources = new Resources(undefined, () => freeNow(ctx.paths.home));
   const supervisor = new Supervisor({
     path: ctx.paths.owned,
     limit: (kind) =>
@@ -211,7 +214,7 @@ export async function features(
         turn: node.settings.limits.maxTurns,
         extraction: node.settings.limits.maxExtractions,
       })[kind],
-    resources: new Resources(),
+    resources,
     clock,
     logger,
   });
@@ -257,6 +260,10 @@ export async function features(
   const repositories = new Repositories({ node, env: ctx.env, logger });
 
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+  tmux.onSilence = (silent) =>
+    silent
+      ? logger.warn("tmux does not answer: what is asked of it fails until it does")
+      : logger.info("tmux answers again");
   const sessions = new Sessions({
     node,
     mcp,
@@ -279,6 +286,25 @@ export async function features(
     onFolder: (folder) => void repositories.seen(folder),
     logger,
     env: ctx.env,
+  });
+  const meter = new Meter(clock, () => ({
+    sessionsByState: sessions.byState(),
+    queue: {
+      operator: supervisor.waiting("operator"),
+      agent: supervisor.waiting("agent"),
+      schedule: supervisor.waiting("schedule"),
+      background: supervisor.waiting("background"),
+    },
+    pressure: [
+      ...resources.shortages,
+      ...(tmux.silent ? (["tmux"] as const) : []),
+      ...(resources.diskFull ? (["disk"] as const) : []),
+    ],
+  }));
+  supervisor.onChange(() => meter.watch(supervisor.running > 0));
+  node.describe(async () => {
+    await resources.refresh();
+    return meter.read();
   });
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.

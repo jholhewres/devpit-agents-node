@@ -23,6 +23,10 @@ type Entry = { at: number; run: () => void; every?: number };
 const SLACK_MS = 250;
 /** The longest one wait: past it a timer overflows, and a computer that slept is noticed. */
 const LONGEST_MS = 60 * 60_000;
+/** Later than this the computer slept: it says nothing of the node. */
+const SLEPT_MS = 30_000;
+/** Of how many wakings the delay is kept, until it is asked for. */
+const MAX_DELAYS = 4096;
 
 /**
  * The node's one timer (docs/runtime.md): everything that happens at a date or
@@ -32,6 +36,7 @@ export class Clock {
   private readonly entries = new Set<Entry>();
   private stopWaiting: (() => void) | undefined;
   private waitingFor = Number.POSITIVE_INFINITY;
+  private delays: number[] = [];
 
   constructor(
     private readonly time: Time = systemTime,
@@ -54,6 +59,11 @@ export class Clock {
   /** The next one is counted from when this one ran: a late one is never made up for. */
   every(ms: number, run: () => void): Alarm {
     return this.add({ at: this.now() + ms, run, every: ms });
+  }
+
+  /** How late it woke each time since last asked, in ms: the event loop's delay. */
+  takeDelays(): number[] {
+    return this.delays.splice(0);
   }
 
   /** Drops every date. */
@@ -79,7 +89,12 @@ export class Clock {
     for (const { at } of this.entries) this.waitingFor = Math.min(this.waitingFor, at);
     if (this.waitingFor === Number.POSITIVE_INFINITY) return;
     const ms = Math.min(LONGEST_MS, Math.max(0, this.waitingFor - this.now()));
-    this.stopWaiting = this.time.wait(ms, () => this.ring());
+    const asked = performance.now();
+    this.stopWaiting = this.time.wait(ms, () => {
+      const late = Math.max(0, performance.now() - asked - ms);
+      if (late < SLEPT_MS && this.delays.length < MAX_DELAYS) this.delays.push(late);
+      this.ring();
+    });
   }
 
   private ring(): void {

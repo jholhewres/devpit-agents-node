@@ -58,6 +58,10 @@ a { color: var(--accent); }
 .add { display: flex; gap: 8px; }
 ul { list-style: none; margin: 0; padding: 0; }
 li.item { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 4px 0; }
+.now { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.now dt { color: var(--muted); }
+.now dd { margin: 0; font-variant-numeric: tabular-nums; }
+.now dd.bad { color: var(--danger); }
 .places { display: grid; gap: 8px; }
 .places ul { list-style: disc; padding-left: 20px; }
 .said { min-height: 24px; }
@@ -104,6 +108,11 @@ li.item { display: flex; gap: 12px; align-items: center; justify-content: space-
     </div>
   </section>
 
+  <section id="now" aria-labelledby="h-now" hidden>
+    <h2 id="h-now" data-t="now">This node now</h2>
+    <dl class="now" id="now-rows"></dl>
+  </section>
+
   <section aria-labelledby="h-settings">
     <div>
       <h2 id="h-settings" data-t="settings">Settings of this node</h2>
@@ -129,6 +138,11 @@ const EN = {
   unpairedLead: "This computer is not paired yet. Pairing shows a short code to approve in devpit Agents, from any device.",
   cloudUrl: "Address of the local devpit Agents", pair: "Pair this computer",
   codeLead: "Check this code in devpit Agents and approve it:", expires: "Expires at",
+  now: "This node now", sessionsNow: "Sessions", waitingNow: "Waiting to start", costs: "The node itself", short: "Short of",
+  ofCore: "of a core", late: "ms late at most",
+  starting: "starting", busy: "working", idle: "idle", waiting: "waiting for you",
+  operator: "yours", agent: "agents'", schedule: "scheduled", background: "NanoBots",
+  pressure: { memory: "Memory: nothing new starts until some is free", load: "Processor: only what you ask for starts", tmux: "tmux does not answer: sessions cannot be read or typed in", disk: "Disk: full, so nothing new starts" },
   settings: "Settings of this node", settingsLead: "Only this computer changes these. The web shows what it needs and cannot change them.",
   places: "Where things live", placesLead: "What never leaves this computer, and what devpit Agents keeps.",
   shut: "This page is closed. Run devpit-node screen again and open the new link.",
@@ -168,6 +182,11 @@ const PT = {
   unpairedLead: "Este computador ainda não está pareado. O pareamento mostra um código curto para aprovar no devpit Agents, em qualquer aparelho.",
   cloudUrl: "Endereço do devpit Agents local", pair: "Parear este computador",
   codeLead: "Confira este código no devpit Agents e aprove:", expires: "Expira às",
+  now: "Este nó agora", sessionsNow: "Sessões", waitingNow: "Esperando a vez", costs: "O próprio nó", short: "Em falta",
+  ofCore: "de um núcleo", late: "ms de atraso no máximo",
+  starting: "iniciando", busy: "trabalhando", idle: "paradas", waiting: "esperando você",
+  operator: "seus", agent: "de agentes", schedule: "agendados", background: "NanoBots",
+  pressure: { memory: "Memória: nada novo começa até liberar", load: "Processador: só começa o que você pedir", tmux: "O tmux não responde: não dá para ler as sessões nem digitar nelas", disk: "Disco: cheio, então nada novo começa" },
   settings: "Configurações deste nó", settingsLead: "Só este computador muda estas opções. A web mostra o que precisa e não as altera.",
   places: "O que fica onde", placesLead: "O que nunca sai deste computador e o que o devpit Agents guarda.",
   shut: "Esta página foi encerrada. Rode devpit-node screen de novo e abra o novo link.",
@@ -313,8 +332,24 @@ function row(key, value) {
   return made;
 }
 
+const counts = (of) => Object.entries(of).filter(([, n]) => n).map(([what, n]) => n + " " + T[what]).join(", ");
+function drawNow({ running, sessions, runtime }) {
+  $("now").hidden = !running || !runtime;
+  if ($("now").hidden) return;
+  const number = (n, digits) => n.toLocaleString(document.documentElement.lang, { maximumFractionDigits: digits });
+  const waits = counts(runtime.queue);
+  const rows = [
+    [T.sessionsNow, sessions ? counts(runtime.sessionsByState) || String(sessions) : T.none],
+    ...(waits ? [[T.waitingNow, waits]] : []),
+    [T.costs, number(runtime.memoryBytes / 1048576, 0) + " MB, " + number(runtime.cpuPercent, 1) + "% " + T.ofCore + ", " + number(runtime.loopDelayMs.max, 0) + " " + T.late],
+    ...(runtime.pressure || []).map((what) => [T.short, T.pressure[what] || what, "bad"]),
+  ];
+  $("now-rows").replaceChildren(...rows.flatMap(([name, text, className = ""]) => [el("dt", { textContent: name }), el("dd", { textContent: text, className })]));
+}
+
 let drawn = "";
 function draw(s) {
+  drawNow(s);
   $("env").textContent = s.env;
   $("version").textContent = s.version;
   $("paired").hidden = !s.paired;

@@ -53,6 +53,12 @@
   changes it; the web may only choose less.
 - Looking after idle sessions costs one question to tmux every 5 seconds,
   whatever their number.
+- `devpit-node status`, the local page and the web say what the node itself
+  costs: memory, processor, how late its timers run, what waits to start and what
+  the computer is short of.
+- When tmux stops answering, the node goes on and says so, and takes its sessions
+  up again when tmux answers.
+- With the disk full nothing new starts, and the reason is given.
 
 ## 0.2.0
 

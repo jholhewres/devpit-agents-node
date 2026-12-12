@@ -127,6 +127,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         cloud: local.credentials?.cloud ?? local.credentialsError,
         running: status.report.running,
         connected: status.report.connected,
+        sessions: status.report.sessions,
+        runtime: status.report.runtime,
         ...(state ? { pairing: state } : {}),
         settings: await readSettings(ctx),
         places: DATA_PLACES,

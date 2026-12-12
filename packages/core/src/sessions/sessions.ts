@@ -47,6 +47,7 @@ import {
   useOf,
 } from "../processes.ts";
 import type { Waiting } from "../queue.ts";
+import { DISK_FULL } from "../resources.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
@@ -189,6 +190,8 @@ type Live = {
   state: SessionStateKind;
   /** What it waits on, as last reported. */
   question?: string;
+  /** Its screen is being read for the cloud. */
+  reading?: boolean;
   /** When it came into its state. */
   since: number;
   /** Tasks and timers the CLI runs in the background, as its last turn ended. */
@@ -361,9 +364,18 @@ export class Sessions {
           m.id,
           m.sessionId,
         );
-      const lines = (await this.options.tmux.capture(s.name, m.lines)).map((l) =>
-        stripControl(l).slice(0, 4000),
-      );
+      // One at a time: more of them would only wait for the same screen.
+      if (s.reading)
+        return node.sendError(
+          { code: "busy", message: "That session's screen is being read already." },
+          m.id,
+          m.sessionId,
+        );
+      s.reading = true;
+      const screen = await this.options.tmux.capture(s.name, m.lines).finally(() => {
+        s.reading = false;
+      });
+      const lines = screen.map((l) => stripControl(l).slice(0, 4000));
       node.send({
         v: PROTOCOL_MAJOR,
         type: "session.screen",
@@ -413,6 +425,13 @@ export class Sessions {
 
   get count(): number {
     return this.live.size;
+  }
+
+  /** How many are in each state, those that wait to start among the starting. */
+  byState(): Record<"starting" | "busy" | "idle" | "waiting", number> {
+    const states = { starting: 0, busy: 0, idle: 0, waiting: 0 };
+    for (const { state } of this.live.values()) if (state in states) states[state as "busy"]++;
+    return states;
   }
 
   private owned(identity: ProcessIdentity, sessionId: string): Live | undefined {
@@ -960,8 +979,9 @@ export class Sessions {
       this.live.delete(start.sessionId);
       await work?.close();
       await rm(dir, { recursive: true, force: true }).catch(() => {});
-      return "code" in now
-        ? this.refuse(start, now.code, now.reason)
+      if ("code" in now) return this.refuse(start, now.code, now.reason);
+      return this.supervisor.diskFull
+        ? this.refuse(start, DISK_FULL.code, DISK_FULL.message)
         : this.refuse(start, "limit", "The node is running all the sessions it can for now.");
     }
     live.work = work;
@@ -1394,8 +1414,7 @@ export class Sessions {
       s.askSeenAt = now;
       if (s.ask.request) return;
       // At this size it may show what it could not before.
-      s.ask.parsed = parsed;
-      if (this.bind(s, s.ask) && !quiet) this.state(s, s.state, parsed.question);
+      if (this.bind(s, s.ask, parsed) && !quiet) this.state(s, s.state, parsed.question);
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -1419,8 +1438,8 @@ export class Sessions {
    * Binds a dialog to the newest request it shows, and reads it from that
    * request; true once bound. A dialog no request matches stays `other`.
    */
-  private bind(s: Live, ask: OpenAsk): boolean {
-    const taken = s.requests.take(ask.parsed, folderOf(s));
+  private bind(s: Live, ask: OpenAsk, shown = ask.parsed): boolean {
+    const taken = s.requests.take(shown, folderOf(s));
     if (!taken) return false;
     Object.assign(ask, taken, { seen: s.requests.last });
     return true;

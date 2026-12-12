@@ -1,4 +1,4 @@
-import { lstat, opendir, stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   PROTOCOL_MAJOR,
@@ -64,10 +64,12 @@ const OPENED = [
   "remotes",
   "shallow",
 ];
-/** What git keeps in the folder of its objects: at most 256 folders, and two more. */
-const OBJECTS = /^(?:[0-9a-f]{2}|info|pack)$/;
-/** More than this in there is not git's own. */
-const MAX_OBJECTS = 2000;
+/** All that git keeps in the folder of its objects: whatever else is put there, it is never listed. */
+const OBJECTS = [
+  ...Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0")),
+  "info",
+  "pack",
+];
 
 /** Refusals logged about one folder at most this often. */
 const LOG_MS = 60_000;
@@ -306,15 +308,8 @@ export class Repositories {
   /** Which file each thing git opens is, and when it last changed, the folders of the objects too. */
   private async stood(gitDir: string, common: string): Promise<string[]> {
     const objects = join(common, "objects");
-    const inside: string[] = [];
-    let seen = 0;
-    // Read bit by bit: a session may have put millions of files there.
-    for await (const { name } of (await opendir(objects).catch(() => undefined)) ?? []) {
-      if (++seen > MAX_OBJECTS) throw new Error("too much among the repository's objects");
-      if (OBJECTS.test(name)) inside.push(name);
-    }
     const paths = [gitDir, common, ...openedOf(gitDir, common)];
-    const all = [...paths, ...inside.map((name) => join(objects, name))].map(async (path) => {
+    const all = [...paths, ...OBJECTS.map((name) => join(objects, name))].map(async (path) => {
       const is = await lstat(path).catch(() => undefined);
       return is ? `${path} ${is.dev} ${is.ino} ${is.ctimeMs}` : path;
     });

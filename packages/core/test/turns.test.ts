@@ -216,6 +216,20 @@ describe("a full node", () => {
     expect(calls.trim().split("\n")).toHaveLength(2);
   });
 
+  test("the operator's turn right after the cancel of one that waits is not told the agent is busy", async () => {
+    await full();
+    await node.settings.apply({ version: 2, settings: { limits: { maxTurns: 2 } } });
+    cloud.send(start({ turnId: "peer", agent: agent("a2"), source: "peer" }));
+    await queued("peer");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "peer" });
+    cloud.send(start({ turnId: "mine", agent: agent("a2") }));
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "mine")).toMatchObject({
+      status: "ok",
+    });
+    const done = cloud.messages("turn.done").find((m) => m.turnId === "peer");
+    expect(done?.status).toBe("cancelled");
+  });
+
   test("a dropped connection drops what waits, without a word: the cloud sends it again", async () => {
     await full();
     cloud.send(start({ turnId: "next", agent: agent("a2") }));

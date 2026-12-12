@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { exec as defaultExec, type Exec, type ExecResult } from "../exec.ts";
 import { writePrivateFile } from "../files.ts";
+import { type Asker, Lane } from "../lane.ts";
 
 const NAME = /^dp-[A-Za-z0-9_-]{1,128}$/;
 const CONF = ["set -g remain-on-exit on", "set -g history-limit 20000", ""].join("\n");
@@ -46,10 +47,14 @@ const NONE = /can't find|no server running|error connecting to/i;
 const answered = (result: ExecResult) =>
   !result.timedOut && (result.code === 0 || NONE.test(result.stderr));
 
-/** tmux on the node's own server (`-L`), always called with an argument list, never a shell. */
+/**
+ * tmux on the node's own server (`-L`), always called with an argument list,
+ * never a shell, and asked one thing at a time.
+ */
 export class Tmux {
-  /** tmux starts its server on the first command: new sessions go one at a time. */
-  private creating: Promise<void> = Promise.resolve();
+  /** Called when it stops answering and when it answers again. */
+  onSilence: (silent: boolean) => void = () => {};
+  private readonly lane = new Lane((silent) => this.onSilence(silent));
 
   constructor(
     readonly socket: string,
@@ -58,17 +63,24 @@ export class Tmux {
     private readonly run: Exec = defaultExec,
   ) {}
 
-  private async tmux(args: string[], timeoutMs = 10_000, input?: string): Promise<ExecResult> {
-    try {
-      return await this.run([this.bin, "-L", this.socket, "-f", this.confPath, ...args], {
-        timeoutMs,
-        ...(input !== undefined ? { input } : {}),
-      });
-    } catch (error) {
-      // It could not even be started, as when the account has no process left to
-      // give: that too is silence, and no reason to stop halfway through a close.
-      return { code: -1, stdout: "", stderr: (error as Error).message, timedOut: true };
-    }
+  /** It does not answer now: what is asked meanwhile fails at once. */
+  get silent(): boolean {
+    return this.lane.silent;
+  }
+
+  private tmux(asker: Asker, args: string[], input?: string): Promise<ExecResult> {
+    return this.lane.ask(asker, async () => {
+      try {
+        return await this.run([this.bin, "-L", this.socket, "-f", this.confPath, ...args], {
+          timeoutMs: 10_000,
+          ...(input !== undefined ? { input } : {}),
+        });
+      } catch (error) {
+        // It could not even be started, as when the account has no process left to
+        // give: that too is silence, and no reason to stop halfway through a close.
+        return { code: -1, stdout: "", stderr: (error as Error).message, timedOut: true };
+      }
+    });
   }
 
   /**
@@ -89,22 +101,9 @@ export class Tmux {
     rows?: number;
   }): Promise<void> {
     if (!NAME.test(input.name)) throw new Error("invalid tmux session name");
-    const run = this.creating.then(() => this.create(input));
-    this.creating = run.catch(() => {});
-    return run;
-  }
-
-  private async create(input: {
-    name: string;
-    cwd: string;
-    env: Record<string, string>;
-    command: string[];
-    cols?: number;
-    rows?: number;
-  }): Promise<void> {
     await writePrivateFile(this.confPath, CONF);
     const env = Object.entries(input.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
-    const result = await this.tmux([
+    const result = await this.tmux("type", [
       "new-session",
       "-d",
       "-s",
@@ -124,29 +123,29 @@ export class Tmux {
   }
 
   async has(name: string): Promise<boolean> {
-    return (await this.tmux(["has-session", "-t", this.target(name, false)])).code === 0;
+    return (await this.tmux("node", ["has-session", "-t", this.target(name, false)])).code === 0;
   }
 
   async list(): Promise<string[]> {
-    const result = await this.tmux(["list-sessions", "-F", "#{session_name}"]);
+    const result = await this.tmux("node", ["list-sessions", "-F", "#{session_name}"]);
     if (result.code !== 0) return [];
     return result.stdout.split("\n").filter((n) => NAME.test(n));
   }
 
   /** Ends a session; false when tmux did not answer, so it may still be there. */
   async kill(name: string): Promise<boolean> {
-    return answered(await this.tmux(["kill-session", "-t", this.target(name, false)]));
+    return answered(await this.tmux("end", ["kill-session", "-t", this.target(name, false)]));
   }
 
   /** The pane's visible screen only, without history. */
   async screen(name: string): Promise<string[]> {
-    const result = await this.tmux(["capture-pane", "-p", "-J", "-t", this.target(name)]);
+    const result = await this.tmux("node", ["capture-pane", "-p", "-J", "-t", this.target(name)]);
     return result.code === 0 ? result.stdout.split("\n") : [];
   }
 
   /** The last `lines` lines of the pane, wrapped lines joined, trailing blank lines dropped. */
   async capture(name: string, lines: number, escapes = false): Promise<string[]> {
-    const result = await this.tmux([
+    const result = await this.tmux("cloud", [
       "capture-pane",
       "-p",
       "-J",
@@ -167,7 +166,7 @@ export class Tmux {
    * since; none when there is no such session, undefined when tmux did not answer.
    */
   async panesOf(name: string): Promise<Pane[] | undefined> {
-    const result = await this.tmux([
+    const result = await this.tmux("node", [
       "list-panes",
       "-s",
       "-t",
@@ -184,7 +183,7 @@ export class Tmux {
    * tmux did not answer, which says nothing about the sessions.
    */
   async panes(): Promise<Map<string, Pane> | undefined> {
-    const result = await this.tmux(["list-panes", "-a", "-F", `#{session_name} ${PANE}`]);
+    const result = await this.tmux("node", ["list-panes", "-a", "-F", `#{session_name} ${PANE}`]);
     if (!answered(result)) return undefined;
     const panes = new Map<string, Pane>();
     for (const line of result.stdout.split("\n")) {
@@ -198,7 +197,7 @@ export class Tmux {
 
   /** When someone attached to the session last pressed a key, in ms; 0 when nobody is attached. */
   async lastInput(name: string): Promise<number> {
-    const result = await this.tmux([
+    const result = await this.tmux("node", [
       "list-clients",
       "-t",
       this.target(name, false),
@@ -212,11 +211,11 @@ export class Tmux {
   /** Pastes text into the pane through a buffer (bracketed when the app asks for it). */
   async paste(name: string, text: string): Promise<void> {
     const buffer = `${name}-in`;
-    const loaded = await this.tmux(["load-buffer", "-b", buffer, "-"], 10_000, text);
+    const loaded = await this.tmux("type", ["load-buffer", "-b", buffer, "-"], text);
     if (loaded.code !== 0) throw new Error("tmux load-buffer failed");
     // -r keeps each LF: tmux would turn it into CR, an Enter that submits the line on its
     // own whenever the CLI has not turned on bracketed paste yet. LF is a newline in the input.
-    const result = await this.tmux([
+    const result = await this.tmux("type", [
       "paste-buffer",
       "-d",
       "-p",
@@ -230,14 +229,15 @@ export class Tmux {
   }
 
   async keys(name: string, ...keys: string[]): Promise<void> {
-    await this.tmux(["send-keys", "-t", this.target(name), ...keys]);
+    const result = await this.tmux("type", ["send-keys", "-t", this.target(name), ...keys]);
+    if (result.code !== 0) throw new Error("tmux send-keys failed");
   }
 
   /** Sends raw bytes to the pane as typed. */
   async bytes(name: string, data: Uint8Array): Promise<void> {
     if (!data.length) return;
     const hex = [...data].map((b) => b.toString(16).padStart(2, "0"));
-    await this.tmux(["send-keys", "-t", this.target(name), "-H", ...hex]);
+    await this.tmux("type", ["send-keys", "-t", this.target(name), "-H", ...hex]);
   }
 
   /**
@@ -248,7 +248,7 @@ export class Tmux {
   async pipeToFile(name: string, file: string): Promise<void> {
     if (!isAbsolute(file) || /[\0\n\r]/.test(file)) throw new Error("invalid pipe file");
     const quoted = `'${file.replace(/'/g, `'\\''`)}'`;
-    const result = await this.tmux([
+    const result = await this.tmux("node", [
       "pipe-pane",
       "-t",
       this.target(name),
@@ -260,11 +260,11 @@ export class Tmux {
 
   /** Stops piping the pane's output. */
   async unpipe(name: string): Promise<void> {
-    await this.tmux(["pipe-pane", "-t", this.target(name)]);
+    await this.tmux("node", ["pipe-pane", "-t", this.target(name)]);
   }
 
   async resize(name: string, cols: number, rows: number): Promise<void> {
-    await this.tmux([
+    await this.tmux("type", [
       "resize-window",
       "-t",
       this.target(name),

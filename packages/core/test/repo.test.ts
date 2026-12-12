@@ -289,14 +289,13 @@ describe("a repository's state", () => {
     expect((await ask(app)).remote).toEqual({ host: "github.com", path: "op/app" });
   });
 
-  test("abuse case: a folder of objects with more than git keeps there is not gone through", async () => {
+  test("what else is put among a repository's objects is never gone through", async () => {
     await commit(app, "First");
     const objects = join(app, ".git", "objects");
     await Promise.all(
       Array.from({ length: 2100 }, (_, i) => writeFile(join(objects, `x${i}`), "")),
     );
-    cloud.send({ v: 1, type: "repo.query", queryId: "many", folder: app });
-    expect((await cloud.waitFor("error", (m) => m.subject === "many")).code).toBe("repo_failed");
+    expect(await ask(app)).toMatchObject({ git: true, head: { subject: "First" } });
   });
 
   test("askers at once share one reading", async () => {

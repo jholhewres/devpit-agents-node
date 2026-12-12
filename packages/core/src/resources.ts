@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import type { Limits } from "@devpit/protocol";
 import { exec } from "./exec.ts";
@@ -9,7 +10,12 @@ const GB = 1024 * MB;
 /** What this computer, or the container the node runs in, has to give. */
 export type Computer = { cores: number; totalBytes: number };
 /** What it has free now. */
-export type Free = { availableBytes: number; load1: number };
+export type Free = {
+  availableBytes: number;
+  load1: number;
+  /** On the disk the node keeps its files on; left out when it cannot be told. */
+  diskBytes?: number;
+};
 
 function read(path: string): string | undefined {
   try {
@@ -71,9 +77,12 @@ async function darwinAvailable(): Promise<number> {
   return percent === undefined ? totalmem() : (totalmem() * percent) / 100;
 }
 
-export async function freeNow(): Promise<Free> {
+/** `folder` is on the disk that counts. */
+export async function freeNow(folder?: string): Promise<Free> {
   const meminfo = read("/proc/meminfo");
+  const disk = folder ? await statfs(folder).catch(() => undefined) : undefined;
   return {
+    ...(disk ? { diskBytes: disk.bavail * disk.bsize } : {}),
     availableBytes: meminfo === undefined ? await darwinAvailable() : linuxAvailable(meminfo),
     load1: loadavg()[0] ?? 0,
   };
@@ -96,6 +105,13 @@ const START_BYTES = 400 * MB;
 const START_MS = 60_000;
 /** Over this many waiting on each processor, only what the operator asked for starts. */
 const BUSY_LOAD = 2;
+/** With less free than this nothing new starts: what runs still has its files to write. */
+const DISK_BYTES = 200 * MB;
+/** Why work was refused then, as the cloud is told. */
+export const DISK_FULL = {
+  code: "disk_full",
+  message: "This computer's disk is full, so nothing new starts on it.",
+};
 
 export type Shortage = "memory" | "load";
 
@@ -110,7 +126,7 @@ export class Resources {
 
   constructor(
     private readonly total: Computer = computer(),
-    private readonly look: () => Promise<Free> = freeNow,
+    private readonly look: () => Promise<Free> = () => freeNow(),
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -130,6 +146,11 @@ export class Resources {
   /** Looks at the computer again; what cannot be read is not held against anyone. */
   async refresh(): Promise<void> {
     this.free = await this.look().catch(() => undefined);
+  }
+
+  /** Whether its disk has no room for new work, as last looked at. */
+  get diskFull(): boolean {
+    return (this.free?.diskBytes ?? Number.POSITIVE_INFINITY) < DISK_BYTES;
   }
 
   /** What it is short of, as last looked at. */

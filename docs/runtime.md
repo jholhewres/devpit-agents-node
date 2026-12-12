@@ -221,6 +221,10 @@ within each:
 - The cloud says it knows all this with `queue` in `welcome.capabilities`.
   Without it, a start past a limit is refused with `limit`, as today.
 
+**A full disk** holds nothing back, it refuses (built): with under 200 MB free
+where the node keeps its files, what asks to start and what waits end with
+`disk_full`. What runs goes on, with that room left for its files.
+
 ## Events instead of polls
 
 | What | Today | Design |
@@ -240,12 +244,12 @@ within each:
 ms it costs 0.07% of a core, the same for 1 session and for 24. With 20 working
 sessions, today's polls cost 13%.
 
-**When tmux does not answer.** All questions to it go through one lane, in this
+**When tmux does not answer (built).** All questions to it go through one lane, in this
 order: ending a session, typing, the node's own reads, then reads for the cloud.
 A sweep still waiting is not asked again, and a session has one `session.read`
 waiting at most; another gets `busy`. A question gives up after 10 s. From then
-on reads fail at once and the lane tries one question every 5 s until tmux
-answers; health says `tmux` is stuck meanwhile. No session is called lost
+on every question fails at once, and one asked 5 s later is tried, until tmux
+answers; health says `tmux` in `pressure` meanwhile. No session is called lost
 because tmux was silent.
 
 If the lane ever costs too much, one client in control mode answers the same
@@ -269,7 +273,8 @@ parse and a process that can itself hang.
 
 **The clock** (`clock.ts`) keeps dates in one ordered list and sets one timer,
 for the nearest. Dates up to 250 ms apart are served together, so an idle node
-wakes rarely. How late it wakes is the event loop's delay, measured for free.
+wakes rarely. How late it wakes is the event loop's delay, measured for free;
+while work runs it wakes every 250 ms, so that there is enough to measure.
 Tests pass a clock of their own, which is how 24 hours pass in minutes.
 
 ## Output
@@ -294,12 +299,13 @@ could take while the node is down. `curl` may not be installed.
 
 ## What the node says about itself
 
-`node.health` gains an optional `runtime`: the node's memory, CPU, threads and
+`node.health` has an optional `runtime` (built): the node's memory, CPU, threads and
 open files; the loop's delay (p99 and worst since the last report); sessions by
 state; the queue by class; and `pressure`: `memory`, `load`, `tmux` or `disk`. Each
 session's memory and CPU go in `sessionUse` (card #3). All come from one look
-at the process table per report, every 60 s. `devpit-node status` and the local
-page show the same numbers.
+per report, every 60 s. `devpit-node status` and the local page show the same
+numbers, from the state file, which is written again only when they would read
+differently.
 
 ## The desktop app (card #9)
 

@@ -136,6 +136,11 @@ export class Supervisor {
     return n;
   }
 
+  /** How much runs, of every kind. */
+  get running(): number {
+    return this.works.size;
+  }
+
   /** Calls back each time work is taken or is over. */
   onChange(listener: () => void): void {
     this.changed.push(listener);
@@ -151,9 +156,14 @@ export class Supervisor {
     return this.options.resources?.shortages ?? [];
   }
 
+  /** Its disk is full: nothing starts and nothing waits, as room there rarely comes back by itself. */
+  get diskFull(): boolean {
+    return this.options.resources?.diskFull ?? false;
+  }
+
   /**
    * Takes a place for new work, now or when its turn comes. Undefined when it
-   * was refused: it does not fit and may not wait, the queue is full, it waited
+   * was refused: it does not fit and may not wait, the queue or the disk is full, it waited
    * too long, or `leave` took it out.
    */
   async place(ask: Ask): Promise<Work | undefined> {
@@ -192,6 +202,7 @@ export class Supervisor {
   }
 
   private admit(): void {
+    if (this.diskFull) this.queue.clear();
     this.queue.admit(this.clock.now(), () => this.room());
     if (this.queue.length) return;
     this.looking?.cancel();

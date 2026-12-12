@@ -7,6 +7,7 @@ import type { Clock } from "./clock.ts";
 import { writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
+import { DISK_FULL } from "./resources.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { childEnv } from "./turns.ts";
 
@@ -93,7 +94,10 @@ export class Nanobots {
     }
     await work?.close();
     this.runs.delete(key);
-    if (!this.closed) this.done(order, asked, run.stopped ? { status: "cancelled" } : full);
+    const refused = this.options.supervisor.diskFull
+      ? fails(DISK_FULL.code, DISK_FULL.message)
+      : full;
+    if (!this.closed) this.done(order, asked, run.stopped ? { status: "cancelled" } : refused);
   }
 
   private async run(run: Run, work: Work): Promise<void> {
@@ -250,7 +254,8 @@ export class Nanobots {
       ...(error ? { error: error.code } : {}),
     });
     // With no room, or not wanted any more, the same order later is new work.
-    if (error?.code !== "limit" && status !== "cancelled") this.keep(keyOf(order), message);
+    if (error?.code !== "limit" && error?.code !== DISK_FULL.code && status !== "cancelled")
+      this.keep(keyOf(order), message);
     this.options.node.send(message);
   }
 

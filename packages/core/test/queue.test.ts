@@ -177,6 +177,20 @@ describe("what waits to start", () => {
     expect(started).toEqual(["me", "a"]);
   });
 
+  test("with the disk full nothing starts nor waits, the operator's included; what runs goes on", async () => {
+    await ask("runs");
+    await ask("waits");
+    free = { ...free, diskBytes: 50 * 2 ** 20 };
+    await ask("mine", "operator");
+    expect(started).toEqual(["runs"]);
+    expect(refused.toSorted()).toEqual(["mine", "waits"]);
+    expect(supervisor.diskFull).toBe(true);
+    expect(supervisor.count("turn")).toBe(1);
+    free = { ...free, diskBytes: 2 ** 30 };
+    await ask("later", "operator");
+    expect(started).toEqual(["runs", "later"]);
+  });
+
   test("a full queue refuses the newest of the lowest class, and keeps places for the operator", async () => {
     limits.turn = 1;
     await ask("now");

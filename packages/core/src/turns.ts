@@ -25,6 +25,7 @@ import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
 import { lower } from "./queue.ts";
+import { DISK_FULL } from "./resources.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
@@ -389,12 +390,11 @@ export class Turns {
         work
           ? missing
           : {
-              error: {
-                code: "limit",
-                message: passed
-                  ? "The operator's own message to this agent goes first."
-                  : "The node is running all it can for now.",
-              },
+              error: passed
+                ? { code: "limit", message: "The operator's own message to this agent goes first." }
+                : this.supervisor.diskFull
+                  ? DISK_FULL
+                  : { code: "limit", message: "The node is running all it can for now." },
             },
       );
     }
@@ -735,6 +735,8 @@ export class Turns {
       const same = other.agentId === agent.id;
       // Two CLIs resuming one CLI session at once would interleave its history.
       if (!same && !(agent.cliSessionId && other.resume === agent.cliSessionId)) continue;
+      // Cancelled before it had a CLI, it only has its end left to say.
+      if (!other.work && (other.cancelled || other.lost)) continue;
       const passes = priority === "operator" && other.priority !== "operator";
       if (!passes || !this.supervisor.leave("turn", turnId))
         return same ? "This agent is already in a turn." : "This CLI session is already in a turn.";

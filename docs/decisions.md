@@ -1243,6 +1243,8 @@ ADRs in `docs/adr/`. Newest last.
     connection. A repository's config may name another repository of the
     operator's: its pull requests then show on that project's page, to the
     operator alone. Accepted, since nobody else reads it.
+  - Limit accepted: a program that runs as the operator can rename the folder
+    away and back while git reads it. It could read the other repository itself.
   - The remote is read from the repository's own config alone. One defined in a
     file that config includes, or in `.git/remotes`, is not shown.
   - A remote goes out as host and path. User, password and query never do.
@@ -1274,3 +1276,14 @@ ADRs in `docs/adr/`. Newest last.
     comes: folder, scope and CLI.
   - A cloud that does not announce `queue` is refused with `limit` at once, as
     before: it would not know that a start waits.
+- **The node asks tmux one thing at a time, and measures itself (card #10).**
+  - One question runs, the most pressing first. After one with no answer in 10 s
+    all fail at once, and the next one asked 5 s later finds out whether tmux is
+    back. Nothing piles up behind a tmux that hangs.
+  - While work runs the clock wakes every 250 ms only to learn how late it is.
+    Idle it does not, so there the delay is known from the dates it keeps.
+  - The state file carries the node's numbers, for `status` and the local page.
+    It is written when memory moves by 8 MB, the processor by 1%, or a count
+    changes, so an idle node writes nothing.
+  - Under 200 MB of free disk new work is refused with `disk_full`, not held:
+    room there does not come back by itself, as memory does.

@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { isAlive, leftRunning, nameOf, namesOf, readRuntimeState } from "@devpit/node-core";
+import type { NodeRuntime } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
@@ -11,7 +12,23 @@ export type StatusReport = {
   connected: boolean;
   version?: string;
   sessions?: number;
+  /** What the node itself costs, as of its last report. */
+  runtime?: NodeRuntime;
 };
+
+/** What each shortage holds up, in words. */
+const PRESSURES: Record<NonNullable<NodeRuntime["pressure"]>[number], string> = {
+  memory: "memory: nothing new starts until some is free",
+  load: "processor: only what you ask for starts",
+  tmux: "tmux does not answer: sessions cannot be read or typed in",
+  disk: "disk: full, so nothing new starts",
+};
+
+const list = (counts: Record<string, number>) =>
+  Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .map(([what, n]) => `${n} ${what}`)
+    .join(", ");
 
 /** Whether this node is paired, running and connected, as its files and its socket say. */
 export async function readStatus(ctx: CommandContext) {
@@ -32,6 +49,7 @@ export async function readStatus(ctx: CommandContext) {
     connected: running && state?.connection === "online",
     ...(running && state?.version ? { version: state.version } : {}),
     ...(running && state ? { sessions: state.sessions } : {}),
+    ...(running && state?.runtime ? { runtime: state.runtime } : {}),
   };
   return { report, local, state, starting, running };
 }
@@ -60,8 +78,21 @@ export const statusCommand: Command = async (args, ctx) => {
     const connected = state.connection === "online";
     const reason = state.refusedReason ? ` (${state.refusedReason})` : "";
     ctx.out(`Connected:  ${connected ? "yes" : `no, ${state.connection}${reason}`}`);
-    ctx.out(`Sessions:   ${state.sessions}`);
+    const { runtime } = state;
+    // Counted once a minute: left out when sessions came or went since.
+    const byState = Object.values(runtime?.sessionsByState ?? {}).reduce((a, b) => a + b, 0);
+    const states = runtime && byState === state.sessions ? list(runtime.sessionsByState) : "";
+    ctx.out(`Sessions:   ${state.sessions}${states ? ` (${states})` : ""}`);
     ctx.out(`Turns:      ${state.turns}`);
+    if (runtime) {
+      const waits = list(runtime.queue);
+      if (waits) ctx.out(`Waiting:    ${waits}`);
+      const mb = Math.round(runtime.memoryBytes / 1048576);
+      ctx.out(
+        `Node:       ${mb} MB, ${runtime.cpuPercent}% of a core, timers up to ${Math.round(runtime.loopDelayMs.max)} ms late`,
+      );
+      for (const short of runtime.pressure ?? []) ctx.out(`Short of:   ${PRESSURES[short]}`);
+    }
   }
   ctx.out(
     `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.folders}`,

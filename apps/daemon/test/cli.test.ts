@@ -232,6 +232,14 @@ describe("status", () => {
         nodeId: "n1",
         sessions: 2,
         turns: 1,
+        runtime: {
+          memoryBytes: 64 * 2 ** 20,
+          cpuPercent: 0.4,
+          loopDelayMs: { p99: 2, max: 7.6 },
+          sessionsByState: { starting: 0, busy: 1, idle: 0, waiting: 1 },
+          queue: { operator: 0, agent: 2, schedule: 0, background: 1 },
+          pressure: ["memory"],
+        },
       }),
       { mode: 0o600 },
     );
@@ -245,7 +253,12 @@ describe("status", () => {
       expect(r.out).toContain("Paired:     yes (node n1)");
       expect(r.out).toContain(`Running:    yes (pid ${process.pid}`);
       expect(r.out).toContain("Connected:  yes");
-      expect(r.out).toContain("Sessions:   2");
+      expect(r.out).toContain("Sessions:   2 (1 busy, 1 waiting)");
+      expect(r.out).toContain("Waiting:    2 agent, 1 background");
+      expect(r.out).toContain("Node:       64 MB, 0.4% of a core, timers up to 8 ms late");
+      expect(r.out).toContain("Short of:   memory: nothing new starts until some is free");
+      const report = JSON.parse(cli(["status", "--json"]).out);
+      expect(report).toMatchObject({ running: true, runtime: { memoryBytes: 64 * 2 ** 20 } });
     } finally {
       await instance.release();
     }
