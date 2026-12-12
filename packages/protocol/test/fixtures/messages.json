@@ -114,7 +114,8 @@
           "url": "https://agents.devpit.app/relay/connections/composio",
           "token": "ttttttttttttttttttttttttttttttttttttttttttt"
         }
-      ]
+      ],
+      "priority": "operator"
     },
     "turn.cancel": {
       "v": 1,
@@ -164,7 +165,8 @@
           "url": "https://agents.devpit.app/relay/connections/composio",
           "token": "ttttttttttttttttttttttttttttttttttttttttttt"
         }
-      ]
+      ],
+      "priority": "agent"
     },
     "session.stop": {
       "v": 1,
@@ -350,7 +352,13 @@
         },
         "limits": {
           "maxSessions": 3,
-          "maxTurns": 4
+          "maxTurns": 4,
+          "maxExtractions": 2,
+          "ceiling": {
+            "maxSessions": 24,
+            "maxTurns": 8,
+            "maxExtractions": 3
+          }
         }
       }
     },
@@ -382,7 +390,30 @@
           "memoryBytes": 412000000,
           "cpuPercent": 12.5
         }
-      ]
+      ],
+      "runtime": {
+        "memoryBytes": 61000000,
+        "cpuPercent": 0.4,
+        "threads": 14,
+        "openFiles": 42,
+        "loopDelayMs": {
+          "p99": 1.2,
+          "max": 8
+        },
+        "sessionsByState": {
+          "starting": 0,
+          "busy": 1,
+          "idle": 0,
+          "waiting": 0
+        },
+        "queue": {
+          "operator": 0,
+          "agent": 2,
+          "schedule": 0,
+          "background": 0
+        },
+        "pressure": ["memory"]
+      }
     },
     "mcp.state": {
       "v": 1,

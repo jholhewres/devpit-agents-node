@@ -39,6 +39,8 @@ export const tmuxInfo = z.object({
 export const limits = z.object({
   maxSessions: z.number().int().min(1).max(64),
   maxTurns: z.number().int().min(1).max(64),
+  /** Since 1.2: NanoBots at once. */
+  maxExtractions: z.number().int().min(1).max(8).optional(),
 });
 
 /** What the web may change on a node. Never the allow-list (ADR-0003). */
@@ -73,7 +75,11 @@ export const nodeSettings = z.object({
     folders: z.array(absolutePath).max(256),
     signed: z.boolean(),
   }),
-  limits,
+  /**
+   * The ones that apply now. Since 1.2 `ceiling` is the most this computer
+   * takes, set on the node only: the web may choose less, never more.
+   */
+  limits: limits.extend({ ceiling: limits.optional() }),
   /** Since 1.2: whether the web may type into live terminals; set on the node only. */
   terminalInput: z.boolean().optional(),
   /** Since 1.2: the levels sessions run at by default and at most; set on the node only. */
@@ -105,6 +111,48 @@ export const allowlistSet = message("allowlist.set", {
   signature: z.string().max(4096),
 });
 
+/**
+ * Since 1.2: what a turn or session is started for, which orders the node's
+ * queue when it is full: something the operator asked for, something agents
+ * do, a schedule, or a NanoBot's work.
+ */
+export const workPriority = z.enum(["operator", "agent", "schedule", "background"]);
+export type WorkPriority = z.infer<typeof workPriority>;
+
+/**
+ * Since 1.2: why something waits to start (as many run as may, the computer is
+ * short of memory, or its processors are busy) and how many are before it.
+ */
+const queued = {
+  reason: z.enum(["limit", "memory", "load"]),
+  ahead: z.number().int().min(0).max(1000),
+};
+
+const count = z.number().int().min(0);
+export const nodeRuntime = z.object({
+  memoryBytes: count,
+  /** Since the last report; 100 is one core in full. */
+  cpuPercent: z.number().min(0),
+  threads: count.optional(),
+  openFiles: count.optional(),
+  /** How late the node's own timers ran since the last report. */
+  loopDelayMs: z.object({ p99: z.number().min(0), max: z.number().min(0) }),
+  sessionsByState: z.object({
+    starting: count,
+    busy: count,
+    idle: count,
+    waiting: count,
+  }),
+  /** What waits to start, by priority. */
+  queue: z.object({ operator: count, agent: count, schedule: count, background: count }),
+  /** What the node is short of now. */
+  pressure: z
+    .array(z.enum(["memory", "load", "tmux", "disk"]))
+    .max(8)
+    .optional(),
+});
+export type NodeRuntime = z.infer<typeof nodeRuntime>;
+
 /** Node → cloud: load and resources. */
 export const nodeHealth = message("node.health", {
   uptimeSec: z.number().int().min(0),
@@ -128,6 +176,8 @@ export const nodeHealth = message("node.health", {
     )
     .max(64)
     .optional(),
+  /** Since 1.2: the node itself. Counts and numbers only, never a path or a command. */
+  runtime: nodeRuntime.optional(),
 });
 
 /* --------------------------------------------------------------- MCP config */
@@ -391,6 +441,8 @@ export const turnStart = message("turn.start", {
    * with no tool of its own running; null is never, absent the node's 10.
    */
   limits: z.object({ stalledMinutes: z.number().int().min(5).max(120).nullish() }).optional(),
+  /** Since 1.2. The node derives it from `input`: this may only lower that, never raise it. */
+  priority: workPriority.optional(),
 });
 
 export const turnCancel = message("turn.cancel", { turnId: entityId });
@@ -426,6 +478,11 @@ export const turnEvent = z.discriminatedUnion("kind", [
     isError: z.boolean(),
     text: text(64_000),
   }),
+  /**
+   * Since 1.2, only to a cloud that announces `queue`: the turn waits to start.
+   * Sent once, and nothing else about the turn until it starts.
+   */
+  z.object({ kind: z.literal("queued"), ...queued }),
 ]);
 
 /** Node → cloud: one streamed event of a turn, in order. */
@@ -549,6 +606,8 @@ export const sessionStart = message("session.start", {
    * for this long; null is never, absent the node's 30.
    */
   limits: z.object({ idleMinutes: z.number().int().min(5).max(1440).nullish() }).optional(),
+  /** Since 1.2: `agent` when absent. */
+  priority: workPriority.optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });
@@ -667,6 +726,8 @@ export const sessionState = message("session.state", {
   permission: permissionLevel.optional(),
   /** Since 1.2: the permission prompt it waits on, while the screen shows one. */
   ask: sessionAsk.optional(),
+  /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */
+  queued: z.object(queued).optional(),
 });
 
 /** Since 1.2: what a session did, for its agent's timeline. Text in it is data. */

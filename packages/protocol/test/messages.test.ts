@@ -102,6 +102,64 @@ describe("a session's life (since 1.2)", () => {
   });
 });
 
+describe("a full node (since 1.2)", () => {
+  const { "turn.start": turn, "session.start": start } = messages.cloudToNode;
+  const { "settings.state": settings, "node.health": health } = messages.nodeToCloud;
+  const cloud = (m: object) => decodeCloudToNode(JSON.stringify(m));
+  const node = (m: object) => decodeNodeToCloud(JSON.stringify(m));
+
+  test("a start may say what it is for, in four words", () => {
+    for (const priority of ["operator", "agent", "schedule", "background", undefined]) {
+      expect(cloud({ ...turn, priority })).toMatchObject({ ok: true });
+      expect(cloud({ ...start, priority })).toMatchObject({ ok: true });
+    }
+    expect(cloud({ ...turn, priority: "urgent" })).toMatchObject({ ok: false });
+    expect(cloud({ ...start, priority: 1 })).toMatchObject({ ok: false });
+  });
+
+  test("what waits says why and how many are before it", () => {
+    const event = (event: object) =>
+      node({ v: 1, type: "turn.event", turnId: "t1", seq: 0, event: { kind: "queued", ...event } });
+    const state = (queued: object) =>
+      node({ v: 1, type: "session.state", sessionId: "s1", state: "starting", queued });
+    for (const reason of ["limit", "memory", "load"]) {
+      expect(event({ reason, ahead: 3 })).toMatchObject({ ok: true });
+      expect(state({ reason, ahead: 0 })).toMatchObject({ ok: true });
+    }
+    for (const wrong of [
+      { reason: "limit" },
+      { reason: "tired", ahead: 1 },
+      { reason: "limit", ahead: -1 },
+    ]) {
+      expect(event(wrong)).toMatchObject({ ok: false });
+      expect(state(wrong)).toMatchObject({ ok: false });
+    }
+  });
+
+  test("the ceiling is the node's to report; the web cannot set it", () => {
+    const limits = { maxSessions: 2, maxTurns: 1 };
+    expect(node({ ...settings, settings: { ...settings.settings, limits } })).toMatchObject({
+      ok: true,
+    });
+    const set = (limits: object) =>
+      cloud({ v: 1, type: "settings.set", version: 2, settings: { limits } });
+    expect(set({ maxExtractions: 8 })).toMatchObject({ ok: true });
+    expect(set({ maxExtractions: 9 })).toMatchObject({ ok: false });
+    const sneaked = set({ maxTurns: 4, ceiling: { maxSessions: 64, maxTurns: 64 } });
+    expect(JSON.stringify(sneaked)).not.toContain("ceiling");
+  });
+
+  test("the node's own numbers are numbers: nothing else gets through", () => {
+    const { runtime } = health;
+    expect(node({ ...health, runtime: undefined })).toMatchObject({ ok: true });
+    expect(node({ ...health, runtime: { ...runtime, pressure: ["hunger"] } })).toMatchObject({
+      ok: false,
+    });
+    const extra = node({ ...health, runtime: { ...runtime, command: "claude --secret" } });
+    expect(JSON.stringify(extra)).not.toContain("--secret");
+  });
+});
+
 describe("session activity and the session's conversation with its agent (since 1.2)", () => {
   const activity = messages.nodeToCloud["session.activity"];
   const decode = (events: unknown[]) =>

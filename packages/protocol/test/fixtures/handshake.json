@@ -31,7 +31,8 @@
           "id": "k-1",
           "publicKey": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         }
-      ]
+      ],
+      "capabilities": ["queue"]
     },
     "refused": {
       "v": 1,

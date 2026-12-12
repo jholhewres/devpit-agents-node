@@ -5,6 +5,8 @@ import { entityId, label, message, protocolVersion } from "./envelope.ts";
 export const nodeOs = z.enum(["linux", "darwin"]);
 export const nodeArch = z.enum(["x64", "arm64"]);
 
+const capabilities = z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(64);
+
 /**
  * Node → cloud, first message on a connection. The node token travels in the
  * upgrade request's `Authorization: Bearer` header, never in a message.
@@ -16,7 +18,7 @@ export const hello = message("hello", {
     os: nodeOs,
     arch: nodeArch,
   }),
-  capabilities: z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(64),
+  capabilities,
 });
 
 /** Cloud → node: the connection is accepted. */
@@ -30,6 +32,8 @@ export const welcome = message("welcome", {
    * nothing changes.
    */
   approvalKeys: z.array(approvalKey).max(4).optional(),
+  /** Since 1.2: what this cloud understands beyond 1.1, as the node's own in hello: `queue`. */
+  capabilities: capabilities.optional(),
 });
 
 export const refusedReason = z.enum(["invalid_token", "revoked", "outdated", "replaced"]);
