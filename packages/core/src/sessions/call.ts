@@ -19,18 +19,22 @@ export type Checkout = { branch?: string; worktree?: true };
 
 const linesOf = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : []);
 
-/** One change as lines, those both texts begin and end with left as they are. */
-function hunk(from: string[], to: string[]): string[] {
+/**
+ * One change as lines, those both texts begin and end with left as they are.
+ * What is drawn as added, taken away or left is told from the texts
+ * themselves; only then is each line `shown` with its secrets hidden.
+ */
+function hunk(from: string[], to: string[], shown: (line: string) => string): string[] {
   const shared = Math.min(from.length, to.length);
   let top = 0;
   while (top < shared && from[top] === to[top]) top++;
   let end = 0;
   while (end < shared - top && from.at(-1 - end) === to.at(-1 - end)) end++;
   return [
-    ...from.slice(0, top).map((l) => ` ${l}`),
-    ...from.slice(top, from.length - end).map((l) => `-${l}`),
-    ...to.slice(top, to.length - end).map((l) => `+${l}`),
-    ...from.slice(from.length - end).map((l) => ` ${l}`),
+    ...from.slice(0, top).map((l) => ` ${shown(l)}`),
+    ...from.slice(top, from.length - end).map((l) => `-${shown(l)}`),
+    ...to.slice(top, to.length - end).map((l) => `+${shown(l)}`),
+    ...from.slice(from.length - end).map((l) => ` ${shown(l)}`),
   ];
 }
 
@@ -41,8 +45,28 @@ const CHANGES: Record<string, string[]> = {
   MultiEdit: ["edits"],
 };
 
+/** One text and what it becomes, as a diff's lines with the secrets in them hidden. */
+function changed(from: string, to: string, mask: Mask): string[] | undefined {
+  // A line a secret has a part in is hidden the same wherever it is: a secret of several lines is
+  // found while they stand together, and not among those another line was put between.
+  const says = new Map<string, string>();
+  for (const text of [from, to]) {
+    const told = mask(text, "lines").split("\n");
+    const lines = text.split("\n");
+    if (told.length !== lines.length) return undefined;
+    for (const [i, line] of lines.entries()) {
+      const said = told[i] as string;
+      if (said !== line) says.set(line, (says.get(line) ?? said) === said ? said : HIDDEN);
+    }
+  }
+  // A line break that only one of them ends with is a change like any other.
+  const whole = [from, to].every((text) => !text || text.endsWith("\n"));
+  const [was, is] = [from, to].map((text) => (whole || !text ? linesOf(text) : text.split("\n")));
+  return hunk(was ?? [], is ?? [], (line) => says.get(line) ?? line);
+}
+
 /**
- * What an edit changes, from its own arguments: the file itself is not read.
+ * What an edit changes, from its own arguments, its secrets hidden: the file itself is not read.
  * Nothing when it also has what another tool says its change with: one of the
  * two is not what will happen.
  */
@@ -51,27 +75,22 @@ function diffOf(tool: string, input: Record<string, unknown>, mask: Mask): strin
   const others = Object.values(CHANGES).flat();
   if (others.some((name) => Object.hasOwn(input, name) !== own.includes(name))) return undefined;
   const text = (value: unknown) =>
-    typeof value === "string" ? linesOf(value.replaceAll("\r\n", "\n")) : undefined;
-  if (tool === "Write")
-    return text(input.content)
-      ?.map((l) => `+${l}`)
+    typeof value === "string" ? value.replaceAll("\r\n", "\n") : undefined;
+  if (tool === "Write") {
+    const content = text(input.content);
+    if (content === undefined) return undefined;
+    return linesOf(mask(content, "lines"))
+      .map((l) => `+${l}`)
       .join("\n");
-  // A secret of several lines is found while they stand together, and not among those another
-  // line was put between: what one of the two texts hides of it is hidden in both.
-  const apart = (sides: string[][]) => {
-    const told = sides.map((lines) => linesOf(mask(lines.join("\n"))));
-    if (told.every((lines, i) => lines.length === sides[i]?.length)) return sides;
-    const gone = new Set(sides.flatMap((lines, i) => lines.filter((l) => !told[i]?.includes(l))));
-    return sides.map((lines) => lines.map((l) => (gone.has(l) ? HIDDEN : l)));
-  };
+  }
   const changes = (tool === "MultiEdit" ? input.edits : [input]) as Record<string, unknown>[];
   if (!Array.isArray(changes)) return undefined;
   const hunks = changes.map((change) => {
     const [from, to] = [text(change?.old_string), text(change?.new_string)];
     const every = change?.replace_all === true ? " every match" : "";
-    if (!from || !to) return undefined;
-    const [was = [], is = []] = apart([from, to]);
-    return [`@@${every}`, ...hunk(was, is)];
+    if (from === undefined || to === undefined) return undefined;
+    const lines = changed(from, to, mask);
+    return lines && [`@@${every}`, ...lines];
   });
   if (!hunks.every((h) => h !== undefined)) return undefined;
   const drawn = hunks.flat();
@@ -108,8 +127,7 @@ export function callOf(
   const cut: ("diff" | "input")[] = [];
   const told = (text: string) => visible(about.mask(text.replaceAll("\r\n", "\n")));
   // Hidden before it is cut, so no secret is left in part.
-  const fit = (what: "diff" | "input", text: string | undefined) => {
-    const whole = text === undefined ? undefined : told(text);
+  const fit = (what: "diff" | "input", whole: string | undefined) => {
     if (whole === undefined || whole.length > MAX[what]) cut.push(what);
     return whole === undefined ? {} : { [what]: whole.slice(0, MAX[what]).toWellFormed() };
   };
@@ -123,11 +141,14 @@ export function callOf(
       return text ? { command: text } : undefined;
     }
     if (is === "read") return file;
-    const args = () => shown?.input && JSON.stringify(hidden(shown.input, about.mask), null, 2);
+    const args = () =>
+      shown?.input && told(JSON.stringify(hidden(shown.input, about.mask), null, 2));
     // Which cell, and whether it is added, replaced or deleted, is in its arguments alone.
     if (tool === "NotebookEdit") return { ...file, ...fit("input", args()) };
-    if (is === "edit")
-      return { ...file, ...fit("diff", shown?.input && diffOf(tool, shown.input, about.mask)) };
+    if (is === "edit") {
+      const diff = shown?.input && diffOf(tool, shown.input, about.mask);
+      return { ...file, ...fit("diff", diff === undefined ? undefined : visible(diff)) };
+    }
     return fit("input", args());
   };
   try {

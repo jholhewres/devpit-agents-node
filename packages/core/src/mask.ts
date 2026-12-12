@@ -4,8 +4,11 @@ type Span = [from: number, to: number];
 /** What stands for a secret in text that leaves the computer. */
 export const HIDDEN = "[hidden]";
 
-/** Hides the secrets of a text; of a `command`, all that is under a secret's name. */
-export type Mask = (text: string, as?: "command") => string;
+/**
+ * Hides the secrets of a text: of a `command`, all that is under a secret's
+ * name; as `lines`, with as many lines after as before.
+ */
+export type Mask = (text: string, as?: "command" | "lines") => string;
 /** With no secret given, those told by their look and their names. */
 export const maskTold: Mask = (text, as) => maskSecrets(text, { as });
 
@@ -68,6 +71,9 @@ const BEFORE_VALUE = [
       "\\b(?:mysql(?:dump|admin)?|mariadb(?:-dump|-admin)?|7z[ar]?)\\b[^;&|\\n]{0,200}?[ \\t]-p(?=\\S)",
       `\\bredis-cli\\b[^;&|\\n]{0,200}?[ \\t]-a${GAP}`,
       `\\bldap[a-z]{3,12}\\b[^;&|\\n]{0,200}?[ \\t]-w${GAP}`,
+      `\\bmongo(?:sh|dump|restore|export|import|stat|top)?\\b[^;&|\\n]{0,200}?[ \\t]-p${GAP}`,
+      "\\b(?:sqlcmd|bcp|mosquitto_(?:pub|sub|rr))\\b[^;&|\\n]{0,200}?[ \\t]-P[ \\t]{0,20}(?=\\S)",
+      `\\bopenssl\\b[^;&|\\n]{0,200}?[ \\t]-[kK]${GAP}`,
       "\\b(?:un)?zip\\b[^;&|\\n]{0,200}?[ \\t]-[A-Za-z]{0,8}P[ \\t]{0,20}(?=\\S)",
       `--from-literal(?:${GAP}|=)[\\w.-]{1,80}=`,
     ].join("|"),
@@ -169,7 +175,8 @@ function valueAt(text: string, at: number): Value {
   let end = at;
   while (end < text.length && !/[\s"'`;&|<>()]/.test(text[end] as string)) {
     if (text[end] === "$" && text[end + 1] === "(") break;
-    end++;
+    // A sign after a `\` is a part of the word.
+    end += text[end] === "\\" && /[;&|<>() ]/.test(text[end + 1] ?? "") ? 2 : 1;
   }
   if (text[end] === "(") return nothing(end);
   let to = end;
@@ -208,14 +215,26 @@ function* wordsOf(text: string, [from, to]: Span, commands: boolean): Generator<
       yield [from + index, from + index + part.length];
 }
 
+/** A word that calls something, or has a command's output in it: `name(a)`, `name(a,`, `$(cmd)`. */
+const CALLS = /^[$\w.]*\((?:$|["'`[{]|\S*(?:\)(?!\w)|,$))|\$\(\S*\)|`\S*`/;
+
 /**
  * In a file, a sign that would end a value for a shell may be a part of it:
- * what looks like a secret in the rest of the word that starts at `at`.
+ * what looks like a secret in the rest of the word that starts at `at`. Short
+ * parts too, unless the value was `whole` or the word calls something; one
+ * that a shell would run has to look the more like a password.
  */
-function* pastSigns(text: string, at: number): Generator<Span> {
+function* pastSigns(text: string, at: number, whole: boolean): Generator<Span> {
   const word = /^\S*/.exec(text.slice(at, at + 400))?.[0] ?? "";
-  for (const { index, 0: part } of word.matchAll(/[^"'`;&|<>(),{}\\]+/g))
-    if (/\d/.test(part) && looksSecret(part)) yield [at + index, at + index + part.length];
+  const short = !whole && !CALLS.test(word);
+  for (const { index, 0: part } of word.matchAll(/[^"'`;&|<>(),{}\\]+/g)) {
+    if (!/\d/.test(part)) continue;
+    const runs = /(?:[;&|`<>]|\$\()$/.test(word.slice(Math.max(0, index - 2), index));
+    const odd = /^[^-/.][^/.]{2,}$/.test(part) && /[a-z]/i.test(part);
+    const mixed = /[a-z]/.test(part) && /[A-Z]/.test(part);
+    if (looksSecret(part) || (short && odd && (mixed || !runs)))
+      yield [at + index, at + index + part.length];
+  }
 }
 
 /** Whether a value under a secret's name reads as commands: `"curl x | sh"`. */
@@ -242,23 +261,49 @@ function* secretsOf(text: string, command: boolean): Generator<Span> {
         yield* !command && readsAsCommand(held)
           ? wordsOf(text, [from, to], true)
           : [[from, to] as Span];
-      if (!command) yield* pastSigns(text, at);
+      // Quoted, and up to its closing quote: what comes after is something else.
+      if (!command) yield* pastSigns(text, at, from > at && end > to);
       before.lastIndex = Math.max(at, end);
     }
   }
 }
 
-/** Each place a secret that is given is at; one of several lines also as a diff has them, each after its sign. */
-function* placesOf(secret: string, text: string): Generator<Span> {
-  const lines = secret.replace(/[\r\n]+$/, "").split(/\r?\n/);
-  const [first = ""] = lines;
-  if (lines.length === 1) {
-    for (let at = text.indexOf(first); at >= 0; at = text.indexOf(first, at + first.length))
-      yield [at, at + first.length];
-    return;
+/** The shortest secret, or line of one, that is told from a word. */
+const SHORTEST = 6;
+
+function* placesOfLine(line: string, text: string): Generator<Span> {
+  for (let at = text.indexOf(line); at >= 0; at = text.indexOf(line, at + line.length))
+    yield [at, at + line.length];
+}
+
+const NEXT_LINE = /[ \t\r]*\n\s*/y;
+/** Where `lines` end when they stand together from `at` on, indented or not, or each after a diff's sign. */
+function endOf(lines: string[], text: string, at: number): number | undefined {
+  let to = at + (lines[0]?.length ?? 0);
+  for (const line of lines.slice(1)) {
+    NEXT_LINE.lastIndex = to;
+    if (!NEXT_LINE.test(text)) return undefined;
+    to = NEXT_LINE.lastIndex;
+    if (!text.startsWith(line, to) && /[-+]/.test(text[to] ?? ""))
+      for (to++; text[to] === " " || text[to] === "\t"; ) to++;
+    if (!text.startsWith(line, to)) return undefined;
+    to += line.length;
   }
-  const tall = new RegExp(lines.map((line) => RegExp.escape(line)).join("\\r?\\n[-+ ]?"), "g");
-  for (const { index, 0: found } of text.matchAll(tall)) yield [index, index + found.length];
+  return to;
+}
+
+/**
+ * Each place a secret that is given is at. Of one of several lines, also each
+ * line by itself: a text may have only some of them.
+ */
+function* placesOf(secret: string, text: string): Generator<Span> {
+  const lines = secret.split("\n").flatMap((line) => line.trim() || []);
+  for (const line of new Set(lines)) if (line.length >= SHORTEST) yield* placesOfLine(line, text);
+  if (lines.length < 2) return;
+  for (const [at] of placesOfLine(lines[0] as string, text)) {
+    const to = endOf(lines, text, at);
+    if (to !== undefined) yield [at, to];
+  }
 }
 
 /**
@@ -270,15 +315,20 @@ function* placesOf(secret: string, text: string): Generator<Span> {
  */
 export function maskSecrets(
   text: string,
-  { known = [], as }: { known?: Iterable<string>; as?: "command" | undefined } = {},
+  { known = [], as }: { known?: Iterable<string>; as?: "command" | "lines" | undefined } = {},
 ): string {
   const given: Span[] = [];
   for (const secret of new Set(known))
-    if (secret.trim().length >= 6) given.push(...placesOf(secret, text));
+    if (secret.trim().length >= SHORTEST) given.push(...placesOf(secret, text));
+  const inLines = (part: string) =>
+    part
+      .split("\n")
+      .map((line) => (line.trim() ? HIDDEN : line))
+      .join("\n");
   let out = "";
   let done = 0;
   for (const [from, to] of joined([...given, ...secretsOf(text, as === "command")])) {
-    out += text.slice(done, from) + HIDDEN;
+    out += text.slice(done, from) + (as === "lines" ? inLines(text.slice(from, to)) : HIDDEN);
     done = to;
   }
   return out + text.slice(done);

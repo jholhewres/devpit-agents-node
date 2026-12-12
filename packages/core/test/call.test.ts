@@ -98,6 +98,52 @@ describe("what the operator reads of a call", () => {
     expect(told?.diff).toBe(` ${HIDDEN}\n-${HIDDEN}\n+x\n ${HIDDEN}`);
   });
 
+  test("abuse case: a line an edit adds is never drawn as one that was there, hidden or not", () => {
+    const planted = "./planted # token=abcd1234";
+    const edit = (old_string: string, new_string: string) =>
+      told(request("Edit", { file_path: "/w/a", old_string, new_string }))?.diff;
+    expect(edit("set -e\n\n", `set -eu\n${planted}\n`)).toBe(
+      `-set -e\n-\n+set -eu\n+./planted # token=${HIDDEN}`,
+    );
+    // Two lines that are hidden alike are still two.
+    expect(edit("API_KEY=hunter2aaa", "API_KEY=hunter2bbb")).toBe(
+      `-API_KEY=${HIDDEN}\n+API_KEY=${HIDDEN}`,
+    );
+  });
+
+  test("abuse case: an edit that only ends a line shows it: what follows in the file becomes another", () => {
+    const edit = (old_string: string, new_string: string) =>
+      told(request("Edit", { file_path: "/w/a", old_string, new_string }))?.diff;
+    expect(edit("rm -rf ./build", "rm -rf ./build\n")).toBe(" rm -rf ./build\n+");
+    expect(edit("a\n", "b")).toBe("-a\n-\n+b");
+    expect(edit("a\n", "b\n")).toBe("-a\n+b");
+    expect(edit("", "a\n")).toBe("+a");
+  });
+
+  test("a private key put in a file has one hidden line for each of its own", () => {
+    const body = Array.from({ length: 3 }, (_, i) => `${i}`.padEnd(64, "aB3"));
+    const key = ["-----BEGIN PRIVATE KEY-----", ...body, "-----END PRIVATE KEY-----"].join("\n");
+    const lines = told(request("Write", { file_path: "/w/k.pem", content: `${key}\n` }))?.diff;
+    expect(lines?.split("\n")).toEqual([
+      "+-----BEGIN PRIVATE KEY-----",
+      ...body.map(() => `+${HIDDEN}`),
+      "+-----END PRIVATE KEY-----",
+    ]);
+  });
+
+  test("drawing an edit takes a time that grows with its lines, not with their square", () => {
+    const lines = Array.from({ length: 64_000 }, (_, i) => i.toString(36).padStart(4, "0"));
+    const input = {
+      file_path: "/w/a",
+      old_string: `${lines.join("\n")}\n\n`,
+      new_string: `${lines.with(5, "zzzzz").join("\n")}\n\n`,
+    };
+    const from = performance.now();
+    told(request("Edit", input));
+    // Before, some 20 seconds.
+    expect(performance.now() - from).toBeLessThan(2000);
+  });
+
   test("a read names its file; any other tool, its arguments", () => {
     expect(told(request("Read", { file_path: "/etc/hosts", limit: 5 }))).toEqual({
       tool: "Read",

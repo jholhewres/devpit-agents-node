@@ -230,3 +230,73 @@ describe("hiding secrets in text that leaves the computer", () => {
     ).toEqual(["abcdefgh1"]);
   });
 });
+
+describe("what a first reading of 0.3.1 found", () => {
+  const mask = (text: string, known?: string[]) => maskSecrets(text, known ? { known } : {});
+
+  test("abuse case: a password in a file is hidden on both sides of a shell's sign, short parts too", () => {
+    for (const sign of ["(", ")", ";", "&", "|", "<", ">", ",", "{", "}", "`", "$("])
+      for (const [a, b] of [
+        ["Xk92mPq", "Lm2pQr7"],
+        ["aB3", "Xy9"],
+      ]) {
+        const out = mask(`DB_PASSWORD=${a}${sign}${b}`);
+        expect(`${sign} ${out.includes(a as string)} ${out.includes(b as string)}`).toBe(
+          `${sign} false false`,
+        );
+      }
+    expect(mask("DB_PASSWORD=xk92mpq(lm2pqr7")).toBe(`DB_PASSWORD=${HIDDEN}(${HIDDEN}`);
+  });
+
+  test("what a file calls or runs after a secret's name is still told", () => {
+    for (const text of [
+      "token = getV2(user1)",
+      "token = getV2(user1,",
+      'token = getV2("a1B", x)',
+      "token = api2.getV2(",
+      "PASSWORD=$(./evil1 x)",
+      "PASSWORD=`evil1`",
+    ])
+      expect(mask(text)).toBe(text);
+    expect(mask("PASSWORD=x;./planted1")).toBe(`PASSWORD=${HIDDEN};./planted1`);
+    expect(mask("PASSWORD=x;python3")).toBe(`PASSWORD=${HIDDEN};python3`);
+  });
+
+  test("abuse case: a command whose password has an escaped sign is not told", () => {
+    for (const sign of ["(", ")", ";", "&", "|", "<", ">", " "])
+      expect(maskSecrets(`DB_PASSWORD=Xk92mPq\\${sign}Lm2pQr7 ./run`, { as: "command" })).toBe(
+        `DB_PASSWORD=${HIDDEN} ./run`,
+      );
+  });
+
+  test("abuse case: a kept secret of several lines is hidden indented, in part, and after a diff's signs", () => {
+    const known = ["first-line-of-mine\nab12\nsecond-line-of-mine\n"];
+    expect(mask("k: |\n  first-line-of-mine\n  ab12\n  second-line-of-mine\nz", known)).toBe(
+      `k: |\n  ${HIDDEN}\nz`,
+    );
+    expect(mask("+first-line-of-mine\n+\tab12\n+second-line-of-mine", known)).toBe(`+${HIDDEN}`);
+    expect(mask("x second-line-of-mine y", known)).toBe(`x ${HIDDEN} y`);
+    // Of its short lines, only where they stand among the others.
+    expect(mask("ab12", known)).toBe("ab12");
+  });
+
+  test("as lines, a text keeps as many as it had", () => {
+    const known = ["first-line-of-mine\n\nab12\nsecond-line-of-mine"];
+    expect(maskSecrets(`a\n${known[0]}\nb`, { known, as: "lines" })).toBe(
+      `a\n${HIDDEN}\n\n${HIDDEN}\n${HIDDEN}\nb`,
+    );
+  });
+
+  test("the password flags of more programs", () => {
+    const password = "h8Zk2pQ9vLx7";
+    for (const command of [
+      `mongosh -u admin -p ${password} db`,
+      `mongodump -u admin -p ${password}`,
+      `sqlcmd -S host -U sa -P ${password}`,
+      `mosquitto_pub -u a -P ${password} -t x`,
+      `openssl enc -aes-256-cbc -k ${password} -in a`,
+      `openssl rsa -passin pass:${password} -in k`,
+    ])
+      expect(maskSecrets(command, { as: "command" })).not.toContain(password);
+  });
+});
