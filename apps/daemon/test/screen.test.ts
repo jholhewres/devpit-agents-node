@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -657,6 +657,36 @@ describe("unpair", () => {
       expect(await tmux.list()).toEqual([]);
     },
     60_000,
+  );
+
+  test.if(Bun.which("tmux") !== null && process.platform === "linux")(
+    "abuse case: an unpair ends a session tmux lost, and spares a dead pane's old pid",
+    async () => {
+      const ctx = await context();
+      const { Tmux, tmuxSocketFor } = await import("@devpit/node-core");
+      const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+      const folder = join(ctx.paths.sessions, "lost");
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      const env = { ...process.env, DEVPIT_SESSION_DIR: folder };
+      const lost = Bun.spawn(["sleep", "60"], { env, detached: true });
+      const stranger = Bun.spawn(["sleep", "60"], { detached: true });
+      await tmux.newSession({ name: "dp-dead", cwd: dir, env: {}, command: ["true"] });
+      const panes = spyOn(Tmux.prototype, "panes").mockResolvedValue(
+        new Map([["dp-dead", { dead: true, pid: stranger.pid }]]),
+      );
+      try {
+        expect(await unpairNode(ctx, 300)).toMatchObject({ sessions: 2, unsure: 0 });
+        expect(await lost.exited).not.toBe(0);
+        expect(stranger.killed).toBe(false);
+        expect(() => process.kill(stranger.pid, 0)).not.toThrow();
+        expect(await readdir(ctx.paths.sessions)).toEqual([]);
+      } finally {
+        panes.mockRestore();
+        stranger.kill();
+        lost.kill();
+      }
+    },
+    30_000,
   );
 
   test("abuse case: an unpair after one cut short waits for the node still stopping too", async () => {

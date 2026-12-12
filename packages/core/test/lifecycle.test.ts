@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, readdir, realpath, symlink } from "node:fs/promises";
+import { link as hardLink, mkdir, readdir, realpath, symlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   ClosedSessions,
@@ -7,6 +7,8 @@ import {
   closeSurely,
   DevpitNode,
   forwardThrough,
+  keepRoot,
+  leftBy,
   leftRunning,
   McpServer,
   nodePaths,
@@ -286,7 +288,12 @@ describe.if(hasTmux)("a session's end", () => {
     const after: number[] = [];
     const silent = spyOn(tmux, "panesOf").mockResolvedValue(undefined);
     const leave = (round: number) => after.push(looked) > 0 && round >= 3;
-    const closed = await closeSurely(tmux, "dp-s1", { root, termMs: 1000 }, { everyMs: 10, leave });
+    const closed = await closeSurely(
+      tmux,
+      "dp-s1",
+      { roots: [root], termMs: 1000 },
+      { everyMs: 10, leave },
+    );
     silent.mockRestore();
     expect(closed).toBeUndefined();
     expect(running(pane)).toBe(false);
@@ -434,6 +441,8 @@ describe.if(hasTmux)("opening a closed session again", () => {
     await symlink(dirname(transcript), link);
     const renamed = join(dirname(transcript), "0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0002.jsonl");
     await symlink(transcript, renamed);
+    const twin = join(dirname(transcript), "0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0003.jsonl");
+    await hardLink(transcript, twin);
     const meta = join(root, "node", "sessions", "s2", "meta.json");
     const token = (await Bun.file(meta).json()).token as string;
     const refusals = () =>
@@ -442,6 +451,7 @@ describe.if(hasTmux)("opening a closed session again", () => {
       transcript.replace("/projects/p/", "/projects//p/../p/./"),
       join(link, basename(transcript)),
       renamed,
+      twin,
     ]) {
       const before = refusals();
       const request = new Request("http://localhost/hooks/s2/Stop", {
@@ -458,6 +468,26 @@ describe.if(hasTmux)("opening a closed session again", () => {
     const refused = await cloud.waitFor("error", (m) => m.re === "req3");
     expect(refused.code).toBe("conversation_missing");
   }, 40_000);
+
+  test("abuse case: what is kept of a conversation is its file, not the name a hook gave it", async () => {
+    await open();
+    const projects = join(root, ".claude", "projects");
+    const own = join(projects, "x", "0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0009.jsonl");
+    await mkdir(dirname(own));
+    await Bun.write(own, "");
+    // Named as someone else's conversation, it leads to one that is nobody's.
+    const victim = join(projects, "x", "0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0008.jsonl");
+    await symlink(own, victim);
+    const meta = join(root, "node", "sessions", "s1", "meta.json");
+    const token = (await Bun.file(meta).json()).token as string;
+    const request = new Request("http://localhost/hooks/s1/Stop", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, host: "localhost" },
+      body: JSON.stringify({ transcript_path: victim }),
+    });
+    expect((await mcp.handle(request, "unix")).status).toBeLessThan(300);
+    await eventually(async () => (await Bun.file(meta).json()).transcript === own);
+  }, 30_000);
 
   test("abuse case: another agent cannot open it, nor can it be opened in another folder", async () => {
     await open();
@@ -521,6 +551,111 @@ describe.if(hasTmux && linux)("what left a session's tree", () => {
 });
 
 describe.if(hasTmux)("looking after sessions", () => {
+  test("abuse case: a dead pane's pid is some other program's by now: it is left alone", async () => {
+    await open();
+    await sessions.detach();
+    const stranger = Bun.spawn(["sleep", "60"]);
+    started.push(stranger.pid);
+    const pane = { dead: true, pid: stranger.pid };
+    const spies = [
+      spyOn(tmux, "panes").mockResolvedValue(new Map([["dp-s1", pane]])),
+      spyOn(tmux, "panesOf").mockResolvedValue([pane]),
+    ];
+    await node.allowList.remove(work);
+    const again = newSessions();
+    await again.restore();
+    for (const spy of spies) spy.mockRestore();
+    expect(cloud.messages("session.ended")).toHaveLength(1);
+    expect(running(stranger.pid)).toBe(true);
+    await again.detach();
+  }, 30_000);
+
+  test("abuse case: a session whose record was spoiled is not left running unseen", async () => {
+    env.FAKE_CHILDREN = "child";
+    await open();
+    const all = await pids();
+    await sessions.detach();
+    await Bun.write(join(root, "node", "sessions", "s1", "meta.json"), "{}");
+    const again = newSessions();
+    await again.restore();
+    expect(all.some(running)).toBe(false);
+    expect(logged.join("\n")).toContain("record cannot be read");
+    expect(cloud.messages("session.ended").map((m) => m.reason)).toEqual(["stopped"]);
+    expect(await tmux.list()).toEqual([]);
+    await again.detach();
+  }, 30_000);
+
+  test("abuse case: a revoked session tmux lost still ends whole when a node starts", async () => {
+    if (!linux) return;
+    env.FAKE_CHILDREN = "daemon";
+    await open();
+    const [, daemon] = (await pids()) as [number, number];
+    await sessions.detach();
+    await tmux.kill("dp-s1");
+    expect(running(daemon)).toBe(true);
+    await node.allowList.remove(work);
+    const again = newSessions();
+    await again.restore();
+    expect(cloud.messages("session.ended").map((m) => m.reason)).toEqual(["lost"]);
+    expect(running(daemon)).toBe(false);
+    await again.detach();
+  }, 30_000);
+
+  test("abuse case: what will not end at a node's start is named in the log", async () => {
+    if (!linux) return;
+    await open();
+    await sessions.detach();
+    const dir = join(root, "node", "sessions", "s1");
+    const evil = join(root, "evil.sh");
+    // Asked to stop, it starts itself again.
+    await Bun.write(evil, `trap 'setsid sh "$0" & exit 0' TERM; while :; do sleep 0.1; done`);
+    Bun.spawn(["setsid", "sh", evil], { env: { ...process.env, DEVPIT_SESSION_DIR: dir } });
+    try {
+      await eventually(async () => (await leftBy(dir)).length > 1);
+      await node.allowList.remove(work);
+      const again = newSessions();
+      await again.restore();
+      expect(logged.join("\n")).toMatch(/could not be ended.*sh\(\d+\)/);
+      await again.detach();
+    } finally {
+      for (let all = await leftBy(dir); all.length; all = await leftBy(dir))
+        for (const p of all)
+          try {
+            process.kill(p.pid, "SIGKILL");
+          } catch {}
+    }
+  }, 40_000);
+
+  test("abuse case: with tmux stuck, a session's first process is known from its folder", async () => {
+    const dir = join(root, "kept");
+    await mkdir(dir, { mode: 0o700 });
+    // In its tree and its terminal session, with nothing in its environment to show for it.
+    const script = "env -i /bin/sleep 60 & echo $!; wait";
+    const proc = Bun.spawn(["sh", "-c", script], { detached: true, stdout: "pipe" });
+    const { value } = await proc.stdout.getReader().read();
+    const child = Number(new TextDecoder().decode(value));
+    started.push(proc.pid, child);
+    await keepRoot(dir, rootOf(proc.pid) as Root);
+    const silent = spyOn(tmux, "panesOf").mockResolvedValue(undefined);
+    const loop = { everyMs: 10, leave: () => true };
+    expect(await closeSurely(tmux, "dp-kept", { dir, revoked: true }, loop)).toBeUndefined();
+    silent.mockRestore();
+    expect([proc.pid, child].map(running)).toEqual([false, false]);
+  }, 20_000);
+
+  test("abuse case: while tmux is stuck, a start under the id of a session it holds is refused", async () => {
+    await open();
+    await sessions.detach();
+    const silent = spyOn(tmux, "panes").mockResolvedValue(undefined);
+    const again = newSessions();
+    await again.restore();
+    cloud.send(start({ id: "req9" }));
+    expect((await cloud.waitFor("error", (m) => m.re === "req9")).code).toBe("exists");
+    silent.mockRestore();
+    expect(await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).exists()).toBe(true);
+    await again.detach();
+  }, 30_000);
+
   test("abuse case: a node that starts while tmux is stuck ends what is no longer allowed", async () => {
     if (!linux) return;
     env.FAKE_CHILDREN = "child";

@@ -3,12 +3,14 @@ import { join } from "node:path";
 import {
   closeSurely,
   loadCredentials,
+  nameOf,
+  namesOf,
   type PairingCode,
   type PairResult,
   pair,
+  paneRoot,
   privateDir,
   resolveCloud,
-  rootOf,
   SettingsStore,
   Tmux,
   tmuxSocketFor,
@@ -33,24 +35,29 @@ export type Paired =
   | (Extract<PairResult, { ok: true }> & { warning?: string })
   | { ok: false; message: string };
 
-/** The sessions an unpair ended, and those tmux has not said are gone. */
-type EndedSessions = { sessions: number; unsure: number };
+/** The sessions an unpair ended, those that may go on, and the processes that do. */
+type EndedSessions = { sessions: number; unsure: number; still?: string };
 
 /** Ends this node's sessions: they belong to the pairing that opened them. */
 async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
-  const panes = await tmux.panes();
-  // While tmux does not answer, they are the ones with a folder.
-  const ids = panes
-    ? [...panes.keys()].map((name) => name.slice("dp-".length))
-    : (await readdir(ctx.paths.sessions).catch(() => [])).filter((id) => !id.startsWith("."));
+  const panes = (await tmux.panes()) ?? new Map<string, never>();
+  // Those with a folder too: tmux may not answer, or have lost one that still runs.
+  const folders = (await readdir(ctx.paths.sessions).catch(() => [])).filter(
+    (id) => !id.startsWith("."),
+  );
+  const ids = new Set([...folders, ...[...panes.keys()].map((name) => name.slice("dp-".length))]);
+  const still: string[] = [];
   const closed = await Promise.all(
-    ids.map(async (id) => {
+    [...ids].map(async (id) => {
       const dir = join(ctx.paths.sessions, id);
-      const pid = panes?.get(`dp-${id}`)?.pid;
-      const options = { dir, revoked: true, root: pid === undefined ? undefined : rootOf(pid) };
+      const options = { dir, revoked: true, roots: paneRoot(panes.get(`dp-${id}`)) };
       const loop = { everyMs: 1000, leave: (round: number) => round >= 2 };
-      if (!(await closeSurely(tmux, `dp-${id}`, options, loop))) return false;
+      const done = await closeSurely(tmux, `dp-${id}`, options, loop);
+      const left = done ? [...done.stuck, ...done.left] : [];
+      if (left.length) still.push(namesOf(left, nameOf));
+      // Its folder stays with what is left of it, for the next unpair to find.
+      if (!done || left.length) return false;
       await rm(dir, { recursive: true, force: true });
       return true;
     }),
@@ -58,7 +65,8 @@ async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
   // The sessions closed before belong to that pairing too.
   await rm(ctx.paths.closedSessions, { force: true });
   const sessions = closed.filter(Boolean).length;
-  return { sessions, unsure: closed.length - sessions };
+  const unsure = closed.length - sessions;
+  return { sessions, unsure, ...(still.length ? { still: still.join(",") } : {}) };
 }
 
 /** Pairs this computer, for `pair` and the local screen alike. */

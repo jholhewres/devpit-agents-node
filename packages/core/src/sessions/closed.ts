@@ -42,13 +42,11 @@ export class ClosedSessions {
     return Object.hasOwn(all, sessionId) ? all[sessionId] : undefined;
   }
 
-  /** Whether another session than `sessionId` was closed in this conversation. */
-  async keptByAnother(conversation: string, sessionId: string): Promise<boolean> {
+  /** The transcripts of every closed session but `sessionId`. */
+  async others(sessionId: string): Promise<string[]> {
     await this.queue;
     const all = await this.read().catch(() => ({}) as Record<string, ClosedSession>);
-    return Object.entries(all).some(
-      ([id, s]) => id !== sessionId && conversationIn(s.transcript) === conversation,
-    );
+    return Object.entries(all).flatMap(([id, s]) => (id === sessionId ? [] : [s.transcript]));
   }
 
   keep(sessionId: string, session: ClosedSession): Promise<void> {

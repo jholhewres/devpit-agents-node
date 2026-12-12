@@ -1042,8 +1042,14 @@ ADRs in `docs/adr/`. Newest last.
     known. A tmux that cannot be started counts as one that does not answer. A
     node that starts then ends what is no longer allowed and leaves the rest as
     it is; an unpair says how many it is not sure of and keeps their folders.
+  - A session's first process (pid, start time, boot id) is written down in its
+    folder as soon as it opens. That, and only a pane still alive, says what may
+    be signalled: a dead pane's pid may be any program's by now.
+  - A starting node ends every session it may not keep, also one tmux no longer
+    lists and one whose record cannot be read, and logs the processes that would
+    not end. An unpair goes by the folders too, and names them.
   - A request's token is looked at again once its body was read: one sent before
     a revocation and finished after it does nothing.
   - Which conversation a session is in comes from its hooks, which any program
     holding its token can send. Each change is logged, and one that is another
-    session's, by whatever path, is not taken; one nobody else has is, since `/clear` begins one.
+    session's, by whatever path or as a second name of its file, is not taken; one nobody else has is, since `/clear` begins one.

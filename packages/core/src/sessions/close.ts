@@ -1,8 +1,11 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { atMost } from "../clock.ts";
+import { readJson, writePrivateFile } from "../files.ts";
 import {
   alive,
+  bootId,
   endProcesses,
   gone,
   matching,
@@ -72,7 +75,7 @@ export type CloseOptions = {
   /** The CLI may leave by itself: it sits idle at its prompt. */
   exit?: boolean;
   /** Its first process, as last seen: known even while tmux does not answer. */
-  root?: Root | undefined;
+  roots?: Root[];
   /** The session's folder, to find what left its tree. */
   dir?: string;
   /** The node no longer allows the session: what left its tree is ended too. */
@@ -90,11 +93,34 @@ export type Closed = {
   left: Proc[];
 };
 
+/** In a session's folder: its first process, for whoever ends it while tmux says nothing. */
+const ROOT = "root.json";
+const keptRoot = z.object({ pid: z.number().int().min(2), started: z.string(), boot: z.string() });
+
+/** Writes down a session's first process, as soon as it is known. */
+export function keepRoot(dir: string, { pid, started }: Root): Promise<void> {
+  return writePrivateFile(join(dir, ROOT), JSON.stringify({ pid, started, boot: bootId() }));
+}
+
+/** The one written down: its start time tells it from a later process with its pid. */
+async function rootKept(dir: string | undefined): Promise<Root[]> {
+  if (!dir) return [];
+  const kept = keptRoot.safeParse(await readJson(join(dir, ROOT)).catch(() => undefined));
+  // A pid from before the computer restarted says nothing about this one.
+  if (!kept.success || !kept.data.boot || kept.data.boot !== bootId()) return [];
+  return [{ pid: kept.data.pid, started: kept.data.started }];
+}
+
+/** A pane's process, while it runs: a dead pane's pid may be any other program's by now. */
+export function paneRoot(pane: Pane | undefined): Root[] {
+  const root = pane && !pane.dead && pane.pid !== undefined ? rootOf(pane.pid) : undefined;
+  return root ? [root] : [];
+}
+
 /** The first process of each pane of a session, by what tmux says and what was known. */
-function rootsOf(panes: Pane[], known: Root | undefined): Root[] {
+function rootsOf(panes: Pane[], known: Root[]): Root[] {
   const all = processes();
-  const roots = new Map<number, Root>();
-  if (known) roots.set(known.pid, known);
+  const roots = new Map(known.map((root) => [root.pid, root]));
   for (const { pid, dead } of panes) {
     // The process of a dead pane is gone: one with its pid is someone else's.
     if (pid === undefined || roots.has(pid) || (dead && all.has(pid))) continue;
@@ -115,8 +141,8 @@ export async function closePane(
 ): Promise<Closed> {
   // With its first process known, what must end does not wait for a tmux that is stuck.
   const asked = tmux.panesOf(name);
-  const panes = await (options.root ? atMost(2000, asked) : asked);
-  const roots = rootsOf(panes ?? [], options.root);
+  const panes = await (options.roots?.length ? atMost(2000, asked) : asked);
+  const roots = rootsOf(panes ?? [], options.roots ?? []);
   const shells = new Set(roots.map((r) => r.pid));
   const found = new Map<string, Proc>();
   /** Adds what runs in it now: a process whose parent ended is found only by having been seen. */
@@ -154,11 +180,15 @@ export async function closePane(
   if (!options.dir) return { silent, stuck, left: [] };
   let left = await leftBy(options.dir);
   // Again, as one may start another while it is ended.
+  let deaf: Proc[] = [];
   for (let round = 0; options.revoked && left.length && round < 3; round++) {
-    await endProcesses(left, options.termMs ?? 5000);
+    const all = processes();
+    // With what they started and their terminal sessions, where one may have hidden the folder.
+    const trees = new Map(left.flatMap((p) => treeOf(p, all)).map((p) => [p.pid, p]));
+    deaf = await endProcesses([...trees.values()], options.termMs ?? 5000);
     left = await leftBy(options.dir);
   }
-  return { silent, stuck, left };
+  return { silent, stuck: [...stuck, ...deaf], left };
 }
 
 export type CloseLoop = {
@@ -181,15 +211,15 @@ export async function closeSurely(
   options: CloseOptions,
   loop: CloseLoop,
 ): Promise<Closed | undefined> {
-  let root = options.root;
+  let roots = [...(await rootKept(options.dir)), ...(options.roots ?? [])];
   for (let round = 1; ; round++) {
-    const closed = await closePane(tmux, name, { ...options, root }).catch((error: Error) => {
+    const closed = await closePane(tmux, name, { ...options, roots }).catch((error: Error) => {
       loop.onError?.(error);
       return undefined;
     });
     if (closed && !closed.silent) return closed;
     // Its processes are gone: from now on that pid may be any other program's.
-    if (closed && !closed.stuck.length) root = undefined;
+    if (closed && !closed.stuck.length) roots = [];
     if (round === 1) loop.onSilent?.();
     if (loop.leave(round)) return undefined;
     await Bun.sleep(loop.everyMs);

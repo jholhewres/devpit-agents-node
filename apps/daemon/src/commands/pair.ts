@@ -75,10 +75,10 @@ const STILL_RUNNING =
 export const unpairCommand: Command = async (args, ctx) => {
   parseArgs({ args, options: {} });
   ctx.out("Unpairing: a running node stops first, which takes a few seconds.");
-  const { ended, sessions, unsure, running } = await unpairNode(ctx);
+  const { ended, sessions, unsure, still, running } = await unpairNode(ctx);
   if (unsure)
     ctx.err(
-      `tmux does not answer, so ${unsure} session(s) may still be open. Run this again once it does.`,
+      `${unsure} session(s) may not have ended: ${still ? `these processes still run: ${still}` : "tmux does not answer"}. Run this again.`,
     );
   if (!ended) {
     ctx.err(
