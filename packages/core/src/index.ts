@@ -30,6 +30,7 @@ export * from "./pairing.ts";
 export * from "./paths.ts";
 export * from "./processes.ts";
 export * from "./profile.ts";
+export * from "./repo.ts";
 export * from "./scope.ts";
 export * from "./secrets.ts";
 export * from "./sessions/action.ts";

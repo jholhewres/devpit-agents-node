@@ -52,6 +52,7 @@ let sessionEnv: Record<string, string | undefined>;
 let bin: string;
 /** What the sessions logged, in the order they did. */
 let logged: string[];
+let folders: string[];
 /** The operator's consent to the Assistant answering prompts, as the node reads it. */
 let answersAllowed = false;
 let hiddenServers: string[] | undefined;
@@ -59,6 +60,7 @@ let hiddenServers: string[] | undefined;
 beforeEach(async () => {
   if (!hasTmux) return;
   logged = [];
+  folders = [];
   answersAllowed = false;
   home = await tempHome("dpn-sess-");
   root = await realpath(home.home);
@@ -110,6 +112,7 @@ beforeEach(async () => {
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
+    onFolder: (folder) => folders.push(folder),
     logger: process.env.DEBUG_SESSIONS
       ? streamLogger(undefined, "debug")
       : streamLogger((line) => logged.push(line)),
@@ -189,6 +192,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).toContain("dp-s1");
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
     expect(await screen("dp-s1")).toContain("Fix the failing test in src/app.ts>>");
+    expect(folders).toEqual([start().folder]);
     const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
     // The CLI's own MCP servers load too: devpit's config is added to them.
     expect(argv).not.toContain("--strict-mcp-config");
@@ -241,6 +245,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start({ folder: join(root, "outside") }));
     const refused = await cloud.waitFor("error", (m) => m.re === "req1");
     expect(refused.code).toBe("folder_not_allowed");
+    expect(folders).toEqual([]);
     expect(await tmux.list()).toEqual([]);
   });
 

@@ -1206,3 +1206,23 @@ ADRs in `docs/adr/`. Newest last.
   - An agent's yes is checked again on the screen read right before Enter: all of
     the request must show, and any other request of that turn the dialog could be
     about must be one an agent may approve too.
+- **A project's repository, read on the node (card #7, part 5 and B13).**
+  - `repo.query` is answered from git as it is on the computer: nothing is
+    fetched. It needs the whole repository allowed: the folder, the root, and
+    where the history is, which a `.git` file or `core.worktree` may say is
+    elsewhere. A worktree whose main checkout is not allowed shows as no
+    repository. git never looks for one above the allowed folder.
+  - A repository's config may name programs, and a session writes that config.
+    Those git lets a flag put aside are (file monitor, hooks, signature check).
+    With a content filter or a partial clone in it, `git status` is not run and
+    the changed paths are left out; the operator's own filters (Git LFS) are fine.
+  - Pull requests come from the operator's own `gh`, for github.com alone: a
+    remote is text in a file, and no other host gets a request in their name.
+    When `gh` is missing or signed out the list is absent, and the cloud uses its
+    connection.
+  - A remote goes out as host and path. User, password and query never do.
+  - One reading per folder at a time, shared by whoever asks, and four folders at
+    once: past that the answer is `limit`.
+  - `folder.seen` is sent for the folder of a session, once while the node runs.
+    Turns work in the agent's own folder, which is no project.
+

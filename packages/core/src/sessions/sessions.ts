@@ -251,6 +251,8 @@ export type SessionsOptions = {
   /** What the node runs and how much of it; its own when not given. */
   supervisor?: Supervisor;
   clock?: Clock;
+  /** Told of the folder of each session that starts. */
+  onFolder?: (folder: string) => void;
   /** How often a screen that matters is read (tests). */
   pollMs?: number;
   /** How long a minute of a limit lasts, and how long a closing CLI gets per step (tests). */
@@ -1118,6 +1120,7 @@ export class Sessions {
         folder: folder.path,
         permission: level,
       });
+      this.options.onFolder?.(folder.path);
       this.watch();
       this.clock.after(this.options.briefFallbackMs ?? 20_000, () =>
         this.briefWhenReady(live).catch(() => {}),

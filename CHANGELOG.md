@@ -37,6 +37,10 @@
   any file of yours and without asking.
 - Security: an agent's yes to a permission prompt can no longer land on another
   command made of the same words.
+- A project's page shows its repository: branch, latest commits, how many paths
+  changed and pull requests, read here with your own git and `gh` when you open
+  it. Nothing is fetched or changed, and no program the repository names is run.
+- The Assistant can make a project of a folder this computer allows.
 - `devpit-node approvals`: the key your approvals are signed with, and
   `trust-key` to take a new one.
 - Looking after idle sessions costs one question to tmux every 5 seconds,

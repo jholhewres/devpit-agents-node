@@ -25,6 +25,7 @@ import {
   PermissionPolicy,
   type ProcessIdentity,
   projectInScope,
+  Repositories,
   SecretStore,
   Sessions,
   SettingSources,
@@ -242,6 +243,8 @@ export async function features(
     logger,
     env: ctx.env,
   });
+
+  new Repositories({ node, env: ctx.env, logger });
 
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
   const sessions = new Sessions({
