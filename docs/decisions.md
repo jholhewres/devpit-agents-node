@@ -1308,3 +1308,11 @@ ADRs in `docs/adr/`. Newest last.
     good. It is told as waiting, with the reason.
   - In a container the computer's load was held against the container's cores,
     so a busy host held back work on an idle node.
+- **CI keeps no build.** Every push kept the four binaries, 28.5 GB in two days,
+  until GitHub refused more and a release would have failed with them.
+  - CI still builds the four targets, and drops them. Only a release keeps files.
+  - The release hands its files from the job that builds to the one that
+    publishes through the Actions cache, whose quota is its own and which drops
+    the oldest by itself. The job that publishes checks them against a digest the
+    other one gives it. Tests and the build still never hold the permission to
+    publish.

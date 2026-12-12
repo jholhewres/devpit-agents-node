@@ -11,6 +11,9 @@ jobs:
   # Dependencies, tests and the build never run where a release can be published.
   build:
     runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.files.outputs.key }}
+      digest: ${{ steps.files.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -29,24 +32,34 @@ jobs:
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/release/notes.md
           test -s dist/release/notes.md
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Which files these are
+        id: files
+        run: |
+          echo "key=release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "digest=$(cd dist/release && sha256sum * | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      # The cache, not an artifact: the quota of artifacts, once full, would stop a release.
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          name: release
+          key: ${{ steps.files.outputs.key }}
           path: dist/release
-          retention-days: 1
   publish:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          name: release
-          path: release
+          key: ${{ needs.build.outputs.key }}
+          path: dist/release
+          fail-on-cache-miss: true
+      - name: They are the files that were built
+        run: test "$(cd dist/release && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
       - name: Publish
         run: |
-          mv release/notes.md notes.md
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "devpit-node ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          mv dist/release/notes.md notes.md
+          gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --title "devpit-node ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

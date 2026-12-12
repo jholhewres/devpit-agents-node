@@ -37,9 +37,6 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      # Built to see that it builds. Nothing is kept: a release is what keeps files.
       - run: bun run build --target bun-${{ matrix.target }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: devpit-node-${{ matrix.target }}
-          path: dist/devpit-node-${{ matrix.target }}
-          if-no-files-found: error
+      - run: test -s dist/devpit-node-${{ matrix.target }}
