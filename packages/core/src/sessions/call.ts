@@ -34,17 +34,44 @@ function hunk(from: string[], to: string[]): string[] {
   ];
 }
 
-/** What an edit changes, from its own arguments: the file itself is not read. */
-function diffOf(input: Record<string, unknown>): string | undefined {
+/** What each tool says its change with. */
+const CHANGES: Record<string, string[]> = {
+  Write: ["content"],
+  Edit: ["old_string", "new_string"],
+  MultiEdit: ["edits"],
+};
+
+/**
+ * What an edit changes, from its own arguments: the file itself is not read.
+ * Nothing when it also has what another tool says its change with: one of the
+ * two is not what will happen.
+ */
+function diffOf(tool: string, input: Record<string, unknown>, mask: Mask): string | undefined {
+  const own = Object.hasOwn(CHANGES, tool) ? (CHANGES[tool] ?? []) : [];
+  const others = Object.values(CHANGES).flat();
+  if (others.some((name) => Object.hasOwn(input, name) !== own.includes(name))) return undefined;
   const text = (value: unknown) =>
     typeof value === "string" ? linesOf(value.replaceAll("\r\n", "\n")) : undefined;
-  const whole = text(input.content);
-  if (whole) return hunk([], whole).join("\n");
-  const changes = (Array.isArray(input.edits) ? input.edits : [input]) as Record<string, unknown>[];
+  if (tool === "Write")
+    return text(input.content)
+      ?.map((l) => `+${l}`)
+      .join("\n");
+  // A secret of several lines is found while they stand together, and not among those another
+  // line was put between: what one of the two texts hides of it is hidden in both.
+  const apart = (sides: string[][]) => {
+    const told = sides.map((lines) => linesOf(mask(lines.join("\n"))));
+    if (told.every((lines, i) => lines.length === sides[i]?.length)) return sides;
+    const gone = new Set(sides.flatMap((lines, i) => lines.filter((l) => !told[i]?.includes(l))));
+    return sides.map((lines) => lines.map((l) => (gone.has(l) ? HIDDEN : l)));
+  };
+  const changes = (tool === "MultiEdit" ? input.edits : [input]) as Record<string, unknown>[];
+  if (!Array.isArray(changes)) return undefined;
   const hunks = changes.map((change) => {
     const [from, to] = [text(change?.old_string), text(change?.new_string)];
     const every = change?.replace_all === true ? " every match" : "";
-    return from && to ? [`@@${every}`, ...hunk(from, to)] : undefined;
+    if (!from || !to) return undefined;
+    const [was = [], is = []] = apart([from, to]);
+    return [`@@${every}`, ...hunk(was, is)];
   });
   if (!hunks.every((h) => h !== undefined)) return undefined;
   const drawn = hunks.flat();
@@ -99,7 +126,8 @@ export function callOf(
     const args = () => shown?.input && JSON.stringify(hidden(shown.input, about.mask), null, 2);
     // Which cell, and whether it is added, replaced or deleted, is in its arguments alone.
     if (tool === "NotebookEdit") return { ...file, ...fit("input", args()) };
-    if (is === "edit") return { ...file, ...fit("diff", shown?.input && diffOf(shown.input)) };
+    if (is === "edit")
+      return { ...file, ...fit("diff", shown?.input && diffOf(tool, shown.input, about.mask)) };
     return fit("input", args());
   };
   try {

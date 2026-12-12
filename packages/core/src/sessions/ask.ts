@@ -27,11 +27,13 @@ export type ParsedAsk = {
 };
 
 const QUESTION = /^\s*(Do you want to .{1,300}\?)\s*$/;
-const OPTION = /^\s*(\u276f)?\s*(\d)\.\s+(.+?)\s*$/;
+// Read without the spaces at its end, and with one run of them in each place: a line of nothing
+// but spaces, as long as a screen, is read in one go.
+const OPTION = /^\s*(?:(\u276f)\s*)?(\d)\.\s+(\S.*)$/;
 /** The rule the CLI draws above a dialog. */
 const BORDER = /^\s*\u2500{8,}\s*$/;
 /** The rest of an option that takes more than one line, under its text. */
-const OPTION_REST = /^\s{5,}(\S.*?)\s*$/;
+const OPTION_REST = /^\s{5,}(\S.*)$/;
 /** What it says under the options of one whose top does not fit. */
 const CUT = /^\s*\u2191 \d+ more lines?(?: \u00b7 .{0,80})?\s*$/;
 
@@ -70,7 +72,8 @@ export function parseAsk(lines: string[]): ParsedAsk | undefined {
     const drawn: { index: number; text: string }[] = [];
     let selected: number | undefined;
     let rows = 0;
-    for (const line of lines.slice(i + 1)) {
+    for (const row of lines.slice(i + 1)) {
+      const line = row.trimEnd();
       const option = OPTION.exec(line);
       const last = drawn.at(-1);
       const rest = last && !option ? OPTION_REST.exec(line)?.[1] : undefined;

@@ -3,9 +3,10 @@ import { markData } from "../mcp/data.ts";
 const ESC = "\u001b";
 const CSI = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "g");
 const OSC = new RegExp(`${ESC}\\][^\\u0007${ESC}]*(?:\\u0007|${ESC}\\\\)`, "g");
-const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** Controls, formats and separators, and every other character that is there and not shown. */
+const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** Removes escape sequences and control, format and separator characters, keeping newlines and tabs. */
+/** Removes escape sequences and the characters above, keeping newlines and tabs. */
 export function stripControl(text: string): string {
   return text
     .replace(CSI, "")

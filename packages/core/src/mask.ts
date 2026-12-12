@@ -45,7 +45,7 @@ const KEY_END = /(?:\r?\n|\\r|\\n){1,4}[-+ ]?-----END /y;
  * thing it is, where it is or how many there are: `TOKEN_FILE`, `tokens_per_day`.
  */
 const NAME =
-  "(?:password|passwd|passphrase|(?<![A-Za-z])(?:pass(?!w|phrase)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key)" +
+  "(?:password|passwd|passphrase|(?<![A-Za-z])(?:(?:ssh|db|pg|my|ftp|smtp|mail|user|admin|root|redis|rsync|svn)?pass(?!w|phrase)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key)" +
   "(?!i[sz]|s?[-_]?(?:per|type|count|limit|url|uri|file|path|name|expir|ttl|max|min|id|field|len|policy|command|cmd|helper|program|process|eval|exec|export|script|hook|refresh|run)(?![a-z]{3}))[A-Za-z0-9_]{0,32}";
 /** A quote, also as it is written inside another one. */
 const QUOTE = "\\\\{0,3}[\"']";
@@ -64,8 +64,11 @@ const BEFORE_VALUE = [
   new RegExp(
     [
       "\\bsshpass[ \\t]{1,20}-p[ \\t]{0,20}",
-      `\\bdocker[ \\t]{1,20}login\\b[^;&|\\n]{0,200}?[ \\t]-p(?:${GAP}|=)`,
-      "\\bmysql(?:dump|admin)?\\b[^;&|\\n]{0,200}?[ \\t]-p(?=\\S)",
+      `\\b(?:docker|podman|nerdctl|buildah|skopeo|helm[ \\t]{1,20}registry)[ \\t]{1,20}login\\b[^;&|\\n]{0,200}?[ \\t]-p(?:${GAP}|=)`,
+      "\\b(?:mysql(?:dump|admin)?|mariadb(?:-dump|-admin)?|7z[ar]?)\\b[^;&|\\n]{0,200}?[ \\t]-p(?=\\S)",
+      `\\bredis-cli\\b[^;&|\\n]{0,200}?[ \\t]-a${GAP}`,
+      `\\bldap[a-z]{3,12}\\b[^;&|\\n]{0,200}?[ \\t]-w${GAP}`,
+      "\\b(?:un)?zip\\b[^;&|\\n]{0,200}?[ \\t]-[A-Za-z]{0,8}P[ \\t]{0,20}(?=\\S)",
       `--from-literal(?:${GAP}|=)[\\w.-]{1,80}=`,
     ].join("|"),
     "g",
@@ -132,8 +135,8 @@ const nothing = (at: number): Value => ({ from: at, to: at, end: at });
 /** Whether the quote at `at` ends what its line began: `grep "password=" file`. */
 function closes(text: string, at: number, quote: string): boolean {
   if (/[^\s),;\]}]/.test(text[at + 1] ?? "")) return false;
-  const line = text.slice(Math.max(text.lastIndexOf("\n", at - 1) + 1, at - 2000), at);
-  return line.split(quote).length % 2 === 0;
+  const before = text.slice(Math.max(0, at - 2000), at);
+  return before.slice(before.lastIndexOf("\n") + 1).split(quote).length % 2 === 0;
 }
 
 /**
@@ -205,6 +208,16 @@ function* wordsOf(text: string, [from, to]: Span, commands: boolean): Generator<
       yield [from + index, from + index + part.length];
 }
 
+/**
+ * In a file, a sign that would end a value for a shell may be a part of it:
+ * what looks like a secret in the rest of the word that starts at `at`.
+ */
+function* pastSigns(text: string, at: number): Generator<Span> {
+  const word = /^\S*/.exec(text.slice(at, at + 400))?.[0] ?? "";
+  for (const { index, 0: part } of word.matchAll(/[^"'`;&|<>(),{}\\]+/g))
+    if (/\d/.test(part) && looksSecret(part)) yield [at + index, at + index + part.length];
+}
+
 /** Whether a value under a secret's name reads as commands: `"curl x | sh"`. */
 const readsAsCommand = (held: string) => /\s/.test(held) && /[|;`]|&&|\$\(/.test(held);
 
@@ -229,9 +242,23 @@ function* secretsOf(text: string, command: boolean): Generator<Span> {
         yield* !command && readsAsCommand(held)
           ? wordsOf(text, [from, to], true)
           : [[from, to] as Span];
+      if (!command) yield* pastSigns(text, at);
       before.lastIndex = Math.max(at, end);
     }
   }
+}
+
+/** Each place a secret that is given is at; one of several lines also as a diff has them, each after its sign. */
+function* placesOf(secret: string, text: string): Generator<Span> {
+  const lines = secret.replace(/[\r\n]+$/, "").split(/\r?\n/);
+  const [first = ""] = lines;
+  if (lines.length === 1) {
+    for (let at = text.indexOf(first); at >= 0; at = text.indexOf(first, at + first.length))
+      yield [at, at + first.length];
+    return;
+  }
+  const tall = new RegExp(lines.map((line) => RegExp.escape(line)).join("\\r?\\n[-+ ]?"), "g");
+  for (const { index, 0: found } of text.matchAll(tall)) yield [index, index + found.length];
 }
 
 /**
@@ -247,9 +274,7 @@ export function maskSecrets(
 ): string {
   const given: Span[] = [];
   for (const secret of new Set(known))
-    if (secret.length >= 6)
-      for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
-        given.push([at, at + secret.length]);
+    if (secret.trim().length >= 6) given.push(...placesOf(secret, text));
   let out = "";
   let done = 0;
   for (const [from, to] of joined([...given, ...secretsOf(text, as === "command")])) {

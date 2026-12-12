@@ -64,10 +64,15 @@ const ANYWHERE: [RegExp, AskAction["kind"]][] = [
   [/\bgh\s+pr\b/, "pr"],
   [new RegExp(`${GIT}commit\\b`), "commit"],
 ];
-/** A character that shows nothing, or turns the text around it, is shown as its code: what is read is what runs. */
+/**
+ * What shows nothing, turns the text around it, or reads as a plain space and
+ * is another: one name may hold it where one that looks the same does not.
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** Each of those is shown as its code: what is read is what runs. */
 export const visible = (text: string) =>
-  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
-    c === "\n" || c === "\t" ? c : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`,
+  text.replace(UNSEEN, (c) =>
+    c === " " || c === "\n" || c === "\t" ? c : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`,
   );
 
 /** What the wire takes of a command. */
@@ -89,13 +94,9 @@ export function tellCommand(
   return text.length > COMMAND_MAX ? long : { text };
 }
 
-/** Text the wire carries as a label: no secret, no control, format or separator character, bounded. */
+/** Text the wire carries as a label: no secret, nothing unseen, bounded. */
 function summaryOf(text: string, mask: Mask = maskTold): string {
-  return mask(text)
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 480);
+  return mask(text).replace(UNSEEN, " ").replace(/\s+/g, " ").trim().slice(0, 480);
 }
 
 /** The kind of a command: a plain one by its name, raised by anything critical it names. */

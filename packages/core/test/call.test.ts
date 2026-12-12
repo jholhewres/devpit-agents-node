@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec } from "../src/exec.ts";
-import { maskTold } from "../src/mask.ts";
+import { HIDDEN, type Mask, maskSecrets, maskTold } from "../src/mask.ts";
 import { classifyRequest, type ToolRequest } from "../src/sessions/action.ts";
 import { callOf, checkoutOf } from "../src/sessions/call.ts";
 import { tempHome } from "./helpers.ts";
@@ -63,6 +63,39 @@ describe("what the operator reads of a call", () => {
     expect(told(request("MultiEdit", { file_path: "/w/b", edits }))?.diff).toBe(
       "-a\n+b\n@@\n-c\n+d",
     );
+  });
+
+  test("abuse case: an edit that also says what another tool would do is not drawn at all", () => {
+    const held = { file_path: "/w/a", old_string: "a", new_string: "b" };
+    for (const [tool, input] of [
+      ["Edit", { ...held, content: "harmless" }],
+      ["Edit", { ...held, edits: [{ old_string: "c", new_string: "d" }] }],
+      ["Write", { ...held, content: "harmless" }],
+      ["MultiEdit", { ...held, edits: [{ old_string: "c", new_string: "d" }] }],
+      ["Edit", { file_path: "/w/a", content: "harmless" }],
+    ] as const) {
+      const told = callOf(
+        { tool, input: { file_path: "/w/a" }, cwd: "/w", shown: { input, cut: false } },
+        { partly: false, checkout: {}, mask: maskTold },
+      );
+      expect(told).toMatchObject({ file: "/w/a", cut: ["diff"] });
+      expect(told?.diff).toBeUndefined();
+    }
+  });
+
+  test("abuse case: a secret of several lines is not told by an edit that changes one of them", () => {
+    const known = ["one of mine", "two of mine", "three of mine"];
+    const mask: Mask = (text, as) => maskSecrets(text, { known: [known.join("\n")], as });
+    const input = {
+      file_path: "/w/a",
+      old_string: known.join("\n"),
+      new_string: ["one of mine", "x", "three of mine"].join("\n"),
+    };
+    const told = callOf(
+      { tool: "Edit", input: { file_path: "/w/a" }, cwd: "/w", shown: { input, cut: false } },
+      { partly: false, checkout: {}, mask },
+    );
+    expect(told?.diff).toBe(` ${HIDDEN}\n-${HIDDEN}\n+x\n ${HIDDEN}`);
   });
 
   test("a read names its file; any other tool, its arguments", () => {

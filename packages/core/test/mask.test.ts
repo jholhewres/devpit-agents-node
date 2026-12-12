@@ -30,6 +30,12 @@ describe("hiding secrets in text that leaves the computer", () => {
       ],
       [`curl -uadmin:${word} x`, `curl -uadmin:${HIDDEN} x`],
       [`mysql -p${word} db`, `mysql -p${HIDDEN} db`],
+      [`mariadb-dump -u a -p${word} db`, `mariadb-dump -u a -p${HIDDEN} db`],
+      [`helm registry login r.io -p ${word}`, `helm registry login r.io -p ${HIDDEN}`],
+      [`redis-cli -h db -a ${word} ping`, `redis-cli -h db -a ${HIDDEN} ping`],
+      [`ldapsearch -x -w ${word} cn=a`, `ldapsearch -x -w ${HIDDEN} cn=a`],
+      [`zip -rP ${word} out notes`, `zip -rP ${HIDDEN} out notes`],
+      [`SSHPASS=${word} sshpass -e ssh h`, `SSHPASS=${HIDDEN} sshpass -e ssh h`],
       [`echo $(mysql --password ${word})`, `echo $(mysql --password ${HIDDEN})`],
       [`bash -c 'run --password ${word}'`, `bash -c 'run --password ${HIDDEN}'`],
       [`"$HOME/bin/run" --token ${word}`, `"$HOME/bin/run" --token ${HIDDEN}`],
@@ -43,6 +49,23 @@ describe("hiding secrets in text that leaves the computer", () => {
   test("a secret is hidden whatever its word is made of", () => {
     for (const held of [`{a${word}`, `\\\n${word}`, `a${word},b`, `"a ${word}"`])
       expect(maskSecrets(`DB_PASSWORD=${held} run`)).not.toContain(word);
+  });
+
+  test("abuse case: in a file, a shell's sign inside a password leaves none of it", () => {
+    const [a, b] = ["h8Zk2pQ9", "vLx7Rt3m"];
+    for (const sign of ["(", ";", "&", "|", "<", "`", ")"])
+      for (const text of [
+        `DB_PASSWORD=${a}${sign}${b}`,
+        `"password": "${a}${sign}${b}",`,
+        `password: '${a}${sign}${b}'`,
+      ]) {
+        const told = maskSecrets(text);
+        expect(told).not.toContain(a);
+        expect(told).not.toContain(b);
+      }
+    // What runs stays to be read.
+    for (const text of ["token = getToken(raw);", "const apiKey = await loadKey(file, 2);"])
+      expect(maskSecrets(text)).toBe(text);
   });
 
   test("a key is hidden by its look, wherever it is", () => {
@@ -74,6 +97,12 @@ describe("hiding secrets in text that leaves the computer", () => {
     expect(
       maskSecrets("a my-own-value-2 b my-own-value", { known: ["my-own-value", "my-own-value-2"] }),
     ).toBe(`a ${HIDDEN} b ${HIDDEN}`);
+    // One of several lines, as it is and as a diff draws it.
+    const tall = "first of (mine)\nsecond of mine\n";
+    for (const sign of ["", "+", "-", " "]) {
+      const text = `${sign}a\n${sign}first of (mine)\n${sign}second of mine\n${sign}b`;
+      expect(maskSecrets(text, { known: [tall] })).toBe(`${sign}a\n${sign}${HIDDEN}\n${sign}b`);
+    }
     // Too short to be told from a word.
     expect(maskSecrets("a cat", { known: ["cat"] })).toBe("a cat");
   });
@@ -156,6 +185,12 @@ describe("hiding secrets in text that leaves the computer", () => {
       'bash -c "$(',
       'eval "$(',
       "curl -u",
+      "redis-cli ",
+      "zip -",
+      "helm registry login ",
+      "password=a;",
+      'password="',
+      'password=" ',
       "a[;",
       " -u a:b$(",
       " -u a:b",
