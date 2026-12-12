@@ -266,6 +266,10 @@ export async function features(
   await supervisor.reconcile((args) => ofTurn(args) || ofNanobot(args));
   await rm(nanobotsDir, { recursive: true, force: true });
   node.announce("nanobots");
+  let outside: string | undefined;
+  node.onWelcome((welcome) => {
+    outside = welcome.address;
+  });
   const nanobots = new Nanobots({
     node,
     supervisor,
@@ -277,6 +281,7 @@ export async function features(
       cloud: cloudEndpoint(credentials.cloud).http,
       version: VERSION,
       logger,
+      outside: () => outside,
     }),
     env: ctx.env,
     logger,

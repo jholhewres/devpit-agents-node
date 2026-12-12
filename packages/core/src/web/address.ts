@@ -1,6 +1,18 @@
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 
+/** An address of the web in a text; `withoutEnd` takes off what the sentence added. */
+export const ADDRESSES = /https?:\/\/[^\s"<>\\[\]]+/gi;
+
+/** What may follow an address in a sentence, or in a Markdown link, and is rarely part of it. */
+const ENDS = new Set("})>.,;:!?'*_|`\u2019\u201d\u00bb");
+
+export function withoutEnd(address: string): string {
+  let end = address.length;
+  while (end > 0 && ENDS.has(address.charAt(end - 1))) end--;
+  return address.slice(0, end);
+}
+
 /** What no page of the web is at: this computer, private and link-local networks, and ranges kept for other uses. */
 const CLOSED = new BlockList();
 for (const [net, bits] of [
@@ -8,6 +20,8 @@ for (const [net, bits] of [
   ["10.0.0.0", 8],
   ["100.64.0.0", 10],
   ["127.0.0.0", 8],
+  // Azure's own service for the machine it runs, at an address that looks like any other.
+  ["168.63.129.16", 32],
   ["169.254.0.0", 16],
   ["172.16.0.0", 12],
   ["192.0.0.0", 24],
@@ -55,17 +69,26 @@ function carried(address: string): string {
   return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 }
 
-/** The networks this computer is on, also when their addresses are public ones. */
-function ownNetworks(): BlockList {
+/** Of IPv6, what an operator's whole network is given, of which a computer sees a part. */
+const SITE_BITS = 48;
+
+/**
+ * The networks this computer is on, also when their addresses are public ones,
+ * and the address `outside` that the internet sees it at: its router's, which may
+ * answer those inside as it does at the private one.
+ */
+export function ownNetworks(outside?: string): BlockList {
   const own = new BlockList();
+  const version = isIP(outside ?? "");
+  if (outside && version === 4) own.addAddress(outside, "ipv4");
+  if (outside && version === 6 && !outside.includes("%")) own.addSubnet(outside, SITE_BITS, "ipv6");
   for (const { address, cidr, family } of Object.values(networkInterfaces()).flatMap(
     (i) => i ?? [],
-  ))
-    own.addSubnet(
-      address.replace(/%.*$/, ""),
-      Number(cidr?.split("/")[1] ?? (family === "IPv6" ? 128 : 32)),
-      family === "IPv6" ? "ipv6" : "ipv4",
-    );
+  )) {
+    const at = address.replace(/%.*$/, "");
+    if (family === "IPv6") own.addSubnet(at, SITE_BITS, "ipv6");
+    else own.addSubnet(at, Number(cidr?.split("/")[1] ?? 32), "ipv4");
+  }
   return own;
 }
 

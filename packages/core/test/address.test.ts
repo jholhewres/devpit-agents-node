@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BlockList } from "node:net";
 import { networkInterfaces } from "node:os";
-import { isPublicAddress } from "../src/web/address.ts";
+import { isPublicAddress, ownNetworks, withoutEnd } from "../src/web/address.ts";
 
 const none = new BlockList();
 
@@ -58,6 +58,8 @@ describe("addresses a page may be at", () => {
       ...[
         "64:ff9b::7f00:1",
         "64:ff9b::10.0.0.1",
+        // What a machine of Azure's asks its host at.
+        "168.63.129.16",
         "64:ff9b:1::1",
         "2002:7f00:1::1",
         "2002:c0a8:101::1",
@@ -86,5 +88,24 @@ describe("addresses a page may be at", () => {
       expect(isPublicAddress(address, own)).toBe(true);
     for (const { address } of Object.values(networkInterfaces()).flatMap((i) => i ?? []))
       expect(isPublicAddress(address.replace(/%.*$/, ""))).toBe(false);
+  });
+
+  test("abuse case: nor the one the internet sees it at, its router's", () => {
+    expect(isPublicAddress("203.1.2.9", ownNetworks("203.1.2.9"))).toBe(false);
+    expect(isPublicAddress("::ffff:203.1.2.9", ownNetworks("203.1.2.9"))).toBe(false);
+    expect(isPublicAddress("203.1.2.10", ownNetworks("203.1.2.9"))).toBe(true);
+    const six = ownNetworks("2a00:1450:1:2::9");
+    expect(isPublicAddress("2a00:1450:1:ffff::1", six)).toBe(false);
+    expect(isPublicAddress("2a00:1450:2::1", six)).toBe(true);
+    for (const wrong of [undefined, "", "a name", "fe80::1%eth0"])
+      expect(isPublicAddress("203.1.2.9", ownNetworks(wrong))).toBe(true);
+  });
+
+  test("what a sentence adds to an address is not part of it, however long", () => {
+    expect(withoutEnd("https://a.example/b).")).toBe("https://a.example/b");
+    expect(withoutEnd("https://a.example/b(c)d")).toBe("https://a.example/b(c)d");
+    const from = performance.now();
+    withoutEnd(`https://a.example/${"_".repeat(200_000)}a${"_".repeat(200_000)}`);
+    expect(performance.now() - from).toBeLessThan(200);
   });
 });

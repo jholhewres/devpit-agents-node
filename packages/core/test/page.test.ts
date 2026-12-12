@@ -55,6 +55,8 @@ beforeAll(() => {
           }),
         );
       if (pathname === "/tags") return html("<div>".repeat(200_000));
+      // Each end looks for its start among all that are open.
+      if (pathname === "/ends") return html("<b>".repeat(19_000) + "</i>".repeat(600_000));
       if (pathname === "/stuck") {
         const start = gzipSync("<p>word</p>".repeat(20_000)).subarray(0, 200);
         const body = new ReadableStream({ start: (controller) => controller.enqueue(start) });
@@ -202,10 +204,26 @@ describe("abuse cases: what is not opened", () => {
       expect(await refused(address, here)).toBe(why);
   });
 
+  test("the address the internet sees this computer at is closed, and told as such", async () => {
+    const lookup = async () => [{ address: "203.1.2.9" }];
+    const error = await openPage("http://router.example/", { lookup, outside: "203.1.2.9" }).catch(
+      (error) => error,
+    );
+    expect([error.message, error.closed]).toEqual([
+      "That address is not open to the web, so it is not opened.",
+      true,
+    ]);
+    const gone = await openPage(at("/gone"), here).catch((error) => error);
+    expect(gone.closed).toBe(false);
+  });
+
   test("a page larger than what is read is cut, packed or not, and one too slow is left", async () => {
     const big = await openPage(at("/big"), here);
     expect([big.cut, big.text.length]).toEqual([true, 20_000]);
     expect((await openPage(at("/tags"), here)).cut).toBe(true);
+    const started = performance.now();
+    expect((await openPage(at("/ends"), here)).cut).toBe(true);
+    expect(performance.now() - started).toBeLessThan(3000);
     const from = performance.now();
     const bomb = await openPage(at("/bomb"), here);
     expect([bomb.cut, bomb.text.length]).toEqual([true, 20_000]);

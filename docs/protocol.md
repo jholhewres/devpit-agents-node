@@ -34,7 +34,7 @@ Cloud → node
 
 | Type | Purpose |
 |---|---|
-| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
+| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
 | `settings.set` | A settings change made in the web (name, limits: `maxSessions`, `maxTurns` and since 1.2 `maxExtractions`), with its version. Never the allow-list, and no limit goes past the node's own `ceiling`. |
 | `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
@@ -162,7 +162,9 @@ its own, announced by a node where it works.
 - `nanobots.web`: `tools.web` lets the run search the web and open pages.
   `since` asks for what was published from then on. A page is opened by the
   node, over http(s), never at an address of the computer or of a private
-  network, after a redirect either. Nothing private goes with it: an order with
+  network, after a redirect either, and only one that a search or a page gave, or
+  that is on a site the instruction names: what the model knows could leave in one
+  it puts together. Nothing private goes with it: an order with
   `web` and `items`, `answers` or `services` ends with `web_with_private`, and
   such a run never ends with `ask`. `no_web`: the CLI here cannot search, or
   does not ask the node before it does; the node's next `hello` no longer
@@ -170,17 +172,23 @@ its own, announced by a node where it works.
 - `nanobots.services`: `tools.services` is one MCP server of the cloud's, with a
   token for this run, and the names of the tools it may call. The node forwards
   only those, and only the ones that read: a write is never asked about, it is
-  refused. What they return is cut at 60,000 characters and is text alone.
+  refused. One that goes to the web or to an address it is given (by its name, or
+  an input such as `url`) is left out too, as private items could leave with it;
+  the node tells by names, so do not offer one that does it under another name.
+  What they return is cut at 40,000 characters and is text alone.
   `service_unreachable`: the server did not answer. `mcp_not_allowed`: it is not
   at the cloud this node is paired with.
 - `no_tools`: none of the tools named is there and reads, or the CLI did not take them.
 - An address in what a run with `web` gives is one that a search or a page gave
-  it; any other is taken out, so a link may be "".
+  it; any other is taken out, so a link may be "". So are `javascript:`, `data:`
+  and the like. Whoever shows a result still makes a link only of what starts
+  with `http://` or `https://`: the fields are text that a model wrote.
 - `limits` are `calls` (20), `seconds` (600) and `tokens` (200,000): what the
   model reads for the first time and what it writes, not what it reads again. At
   one no call is made any more and the run is told to answer with what it has;
-  `nanobot.done` names it in `reached`, as it does when every call was made. For `seconds` that is a minute before
-  the end (a third of the time, when that is less), which is `timeout`.
+  `nanobot.done` names it in `reached`, as it does when every call was made. For
+  `seconds` that is a minute before the end (a third of the time, when that is
+  less), which is `timeout`.
   `no_answer`: it went on calling. `usage.inputTokens` of a run with tools counts
   the same way.
 - `calls` in `nanobot.done` counts each tool's calls that were made, never what

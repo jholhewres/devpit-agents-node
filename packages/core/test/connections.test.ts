@@ -7,6 +7,7 @@ import {
   DevpitNode,
   digestOf,
   forwardThrough,
+  goesAnywhere,
   guardHook,
   McpServer,
   nodePaths,
@@ -266,6 +267,30 @@ describe("a connection's tools", () => {
     expect(onlyReads({ name: "GITHUB_GET_A_WORKFLOW_RUN", annotations: read })).toBe(true);
     // A word inside another is not that word.
     expect(onlyReads({ name: "GITHUB_LIST_POSTERS", annotations: read })).toBe(true);
+  });
+
+  test("a tool that goes to an address its caller gives is known by its name or what it takes", () => {
+    const takes = (...names: string[]) => ({
+      type: "object",
+      properties: Object.fromEntries(names.map((name) => [name, { type: "string" }])),
+    });
+    for (const [name, schema] of [
+      ["COMPOSIO_SEARCH_WEB", takes("query")],
+      ["FIRECRAWL_SCRAPE", takes("id")],
+      ["SLACK_GET_WEBHOOK", takes()],
+      ["TOOL_FETCH", takes("url")],
+      ["TOOL_FETCH", takes("imageUrls")],
+      ["getPage", takes("page_link")],
+      ["NOTION_GET", takes("callback_uri")],
+    ] as const)
+      expect(`${name} ${goesAnywhere({ name, inputSchema: schema })}`).toBe(`${name} true`);
+    for (const [name, schema] of [
+      ["GMAIL_FETCH_EMAILS", takes("query", "max_results")],
+      ["GITHUB_LIST_ISSUES", takes("owner", "repo", "curl")],
+      ["NOTES_GET", undefined],
+      ["NOTES_GET", { properties: null }],
+    ] as const)
+      expect(`${name} ${goesAnywhere({ name, inputSchema: schema })}`).toBe(`${name} false`);
   });
 });
 

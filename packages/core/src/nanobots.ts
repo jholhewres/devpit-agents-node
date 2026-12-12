@@ -143,7 +143,15 @@ export class Nanobots {
     this.log.info("nanobot started", { runId: order.runId, nanobotId: order.nanobot.id });
     const { web = false, services } = order.tools ?? {};
     const limits = { ...NANOBOT_LIMITS, ...order.limits };
-    if (web || services) run.tools = new ToolRun(web, limits, () => this.stop(run, "no_answer"));
+    if (web || services)
+      run.tools = new ToolRun({
+        web,
+        job: order.instruction,
+        limits,
+        onStuck: () => this.stop(run, "no_answer"),
+        onRefused: (why, fields) =>
+          this.log.warn("refused a nanobot's call", { runId: order.runId, why, ...fields }),
+      });
     const { clock, timeoutMs = run.tools ? limits.seconds * 1000 : RUN_MS } = this.options;
     const tooLong = clock.after(timeoutMs, () => this.stop(run, "timeout"));
     const answerNow = clock.after(timeoutMs - Math.min(ANSWER_MS, timeoutMs / 3), () =>

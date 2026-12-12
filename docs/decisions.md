@@ -1525,10 +1525,12 @@ ADRs in `docs/adr/`. Newest last.
     connection goes to the one that was checked, so a name that answers
     differently the second time gains nothing. The same for each redirect. The
     networks this computer is on are closed too, also when their addresses are
-    public ones. Only ports 80 and 443.
-  - A page is read 8 KB at a time, with the node free in between, up to 3 MB, 50,000
-    elements and 20,000 characters of text. Read in one go, a page made to be slow
-    held the node for 400 ms; now for 21 ms at most.
+    public ones (for IPv6 the whole /48), and so is the address the cloud sees the
+    node at, its router's. The cloud sees one of the two kinds: on a network with
+    both, the IPv4 one may stay unknown. Only ports 80 and 443.
+  - A page is read 2 KB at a time, with the node free in between, up to 3 MB, 20,000
+    elements, half a second of work and 20,000 characters of text. Read in one go, a
+    page made to be slow held the node for 400 ms; now for about 20 ms at most.
   - No proxy of the environment's is used, as the address would then be the
     proxy's to look up. Where the web is only reached through one, pages do not open.
   - A run has one MCP server, the node, under a token of its own that ends with
@@ -1537,8 +1539,19 @@ ADRs in `docs/adr/`. Newest last.
   - The CLI asks the node before each search (a hook over loopback), as that is
     the only way to hold a search to a limit. A search that came back without
     asking ends the run, and the node no longer says it can search until it starts again.
-  - A run on the web may still send its instruction out, in a search or in the
-    address of a page. That is the operator's text, and all it has.
+  - Claude Code tells the model the account's e-mail address and the folder it runs
+    in, also with every setting, tool and memory off; nothing we found leaves them
+    out (measured with 2.1.346). So a run on the web opens only an address that a
+    search or a page gave it, exactly as it was given, or one on a site the
+    operator's instruction names. Pages the model knows by heart need a search first.
+  - What is left: a page may offer many addresses and ask for one of them, which
+    tells its owner a little with each call; a search goes to Anthropic's own
+    service, whose account it is. The instruction may go out in both.
+  - A service's tool that goes to any address is left out of a run by the words of
+    its name and inputs. `openWorldHint` would say it, but it is true unless a
+    server says otherwise, which would leave out nearly all.
+  - What a tool returns is cut at 40,000 characters: the CLI writes a longer one than
+    50,000 to the operator's disk, where the run cannot read it and nobody erases it.
   - An address the run did not see is taken out instead of asked for again: the
     model would have to search once more to find out.
   - An unusable answer is asked for again in the same conversation when the run

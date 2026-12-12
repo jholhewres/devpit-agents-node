@@ -143,15 +143,49 @@ const callResult = z.object({
   isError: z.boolean().optional(),
 });
 
-/** Whether a call of this tool only reads: its server must say so and its name agree. */
-export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
-  const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
-  const words = tool.name
+/** The words of a name, however it joins them. */
+const wordsOf = (name: string) =>
+  name
     .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, a, b, c) =>
       c ? `${c}_` : `${a}_${b}`,
     )
     .toUpperCase()
     .split(/[^A-Z0-9]+/);
+
+/** Words of a tool that goes to the web, and of an argument that says where to. */
+const WEB_WORDS = new Set(
+  "URL URLS URI URIS WEB WEBPAGE WEBPAGES WEBSITE WEBSITES WEBHOOK BROWSER BROWSE SCRAPE SCRAPER CRAWL CRAWLER HTTP HTTPS INTERNET".split(
+    " ",
+  ),
+);
+const PLACE_WORDS = new Set([
+  ...WEB_WORDS,
+  "LINK",
+  "LINKS",
+  "DOMAIN",
+  "DOMAINS",
+  "ENDPOINT",
+  "HOST",
+]);
+
+/**
+ * Whether a tool may go to an address its caller gives: what the caller knows
+ * could leave with it, though the tool only reads.
+ */
+export function goesAnywhere(tool: { name: string; inputSchema: unknown }): boolean {
+  const { properties } = Object(tool.inputSchema) as { properties?: unknown };
+  return (
+    wordsOf(tool.name).some((word) => WEB_WORDS.has(word)) ||
+    Object.keys(Object(properties)).some((name) =>
+      wordsOf(name).some((word) => PLACE_WORDS.has(word)),
+    )
+  );
+}
+
+/** Whether a call of this tool only reads: its server must say so and its name agree. */
+export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
+  const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
+  const words = wordsOf(tool.name);
   const verb = words.find((word) => READ_WORDS.has(word) || ACT_WORDS.has(word));
   return (
     readOnlyHint === true &&

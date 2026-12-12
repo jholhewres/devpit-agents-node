@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { pipeline } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { flatten } from "../mcp/data.ts";
-import { isPublicAddress } from "./address.ts";
+import { isPublicAddress, ownNetworks } from "./address.ts";
 
 const MAX_REDIRECTS = 5;
 const PAGE_MS = 20_000;
@@ -14,10 +14,12 @@ const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_TEXT = 20_000;
 /** Of the text with the blanks the page is laid out with. */
 const MAX_RAW = 400_000;
-/** Far more than a page to read has: past it the rest is left. */
-const MAX_ELEMENTS = 50_000;
+/** Far more than the text that is kept takes: past it the rest of the page is left. */
+const MAX_ELEMENTS = 20_000;
+/** What reading one may take of the node, in ms: a page that takes more was made to. */
+const MAX_WORK_MS = 500;
 /** Read at once: what a page made to be slow may hold the node with. */
-const SLICE = 8 * 1024;
+const SLICE = 2 * 1024;
 const MAX_LINKS = 40;
 const MAX_URL = 2000;
 
@@ -34,19 +36,32 @@ export type Page = {
 };
 
 /** Why a page was not opened, in words of the node's own: they quote nothing of it. */
-export class PageError extends Error {}
+export class PageError extends Error {
+  constructor(
+    message: string,
+    /** It is at an address the node opens for nobody. */
+    readonly closed = false,
+  ) {
+    super(message);
+  }
+}
 
 export type PageOptions = {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** The address the internet sees this computer at, when it is known: no page is opened there. */
+  outside?: string;
   /** Every address a name has (tests). */
   lookup?: (host: string) => Promise<{ address: string }[]>;
   /** Whether a page may be at an address and port (tests). */
   mayReach?: (address: string, port: number) => boolean;
 };
 
-const onWeb = (address: string, port: number) =>
-  (port === 80 || port === 443) && isPublicAddress(address);
+/** Whether a page may be at an address and port, as far as this computer's networks go. */
+function onWeb(outside?: string): (address: string, port: number) => boolean {
+  const own = ownNetworks(outside);
+  return (address, port) => (port === 80 || port === 443) && isPublicAddress(address, own);
+}
 
 /** An address as the model or a page gives it, or why it is none a page is at. */
 function webAddress(given: string, base?: string): URL {
@@ -98,7 +113,11 @@ export async function openPage(address: string, options: PageOptions = {}): Prom
 async function ask(
   url: URL,
   signal: AbortSignal,
-  { lookup = (host) => dnsLookup(host, { all: true }), mayReach = onWeb }: PageOptions,
+  {
+    lookup = (host) => dnsLookup(host, { all: true }),
+    outside,
+    mayReach = onWeb(outside),
+  }: PageOptions,
 ): Promise<http.IncomingMessage> {
   const secure = url.protocol === "https:";
   const port = Number(url.port) || (secure ? 443 : 80);
@@ -106,7 +125,7 @@ async function ask(
   const found = isIP(host) ? [{ address: host }] : await waited(lookup(host), signal);
   // One address of a private network among them is enough: which is used is not the name's to say.
   if (!found.length || !found.every((each) => mayReach(each.address, port)))
-    throw new PageError("That address is not open to the web, so it is not opened.");
+    throw new PageError("That address is not open to the web, so it is not opened.", true);
   // IPv4 first: a computer may have no way out over IPv6.
   const at = found.find((each) => isIP(each.address) === 4) ?? (found[0] as { address: string });
   return new Promise((resolve, reject) => {
@@ -372,11 +391,17 @@ async function textOf(html: AsyncIterable<string>, url: URL): Promise<Read> {
       },
     });
   const parts = html[Symbol.asyncIterator]();
+  let from = 0;
+  let work = 0;
+  const tooMuch = () => elements > MAX_ELEMENTS || work > MAX_WORK_MS;
   const given = new ReadableStream({
     async pull(controller) {
+      // It asks for more once it is done with what it got.
+      if (from) work += performance.now() - from;
       try {
         const next = await parts.next();
-        if (next.done || elements > MAX_ELEMENTS) controller.close();
+        from = performance.now();
+        if (next.done || tooMuch()) controller.close();
         else controller.enqueue(new TextEncoder().encode(next.value));
       } catch (error) {
         controller.error(error);
@@ -392,7 +417,7 @@ async function textOf(html: AsyncIterable<string>, url: URL): Promise<Read> {
     ...(published ? { published } : {}),
     text: decodeEntities(text).split("\n").map(flatten).filter(Boolean).join("\n"),
     links: [...links].map(([at, said]) => ({ text: said, url: at })),
-    cut: elements > MAX_ELEMENTS || text.length > MAX_RAW,
+    cut: tooMuch() || text.length > MAX_RAW,
   };
 }
 

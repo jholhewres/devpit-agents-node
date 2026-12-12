@@ -4,8 +4,9 @@
 
 - A NanoBot can search the web and open pages, and read from your connected
   services, when its run asks for it; without that it has no tool, as before. A
-  run that uses the web is given nothing private. The node opens the pages, and
-  never one on this computer or a private network.
+  run that uses the web is given none of your items, answers or services. The
+  node opens the pages: only those a search or a page led to, or on a site your
+  instruction names, and never one on this computer or a private network.
 - A run with tools stops calling at its limit of calls, time or tokens, and
   hands over what it has.
 

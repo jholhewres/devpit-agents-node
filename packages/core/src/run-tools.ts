@@ -3,11 +3,12 @@ import type { NanobotDone, NanobotLimits, NanobotStart } from "@devpit/protocol"
 import { toolPrefix } from "./claude/servers.ts";
 import type { Logger } from "./logger.ts";
 import { McpConfigError } from "./mcp/config.ts";
-import { type ConnectionAnswer, ConnectionRelay } from "./mcp/connections.ts";
+import { type ConnectionAnswer, ConnectionRelay, goesAnywhere } from "./mcp/connections.ts";
 import { markData } from "./mcp/data.ts";
 import { bearerOf, rpcError, rpcRequest, rpcResult, rpcWelcome } from "./mcp/rpc.ts";
 import type { McpServer } from "./mcp/server.ts";
-import { openPage, type Page, PageError } from "./web/page.ts";
+import { ADDRESSES, withoutEnd } from "./web/address.ts";
+import { openPage, type Page, PageError, type PageOptions } from "./web/page.ts";
 
 /** The one MCP server a run has: the node, with the tools its order brings. */
 export const RUN_SERVER = "run";
@@ -17,8 +18,15 @@ export const CLI_SEARCH = "WebSearch";
 const SEARCHED = "web_search";
 const OPENED = "web_open";
 
-/** Of one answer of a service's. */
-const SERVICE_TEXT = 60_000;
+/**
+ * Of one answer, a page's or a service's. Claude Code writes a longer one than
+ * 50,000 to disk (measured with 2.1.346), and the model has no tool to read it there.
+ */
+const ANSWER_TEXT = 40_000;
+/** Longer than any address there is use for. */
+const MAX_ADDRESS = 2000;
+/** Refusals of one run that are logged: it may go on asking. */
+const MAX_LOGGED = 10;
 const MAX_ABOUT = 4000;
 /** Pages of one run read at once; the others wait. */
 const PAGES_AT_ONCE = 3;
@@ -54,10 +62,21 @@ const said = (text: string, isError = false): Answered => ({
 /** One address whatever its scheme, its fragment or a slash at its end; none when it is no address. */
 function plain(address: string): string | undefined {
   const given = /^www\./i.test(address) ? `https://${address}` : address;
-  if (!URL.canParse(given)) return undefined;
+  if (given.length > MAX_ADDRESS || !URL.canParse(given)) return undefined;
   const { host, pathname, search } = new URL(given);
-  return `${host}${pathname.replace(/\/+$/, "")}${search}`;
+  let end = pathname.length;
+  while (end > 0 && pathname[end - 1] === "/") end--;
+  return `${host}${pathname.slice(0, end)}${search}`;
 }
+
+/** The sites a job names in the operator's words: `example.com`, or a whole address. */
+function sitesIn(job: string): Set<string> {
+  const named = job.match(/(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}/gu) ?? [];
+  return new Set(
+    named.flatMap((name) => (URL.canParse(`https://${name}`) ? siteOf(`https://${name}`) : [])),
+  );
+}
+const siteOf = (address: string) => new URL(address).hostname.replace(/^www\./, "");
 
 /** What one run may call, what it called and the addresses it saw. */
 export class ToolRun {
@@ -70,19 +89,39 @@ export class ToolRun {
   private readonly counts = new Map<string, { ok: number; failed: number }>();
   private readonly spent = new Map<string, number>();
   private readonly searches = new Set<string>();
-  private readonly seen = new Set<string>();
+  /** The addresses it was given, each as it was first written. */
+  private readonly seen = new Map<string, string>();
   private readonly closing = new AbortController();
   private readonly lanes: Promise<unknown>[] = Array(PAGES_AT_ONCE).fill(Promise.resolve());
+  private readonly sites: Set<string>;
   private pages = 0;
   private made = 0;
+  private logged = 0;
   private round = "";
 
   constructor(
-    readonly web: boolean,
-    private readonly limits: NanobotLimits,
-    /** It goes on calling after a limit. */
-    private readonly onStuck: () => void,
-  ) {}
+    private readonly options: {
+      web: boolean;
+      /** The operator's words: the sites they name may be opened. */
+      job: string;
+      limits: NanobotLimits;
+      /** It goes on calling after a limit. */
+      onStuck: () => void;
+      /** Told of what it was refused, never with what it gave. */
+      onRefused: (why: string, fields?: Record<string, string>) => void;
+    },
+  ) {
+    this.sites = sitesIn(options.job);
+    this.see(options.job);
+  }
+
+  get web(): boolean {
+    return this.options.web;
+  }
+
+  private refused(why: string, fields?: Record<string, string>): void {
+    if (this.logged++ < MAX_LOGGED) this.options.onRefused(why, fields);
+  }
 
   get signal(): AbortSignal {
     return this.closing.signal;
@@ -103,7 +142,7 @@ export class ToolRun {
   spend(message: string, tokens: number): void {
     this.round = message;
     this.spent.set(message, Math.max(tokens, this.spent.get(message) ?? 0));
-    if ([...this.spent.values()].reduce((a, b) => a + b, 0) >= this.limits.tokens)
+    if ([...this.spent.values()].reduce((a, b) => a + b, 0) >= this.options.limits.tokens)
       this.over("tokens");
   }
 
@@ -111,14 +150,14 @@ export class ToolRun {
   private take(): string | undefined {
     if (!this.due.size) {
       // It is told how many it has, so after the last it may stop by itself.
-      if (++this.made >= this.limits.calls) {
+      if (++this.made >= this.options.limits.calls) {
         this.due.add("calls");
         this.reached.add("calls");
       }
       return undefined;
     }
     for (const limit of this.due) this.reached.add(limit);
-    if (this.roundsPast.add(this.round).size >= ROUNDS_PAST) this.onStuck();
+    if (this.roundsPast.add(this.round).size >= ROUNDS_PAST) this.options.onStuck();
     return NO_MORE;
   }
 
@@ -136,8 +175,10 @@ export class ToolRun {
   /** Whether the CLI may make the search it asks about; a returned text is why not. */
   maySearch(body: unknown): string | undefined {
     const { tool_name, tool_use_id } = Object(body) as Record<string, unknown>;
-    if (!this.web || tool_name !== CLI_SEARCH || typeof tool_use_id !== "string")
+    if (!this.web || tool_name !== CLI_SEARCH || typeof tool_use_id !== "string") {
+      this.refused("a search it may not make");
       return "Not one of this run's tools.";
+    }
     const refusal = this.take();
     if (!refusal) this.searches.add(tool_use_id);
     return refusal;
@@ -153,10 +194,11 @@ export class ToolRun {
 
   /** Takes note of every address in a text. */
   private see(text: string): void {
-    for (const [address] of text.matchAll(/https?:\/\/[^\s"<>\\]+/g)) {
-      const key = plain(address);
-      if (key) this.seen.add(key);
-    }
+    for (const [written] of text.matchAll(ADDRESSES))
+      for (const address of [written, withoutEnd(written)]) {
+        const key = plain(address);
+        if (key && !this.seen.has(key)) this.seen.set(key, address);
+      }
   }
 
   /** Whether a search or a page gave the run this address. */
@@ -167,7 +209,10 @@ export class ToolRun {
 
   async call(name: string, args: Record<string, unknown>): Promise<Answered | undefined> {
     const tool = this.tools.find((each) => each.name === name);
-    if (!tool) return undefined;
+    if (!tool) {
+      this.refused("a tool it was not given", { tool: name.replace(/[^\w.-]/g, "?").slice(0, 64) });
+      return undefined;
+    }
     const refusal = this.take();
     if (refusal) return said(refusal, true);
     const answer = await tool.call(args);
@@ -175,24 +220,41 @@ export class ToolRun {
     return answer;
   }
 
-  /** Reads a page for the run, a few at once. */
+  /**
+   * Reads a page for the run, a few at once. Only an address it was given, or
+   * one on a site the operator named: in one that the model puts together, what
+   * it knows could leave. Claude Code tells it the account's e-mail and the
+   * folder it runs in, whatever the node asks of it.
+   */
   async open(
     args: Record<string, unknown>,
-    read: (address: string, options: { signal: AbortSignal }) => Promise<Page>,
+    read: (address: string, options: PageOptions) => Promise<Page>,
   ): Promise<Answered> {
     const { url } = args;
-    if (typeof url !== "string") return said("Give the page's whole address as `url`.", true);
+    if (typeof url !== "string" || !URL.canParse(url))
+      return said("Give the page's whole address as `url`.", true);
+    // As it was given, not as the model writes it: the slashes at its end could tell something too.
+    const address = this.seen.get(plain(url) ?? "") ?? (this.sites.has(siteOf(url)) ? url : "");
+    if (!address) {
+      this.refused("a page whose address nothing gave it");
+      return said(
+        "Not opened: no search and no page gave that address, and the job does not name its site. Open one that they gave, written exactly the same.",
+        true,
+      );
+    }
     const lane = this.pages++ % this.lanes.length;
     const page = (this.lanes[lane] as Promise<unknown>).then(() =>
-      read(url, { signal: this.signal }),
+      read(address, { signal: this.signal }),
     );
     this.lanes[lane] = page.catch(() => {});
     try {
-      const text = pageText(await page);
+      const text = pageText(await page).slice(0, ANSWER_TEXT);
       // It may have been sent on from the address it was asked for.
-      this.see(`${url} ${text}`);
+      this.see(`${address} ${text}`);
       return said(markData(text, "web:page"));
     } catch (error) {
+      if (error instanceof PageError && error.closed)
+        this.refused("a page at an address that is not open to the web");
       return said(error instanceof PageError ? error.message : "The page could not be read.", true);
     }
   }
@@ -233,6 +295,8 @@ export class RunTools {
       logger: Logger;
       fetch?: typeof fetch;
       timeoutMs?: number;
+      /** The address the internet sees this node at, when the cloud says it. */
+      outside?: () => string | undefined;
       /** Reads a page (tests). */
       openPage?: typeof openPage;
     },
@@ -242,7 +306,7 @@ export class RunTools {
       cloud,
       version,
       logger,
-      textMax: SERVICE_TEXT,
+      textMax: ANSWER_TEXT,
       permit: async () => ({ ok: false, message: "Not done: a NanoBot only reads." }),
       ...(fetch ? { fetch } : {}),
       ...(timeoutMs ? { timeoutMs } : {}),
@@ -257,6 +321,8 @@ export class RunTools {
 
   /** Opens to `run` the tools its order brings; they are there once this settles. */
   async open(run: ToolRun, order: NanobotStart): Promise<void> {
+    // Stopped before it began: its token is never good.
+    if (run.signal.aborted) throw new RunRefused("cancelled", "The run was stopped.");
     this.runs.set(run.token, run);
     run.signal.addEventListener("abort", () => {
       this.runs.delete(run.token);
@@ -274,7 +340,12 @@ export class RunTools {
             required: ["url"],
             additionalProperties: false,
           },
-          call: (args) => run.open(args, this.options.openPage ?? openPage),
+          call: (args) =>
+            run.open(args, (url, options) => {
+              const outside = this.options.outside?.();
+              const read = this.options.openPage ?? openPage;
+              return read(url, outside ? { ...options, outside } : options);
+            }),
         },
       ];
     const { services } = order.tools ?? {};
@@ -304,12 +375,14 @@ export class RunTools {
       inputSchema: unknown;
       annotations: { readOnlyHint: boolean };
     }[];
-    const open = all.filter((each) => wanted.includes(each.name) && each.annotations.readOnlyHint);
+    const open = all.filter(
+      (each) => wanted.includes(each.name) && each.annotations.readOnlyHint && !goesAnywhere(each),
+    );
     const names = open.map((each) => each.name);
     const left = wanted.filter((name) => !names.includes(name));
     if (left.length)
       this.options.logger.warn(
-        "left out tools of a nanobot that do not only read, or are not there",
+        "left out tools of a nanobot that do not only read, go to any address, or are not there",
         {
           nanobotId: agentId,
           tools: left.join(","),
