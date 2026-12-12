@@ -20,6 +20,8 @@ export type NodePaths = {
   sessions: string;
   /** What opening a closed session again needs. */
   closedSessions: string;
+  /** The turns that ran here, so that none runs twice. */
+  ranTurns: string;
   /** The most this computer runs at once, where its operator said so. */
   ceilings: string;
   /** The operator's permission levels for sessions: default and ceiling. */
@@ -75,6 +77,7 @@ export function nodePaths(home: string): NodePaths {
     conversations: join(home, "conversations"),
     sessions: join(home, "sessions"),
     closedSessions: join(home, "closed-sessions.json"),
+    ranTurns: join(home, "ran-turns.json"),
     ceilings: join(home, "limits.json"),
     permissions: join(home, "permissions.json"),
     sources: join(home, "sources.json"),

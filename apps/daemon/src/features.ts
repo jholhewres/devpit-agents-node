@@ -27,6 +27,7 @@ import {
   PermissionPolicy,
   type ProcessIdentity,
   projectInScope,
+  RanTurns,
   Repositories,
   Resources,
   SecretStore,
@@ -273,8 +274,11 @@ export async function features(
     env: ctx.env,
     logger,
   });
+  const ran = new RanTurns(ctx.paths.ranTurns, logger);
+  await ran.load();
   const turns = new Turns({
     node,
+    ran,
     mcp,
     secrets,
     commands,

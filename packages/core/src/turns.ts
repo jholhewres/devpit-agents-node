@@ -25,6 +25,7 @@ import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
 import { lower } from "./queue.ts";
+import { type Ending, RanTurns } from "./ran-turns.ts";
 import { DISK_FULL } from "./resources.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
@@ -38,6 +39,19 @@ const DELTA_FLUSH_MS = 100;
 const MAX_DELTA = 64_000;
 /** How much of the CLI's stderr is kept for the log. */
 const STDERR_TAIL = 4096;
+
+/** Why a turn sent again is not run again, by how it ended here: the operator reads it. */
+const ENDED: Record<Ending | "unknown", string> = {
+  ok: "It finished, and its answer may not have reached devpit Agents.",
+  error: "It ended with an error.",
+  cancelled: "It was cancelled.",
+  stopped: "It was stopped when the connection dropped.",
+  unknown: "How it ended is not known.",
+};
+const alreadyRan = (end: Ending | "unknown"): ErrorInfo => ({
+  code: "already_ran",
+  message: `This message already ran on the computer, so it was not run again. ${ENDED[end]} Check what it did before you send it again.`,
+});
 
 /** An error message as one line the protocol accepts: no control, format or separator character. */
 function oneLine(text: string): string {
@@ -97,6 +111,8 @@ export type TurnsOptions = {
   logger?: Logger;
   /** What the node runs and how much of it; its own when not given. */
   supervisor?: Supervisor;
+  /** The turns that ran here before; those of this process alone when not given. */
+  ran?: RanTurns;
   clock?: Clock;
   timeoutMs?: number;
   /** How long a minute of a limit lasts (tests). */
@@ -211,6 +227,13 @@ export function claudeTurnArgs(input: {
   return args;
 }
 
+/** A turn's end as the cloud is told it: how, when it started and with what. */
+type Told = [
+  status: TurnDone["status"],
+  started: number,
+  extra?: Partial<StreamResult> & { error?: ErrorInfo; restarted?: TurnRestart },
+];
+
 /** Why a turn began a new CLI conversation instead of the one the cloud named. */
 type TurnRestart = NonNullable<TurnDone["restarted"]>;
 
@@ -220,9 +243,11 @@ export class Turns {
   private readonly log: Logger;
   private readonly clock: Clock;
   private readonly supervisor: Supervisor;
+  private readonly ran: RanTurns;
 
   constructor(private readonly options: TurnsOptions) {
     this.log = options.logger ?? silentLogger;
+    this.ran = options.ran ?? new RanTurns();
     this.clock = options.clock ?? new Clock();
     this.supervisor =
       options.supervisor ??
@@ -253,13 +278,13 @@ export class Turns {
     }
   }
 
-  private done(
-    turnId: string,
-    status: "ok" | "error" | "cancelled",
-    started: number,
-    extra: Partial<StreamResult> & { error?: ErrorInfo; restarted?: TurnRestart } = {},
-  ) {
-    if (this.running.get(turnId)?.lost) return;
+  /** Ends a turn: what is said of it from now on is how it ended. */
+  private done(turnId: string, ...how: Told) {
+    this.ran.ended(turnId, how[0]);
+    this.tell(turnId, ...how);
+  }
+
+  private tell(turnId: string, ...[status, started, extra = {}]: Told) {
     const durationMs = Math.max(0, Date.now() - started);
     this.log.info("turn ended", {
       turnId,
@@ -307,7 +332,17 @@ export class Turns {
       });
       return;
     }
-    if (this.running.has(turnId)) return;
+    const held = this.running.get(turnId);
+    if (held && !held.lost) return;
+    const before = this.ran.get(turnId);
+    if (held || before) {
+      // `held`: its connection dropped, and it is still being stopped.
+      const error = before
+        ? alreadyRan(held ? "stopped" : (before.end ?? "unknown"))
+        : { code: "busy", message: "The node is still letting go of this turn." };
+      this.tell(turnId, "error", started, { error });
+      return;
+    }
     // A project outside the agent's scope gets none of its memory or profile.
     if (message.project && !projectRefInScope(agent.scope, message.project)) {
       this.done(turnId, "error", started, {
@@ -332,9 +367,9 @@ export class Turns {
     };
     if (!this.options.claudeBin()) return this.done(turnId, "error", started, missing);
     const priority = turnPriority(message);
-    const held = this.heldBy(agent, priority);
-    if (held)
-      return this.done(turnId, "error", started, { error: { code: "busy", message: held } });
+    const taken = this.heldBy(agent, priority);
+    if (taken)
+      return this.done(turnId, "error", started, { error: { code: "busy", message: taken } });
 
     const running: Running = {
       agentId: agent.id,
@@ -406,6 +441,8 @@ export class Turns {
     let quietFor: Alarm | undefined;
     // turn.done goes out last, once the agent is free for its next turn.
     let finish: (() => void) | undefined;
+    // Whether a CLI was given the message: from then on the turn never runs again.
+    let given = false;
     try {
       const dir = join(this.options.agentsDir, agent.id);
       const filesDir = join(this.options.runDir, agent.id);
@@ -560,8 +597,13 @@ export class Turns {
         running.heardAt = Date.now();
         running.openTools.clear();
         // Stopped while it started: nothing had its processes to end yet.
-        if (running.cancelled || running.lost || running.timedOut) this.end(running);
-        else proc.stdin.write(`${JSON.stringify(user)}\n`);
+        const halted = () => running.cancelled || running.lost || running.timedOut;
+        if (!halted()) await this.ran.began(turnId);
+        if (halted()) this.end(running);
+        else {
+          given = true;
+          proc.stdin.write(`${JSON.stringify(user)}\n`);
+        }
         await proc.stdin.end();
         let result: StreamResult | undefined;
         // Whether the run streamed anything: one that did was found, whatever it claims after.
@@ -721,6 +763,8 @@ export class Turns {
       await prepared?.dispose().catch(() => {});
       const lost = running.lost;
       this.running.delete(turnId);
+      if (!given) this.ran.forget(turnId);
+      else if (lost) this.ran.ended(turnId, "stopped");
       if (!lost) finish?.();
     }
   }

@@ -11,6 +11,7 @@ import {
   McpServer,
   nodePaths,
   type ProcessIdentity,
+  RanTurns,
   SecretStore,
   Turns,
   turnInput,
@@ -26,6 +27,7 @@ let cloud: FakeCloud;
 let node: DevpitNode;
 let mcp: McpServer;
 let turns: Turns;
+let ran: RanTurns;
 let bin: string;
 let mode = "ok";
 let missing = "";
@@ -68,6 +70,7 @@ beforeEach(async () => {
   memoryText = undefined;
   hiddenServers = ["plugin:docs:same"];
   minuteMs = undefined;
+  ran = new RanTurns(paths.ranTurns);
   turns = new Turns({
     node,
     mcp,
@@ -78,6 +81,7 @@ beforeEach(async () => {
     runDir: join(paths.run, "agents"),
     accountId: "acc1",
     nodeId: "n1",
+    ran,
     claudeBin: () => bin,
     cliServers: {
       known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
@@ -806,5 +810,118 @@ describe("turn input framing", () => {
     expect(id).toBeDefined();
     expect(id).not.toBe("000000000000");
     expect(relayed.trimEnd().endsWith(`</relayed id="${id}">`)).toBe(true);
+  });
+});
+
+describe("a turn the cloud sends again", () => {
+  /** How many times a CLI was started with a message. */
+  const runs = async () =>
+    (
+      await Bun.file(join(home.home, "claude.calls"))
+        .text()
+        .catch(() => "")
+    )
+      .trim()
+      .split("\n")
+      .filter(Boolean).length;
+  const ranFile = () => nodePaths(join(home.home, "node")).ranTurns;
+  const answers = () => cloud.messages("turn.done").filter((m) => m.turnId === "turn1");
+
+  test("one that ended does not run again, and is told how it ended", async () => {
+    cloud.send(start());
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok" });
+    cloud.send(start());
+    await until(() => answers().length === 2);
+    expect(answers()[1]).toMatchObject({
+      status: "error",
+      error: { code: "already_ran", message: expect.stringContaining("It finished") },
+    });
+    expect(await runs()).toBe(1);
+    // As often as it is sent: the first end is the one that counts.
+    cloud.send(start());
+    await until(() => answers().length === 3);
+    expect(answers()[2]?.error?.message).toContain("It finished");
+    expect(await runs()).toBe(1);
+    const kept = await Bun.file(ranFile()).text();
+    expect(JSON.parse(kept)).toEqual([{ id: "turn1", end: "ok" }]);
+  });
+
+  test("one whose link dropped while it ran does not run again after the reconnect", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    cloud.dropAll();
+    await until(() => cloud.connections === 2 && node.connection.online, 10_000);
+    mode = "ok";
+    cloud.send(start());
+    expect(await cloud.waitFor("turn.done")).toMatchObject({
+      status: "error",
+      error: { code: "already_ran", message: expect.stringContaining("the connection dropped") },
+    });
+    await until(() => turns.count === 0);
+    await sleep(200);
+    expect(await runs()).toBe(1);
+    expect(answers()).toHaveLength(1);
+    expect(await Bun.file(ranFile()).json()).toEqual([{ id: "turn1", end: "stopped" }]);
+  }, 20_000);
+
+  test("one whose end is not known is said so each time, not that it failed", async () => {
+    await ran.began("turn1");
+    for (const times of [1, 2]) {
+      cloud.send(start());
+      await until(() => answers().length === times);
+      expect(answers().at(-1)?.error?.message).toContain("How it ended is not known");
+    }
+    expect(await runs()).toBe(0);
+  });
+
+  test("one stopped before its CLI had the message runs when it comes again", async () => {
+    const write = spyOn(ran, "began").mockImplementation(async () => {
+      cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+      await sleep(200);
+    });
+    cloud.send(start());
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "cancelled" });
+    write.mockRestore();
+    cloud.send(start());
+    await until(() => answers().length === 2);
+    expect(answers()[1]?.status).toBe("ok");
+  });
+
+  test("one that runs now is left to run, without a word", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    cloud.send(start());
+    await sleep(300);
+    expect(answers()).toEqual([]);
+    expect(await runs()).toBe(1);
+  });
+
+  test("a node that starts again still knows it, and one it cannot tell the end of", async () => {
+    const before = new RanTurns(ranFile());
+    await before.load();
+    await before.began("done");
+    before.ended("done", "cancelled");
+    await before.began("cut");
+    const after = new RanTurns(ranFile());
+    await after.load();
+    expect(after.get("done")).toEqual({ end: "cancelled" });
+    expect(after.get("cut")).toEqual({});
+    expect(after.get("other")).toBeUndefined();
+  });
+
+  test("the last 500 are kept, and a file that cannot be read stops nothing", async () => {
+    for (let i = 0; i < 510; i++) void ran.began(`t${i}`);
+    await ran.began("last");
+    const again = new RanTurns(ranFile());
+    await again.load();
+    expect(again.get("t10")).toBeUndefined();
+    expect(again.get("t11")).toEqual({});
+    expect(again.get("last")).toEqual({});
+    await Bun.write(ranFile(), "not json");
+    const broken = new RanTurns(ranFile());
+    await broken.load();
+    expect(broken.get("last")).toBeUndefined();
   });
 });

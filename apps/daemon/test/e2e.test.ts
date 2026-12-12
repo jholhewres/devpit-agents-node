@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { groupOf, rootOf, tmuxSocketFor } from "@devpit/node-core";
+import type { TurnStart } from "@devpit/protocol";
 import { eventually, FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
 
@@ -332,14 +333,15 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     const idle = () =>
       cloud.messages("session.state").filter((m) => m.sessionId === "s3" && m.state === "idle");
     await until(() => idle().length > 0, 20_000);
-    cloud.send({
+    const t9: TurnStart = {
       v: 1,
       type: "turn.start",
       turnId: "t9",
       agent: { id: "assistant1", type: "assistant", name: "Main", prompt: "x", cli: "claude" },
       input: { source: "operator", text: "please-hang" },
       mcp: { servers: [], loadCliServers: false },
-    });
+    };
+    cloud.send(t9);
     await cloud.waitFor("turn.event", (m) => m.turnId === "t9", 20_000);
     const owned = await Bun.file(join(dir, "node", "run", "owned.json")).json();
     const cli9 = owned.groups[0] as { pid: number; started: string };
@@ -358,6 +360,13 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     await until(() => idle().length > before, 20_000);
     expect(still()).toBe(0);
     expect(pane()).toBe(session);
+    // The turn that ran as the node was killed may have acted: sent again, it does not run.
+    cloud.send(t9);
+    const again = await cloud.waitFor("turn.done", (m) => m.turnId === "t9", 15_000);
+    expect(again.error).toMatchObject({
+      code: "already_ran",
+      message: expect.stringContaining("How it ended is not known"),
+    });
     cloud.send({ v: 1, type: "session.stop", sessionId: "s3" });
     await cloud.waitFor("session.ended", (m) => m.sessionId === "s3", 15_000);
     expect(rootOf(Number(session))).toBeUndefined();
