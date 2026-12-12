@@ -275,8 +275,8 @@ export async function features(
     logger,
   });
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
-  await ran.load();
-  node.announce("turn.once");
+  // The cloud lets a turn wait only for a node that can say whether it ran here.
+  if (await ran.load()) node.announce("turn.once");
   const turns = new Turns({
     node,
     ran,

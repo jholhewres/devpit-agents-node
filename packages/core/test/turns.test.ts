@@ -906,7 +906,7 @@ describe("a turn the cloud sends again", () => {
     before.ended("done", "cancelled");
     await before.began("cut");
     const after = new RanTurns(ranFile());
-    await after.load();
+    expect(await after.load()).toBe(true);
     expect(after.get("done")).toEqual({ end: "cancelled" });
     expect(after.get("cut")).toEqual({});
     expect(after.get("other")).toBeUndefined();
@@ -924,11 +924,12 @@ describe("a turn the cloud sends again", () => {
     const odd = [{ id: "a", end: "ok" }, { id: "b", end: "later" }, { id: 7 }, { id: "c" }];
     await writePrivateFile(ranFile(), JSON.stringify(odd));
     const some = new RanTurns(ranFile());
-    await some.load();
+    // Not all is known, so the node does not say that it runs none twice.
+    expect(await some.load()).toBe(false);
     expect(["a", "b", "c"].map((id) => some.get(id))).toEqual([{ end: "ok" }, {}, {}]);
     await writePrivateFile(ranFile(), "not json");
     const broken = new RanTurns(ranFile());
-    await broken.load();
+    expect(await broken.load()).toBe(false);
     expect(broken.get("last")).toBeUndefined();
   });
 });

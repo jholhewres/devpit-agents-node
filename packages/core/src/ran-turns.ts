@@ -32,12 +32,17 @@ export class RanTurns {
     private readonly log: Logger = silentLogger,
   ) {}
 
-  async load(): Promise<void> {
-    if (!this.path) return;
-    const held = await readJson(this.path).catch((error: Error) => {
-      this.log.warn("could not read the turns that ran", { error: error.message });
-    });
-    if (held === undefined) return;
+  /** Whether all that was kept could be read: if not, a turn that ran may not be known. */
+  async load(): Promise<boolean> {
+    if (!this.path) return true;
+    let held: unknown;
+    try {
+      held = await readJson(this.path);
+    } catch (error) {
+      this.log.warn("could not read the turns that ran", { error: (error as Error).message });
+      return false;
+    }
+    if (held === undefined) return true;
     let odd = Array.isArray(held) ? 0 : 1;
     for (const each of Array.isArray(held) ? held : []) {
       const read = ranTurn.safeParse(each);
@@ -45,6 +50,7 @@ export class RanTurns {
       else odd++;
     }
     if (odd) this.log.warn("some of the turns that ran could not be read", { odd });
+    return odd === 0;
   }
 
   /** How a turn that ran here ended; undefined for one that did not run. */
