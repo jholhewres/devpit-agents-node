@@ -60,6 +60,44 @@ describe("message fixtures", () => {
   });
 });
 
+describe("a session's life (since 1.2)", () => {
+  const cloud = (message: object) => decodeCloudToNode(JSON.stringify(message));
+
+  test("limits are minutes within bounds, null for never, and may be left out", () => {
+    const start = messages.cloudToNode["session.start"];
+    const turn = messages.cloudToNode["turn.start"];
+    for (const idleMinutes of [5, 1440, null])
+      expect(cloud({ ...start, limits: { idleMinutes } })).toMatchObject({ ok: true });
+    for (const idleMinutes of [4, 1441, 7.5, "30"])
+      expect(cloud({ ...start, limits: { idleMinutes } })).toMatchObject({ ok: false });
+    for (const stalledMinutes of [5, 120, null])
+      expect(cloud({ ...turn, limits: { stalledMinutes } })).toMatchObject({ ok: true });
+    for (const stalledMinutes of [0, 121])
+      expect(cloud({ ...turn, limits: { stalledMinutes } })).toMatchObject({ ok: false });
+    // A cloud may send one object with both.
+    const both = { idleMinutes: 30, stalledMinutes: 10 };
+    expect(cloud({ ...start, limits: both })).toMatchObject({ ok: true });
+    expect(cloud({ ...turn, limits: both })).toMatchObject({ ok: true });
+    expect(cloud({ ...start, limits: undefined })).toMatchObject({ ok: true });
+  });
+
+  test("resume is true or absent, a stop names a known reason, and idle ends a session", () => {
+    const start = messages.cloudToNode["session.start"];
+    expect(cloud({ ...start, resume: true })).toMatchObject({
+      ok: true,
+      message: { resume: true },
+    });
+    expect(cloud({ ...start, resume: false })).toMatchObject({ ok: false });
+    const stop = messages.cloudToNode["session.stop"];
+    expect(cloud({ ...stop, reason: undefined })).toMatchObject({ ok: true });
+    expect(cloud({ ...stop, reason: "bored" })).toMatchObject({ ok: false });
+    const ended = messages.nodeToCloud["session.ended"];
+    expect(decodeNodeToCloud(JSON.stringify({ ...ended, reason: "idle" }))).toMatchObject({
+      ok: true,
+    });
+  });
+});
+
 describe("session activity and the session's conversation with its agent (since 1.2)", () => {
   const activity = messages.nodeToCloud["session.activity"];
   const decode = (events: unknown[]) =>

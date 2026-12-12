@@ -116,6 +116,18 @@ export const nodeHealth = message("node.health", {
   tmux: tmuxInfo,
   sessions: z.number().int().min(0),
   turns: z.number().int().min(0),
+  /** Since 1.2: what each session's processes use, the CLI and all it started. */
+  sessionUse: z
+    .array(
+      z.object({
+        sessionId: entityId,
+        memoryBytes: z.number().int().min(0),
+        /** Since the last report; 100 is one core in full. */
+        cpuPercent: z.number().min(0),
+      }),
+    )
+    .max(64)
+    .optional(),
 });
 
 /* --------------------------------------------------------------- MCP config */
@@ -301,6 +313,11 @@ export const turnStart = message("turn.start", {
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
   workspace: workspaceRef.optional(),
+  /**
+   * Since 1.2: the turn is ended once its CLI has said nothing for this long
+   * with no tool of its own running; null is never, absent the node's 10.
+   */
+  limits: z.object({ stalledMinutes: z.number().int().min(5).max(120).nullish() }).optional(),
 });
 
 export const turnCancel = message("turn.cancel", { turnId: entityId });
@@ -434,11 +451,29 @@ export const sessionStart = message("session.start", {
   workspace: workspaceRef.optional(),
   /** Since 1.2: the session belongs to a chain the Assistant started (its delegate or its own start). */
   chain: z.enum(["assistant"]).optional(),
+  /**
+   * Since 1.2: open this session, closed before, again with its CLI
+   * conversation, in the same folder. The brief is not typed again. Sent only
+   * to a node that announces `session.resume`.
+   */
+  resume: z.literal(true).optional(),
+  /**
+   * Since 1.2: the node closes the session once it has sat idle at its prompt
+   * for this long; null is never, absent the node's 30.
+   */
+  limits: z.object({ idleMinutes: z.number().int().min(5).max(1440).nullish() }).optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });
 
-export const sessionStop = message("session.stop", { sessionId: entityId });
+export const sessionStop = message("session.stop", {
+  sessionId: entityId,
+  /**
+   * Since 1.2: `done` and `idle` are the cloud's own wish, so a session in use
+   * by then stays open and its state is sent again. `operator`, or none, always stops it.
+   */
+  reason: z.enum(["done", "idle", "operator"]).optional(),
+});
 
 /**
  * Since 1.2, cloud → node: the agent's answer to the session's `ask`
@@ -599,7 +634,8 @@ export const sessionScreen = message("session.screen", {
 /** Node → cloud: a session ended; feeds the automatic report (ADR-0005). */
 export const sessionEnded = message("session.ended", {
   sessionId: entityId,
-  reason: z.enum(["exited", "stopped", "lost"]),
+  /** Since 1.2 `idle`: the node closed it, idle past its limit. */
+  reason: z.enum(["exited", "stopped", "lost", "idle"]),
   exitCode: z.number().int().optional(),
   /** Last lines of the screen: data. */
   tail: text(16_000),

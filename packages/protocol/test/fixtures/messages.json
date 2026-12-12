@@ -69,6 +69,9 @@
           }
         ],
         "loadCliServers": false
+      },
+      "limits": {
+        "stalledMinutes": 10
       }
     },
     "turn.cancel": {
@@ -109,13 +112,17 @@
       "mcp": {
         "servers": [],
         "loadCliServers": false
+      },
+      "limits": {
+        "idleMinutes": 30
       }
     },
     "session.stop": {
       "v": 1,
       "type": "session.stop",
       "id": "ss2",
-      "sessionId": "sess1"
+      "sessionId": "sess1",
+      "reason": "done"
     },
     "session.send": {
       "v": 1,
@@ -259,7 +266,14 @@
         "version": "3.4"
       },
       "sessions": 1,
-      "turns": 0
+      "turns": 0,
+      "sessionUse": [
+        {
+          "sessionId": "sess1",
+          "memoryBytes": 412000000,
+          "cpuPercent": 12.5
+        }
+      ]
     },
     "turn.event": {
       "v": 1,
