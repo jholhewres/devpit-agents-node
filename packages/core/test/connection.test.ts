@@ -262,6 +262,32 @@ describe("queue and timers", () => {
     expect(delivered()).toEqual([0, 9]);
   });
 
+  test("a backlog goes out in slices, in order, with what is said meanwhile after it", async () => {
+    cloud = new FakeCloud();
+    connect(cloud);
+    const say = (i: number) =>
+      conn?.send({
+        v: 1,
+        type: "turn.event",
+        turnId: "t1",
+        seq: i,
+        event: { kind: "text_delta", text: "x" },
+      });
+    for (let i = 0; i < 100; i++) say(i);
+    await until(() => conn?.online === true);
+    say(100);
+    await sleep(30);
+    const seqs = () => cloud?.messages("turn.event").map((m) => m.seq) ?? [];
+    // The cloud drops a connection that has 64 waiting.
+    expect(seqs()).toHaveLength(32);
+    await until(() => seqs().length === 101);
+    expect(seqs()).toEqual(Array.from({ length: 101 }, (_, i) => i));
+    // Stopped with some still waiting: they go out with it.
+    for (let i = 101; i < 141; i++) say(i);
+    conn?.stop();
+    await until(() => seqs().length === 141);
+  });
+
   test("one message larger than the whole queue is dropped alone", async () => {
     let hello: string | undefined;
     cloud = new FakeCloud({

@@ -1287,3 +1287,7 @@ ADRs in `docs/adr/`. Newest last.
     changes, so an idle node writes nothing.
   - Under 200 MB of free disk new work is refused with `disk_full`, not held:
     room there does not come back by itself, as memory does.
+  - What the node sends goes out 32 messages at a time, 100 ms apart. After a
+    long time offline the whole backlog went at once, the cloud closed the
+    connection, and the backlog was lost with it.
+  - The Anchored the node starts ends after 10 idle minutes.

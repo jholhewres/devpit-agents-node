@@ -60,6 +60,12 @@ const defaultFactory: SocketFactory = (url, headers) =>
 const nextId = () => `n${crypto.randomUUID().replaceAll("-", "")}`;
 
 const QUEUE_BYTES = 8 * 1024 * 1024;
+/**
+ * Sent at once at most, then a pause. The cloud writes down what it gets one
+ * message after the other, and drops a connection that has 64 waiting.
+ */
+const SLICE = 32;
+const SLICE_MS = 100;
 /** Frames this far past the message limit close the socket instead of being dropped. */
 const FRAME_CEILING = 4 * MAX_MESSAGE_BYTES;
 
@@ -71,9 +77,12 @@ const FRAME_CEILING = 4 * MAX_MESSAGE_BYTES;
 export class Connection {
   private socket: WebSocket | undefined;
   private state: ConnectionState = { kind: "idle" };
-  /** Encoded while offline, so the byte ceiling counts what will be sent. */
+  /** What waits to go out, offline or past a slice: encoded, so the ceiling counts what will be sent. */
   private queue: { id?: string; data: string }[] = [];
   private queuedBytes = 0;
+  /** How many of this slice went out, and what ends it. */
+  private sent = 0;
+  private pause: ReturnType<typeof setTimeout> | undefined;
   private pending = new Map<string, Pending>();
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -103,6 +112,10 @@ export class Connection {
   }
 
   stop(): void {
+    // What waits for the next slice goes out with it: there is no later.
+    this.endSlice();
+    if (this.online) this.flush();
+    this.endSlice();
     this.setState({ kind: "stopped" });
     this.clearTimers();
     for (const [id, pending] of this.pending) {
@@ -123,10 +136,6 @@ export class Connection {
       this.log.warn("dropped a message over the size limit", { type: message.type });
       return false;
     }
-    if (this.online && this.socket) {
-      this.socket.send(data);
-      return true;
-    }
     const limit = this.options.queueLimit ?? 1000;
     const byteLimit = this.options.queueBytes ?? QUEUE_BYTES;
     // One message larger than the whole ceiling is dropped alone, not the backlog with it.
@@ -136,6 +145,7 @@ export class Connection {
     }
     this.queue.push({ ...(message.id ? { id: message.id } : {}), data });
     this.queuedBytes += data.length;
+    if (this.online) this.flush();
     let dropped = 0;
     while (this.queue.length > limit || this.queuedBytes > byteLimit) {
       const oldest = this.queue.shift();
@@ -255,6 +265,7 @@ export class Connection {
           this.heartbeatMs = message.heartbeatSec * 1000;
           this.armDeadTimer(this.deadAfterMs());
           // The backlog goes first; whatever the callbacks send comes after it.
+          this.endSlice();
           this.flush();
           this.setState({ kind: "online", nodeId: message.nodeId, accountId: message.accountId });
           this.log.info("connected", { nodeId: message.nodeId });
@@ -308,6 +319,7 @@ export class Connection {
     socket.onclose = (event) => {
       if (socket !== this.socket) return;
       this.socket = undefined;
+      this.endSlice();
       if (this.deadTimer) clearTimeout(this.deadTimer);
       if (this.state.kind === "stopped" || this.state.kind === "refused") return;
       this.log.warn("connection closed", { code: event.code });
@@ -323,11 +335,26 @@ export class Connection {
     }, ms);
   }
 
+  /** Sends what waits, in order, a slice at a time. */
   private flush(): void {
-    const queued = this.queue;
-    this.queue = [];
-    this.queuedBytes = 0;
-    for (const { data } of queued) this.socket?.send(data);
+    while (this.sent < SLICE) {
+      const next = this.queue.shift();
+      if (!next) break;
+      this.queuedBytes -= next.data.length;
+      this.socket?.send(next.data);
+      this.sent++;
+    }
+    if (!this.sent) return;
+    this.pause ??= setTimeout(() => {
+      this.endSlice();
+      if (this.online) this.flush();
+    }, SLICE_MS);
+  }
+
+  private endSlice(): void {
+    clearTimeout(this.pause);
+    this.pause = undefined;
+    this.sent = 0;
   }
 
   private scheduleReconnect(): void {

@@ -59,6 +59,8 @@
 - When tmux stops answering, the node goes on and says so, and takes its sessions
   up again when tmux answers.
 - With the disk full nothing new starts, and the reason is given.
+- After a long time offline, what waited reaches the web: sent all at once it
+  made the cloud drop the connection, and was lost.
 
 ## 0.2.0
 
