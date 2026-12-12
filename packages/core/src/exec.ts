@@ -53,6 +53,24 @@ async function readCapped(
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
+/** `run`, with at most `most` commands at once; the rest wait their turn. */
+export function limited(run: Exec, most: number): Exec {
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  return async (cmd, options) => {
+    if (running >= most) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running++;
+    try {
+      return await run(cmd, options);
+    } finally {
+      // Its place goes straight to the next one.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
 /** Runs a command without a shell; each output stream is bounded and the process killed on timeout. */
 export const exec: Exec = async (cmd, options = {}) => {
   const proc = Bun.spawn(cmd, {

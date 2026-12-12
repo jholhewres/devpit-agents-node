@@ -171,6 +171,9 @@ export async function features(
     }),
     ...(ctx.config.mcpPort !== undefined ? { port: ctx.config.mcpPort } : {}),
   });
+  const clock = new Clock(undefined, (error) =>
+    logger.error("a timer failed", { error: error.message }),
+  );
   const found = anchoredBin(ctx);
   // Anchored keeps scopes apart by git root; without git it would pool them.
   const git = Bun.which("git", { PATH: ctx.env.PATH ?? "" });
@@ -182,6 +185,7 @@ export async function features(
       ? new AnchoredBackend(bin, join(ctx.paths.memory, "anchored-home"), logger, {
           env: ctx.env,
           personalHome: ctx.env.HOME || homedir(),
+          clock,
         })
       : new InMemoryBackend(),
     dir: ctx.paths.memory,
@@ -200,9 +204,6 @@ export async function features(
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
   const cliServers = new CliServers({ bin: claudeBin, env: childEnv(ctx.env), logger });
   const sources = new SettingSources(ctx.paths.sources);
-  const clock = new Clock(undefined, (error) =>
-    logger.error("a timer failed", { error: error.message }),
-  );
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
   const resources = new Resources(undefined, () => freeNow(ctx.paths.home));

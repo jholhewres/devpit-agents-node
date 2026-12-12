@@ -9,7 +9,7 @@ import {
   repoState,
 } from "@devpit/protocol";
 import { within } from "./allowlist.ts";
-import { exec as defaultExec, type Exec, type ExecResult } from "./exec.ts";
+import { exec as defaultExec, type Exec, type ExecResult, limited } from "./exec.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import { flatten } from "./mcp/data.ts";
 import type { DevpitNode } from "./node.ts";
@@ -71,6 +71,8 @@ const OBJECTS = [
   "pack",
 ];
 
+/** Programs run at once at most, however many folders are read. */
+const PROGRAMS = 8;
 /** Refusals logged about one folder at most this often. */
 const LOG_MS = 60_000;
 /** And about this many folders in that time. */
@@ -152,7 +154,10 @@ export class Repositories {
   private readonly told = new Set<string>();
   private readonly logged = new Map<string, number>();
 
+  private readonly exec: Exec;
+
   constructor(private readonly options: RepositoriesOptions) {
+    this.exec = limited(options.exec ?? defaultExec, PROGRAMS);
     this.log = options.logger ?? silentLogger;
     options.node.on("repo.query", (query) => this.answer(query));
   }
@@ -457,10 +462,6 @@ export class Repositories {
     } catch {
       return undefined;
     }
-  }
-
-  private get exec(): Exec {
-    return this.options.exec ?? defaultExec;
   }
 
   /** The node's environment without what would point a program somewhere else. */

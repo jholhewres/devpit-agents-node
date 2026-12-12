@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, watch as watchFolder } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
@@ -77,6 +77,7 @@ import {
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
 import type { Pane, Tmux } from "./tmux.ts";
+import { lastReplies } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Whether a name in the sessions' folder may be a session's: programs can put others there. */
@@ -1676,27 +1677,7 @@ export class Sessions {
     // Looked at again: whatever runs in the session can put another file there.
     const file = s.transcript && (await this.conversationFile(s.transcript, s.start.sessionId));
     if (!file || file !== s.transcript) return [];
-    let text: string;
-    try {
-      text = await readFile(file, "utf8");
-    } catch {
-      return [];
-    }
-    const out: string[] = [];
-    for (const line of text.split("\n").reverse()) {
-      if (out.length >= limit) break;
-      try {
-        const entry = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
-        if (entry.type !== "assistant" || !Array.isArray(entry.message?.content)) continue;
-        const parts = (entry.message.content as { type?: string; text?: string }[])
-          .filter((p) => p.type === "text" && typeof p.text === "string")
-          .map((p) => p.text as string);
-        if (parts.length) out.push(parts.join("\n").slice(0, 8000));
-      } catch {
-        // Not a JSON line.
-      }
-    }
-    return out.reverse();
+    return lastReplies(file, limit).catch(() => []);
   }
 
   async stop(sessionId: string, reason?: SessionStop["reason"]): Promise<void> {

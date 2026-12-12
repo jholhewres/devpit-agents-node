@@ -3,6 +3,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AnchoredBackend,
+  Clock,
   InMemoryBackend,
   McpServer,
   Memory,
@@ -11,6 +12,7 @@ import {
 } from "@devpit/node-core";
 import type { MemoryCategory } from "@devpit/protocol";
 import { fakeBin } from "./fake-bin.ts";
+import { FakeTime } from "./fake-time.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -294,6 +296,7 @@ describe("the Anchored sidecar, against a fake `anchored serve`", () => {
   const FAKE = `
 const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
 require("node:fs").writeFileSync(process.env.HOME + "/env.json", JSON.stringify(Object.keys(process.env)));
+require("node:fs").appendFileSync(process.env.HOME + "/starts", "+");
 let buf = "";
 process.stdin.on("data", (d) => {
   buf += d;
@@ -321,6 +324,7 @@ process.stdin.on("data", (d) => {
       `exec "${process.execPath}" "${script}"`,
     );
     const own = join(home.home, "anchored-home");
+    const time = new FakeTime();
     const backend = new AnchoredBackend(bin, own, undefined, {
       env: {
         PATH: process.env.PATH,
@@ -329,6 +333,7 @@ process.stdin.on("data", (d) => {
         SECRET_TOKEN: "x",
       },
       personalHome: join(home.home, "personal"),
+      clock: new Clock(time),
     });
     try {
       expect(await backend.save(join(home.home, "scope"), "hello", "fact")).toBe(
@@ -340,6 +345,15 @@ process.stdin.on("data", (d) => {
       expect(env).not.toContain("ANCHORED_REMOTE");
       expect(env).not.toContain("SECRET_TOKEN");
       expect(env).toContain("HOME");
+      // With nothing asked of it for a while it ends, and the next call starts it again.
+      const started = () => Bun.file(join(own, "starts")).text();
+      expect(await started()).toBe("+");
+      time.advance(9 * 60_000);
+      await backend.save(join(home.home, "scope"), "hello", "fact");
+      expect(await started()).toBe("+");
+      time.advance(10 * 60_000 + 1);
+      await backend.save(join(home.home, "scope"), "hello", "fact");
+      expect(await started()).toBe("++");
       // A sidecar that dies fails the call in flight instead of hanging it.
       await expect(backend.save(join(home.home, "scope"), "CRASH", "fact")).rejects.toThrow(
         "anchored exited",

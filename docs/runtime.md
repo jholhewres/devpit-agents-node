@@ -258,9 +258,9 @@ parse and a process that can itself hang.
 
 ## The main thread
 
-- **Transcripts** are read from the end, or from the last offset, in pieces of
-  64 KB and at most 256 KB a turn of the loop (under 2 ms of parsing). Today
-  `session.read` reads the whole file.
+- **Transcripts** are read from the end in pieces of 64 KB, and only as far back
+  as the replies asked for, 32 MB at most (built). Nothing follows one as it
+  grows, so no offset is kept.
 - **A job that must read a whole large file** (a NanoBot over a history,
   hashing, compression) runs in one Bun worker. The worker starts with the
   first job, takes one at a time and ends after 60 idle seconds. Nothing in
@@ -279,12 +279,15 @@ Tests pass a clock of their own, which is how 24 hours pass in minutes.
 
 ## Output
 
-- Text of a turn goes out at most every 50 ms, or at 4 KB (today 100 ms, with
-  no size rule).
+- Text of a turn goes out every 100 ms at most (built), not 50: the cloud writes
+  each piece down before the next, and 10 turns at 50 ms would send it 200 a
+  second.
 - A tool's output is cut to its head and tail; whole only when asked for.
 - Offline, what waits for the cloud is bounded: 8 M characters, oldest dropped
-  first (built). Reconnecting sends it in slices, so the batch does not hold
-  the loop.
+  first (built).
+- The node sends 32 messages at once at most, then pauses until 100 ms have
+  passed (built). Whole, a backlog of 200 had the cloud drop the connection: it
+  takes 64 waiting. Measured against its own server, 1000 go through in 3.2 s.
 
 ## The helpers
 

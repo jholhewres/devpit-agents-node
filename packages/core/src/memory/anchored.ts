@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { MemoryCategory } from "@devpit/protocol";
 import { lines } from "../claude/stream.ts";
+import { type Alarm, Clock } from "../clock.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { MemoryBackend, MemoryHit } from "./backend.ts";
 
@@ -22,7 +23,12 @@ export type AnchoredOptions = {
   personalHome?: string;
   /** How long one call may take. */
   timeoutMs?: number;
+  /** How long it stays after its last call; the next one starts it again. */
+  idleMs?: number;
+  clock?: Clock;
 };
+
+const IDLE_MS = 10 * 60_000;
 
 const decode = (s: string) =>
   s
@@ -43,6 +49,8 @@ export class AnchoredBackend implements MemoryBackend {
   private pending = new Map<number, Pending>();
   private nextId = 1;
   private ready: Promise<void> | undefined;
+  private idle: Alarm | undefined;
+  private readonly clock: Clock;
   private readonly log: Logger;
 
   constructor(
@@ -52,6 +60,7 @@ export class AnchoredBackend implements MemoryBackend {
     private readonly options: AnchoredOptions = {},
   ) {
     this.log = logger ?? silentLogger;
+    this.clock = options.clock ?? new Clock();
   }
 
   private shareModels(): void {
@@ -156,14 +165,25 @@ export class AnchoredBackend implements MemoryBackend {
   }
 
   private async tool(name: string, args: Record<string, unknown>): Promise<string> {
+    this.idle?.cancel();
     await this.start();
-    const result = (await this.rpc("tools/call", { name, arguments: args })) as {
+    const result = (await this.rpc("tools/call", { name, arguments: args }).finally(() =>
+      this.rest(),
+    )) as {
       content?: { text?: string }[];
       isError?: boolean;
     };
     const text = (result.content ?? []).map((c) => c.text ?? "").join("\n");
     if (result.isError) throw new Error(text.slice(0, 200) || `${name} failed`);
     return text;
+  }
+
+  /** With nothing asked of it for a while it is ended: it holds tens of MB only to wait. */
+  private rest(): void {
+    this.idle?.cancel();
+    this.idle = this.clock.after(this.options.idleMs ?? IDLE_MS, () => {
+      if (!this.pending.size) this.close();
+    });
   }
 
   async save(scopeDir: string, content: string, category: MemoryCategory): Promise<string> {
@@ -214,6 +234,7 @@ export class AnchoredBackend implements MemoryBackend {
   }
 
   close(): void {
+    this.idle?.cancel();
     const proc = this.proc;
     this.proc = undefined;
     this.ready = undefined;

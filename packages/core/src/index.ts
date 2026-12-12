@@ -53,6 +53,7 @@ export * from "./sessions/terminal.ts";
 export * from "./sessions/terminal-input.ts";
 export * from "./sessions/text.ts";
 export * from "./sessions/tmux.ts";
+export * from "./sessions/transcript.ts";
 export * from "./settings.ts";
 export * from "./state.ts";
 export * from "./supervisor.ts";
