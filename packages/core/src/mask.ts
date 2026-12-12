@@ -135,36 +135,66 @@ function* linesOfKeys(text: string): Generator<Span> {
 const PLAIN =
   /^(?:|true|false|null|undefined|none|yes|no|on|off|required|string|number|boolean|unknown|any|void|never|object|new|await|async|typeof|function|(?:this|self|process\.env|import\.meta\.env)\.\w+|\d{1,4}|\$\w+|\$\{\w+\}|(?:\.{1,2}|~)\/.*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
 
-type Value = { from: number; to: number; end: number };
+/** A variable as a shell names it: in single quotes anything else after a `$` is the value itself. */
+const VARIABLE = /^\$(?:[A-Z_]+|\{[A-Z_]+\})$/;
+
+/** A value's text, where what it was written with ends, and whether that was in quotes. */
+type Value = { from: number; to: number; end: number; quoted?: true };
 const nothing = (at: number): Value => ({ from: at, to: at, end: at });
 
-/** Whether the quote at `at` ends what its line began: `grep "password=" file`. */
-function closes(text: string, at: number, quote: string): boolean {
-  if (/[^\s),;\]}]/.test(text[at + 1] ?? "")) return false;
-  const before = text.slice(Math.max(0, at - 2000), at);
-  return before.slice(before.lastIndexOf("\n") + 1).split(quote).length % 2 === 0;
+/**
+ * The quote a place in a text is inside of, as a shell reads its line; asked
+ * of places in order. What lines before it left open is not known: a text may
+ * be a part of a file.
+ */
+function quotesOf(text: string): (at: number) => string {
+  let pos = 0;
+  let inside = "";
+  let escapes = true;
+  return (at) => {
+    for (; pos < at; pos++) {
+      const c = text[pos] as string;
+      if (c === "\n") [inside, escapes] = ["", true];
+      else if (c === "\\" && escapes) pos++;
+      else if (c === inside) [inside, escapes] = ["", true];
+      else if (!inside && (c === "'" || c === '"'))
+        [inside, escapes] = [c, c === '"' || text[pos - 1] === "$"];
+    }
+    return inside;
+  };
 }
 
 /**
- * The value that starts at `at`, without its quotes. It ends where a command
- * would start (`$(cmd)`, a backtick, an operator): the operator must see what
- * runs. Nothing for another variable, or a call in a program's text.
+ * The value that starts at `at`, without its quotes; `outer` is the quote it is
+ * inside of, and `assigned` says a `=` is before it. It ends where a shell would
+ * run something (`$(cmd)`, a backtick, an operator). Nothing for another
+ * variable, or a call in a program's text.
  */
-function valueAt(text: string, at: number): Value {
-  const [open = "", quote = ""] = /^\\{0,3}(["'])/.exec(text.slice(at, at + 4)) ?? [];
-  if (open) {
-    if (open === quote && closes(text, at, quote)) return nothing(at + 1);
-    const from = at + open.length;
+function valueAt(text: string, start: number, outer: string, assigned: boolean): Value {
+  const [open = "", signs = "", quote = ""] =
+    /^(\$?\\{0,3})(["'])/.exec(text.slice(start, start + 5)) ?? [];
+  const escaped = signs.replace("$", "").length % 2 === 1;
+  // `grep "password=" file`: it ends what was open before the name.
+  const ends = quote !== "" && quote === outer && (outer === "'" || !escaped);
+  // `NAME=\"`, outside any quote: a sign of the value like another.
+  const sign = escaped && !outer && assigned;
+  if (open && !ends && !sign) {
+    const from = start + open.length;
+    const close = open.replace("$", "");
     let to = from;
     for (; to < text.length && text[to] !== "\n"; to++) {
-      if (text.startsWith(open, to)) return { from, to, end: to + open.length };
+      if (text.startsWith(close, to)) return { from, to, end: to + close.length, quoted: true };
       if (text[to] === quote) break;
+      // What it is all inside of ends here.
+      if (text[to] === outer) break;
       if (quote === '"' && (text[to] === "`" || text.startsWith("$(", to))) break;
-      if (open === '"' && text[to] === "\\") to++;
+      const escapes = open === '"' || open[0] === "$" || outer === '"';
+      if (escapes && text[to] === "\\" && !(outer === "'" && text[to + 1] === outer)) to++;
     }
     to = Math.min(to, text.length);
-    return { from, to, end: to };
+    return { from, to, end: to, quoted: true };
   }
+  const at = start + open.length;
   if (text[at] === "$") return nothing(at);
   // `token={token}`, `{name: …}`: a program's text, unless it looks like a secret.
   if (
@@ -175,13 +205,34 @@ function valueAt(text: string, at: number): Value {
   let end = at;
   while (end < text.length && !/[\s"'`;&|<>()]/.test(text[end] as string)) {
     if (text[end] === "$" && text[end + 1] === "(") break;
-    // A sign after a `\` is a part of the word.
-    end += text[end] === "\\" && /[;&|<>() ]/.test(text[end + 1] ?? "") ? 2 : 1;
+    end++;
   }
-  if (text[end] === "(") return nothing(end);
+  if (text[end] === "(" && text[end - 1] !== "\\") return { from: at, to: at, end };
   let to = end;
   while (to > at && /[,{}\]\\]/.test(text[to - 1] as string)) to--;
-  return /\w/.test(text.slice(at, to)) ? { from: at, to, end } : nothing(end);
+  return /\w/.test(text.slice(at, to)) ? { from: at, to, end } : { from: at, to: at, end };
+}
+
+/** One quote from its start to its end, as a shell reads it. */
+const QUOTED = /^(?:\$?"(?:\\.|[^"\\])*"|\$'(?:\\.|[^'\\])*'|'[^']*')/;
+
+/**
+ * Where a word that has come to `end` ends, as a shell reads it: it goes on
+ * with a sign after a `\`, and with one more quote. Not past some hundreds of
+ * characters, or a text of nothing else would be read again at each name.
+ */
+function wordEnd(text: string, end: number, outer: string): number {
+  for (let at = end; ; ) {
+    const rest = text.slice(at, at + 400);
+    const [quoted = ""] = QUOTED.exec(rest) ?? [];
+    const quote = quoted.at(-1);
+    const more =
+      (quote !== outer && quoted) ||
+      /^\\[^\n]/.exec(rest)?.[0] ||
+      (at > end && /^[^\s"'`;&|<>()\\$]+/.exec(rest)?.[0]);
+    if (!more || at - end > 400) return at;
+    at += more.length;
+  }
 }
 
 /** In order, those that touch made one. */
@@ -203,67 +254,135 @@ const looksSecret = (part: string) =>
     /[a-z]/.test(part)) ||
   /^[A-Za-z0-9+=_]{24,}$/.test(part);
 
-/**
- * What is hidden of a span with more than one word in it, or with a command's
- * signs: the words that look like a secret and, unless it reads as `commands`,
- * the first.
- */
-function* wordsOf(text: string, [from, to]: Span, commands: boolean): Generator<Span> {
-  const parts = [...text.slice(from, to).matchAll(/(?:[^\s;&|<>()`$]|\$(?!\())+/g)];
-  for (const [i, { index, 0: part }] of parts.entries())
-    if (part.length === to - from || (!commands && i === 0) || looksSecret(part))
+/** What is hidden of a password before an `@` or after a `user:`: its first word, and what looks like a secret. */
+function* wordsOf(text: string, [from, to]: Span): Generator<Span> {
+  for (const { index, 0: part } of text.slice(from, to).matchAll(/(?:[^\s;&|<>()`$]|\$(?!\())+/g))
+    if (index === 0 || part.length === to - from || looksSecret(part))
       yield [from + index, from + index + part.length];
 }
 
-/** A word that calls something, or has a command's output in it: `name(a)`, `name(a,`, `$(cmd)`. */
-const CALLS = /^[$\w.]*\((?:$|["'`[{]|\S*(?:\)(?!\w)|,$))|\$\(\S*\)|`\S*`/;
+/** After one of these a shell runs what comes, or writes to it. */
+const SIGNS = /[;&|<>`]|\$\(/;
+/** A word as a shell runs it: `npx`, `python3`, `-c`. */
+const PROGRAM = /^(?:-.*|[a-z][a-z_-]*\d{0,2})$/;
+
+/** Whether a word has a command's output in it: `$(cmd)`, or a pair of backticks. */
+function runsWithin(word: string): boolean {
+  const at = word.indexOf("$(");
+  return (at >= 0 && word.lastIndexOf(")") > at) || word.indexOf("`") !== word.lastIndexOf("`");
+}
+
+/** Whether a word reads as a program's call: `name(a)`, `name(a,`, `name("a`. */
+function calls(word: string): boolean {
+  const open = /^[$\w.]*\(/.exec(word)?.[0].length;
+  const given = word.slice(open);
+  return open !== undefined && (!given || /^["'`[{]|\)(?!\w)|,$/.test(given));
+}
 
 /**
- * In a file, a sign that would end a value for a shell may be a part of it:
- * what looks like a secret in the rest of the word that starts at `at`. Short
- * parts too, unless the value was `whole` or the word calls something; one
- * that a shell would run has to look the more like a password.
+ * What is hidden, in a file, of a value with a shell's signs in it. They may be
+ * a part of the password or end it, and then what comes after runs: that has to
+ * be read, so there only what no program, path or flag looks like is hidden.
+ * `first`: the part it starts with is hidden whatever it looks like, or is
+ * `glued` to what was, or `runs` too. `loose`: so are short parts, as no command and no call is in it.
  */
-function* pastSigns(text: string, at: number, whole: boolean): Generator<Span> {
-  const word = /^\S*/.exec(text.slice(at, at + 400))?.[0] ?? "";
-  const short = !whole && !CALLS.test(word);
-  for (const { index, 0: part } of word.matchAll(/[^"'`;&|<>(),{}\\]+/g)) {
-    if (!/\d/.test(part)) continue;
-    const runs = /(?:[;&|`<>]|\$\()$/.test(word.slice(Math.max(0, index - 2), index));
-    const odd = /^[^-/.][^/.]{2,}$/.test(part) && /[a-z]/i.test(part);
-    const mixed = /[a-z]/.test(part) && /[A-Z]/.test(part);
-    if (looksSecret(part) || (short && odd && (mixed || !runs)))
-      yield [at + index, at + index + part.length];
+function* amongSigns(
+  text: string,
+  from: number,
+  to: number,
+  { first, loose }: { first?: "hidden" | "glued" | "runs" | undefined; loose: boolean },
+): Generator<Span> {
+  const all = text.slice(from, to);
+  if (first !== "hidden" && !/\d/.test(all)) return;
+  let last = 0;
+  let runs = first === "runs";
+  // Whether it is still the word the value began: nothing in it runs, whatever it looks like.
+  let same = first === "glued" || first === "hidden";
+  for (const { index, 0: part } of all.matchAll(/[^\s"'`;&|<>(),{}\\]+/g)) {
+    runs ||= /[\s;&|<>`]/.test(all.slice(last, index)) || all.startsWith("$(", index - 2);
+    same &&= !runs;
+    last = index + part.length;
+    const odd =
+      (same || /^[^/.]{3,}$/.test(part)) &&
+      /\d/.test(part) &&
+      /[a-z]/i.test(part) &&
+      !/^\$\w+$/.test(part) &&
+      !all.startsWith("${", index - 2);
+    if (
+      (first === "hidden" && index === 0) ||
+      (/\d/.test(part) && looksSecret(part)) ||
+      (loose && odd && !(runs && PROGRAM.test(part.replace(/\$.*/, ""))))
+    )
+      yield [from + index, from + last];
   }
 }
 
-/** Whether a value under a secret's name reads as commands: `"curl x | sh"`. */
-const readsAsCommand = (held: string) => /\s/.test(held) && /[|;`]|&&|\$\(/.test(held);
+/** `NAME=` as an environment is written: what comes after is no program's text. */
+const ASSIGNED = /(?:^|[^\w$.])[A-Z][A-Z0-9_]*=$/;
+/** `NAME= x`: a shell runs the `x`; a settings file may mean the value. */
+const APART = /\w["']?=(?:\\\r?\n)?[ \t]+$/;
+
+/** What is hidden, in a file, of what stands at `at` after the secret's name that `before` ends in. */
+function* inFile(
+  text: string,
+  at: number,
+  { before, outer, value, plain }: { before: string; outer: string; value: Value; plain: boolean },
+): Generator<Span> {
+  const { from, to, end, quoted } = value;
+  const held = text.slice(from, to);
+  const word = /^(?:\\ |\S)*/.exec(text.slice(at, at + 200))?.[0] ?? "";
+  // Quoted, and the word ends with the quote: what comes after is something else.
+  const whole = quoted && end > to && !/[\w"'\\$`(]/.test(text[end] ?? "");
+  const till = whole ? to : Math.max(to, at + word.length, quoted ? wordEnd(text, end, outer) : 0);
+  const code = calls(word) && !ASSIGNED.test(text.slice(Math.max(0, at - 80), at));
+  const loose = !runsWithin(held) && !runsWithin(word) && !code;
+  if (APART.test(before) && !plain) {
+    const alone = /^[ \t]*(?:,|\r?\n|$)/.test(text.slice(end, end + 200));
+    const named = /[/.\s]/.test(held) || !(alone && (quoted || /\d/.test(held)));
+    yield* amongSigns(text, from, till, { first: named ? "runs" : "hidden", loose });
+  } else if (plain || !(SIGNS.test(held) || /^\s/.test(held))) {
+    if (!plain) yield [from, to] as Span;
+    yield* amongSigns(text, to, till, { first: to > from ? "glued" : undefined, loose });
+  } else {
+    // `"curl x | sh"`, `"./x;y"`: there are words, or a path, before the sign.
+    const head = held.slice(0, held.search(SIGNS));
+    const command = /\s|^[~.]{0,2}\/|^[a-z_.-]+\/[a-z_./-]+$/.test(head);
+    yield* amongSigns(text, from, till, { first: command ? "runs" : "hidden", loose });
+  }
+}
 
 /** Where secrets are in a text, by their look and by what comes before them. */
 function* secretsOf(text: string, command: boolean): Generator<Span> {
   for (const m of text.matchAll(KNOWN)) yield [m.index, m.index + m[0].length];
   yield* linesOfKeys(text);
   for (const span of passwordsInAddresses(text))
-    if (!PLAIN.test(text.slice(...span))) yield* wordsOf(text, span, false);
+    if (!PLAIN.test(text.slice(...span))) yield* wordsOf(text, span);
   for (const part of PARTS)
     for (const { index, 1: before = "", 2: held = "" } of text.matchAll(part)) {
       const at = index + before.length;
-      if (!PLAIN.test(held)) yield* wordsOf(text, [at, at + held.length], false);
+      if (!PLAIN.test(held)) yield* wordsOf(text, [at, at + held.length]);
     }
   for (const before of BEFORE_VALUE) {
     before.lastIndex = 0;
+    const quoteAt = quotesOf(text);
     for (let m = before.exec(text); m; m = before.exec(text)) {
       const at = before.lastIndex;
-      const { from, to, end } = valueAt(text, at);
-      const held = text.slice(from, to);
-      if (!PLAIN.test(held) && !(/^pwd$/i.test(m[1] ?? "") && /^[~/]/.test(held)))
-        yield* !command && readsAsCommand(held)
-          ? wordsOf(text, [from, to], true)
-          : [[from, to] as Span];
-      // Quoted, and up to its closing quote: what comes after is something else.
-      if (!command) yield* pastSigns(text, at, from > at && end > to);
-      before.lastIndex = Math.max(at, end);
+      const outer = quoteAt(at);
+      const value = valueAt(text, at, outer, /=(?:\\\r?\n)?[ \t]*$/.test(m[0]));
+      const held = text.slice(value.from, value.to);
+      const literal = held[0] === "$" && text[value.from - 1] === "'" && !VARIABLE.test(held);
+      const plain =
+        (PLAIN.test(held) && !literal) || (/^pwd$/i.test(m[1] ?? "") && /^[~/]/.test(held));
+      if (!command) yield* inFile(text, at, { before: m[0], outer, value, plain });
+      else {
+        // Told whole or not at all, so what is in doubt is a secret.
+        const told = value.quoted ? value.end : value.to;
+        const tail = text.slice(told, wordEnd(text, told, outer));
+        // Not for `"$DIR"/file`.
+        const more = /\w/.test(tail) && !/^[/.]/.test(tail);
+        if (!plain || more) yield [value.from, more ? told + tail.length : value.to];
+      }
+      before.lastIndex = Math.max(at, value.end);
     }
   }
 }
