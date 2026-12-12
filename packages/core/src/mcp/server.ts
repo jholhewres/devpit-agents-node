@@ -369,7 +369,10 @@ export class McpServer {
       }
     }
     if (url.pathname.startsWith("/hooks/")) {
-      if (via !== "unix") return new Response("not found", { status: 404 });
+      if (via !== "unix") {
+        this.refused("hook over the wrong channel");
+        return new Response("not found", { status: 404 });
+      }
       return this.hook(req, url.pathname);
     }
     const connection = CONNECTION_PATH.exec(url.pathname)?.[1];
@@ -476,11 +479,11 @@ export class McpServer {
     }
   }
 
-  /** Counts a call that waits on the cloud; a returned text says why one more may not. */
+  /** Counts a call that is not answered yet; a returned text says why one more may not wait. */
   private enter(token: string): string | undefined {
     const waiting = this.inFlight.get(token) ?? 0;
     if (waiting >= MAX_IN_FLIGHT)
-      return `Too many devpit calls are still waiting on the cloud (${MAX_IN_FLIGHT}); wait for them first.`;
+      return `Too many devpit calls are still waiting (${MAX_IN_FLIGHT}); wait for them first.`;
     this.inFlight.set(token, waiting + 1);
     return undefined;
   }
@@ -645,17 +648,18 @@ export class McpServer {
         });
         return errorOutcome(reason, code);
       }
-      if (TOOLS[name].local) {
-        const handler = this.local.get(name);
-        if (!handler) return errorOutcome(`${name} is not available on this node.`, "unavailable");
-        return await handler(args, identity);
-      }
+      const local = TOOLS[name].local;
+      const handler = this.local.get(name);
+      if (local && !handler)
+        return errorOutcome(`${name} is not available on this node.`, "unavailable");
+      // The node's own too: they wait on tmux, whose queue the operator's screens share.
       const busy = this.enter(token);
       if (busy) {
         this.refused("too many calls in flight", { tool: name, ...caller(identity) });
         return errorOutcome(busy, "busy");
       }
       try {
+        if (local && handler) return await handler(args, identity);
         return await this.options.forward(
           { identity, tool: name, args },
           this.options.timeoutMs ?? 60_000,

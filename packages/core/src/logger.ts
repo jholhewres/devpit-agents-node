@@ -18,6 +18,14 @@ export const silentLogger: Logger = {
 const LEVELS = ["debug", "info", "warn", "error"] as const;
 type Level = (typeof LEVELS)[number];
 
+/** What a terminal would act on, or would not show: told as its code. JSON leaves most of it as it is. */
+const plain = (text: string) =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
+    [...Array(c.length).keys()]
+      .map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`)
+      .join(""),
+  );
+
 /** One line per event on stderr, for the user service's journal. */
 export function streamLogger(
   write: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
@@ -32,7 +40,7 @@ export function streamLogger(
           .map(([k, v]) => ` ${k}=${JSON.stringify(v)}`)
           .join("")
       : "";
-    write(`${new Date().toISOString()} ${level} ${message}${extra}`);
+    write(`${new Date().toISOString()} ${level} ${plain(`${message}${extra}`)}`);
   };
   return { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") };
 }

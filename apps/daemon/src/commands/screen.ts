@@ -1,6 +1,9 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { writePrivateFile } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
-import { type Screen, type ScreenOptions, startScreen } from "../screen/server.ts";
+import { OPEN_MS, type Screen, type ScreenOptions, startScreen } from "../screen/server.ts";
 
 /** Opens a link with the desktop's own browser; false where there is none to ask. */
 function openLink(ctx: CommandContext, url: string): boolean {
@@ -9,6 +12,26 @@ function openLink(ctx: CommandContext, url: string): boolean {
   if (!bin) return false;
   Bun.spawn([bin, url], { env: ctx.env, stdio: ["ignore", "ignore", "ignore"] }).unref();
   return true;
+}
+
+/**
+ * Opens the page in the browser; `forget` takes away what that left. Every
+ * account here can read a program's arguments. On Linux the page sees whose
+ * connection it has; where it cannot, the link goes in a file only this
+ * account reads.
+ */
+async function openPage(
+  ctx: CommandContext,
+  screen: Screen,
+): Promise<{ opened: boolean; forget: () => Promise<void> }> {
+  const link = screen.openLink();
+  if (process.platform === "linux") return { opened: openLink(ctx, link), forget: async () => {} };
+  const file = join(ctx.paths.home, "open.html");
+  const page = `<!doctype html><meta http-equiv="refresh" content="0;url=${link}"><a href="${link}">devpit-node</a>\n`;
+  await writePrivateFile(file, page);
+  const forget = () => rm(file, { force: true });
+  setTimeout(() => void forget().catch(() => {}), OPEN_MS).unref();
+  return { opened: openLink(ctx, file), forget };
 }
 
 /** Serves the local page until Ctrl-C, or until nobody uses it. */
@@ -31,10 +54,11 @@ export async function serveScreen(
   process.once("SIGTERM", stop);
   ctx.out(`This node's page, for this computer only: ${screen.url}`);
   ctx.out("It closes with Ctrl-C, or 15 minutes after you leave it.");
-  // Not the link above: every account here can read a program's arguments.
-  if (open && !openLink(ctx, screen.openLink())) ctx.err("No browser to open here: use the link.");
+  const page = open ? await openPage(ctx, screen) : undefined;
+  if (page && !page.opened) ctx.err("No browser to open here: use the link.");
   started?.(screen);
   await screen.closed;
+  await page?.forget();
   process.off("SIGINT", stop);
   process.off("SIGTERM", stop);
   return 0;

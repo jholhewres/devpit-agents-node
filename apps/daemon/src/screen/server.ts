@@ -14,7 +14,7 @@ const PAGE = pageText as unknown as string;
 /** Closed by itself when no page has asked for anything this long. */
 const IDLE_MS = 15 * 60_000;
 /** How long a browser has to open its link. */
-const OPEN_MS = 2 * 60_000;
+export const OPEN_MS = 2 * 60_000;
 /** The same reason to turn requests away is told at most this often. */
 const REFUSAL_LOG_MS = 60_000;
 
@@ -229,6 +229,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
           return refuse(401, "its link was used already, or is old");
         once = undefined;
         lastSeen = Date.now();
+        options.log?.("The page was opened with its one-use link.");
         return Response.json({ token }, { headers });
       }
       if (!same(req.headers.get("authorization") ?? "", expected))
