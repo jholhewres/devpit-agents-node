@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - At `ask` and `default` a session no longer asks before it reads in another
   folder you allowed on this computer, as long as the folder is inside its
