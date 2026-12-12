@@ -33,6 +33,7 @@ import {
   turnEventMessage,
   turnStart,
 } from "./messages.ts";
+import { nanobotCancel, nanobotDone, nanobotStart } from "./nanobots.ts";
 
 /** Every message the cloud sends a node. */
 export const cloudToNode = z.discriminatedUnion("type", [
@@ -57,6 +58,8 @@ export const cloudToNode = z.discriminatedUnion("type", [
   terminalClose,
   approvalGrantMessage,
   approvalAnswer,
+  nanobotStart,
+  nanobotCancel,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -77,6 +80,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   terminalClosed,
   errorMessage,
   approvalRequest,
+  nanobotDone,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

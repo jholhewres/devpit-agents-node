@@ -40,6 +40,7 @@ Cloud → node
 | `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
 | `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. Since 1.2 the answer to an `ask` names its `questionId`: the node holds a call made with `wait` until the `ask.answer` for it, up to 10 minutes. |
+| `nanobot.start` / `nanobot.cancel` | Since 1.2, only to a node that announces `nanobots`: reason over what the cloud collected for a NanoBot (`instruction`, `fields`, `items`, `answers`, `model`), or stop. See NanoBots. |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `read-only`, `ask`, `default`, `auto` or `full`, run as the CLI's `plan`, `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). |
 | `session.answer` | Since 1.2: the operator's answer (`yes`, `yes_auto`, `no`) to the permission prompt `askId` the session waits on, taken whatever the web-typing setting. The node re-reads the screen, moves the CLI's own selection to that option and presses Enter; it never types text. Refused with `error`: `ask_closed` (no such prompt open any more, or its id is stale), `choice_not_offered`, `above_ceiling` (`yes_auto` switches to a mode past the node's ceiling), `not_operator` (`by` is not the operator, or an agent's answer lacks `onBehalfOf` or `basis`), `needs_operator` (since 1.2: an agent's answer the node does not take; the cloud asks the operator in the web). The node logs who answered and what. Since 1.2 an agent may answer for the operator (`by.kind: agent`, `onBehalfOf` the operator, `basis {kind: chat\|rule, ref}`), and the node takes it only when `devpit-node permissions assistant-answers allow` was run there, the session carries `chain: assistant`, the choice is `yes` or `no` (never `yes_auto`), and for `yes` the prompt is a plain read in the folder (an edit always goes to the operator, see ADR-0003). The node reads `action` from Claude Code's PermissionRequest hook, the exact call, bound to the dialog only when the screen shows that same command or file; otherwise the prompt is `other`. |
@@ -60,6 +61,7 @@ Node → cloud
 | `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns; since 1.2 `sessionUse`, the memory and CPU of each session's processes. |
 | `mcp.state` | Since 1.2: the MCP servers one of the node's CLIs has of its own (`cli`, `servers`: `name`, `transport`, `scope` `user`, `plugin` or `account`), as the CLI lists them, and whether the operator lets turns load them (`allowed`). At most 64, names only: never a command, an address or a credential. On connect and on change; the CLI is asked every 6 hours. |
 | `turn.event` / `turn.done` | Streamed events (`init`, since 1.2 with the MCP servers the CLI started with, their status and tools; `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. |
+| `nanobot.done` | Since 1.2: how a NanoBot's run ended (`ok`, `error`, `cancelled`), with its `outcome` (a `result` in the fields asked for, or a question to `ask`), tokens and duration. The outcome is data. |
 | `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. |
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`; since 1.2 with the `permission` level it runs at, and `ask {id, kind: "permission", options}` while the screen shows a permission dialog the node reads: a new id per prompt; `yes_auto` only for a "switch to accept edits / auto mode" option within the ceiling, never for one that saves a standing rule. A state without `ask` means no prompt is open. Since 1.2 `ask.action {kind, inScope, summary}` is the node's reading of what the prompt would let happen: `read`, `test`, `edit`, `commit`, `push`, `pr`, `deploy`, `destructive`, `production`, or `other` when unsure. |
 | `session.screen` | The screen asked for by `session.read`. |
@@ -119,6 +121,34 @@ An empty list withdraws them all; without the field nothing changes.
 The cloud's server checks every write again, and records each call (agent,
 service, tool, outcome), never its content. `turn.event` carries such a call
 with an empty `input` and an empty result.
+
+## NanoBots (since 1.2)
+
+The cloud owns a NanoBot: its schedule, what it reads, its state and what is
+done with the result. The node only reasons over the items, for a cloud it
+announced `nanobots` to.
+
+- Each run is one CLI process with the order's `model` and nothing else: no
+  tool, no MCP server, none of the operator's settings, no memory, an empty
+  folder. The node stops one whose CLI says it started with more
+  (`not_isolated`).
+- `items` (50 at most, 256 KiB of JSON) are data. `instruction` is the
+  operator's. The items of a `result` hold exactly the `fields` asked for, every
+  value a text, "" when unknown. An answer of another shape is asked for once
+  more, then is the error `bad_outcome`.
+- `ask` ends the run on the node. The cloud sends the same `runId` again with the
+  same items and one more of `answers`, every one so far in each.
+- The same `runId` with as many `answers` is the same work. While it runs the
+  node goes on; once it ended the node sends that `nanobot.done` again, for 75
+  minutes and until it restarts. So a cloud whose connection dropped, or that
+  heard nothing, sends it again.
+- A lost connection stops no run. `nanobot.cancel` does, and answers `cancelled`.
+  After 10 minutes a run ends with `timeout`.
+- The error `limit` is no end: as many wait as may, so send it again later. Two
+  run at once, and none starts while agents' turns take all their places.
+- Other errors: `cli_missing`, `cli_error`, `node_error`. No message quotes an
+  item, an answer or the CLI.
+- An agent hears of a result as input from the source `nanobot`: data.
 
 ## Pairing (ADR-0011)
 

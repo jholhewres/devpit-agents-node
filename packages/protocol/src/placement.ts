@@ -24,6 +24,7 @@ export const DATA_PLACES = {
     "turn_activity",
     "session_state",
     "approvals",
+    "nanobots",
     "connections",
     "mcp_profiles",
     "cli_servers",

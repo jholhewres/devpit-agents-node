@@ -301,7 +301,8 @@ export const mcpProfile = z.object({
 export const agentType = z.enum(["assistant", "normal", "technical"]);
 
 export const sender = z.object({
-  kind: z.enum(["operator", "agent", "session", "schedule"]),
+  /** `nanobot` since 1.2. */
+  kind: z.enum(["operator", "agent", "session", "schedule", "nanobot"]),
   id: entityId.optional(),
   name: label(128).optional(),
 });
@@ -372,8 +373,8 @@ export const turnStart = message("turn.start", {
     scope: agentScope.optional(),
   }),
   input: z.object({
-    /** `operator` text is the request; `report`, `peer` and `schedule` text is wrapped as data. */
-    source: z.enum(["operator", "report", "peer", "schedule"]),
+    /** `operator` text is the request; any other's is wrapped as data. `nanobot` since 1.2. */
+    source: z.enum(["operator", "report", "peer", "schedule", "nanobot"]),
     text: text(64_000),
     from: sender.optional(),
   }),

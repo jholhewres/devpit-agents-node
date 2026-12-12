@@ -1,5 +1,40 @@
 {
   "cloudToNode": {
+    "nanobot.start": {
+      "v": 1,
+      "type": "nanobot.start",
+      "id": "nb1",
+      "runId": "run1",
+      "nanobot": {
+        "id": "bot1",
+        "name": "Invoices"
+      },
+      "model": "haiku",
+      "instruction": "Keep only invoices due this week.",
+      "fields": [
+        {
+          "name": "amount",
+          "about": "How much, with its currency"
+        }
+      ],
+      "items": [
+        {
+          "subject": "Invoice 42",
+          "from": "billing@example.com"
+        }
+      ],
+      "answers": [
+        {
+          "question": "Include the paid ones?",
+          "answer": "No."
+        }
+      ]
+    },
+    "nanobot.cancel": {
+      "v": 1,
+      "type": "nanobot.cancel",
+      "runId": "run1"
+    },
     "settings.set": {
       "v": 1,
       "type": "settings.set",
@@ -260,6 +295,26 @@
     }
   },
   "nodeToCloud": {
+    "nanobot.done": {
+      "v": 1,
+      "type": "nanobot.done",
+      "runId": "run1",
+      "status": "ok",
+      "outcome": {
+        "kind": "result",
+        "summary": "One invoice is due.",
+        "items": [
+          {
+            "amount": "USD 120"
+          }
+        ]
+      },
+      "usage": {
+        "inputTokens": 900,
+        "outputTokens": 60
+      },
+      "durationMs": 4200
+    },
     "settings.state": {
       "v": 1,
       "type": "settings.state",
