@@ -98,8 +98,7 @@ export const memoryCategory = z.enum([
 ]);
 export type MemoryCategory = z.infer<typeof memoryCategory>;
 
-/** The name the devpit Agents MCP has in every process's MCP config; no profile may use it. */
-export const DEVPIT_MCP_NAME = "devpit";
+export { DEVPIT_MCP_NAME } from "./name.ts";
 
 const ALL = ["assistant", "technical", "normal", "session"] as const;
 const shortText = z.string().min(1).max(8000);

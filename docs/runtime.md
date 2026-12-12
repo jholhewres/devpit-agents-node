@@ -10,10 +10,10 @@ runtime starts here. What is already built is marked; the rest is the design.
 |---|---|---|
 | Node idle, memory (RSS) | 80 MB | 39 MB unpaired, 53 MB paired after 73 min |
 | Node idle, CPU | 0.5% of a core | 0.11% (4.8 s in 73 min) |
-| One open session, beside its CLI: memory | 5 MB | 11 MB, over: its `mcp-proxy` loads the whole node |
-| One open session at its prompt: CPU | none that can be measured | 0.3% of a core: one `tmux` process a second |
+| One open session, beside its CLI: memory | 5 MB | 2 MB, its `mcp-proxy` (11 MB before the lean entry) |
+| One open session at its prompt: CPU | none that can be measured | none: the sweep asks once for all (0.3% of a core each before it) |
 | 20 sessions, 10 schedules, 5 NanoBots: node process | 200 MB, 10% of a core | not measured yet |
-| One hook call, all its CPU | 10 ms | 50 ms, over |
+| One hook call, all its CPU | 10 ms | 9 ms (50 ms before the lean entry) |
 | Event loop delay, p99, under that load | 50 ms | not measured yet |
 | Memory after 24 simulated hours | at most 5% over the first hour's | not measured yet |
 
@@ -41,8 +41,8 @@ Measured on 2026-12-11 in a container with 1 CPU and 1 GB (Ubuntu 24.04, tmux
 | Our own small process | Start, CPU | Kept open, private memory |
 |---|---|---|
 | An empty Bun binary | 3 ms | 1.8 MB |
-| `devpit-node hook` / `mcp-proxy` today | 50 ms | 11 MB |
-| The same with a lean entry, the rest of the node loaded on demand | 9 ms | 2.0 MB |
+| `devpit-node hook` / `mcp-proxy`, loading the whole node | 50 ms | 11 MB |
+| The same with a lean entry, the rest of the node loaded on demand (built) | 9 ms | 2.0 MB |
 
 Claude Code itself holds 135 to 376 MB on the operator's computer (6
 processes). The node's share is small beside it, so the limits below count
@@ -278,9 +278,10 @@ Tests pass a clock of their own, which is how 24 hours pass in minutes.
 
 ## The helpers
 
-`hook` and `mcp-proxy` stay in the one binary, with an entry that loads only
-what they need; the rest of the node is imported by the other commands. A test
-fails when the lean entry starts to import the protocol package or zod.
+`hook` and `mcp-proxy` stay in the one binary, with an entry (`main.ts`) that
+loads only what they need; the rest of the node is imported by the other
+commands (`cli.ts`). `lean.test.ts` names the files the entry may load, and
+fails when it reaches another, the protocol package or zod (built).
 
 Their alternatives were left aside. HTTP hooks and an HTTP MCP on loopback
 would need no process, but send the session's token to a port another account

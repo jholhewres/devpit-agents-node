@@ -21,6 +21,9 @@ const args = [
   "--compile",
   "--minify",
   "--sourcemap",
+  // What `main.ts` imports on demand stays apart: a hook loads only its own few files.
+  "--splitting",
+  "--format=esm",
   // The binary runs in operators' repositories (session hooks, the MCP proxy):
   // it never loads a .env or bunfig.toml from the folder it starts in.
   "--no-compile-autoload-dotenv",

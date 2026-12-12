@@ -1,14 +1,16 @@
-import { lstatSync, readlinkSync, statSync, watch } from "node:fs";
+import { statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { absolutePath } from "@devpit/protocol";
 import { z } from "zod";
+import { resolveOrWhy, tryCanonical, within } from "./canonical.ts";
 import { readJson, writePrivateFile } from "./files.ts";
+
+export { canonical, tryCanonical, within } from "./canonical.ts";
 
 const MAX_FOLDERS = 256;
 /** How often a running node re-reads the file, in case a change event was missed. */
 const POLL_MS = 2000;
-const MAX_LINKS = 40;
 
 const stored = z.object({ folders: z.array(z.string()).max(MAX_FOLDERS) });
 
@@ -20,76 +22,6 @@ export type AllowListChange = { added: string[]; removed: string[]; refused: str
 
 /** The file changed between our read and our write (another `devpit-node folders`). */
 class Conflict extends Error {}
-
-export function within(child: string, parent: string): boolean {
-  if (child === parent) return true;
-  const base = parent.endsWith(sep) ? parent : parent + sep;
-  return child.startsWith(base);
-}
-
-const parts = (path: string) => path.split("/").filter((part) => part && part !== ".");
-
-/**
- * Resolves a path the way the kernel would: one name at a time, following
- * every symlink, including a dangling one, and applying `..` to the folder
- * reached so far. The part past the first missing name is kept as written.
- * Throws past 40 links, and on a `..` after a missing name: the kernel could
- * resolve that only once the name exists, through links not known now.
- */
-export function canonical(path: string): string {
-  const pending = parts(isAbsolute(path) ? path : `${process.cwd()}/${path}`);
-  let real: string = sep;
-  let missing = false;
-  let links = 0;
-  while (pending.length) {
-    const name = pending.shift() as string;
-    if (name === "..") {
-      if (missing) throw new Error("A `..` after a missing folder cannot be resolved.");
-      real = dirname(real);
-      continue;
-    }
-    const next = join(real, name);
-    if (missing) {
-      real = next;
-      continue;
-    }
-    let link = false;
-    try {
-      link = lstatSync(next).isSymbolicLink();
-    } catch (error) {
-      // Only a name that is not there is missing; a folder it cannot search hides links.
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw new Error(`Cannot resolve ${next}.`);
-      missing = true;
-      real = next;
-      continue;
-    }
-    if (!link) {
-      real = next;
-      continue;
-    }
-    if (++links > MAX_LINKS) throw new Error("Too many symbolic links.");
-    const target = readlinkSync(next);
-    pending.unshift(...parts(target));
-    if (isAbsolute(target)) real = sep;
-  }
-  return real;
-}
-
-/** A canonical path, or why it cannot be resolved. */
-function resolveOrWhy(path: string): { real: string } | { why: string } {
-  try {
-    return { real: canonical(path) };
-  } catch (error) {
-    return { why: (error as Error).message };
-  }
-}
-
-/** A canonical path, or undefined when it cannot be resolved. */
-export function tryCanonical(path: string): string | undefined {
-  const result = resolveOrWhy(path);
-  return "real" in result ? result.real : undefined;
-}
 
 /**
  * The folders this node may open (ADR-0003). Set on the node itself in the

@@ -34,6 +34,7 @@ export * from "./sessions/closed.ts";
 export * from "./sessions/guard.ts";
 export * from "./sessions/hook-client.ts";
 export * from "./sessions/permissions.ts";
+export * from "./sessions/proxy.ts";
 export * from "./sessions/sessions.ts";
 export * from "./sessions/sources.ts";
 export * from "./sessions/terminal.ts";

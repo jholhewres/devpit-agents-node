@@ -1,6 +1,7 @@
 import { isAbsolute, join } from "node:path";
-import { DEVPIT_MCP_NAME, type PermissionLevel } from "@devpit/protocol";
-import { tryCanonical, within } from "../allowlist.ts";
+import type { PermissionLevel } from "@devpit/protocol";
+import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
+import { tryCanonical, within } from "../canonical.ts";
 
 /**
  * The levels the guard holds. At `auto` and `full` the CLI decides alone: the
