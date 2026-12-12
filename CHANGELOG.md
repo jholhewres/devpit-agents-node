@@ -24,6 +24,8 @@
 - Agents can use the services you connected on the web (Gmail, GitHub...), each
   only those you gave it. Reading runs; anything that writes waits for your
   approval, and the node checks the cloud's signature on it.
+- The web lists the MCP servers of your own Claude Code, by name only, and you
+  choose which an agent does without: those are not started for it.
 - `devpit-node approvals`: the key your approvals are signed with, and
   `trust-key` to take a new one.
 - Looking after idle sessions costs one question to tmux every 5 seconds,

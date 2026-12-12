@@ -26,6 +26,7 @@ export const DATA_PLACES = {
     "approvals",
     "connections",
     "mcp_profiles",
+    "cli_servers",
     "node_name_limits",
     "node_token_hash",
   ],

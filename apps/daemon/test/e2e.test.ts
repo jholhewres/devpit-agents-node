@@ -137,6 +137,12 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(settings.settings.clis.find((c) => c.name === "claude")?.loggedIn).toBe(true);
     expect(JSON.stringify(cloud.raw)).not.toContain("never-read@example.com");
     await cloud.waitFor("node.health", () => true, 10_000);
+    const own = await cloud.waitFor("mcp.state", () => true, 15_000);
+    expect(own).toMatchObject({
+      allowed: false,
+      servers: [{ name: "github", transport: "stdio", scope: "user" }],
+    });
+    expect(JSON.stringify(cloud.raw) + runLog).not.toContain("never-sent");
     await eventually(async () => cli(["status"]).out.includes("Connected:  yes"), 10_000);
   }, 40_000);
 

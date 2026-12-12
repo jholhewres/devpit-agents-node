@@ -11,6 +11,7 @@ import {
 } from "@devpit/protocol";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
+import type { CliServers } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { type Logger, silentLogger } from "./logger.ts";
@@ -80,6 +81,8 @@ export type TurnsOptions = {
   runDir: string;
   /** The operator's MCP allowances: stdio commands and http origins. */
   commands?: McpCommands;
+  /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
+  cliServers?: Pick<CliServers, "hidden">;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -150,6 +153,8 @@ export function claudeTurnArgs(input: {
   strict: boolean;
   allowedServers: string[];
   promptPath: string;
+  /** Leaves some of the CLI's own MCP servers out. */
+  settingsPath?: string;
   /** Which of the CLI's own settings load; built-in tools stay off either way. */
   sources?: SourceChoice;
   model?: string;
@@ -167,6 +172,7 @@ export function claudeTurnArgs(input: {
     "--mcp-config",
     input.configPath,
     ...(input.strict ? ["--strict-mcp-config"] : []),
+    ...(input.settingsPath ? ["--settings", input.settingsPath] : []),
     "--setting-sources",
     settingSources(input.sources ?? "user"),
     // No built-in tools: Read, Grep and the like run unasked in the working folder.
@@ -379,6 +385,7 @@ export class Turns {
         logger: this.log,
         ...(message.connections ? { connections: message.connections } : {}),
         ...(this.options.commands ? { commands: this.options.commands } : {}),
+        ...(this.options.cliServers ? { cliServers: this.options.cliServers } : {}),
       });
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
@@ -489,7 +496,7 @@ export class Turns {
         delta = "";
       };
       const promptPath = prepared.promptPath;
-      const configPath = prepared.configPath;
+      const { configPath, settingsPath } = prepared;
       const strict = prepared.strict;
       const servers = prepared.servers;
       const sources = (await this.options.sources?.get()) ?? "user";
@@ -504,6 +511,7 @@ export class Turns {
           sources,
           allowedServers: servers,
           promptPath,
+          ...(settingsPath ? { settingsPath } : {}),
           ...(agent.model ? { model: agent.model } : {}),
           ...(resumeId ? { resume: resumeId } : {}),
         });

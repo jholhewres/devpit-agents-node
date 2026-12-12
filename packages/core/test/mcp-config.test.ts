@@ -428,6 +428,37 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
     expect((await commands.list()).length).toBe(2);
   });
 
+  test("the CLI's own servers left out are named in the process's own settings, which go with it", async () => {
+    await commands.setCliServers(true);
+    const off = (loadCliServers: boolean, cliServersOff: string[]) =>
+      prepareMcp({
+        mcp,
+        identity,
+        secrets,
+        commands,
+        nodeId: "n1",
+        dir: home.home,
+        cliServers: { hidden: async () => ["plugin:x:same"] },
+        profile: { servers: [], loadCliServers, cliServersOff },
+      });
+    const prepared = await off(true, ["my server", "devpit"]);
+    const path = prepared.settingsPath as string;
+    expect(prepared.strict).toBe(false);
+    expect(await Bun.file(path).json()).toEqual({
+      deniedMcpServers: [{ serverName: "my server" }, { serverName: "plugin:x:same" }],
+    });
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    await prepared.dispose();
+    expect(await Bun.file(path).exists()).toBe(false);
+    // With none of the CLI's own loaded there is nothing to leave out.
+    expect((await off(false, ["my server"])).settingsPath).toBeUndefined();
+    // A node that died leaves one behind: the next launch clears it.
+    const left = await off(true, ["my server"]);
+    mcp.revoke(left.token);
+    expect((await off(true, [])).settingsPath).toBeUndefined();
+    expect(await Bun.file(left.settingsPath as string).exists()).toBe(false);
+  });
+
   test("a secret on a stdio server's command line is refused; env is the only way in", async () => {
     await expect(
       commands.allow({ argv: ["x", "--token", "${secret:GITHUB_TOKEN}"], env: {} }),

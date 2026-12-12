@@ -323,6 +323,24 @@
         }
       ]
     },
+    "mcp.state": {
+      "v": 1,
+      "type": "mcp.state",
+      "cli": "claude",
+      "allowed": true,
+      "servers": [
+        {
+          "name": "github",
+          "transport": "stdio",
+          "scope": "user"
+        },
+        {
+          "name": "plugin:docs:search",
+          "transport": "http",
+          "scope": "plugin"
+        }
+      ]
+    },
     "turn.event": {
       "v": 1,
       "type": "turn.event",

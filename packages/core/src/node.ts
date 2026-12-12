@@ -2,6 +2,7 @@ import { freemem, loadavg, totalmem } from "node:os";
 import {
   type CloudToNode,
   type ErrorInfo,
+  type McpState,
   type NodeHealth,
   type NodeSettings,
   type NodeToCloud,
@@ -41,6 +42,9 @@ export type NodeOptions = {
 /** What one session's processes use. */
 export type SessionUse = NonNullable<NodeHealth["sessionUse"]>[number];
 
+/** As many as the wire takes. */
+const MAX_CLI_SERVERS = 64;
+
 /** The running node: one connection, its settings, its allow-list and the features. */
 export class DevpitNode {
   readonly settings: SettingsStore;
@@ -59,6 +63,7 @@ export class DevpitNode {
   private stateWrite: Promise<void> = Promise.resolve();
   private lastState: ConnectionState["kind"] = "idle";
   private disconnectListeners: (() => void)[] = [];
+  private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
   private features = new Set<string>();
 
@@ -80,6 +85,7 @@ export class DevpitNode {
       onOnline: (welcome) => {
         for (const listener of this.welcomeListeners) listener(welcome);
         this.sendSettings();
+        this.sendCliServers();
         this.sendHealth();
       },
       onState: (state) => {
@@ -237,6 +243,18 @@ export class DevpitNode {
     if (Bun.deepEquals(next, this.local)) return;
     this.local = next;
     if (this.connection.online) this.sendSettings();
+  }
+
+  /** Tells the web which MCP servers the operator's own CLI has; a change only. */
+  noteCliServers(report: Pick<McpState, "cli" | "allowed" | "servers">): void {
+    const next = { ...report, servers: report.servers.slice(0, MAX_CLI_SERVERS) };
+    if (Bun.deepEquals(next, this.cliServers)) return;
+    this.cliServers = next;
+    if (this.connection.online) this.sendCliServers();
+  }
+
+  private sendCliServers(): void {
+    if (this.cliServers) this.send({ v: PROTOCOL_MAJOR, type: "mcp.state", ...this.cliServers });
   }
 
   /** So the web shows a terminal read-only before anything typed is refused. */

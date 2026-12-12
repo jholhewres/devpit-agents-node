@@ -18,12 +18,15 @@ resume=""
 prev=""; for a in "$@"; do
   [ "$prev" = "--resume" ] && resume="$a"
   [ "$prev" = "--mcp-config" ] && cp "$a" "$log.mcp.json" 2>/dev/null
+  [ "$prev" = "--settings" ] && cp "$a" "$log.settings" 2>/dev/null
   [ "$prev" = "--append-system-prompt-file" ] && cp "$a" "$log.prompt" 2>/dev/null
   prev="$a"
 done
 mode="\${FAKE_CLAUDE_MODE:-ok}"
 if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
+if [ "$1" = "--settings" ] && [ "$3" = "mcp" ]; then echo 'No MCP servers configured.'; exit 0; fi
+if [ "$1" = "mcp" ]; then echo 'github: npx secret-arg - ✔ Connected'; exit 0; fi
 if [ "$mode" = "early" ]; then exit 3; fi
 cat > "$log.stdin"
 if [ -n "$resume" ] && [ "$resume" = "\${FAKE_CLAUDE_MISSING:-}" ]; then

@@ -238,6 +238,32 @@ export const mcpServer = z.discriminatedUnion("transport", [
   }),
 ]);
 
+/** A CLI's own MCP server as that CLI names it, which is freer than a profile's may be. */
+export const cliServerName = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[^\p{Cc}]+$/u)
+  .refine((name) => name === name.trim(), { message: "a name neither begins nor ends in spaces" });
+
+/** A server the operator's own CLI has: never what it runs, its address or a credential. */
+export const cliServer = z.object({
+  name: cliServerName,
+  transport: z.enum(["stdio", "http", "sse"]),
+  /** Where the CLI has it from: the operator's settings, a plugin or their CLI account. */
+  scope: z.enum(["user", "plugin", "account"]),
+});
+
+/** Node → cloud: the MCP servers one of its CLIs has of its own (since 1.2), in place of the last. */
+export const mcpState = message("mcp.state", {
+  cli: cliName,
+  /** Left out for the profile agents run with. */
+  cliProfile: cliToken.optional(),
+  /** Whether the operator lets agents' turns load them on this computer. */
+  allowed: z.boolean(),
+  servers: z.array(cliServer).max(64),
+});
+
 export const mcpProfile = z.object({
   servers: z
     .array(mcpServer)
@@ -251,6 +277,12 @@ export const mcpProfile = z.object({
     ),
   /** Load the operator's own CLI MCP servers too (drops --strict-mcp-config). */
   loadCliServers: z.boolean().default(false),
+  /**
+   * Since 1.2, to a node that announces `cli_servers`: those of the CLI's own it
+   * does without. They are not started. A session loads the CLI's own whatever
+   * `loadCliServers` says, so these hold there too.
+   */
+  cliServersOff: z.array(cliServerName).max(64).optional(),
 });
 
 /* -------------------------------------------------------------------- turns */
@@ -356,6 +388,17 @@ export const turnEvent = z.discriminatedUnion("kind", [
     kind: z.literal("init"),
     cliSessionId: cliToken,
     model: cliToken.optional(),
+    /** Since 1.2: the MCP servers the CLI started with and the tools each offers so far. */
+    mcp: z
+      .array(
+        z.object({
+          name: cliServerName,
+          status: z.enum(["connected", "failed", "needs_auth", "pending"]),
+          tools: z.array(label(256)).max(512),
+        }),
+      )
+      .max(64)
+      .optional(),
   }),
   z.object({ kind: z.literal("text_delta"), text: text(64_000) }),
   z.object({ kind: z.literal("text"), text: text(256_000) }),
@@ -726,6 +769,8 @@ export type SettingsSet = z.infer<typeof settingsSet>;
 export type SettingsState = z.infer<typeof settingsState>;
 export type AllowlistSet = z.infer<typeof allowlistSet>;
 export type NodeHealth = z.infer<typeof nodeHealth>;
+export type CliServer = z.infer<typeof cliServer>;
+export type McpState = z.infer<typeof mcpState>;
 export type TurnCancel = z.infer<typeof turnCancel>;
 export type SessionStop = z.infer<typeof sessionStop>;
 export type SessionRead = z.infer<typeof sessionRead>;

@@ -2,6 +2,7 @@ export * from "./allowlist.ts";
 export * from "./approvals.ts";
 export * from "./claude/conversations.ts";
 export * from "./claude/prompts.ts";
+export * from "./claude/servers.ts";
 export * from "./claude/stream.ts";
 export * from "./clock.ts";
 export * from "./config.ts";

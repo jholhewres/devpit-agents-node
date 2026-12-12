@@ -4,9 +4,11 @@ import {
   AnchoredBackend,
   Approvals,
   AssistantAnswers,
+  CliServers,
   Clock,
   ClosedSessions,
   ConnectionRelay,
+  childEnv,
   cloudEndpoint,
   type DevpitNode,
   forwardThrough,
@@ -119,6 +121,17 @@ async function reportLocal(
   return () => timers.forEach(clearInterval);
 }
 
+/** Keeps the web told which MCP servers the operator's own Claude Code has; returns how to stop. */
+function reportCliServers(node: DevpitNode, commands: McpCommands, own: CliServers): () => void {
+  const look = async () => {
+    const servers = (await own.look())?.servers;
+    if (servers)
+      node.noteCliServers({ cli: "claude", allowed: await commands.cliServersAllowed(), servers });
+  };
+  const timer = setInterval(() => void look().catch(() => {}), CHOICES_MS);
+  return () => clearInterval(timer);
+}
+
 /** Starts the devpit MCP, memory and agent turns; returns how to stop them. */
 export async function features(
   node: DevpitNode,
@@ -173,6 +186,7 @@ export async function features(
   const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () =>
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
+  const cliServers = new CliServers({ bin: claudeBin, env: childEnv(ctx.env), logger });
   const sources = new SettingSources(ctx.paths.sources);
   const clock = new Clock(undefined, (error) =>
     logger.error("a timer failed", { error: error.message }),
@@ -191,6 +205,7 @@ export async function features(
     mcp,
     secrets,
     commands,
+    cliServers,
     agentsDir: ctx.paths.agents,
     conversationsDir: ctx.paths.conversations,
     runDir: turnsDir,
@@ -213,6 +228,7 @@ export async function features(
     tmux,
     secrets,
     commands,
+    cliServers,
     sessionsDir: ctx.paths.sessions,
     supervisor,
     clock,
@@ -232,6 +248,8 @@ export async function features(
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
   const stopReporting = await reportLocal(node, ctx, logger);
+  node.announce("cli_servers");
+  const stopServers = reportCliServers(node, commands, cliServers);
   const terminals = new Terminals({
     node,
     tmux,
@@ -246,6 +264,7 @@ export async function features(
 
   return async () => {
     stopReporting();
+    stopServers();
     await terminals.closeAll();
     await sessions.detach();
     await turns.stopAll();

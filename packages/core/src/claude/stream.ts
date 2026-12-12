@@ -1,4 +1,5 @@
-import type { TurnEvent } from "@devpit/protocol";
+import { cliServerName, type TurnEvent } from "@devpit/protocol";
+import { toolPrefix } from "./servers.ts";
 
 const MAX_TEXT = 64_000;
 const clip = (text: string, max = MAX_TEXT) =>
@@ -20,6 +21,8 @@ export type StreamResult = {
   conversationMissing?: boolean;
 };
 
+type InitEvent = Extract<TurnEvent, { kind: "init" }>;
+
 export type StreamItem =
   | { kind: "event"; event: TurnEvent }
   | { kind: "result"; result: StreamResult }
@@ -35,6 +38,38 @@ function obj(value: unknown): Record<string, unknown> | undefined {
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const num = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+const STATUS: Record<string, "connected" | "failed" | "needs_auth" | "pending"> = {
+  connected: "connected",
+  failed: "failed",
+  "needs-auth": "needs_auth",
+  pending: "pending",
+};
+const MAX_SERVERS = 64;
+/** Over all servers: names only, but an operator may have hundreds. */
+const MAX_TOOLS = 512;
+
+/** The MCP servers the CLI started with, each with the tools it offers, as far as the wire takes them. */
+function startedWith(init: Record<string, unknown>): Pick<InitEvent, "mcp"> {
+  if (!Array.isArray(init.mcp_servers)) return {};
+  const tools = (Array.isArray(init.tools) ? init.tools : []).filter(
+    (t): t is string => typeof t === "string" && t.startsWith("mcp__") && t.length <= 256,
+  );
+  let room = MAX_TOOLS;
+  const mcp = init.mcp_servers.flatMap((each) => {
+    const name = cliServerName.safeParse(obj(each)?.name).data;
+    const status = STATUS[str(obj(each)?.status) ?? ""];
+    if (!name || !status) return [];
+    const prefix = toolPrefix(name);
+    const own = tools
+      .filter((t) => t.startsWith(prefix) && t.length > prefix.length)
+      .map((t) => t.slice(prefix.length))
+      .slice(0, room);
+    room -= own.length;
+    return [{ name, status, tools: own }];
+  });
+  return { mcp: mcp.slice(0, MAX_SERVERS) };
+}
 
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -74,6 +109,7 @@ export function parseStreamLine(line: string): StreamItem[] {
           kind: "init",
           cliSessionId: sessionId.slice(0, 128),
           ...(model ? { model: model.slice(0, 128) } : {}),
+          ...startedWith(value),
         },
       });
     }

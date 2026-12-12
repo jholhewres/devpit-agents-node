@@ -1104,3 +1104,28 @@ ADRs in `docs/adr/`. Newest last.
   - Bun closes a request after 10 s without an answer, which also cut off any
     devpit tool the cloud took longer to answer. Both listeners now wait 3
     minutes.
+- 2026-12-12 · The CLI's own MCP servers (board card #6, second part):
+  - The list comes from `claude mcp list`, never from the CLI's config, which may
+    hold credentials (ADR-0004). That command prints commands and addresses, so
+    the node keeps the names, transport and origin and drops the rest unlogged.
+  - It runs in `/`. Claude Code starts a stdio server to check it only in a
+    trusted folder, and a folder inherits trust from those above it. Remote
+    servers are tried wherever it runs, so the node asks every 6 hours, not on
+    each connection.
+  - A server is left out with `deniedMcpServers` in the process's own
+    `--settings`. Checked with Claude Code 2.1.346: the server is not started,
+    any name is taken (`plugin:x:y`, spaces, accents), the hooks in the same file
+    still run and the operator's config does not change. Denying its tools
+    instead would start it.
+  - Found with the real CLI: a plugin's server that runs the same thing as one of
+    the operator's is not listed, and starts in its place once that one is
+    denied. So the node lists again with all of them denied, learns the names
+    kept back, and denies those too whenever anything is switched off. When it
+    could not learn them, the process loads none of the CLI's own servers.
+  - The denial holds for every server of that name, the node's included, so the
+    names the process is given are taken out of it first.
+  - A turn that loads the CLI's servers does not pre-approve their tools: the
+    operator's own allow rules decide, and without one the call is denied. The
+    web's switch loads a server; it does not let an agent act with it unasked.
+  - The names go to the cloud, also while turns may not load them, so the web can
+    offer the choice. "What stays where" says so.

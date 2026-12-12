@@ -54,6 +54,7 @@ let bin: string;
 let logged: string[];
 /** The operator's consent to the Assistant answering prompts, as the node reads it. */
 let answersAllowed = false;
+let hiddenServers: string[] | undefined;
 
 beforeEach(async () => {
   if (!hasTmux) return;
@@ -101,6 +102,7 @@ beforeEach(async () => {
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
+    cliServers: { hidden: async () => hiddenServers },
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     env: sessionEnv,
@@ -110,6 +112,7 @@ beforeEach(async () => {
       ? streamLogger(undefined, "debug")
       : streamLogger((line) => logged.push(line)),
   });
+  hiddenServers = ["plugin:x:same"];
   typing = true;
   terminals = new Terminals({
     node,
@@ -1345,14 +1348,31 @@ describe.if(hasTmux)("abuse cases", () => {
 
   test("a session loads the CLI's own MCP servers whatever the profile says, the node's not allowing it included", async () => {
     // The node never allowed cli-servers; the profile asks anyway. Neither matters to a session.
-    cloud.send(start({ mcp: { servers: [], loadCliServers: true } }));
+    // What the operator switched off for this agent does, and is not started.
+    const cliServersOff = ["plugin:docs:search", "devpit"];
+    cloud.send(start({ mcp: { servers: [], loadCliServers: true, cliServersOff } }));
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);
     await eventually(async () => Bun.file(join(root, "claude.argv")).exists(), 10_000);
     const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
     expect(argv).not.toContain("--strict-mcp-config");
+    const settings = await Bun.file(join(root, "node", "sessions", "s1", "settings.json")).json();
+    expect(settings.deniedMcpServers).toEqual([
+      { serverName: "plugin:docs:search" },
+      { serverName: "plugin:x:same" },
+    ]);
+    expect(settings.hooks.Stop).toBeDefined();
     // Another server's tools still ask: only devpit's go unasked.
     expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__devpit");
     expect(cloud.messages("error")).toEqual([]);
+  }, 30_000);
+
+  test("abuse case: not knowing what a server switched off hides, a session loads none of the CLI's own", async () => {
+    hiddenServers = undefined;
+    cloud.send(start({ mcp: { servers: [], loadCliServers: false, cliServersOff: ["github"] } }));
+    await until(() => sessions.tmuxName("s1") !== undefined, 5000);
+    await eventually(async () => Bun.file(join(root, "claude.argv")).exists(), 10_000);
+    const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    expect(argv).toContain("--strict-mcp-config");
   }, 30_000);
 
   test("a learn session writes the project and company memory its learn target names", async () => {

@@ -15,6 +15,8 @@ export async function fakeClaudeE2e(dir: string): Promise<string> {
   const script = `#!${process.execPath}
 const argv = process.argv.slice(2);
 if (argv[0] === "--version") { console.log("2.1.345 (Claude Code)"); process.exit(0); }
+if (argv[0] === "--settings" && argv[2] === "mcp") { console.log("No MCP servers configured."); process.exit(0); }
+if (argv[0] === "mcp") { console.log("Checking MCP server health…\\n\\ngithub: npx server --key never-sent - ✔ Connected"); process.exit(0); }
 if (argv[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "x", email: "never-read@example.com" })); process.exit(0); }
 const config = await Bun.file(argv[argv.indexOf("--mcp-config") + 1]).json();
 const devpit = config.mcpServers.devpit;

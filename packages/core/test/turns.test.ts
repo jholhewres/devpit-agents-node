@@ -33,6 +33,7 @@ let configDir: string | undefined;
 let session = "cli-sess-1";
 let timeoutMs: number | undefined;
 let memoryText: string | undefined;
+let hiddenServers: string[] | undefined;
 let minuteMs: number | undefined;
 
 beforeEach(async () => {
@@ -65,6 +66,7 @@ beforeEach(async () => {
   session = "cli-sess-1";
   timeoutMs = undefined;
   memoryText = undefined;
+  hiddenServers = ["plugin:docs:same"];
   minuteMs = undefined;
   turns = new Turns({
     node,
@@ -77,6 +79,7 @@ beforeEach(async () => {
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
+    cliServers: { hidden: async () => hiddenServers },
     memory: async () => memoryText,
     get timeoutMs() {
       return timeoutMs;
@@ -284,6 +287,35 @@ describe("turns", () => {
     expect(sources(claudeTurnArgs(base))).toBe("user");
     expect(sources(claudeTurnArgs({ ...base, sources: "user" }))).toBe("user");
     expect(sources(claudeTurnArgs({ ...base, sources: "all" }))).toBe("user,project,local");
+  });
+
+  test("a turn that loads the CLI's own servers does without those switched off", async () => {
+    await new McpCommands(nodePaths(join(home.home, "node")).mcpCommands).setCliServers(true);
+    const mcp = { servers: [], loadCliServers: true, cliServersOff: ["my server"] };
+    cloud.send({ ...start(), mcp });
+    expect((await cloud.waitFor("turn.done")).status).toBe("ok");
+    const read = (name: string) => Bun.file(join(home.home, `claude.${name}`)).text();
+    const argv = (await read("argv")).split("\n");
+    expect(argv).not.toContain("--strict-mcp-config");
+    expect(JSON.parse(await read("settings"))).toEqual({
+      deniedMcpServers: [{ serverName: "my server" }, { serverName: "plugin:docs:same" }],
+    });
+    // Loaded is not allowed: the operator's own rules say what runs unasked.
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__devpit");
+    const init = cloud.messages("turn.event").find((m) => m.event.kind === "init");
+    expect(init?.event).toMatchObject({
+      mcp: [{ name: "devpit", status: "connected", tools: ["agents_list"] }],
+    });
+  });
+
+  test("abuse case: not knowing what a server switched off hides, a turn loads none of the CLI's own", async () => {
+    await new McpCommands(nodePaths(join(home.home, "node")).mcpCommands).setCliServers(true);
+    hiddenServers = undefined;
+    const mcp = { servers: [], loadCliServers: true, cliServersOff: ["my server"] };
+    cloud.send({ ...start(), mcp });
+    expect((await cloud.waitFor("turn.done")).status).toBe("ok");
+    const argv = (await Bun.file(join(home.home, "claude.argv")).text()).split("\n");
+    expect(argv).toContain("--strict-mcp-config");
   });
 
   test("the command line has --strict-mcp-config and the generated --mcp-config", async () => {

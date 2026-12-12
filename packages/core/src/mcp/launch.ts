@@ -1,6 +1,7 @@
 import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConnectionServer, McpProfile } from "@devpit/protocol";
+import { type CliServers, leaveOut } from "../claude/servers.ts";
 import { writePrivateFile } from "../files.ts";
 import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -8,8 +9,8 @@ import type { McpCommands } from "./commands.ts";
 import { buildMcpConfig, type ClaudeServer, McpConfigError, writeMcpConfig } from "./config.ts";
 import { type McpServer, type ProcessIdentity, tokenDigest } from "./server.ts";
 
-/** A process's private files: its MCP config and its system prompt, named by its token's digest. */
-const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.(?:json|prompt)$/;
+/** A process's private files: its MCP config, system prompt and settings, named by its token's digest. */
+const CONFIG_NAME = /^mcp-([0-9a-f]{32})\.(?:json|prompt|settings)$/;
 
 /**
  * Deletes the MCP configs in `dir` whose process is gone: its token is no
@@ -83,9 +84,11 @@ export type PreparedMcp = {
   configPath: string;
   /** The system prompt's file, when one was given: for `--append-system-prompt-file`. */
   promptPath?: string;
+  /** Settings that leave some of the CLI's own servers out, when the profile does: for `--settings`. */
+  settingsPath?: string;
   strict: boolean;
   servers: string[];
-  /** Revokes the token and deletes the config (resolved secrets) and the prompt. */
+  /** Revokes the token and deletes the config (resolved secrets), the prompt and the settings. */
   dispose(): Promise<void>;
 };
 
@@ -104,6 +107,8 @@ export async function prepareMcp(input: {
   token?: string;
   /** The operator's MCP allowances (stdio commands, http origins, cli-servers); without it, those are refused. */
   commands?: McpCommands;
+  /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
+  cliServers?: Pick<CliServers, "hidden">;
   /** Where a refused launch is recorded; the MCP server's logger when left out. */
   logger?: Logger;
   /**
@@ -171,29 +176,42 @@ export async function prepareMcp(input: {
       nodeId: input.nodeId,
       ...(input.commands ? { commands: input.commands } : {}),
     });
-    // One file per process: two processes in one folder never share or delete each other's.
-    const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
-    await writeMcpConfig(configPath, config);
     // A file, not an argument: other accounts can read a command line, and one argument is capped.
     const promptPath =
       input.systemPrompt !== undefined
         ? join(input.dir, `mcp-${tokenDigest(token)}.prompt`)
         : undefined;
-    if (promptPath)
-      await writePrivateFile(promptPath, input.systemPrompt ?? "").catch(async (error) => {
-        await rm(configPath, { force: true });
-        throw error;
-      });
+    const servers = Object.keys(config.mcpServers);
+    const without = await leaveOut(
+      input.profile.loadCliServers ? input.profile.cliServersOff : [],
+      servers,
+      input.cliServers,
+    );
+    // One file per process: two processes in one folder never share or delete each other's.
+    const configPath = join(input.dir, `mcp-${tokenDigest(token)}.json`);
+    const settingsPath = without.settings.deniedMcpServers
+      ? join(input.dir, `mcp-${tokenDigest(token)}.settings`)
+      : undefined;
+    const files = [configPath, promptPath, settingsPath].filter((path) => path !== undefined);
+    const remove = () => Promise.all(files.map((path) => rm(path, { force: true })));
+    try {
+      await writeMcpConfig(configPath, config);
+      if (promptPath) await writePrivateFile(promptPath, input.systemPrompt ?? "");
+      if (settingsPath) await writePrivateFile(settingsPath, JSON.stringify(without.settings));
+    } catch (error) {
+      await remove();
+      throw error;
+    }
     return {
       token,
       configPath,
       ...(promptPath ? { promptPath } : {}),
-      strict: !input.profile.loadCliServers,
-      servers: Object.keys(config.mcpServers),
+      ...(settingsPath ? { settingsPath } : {}),
+      strict: !input.profile.loadCliServers || without.strict,
+      servers,
       dispose: async () => {
         input.mcp.revoke(token);
-        await rm(configPath, { force: true });
-        if (promptPath) await rm(promptPath, { force: true });
+        await remove();
         await removeStart(stdioDir);
       },
     };

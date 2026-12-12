@@ -54,11 +54,12 @@ Node → cloud
 
 | Type | Purpose |
 |---|---|
-| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`) and `connections` (below). |
+| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`), `connections` (below) and `cli_servers` (it leaves out the CLI's own servers a profile names). |
 | `pong` | Keepalive answer. |
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts, and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. |
 | `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns; since 1.2 `sessionUse`, the memory and CPU of each session's processes. |
-| `turn.event` / `turn.done` | Streamed events (`init`, `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. |
+| `mcp.state` | Since 1.2: the MCP servers one of the node's CLIs has of its own (`cli`, `servers`: `name`, `transport`, `scope` `user`, `plugin` or `account`), as the CLI lists them, and whether the operator lets turns load them (`allowed`). At most 64, names only: never a command, an address or a credential. On connect and on change; the CLI is asked every 6 hours. |
+| `turn.event` / `turn.done` | Streamed events (`init`, since 1.2 with the MCP servers the CLI started with, their status and tools; `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. |
 | `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. |
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`; since 1.2 with the `permission` level it runs at, and `ask {id, kind: "permission", options}` while the screen shows a permission dialog the node reads: a new id per prompt; `yes_auto` only for a "switch to accept edits / auto mode" option within the ceiling, never for one that saves a standing rule. A state without `ask` means no prompt is open. Since 1.2 `ask.action {kind, inScope, summary}` is the node's reading of what the prompt would let happen: `read`, `test`, `edit`, `commit`, `push`, `pr`, `deploy`, `destructive`, `production`, or `other` when unsure. |
 | `session.screen` | The screen asked for by `session.read`. |
@@ -190,7 +191,15 @@ from running code or moving secrets on its own (ADR-0003):
   for turns. Another server's tools still ask below `auto` (the level guard).
 - In a turn, `loadCliServers: true` (drop `--strict-mcp-config`) is honored only when the
   operator allowed it on the node (`devpit-node mcp cli-servers allow`);
-  otherwise the launch is refused with `mcp_not_allowed`.
+  otherwise the launch is refused with `mcp_not_allowed`. Their tools run in a
+  turn only as far as the operator's own Claude Code rules allow them.
+- `cliServersOff` (since 1.2) names servers of the CLI's own that a process does
+  without: they are not started. In a turn it counts with `loadCliServers`; in a
+  session, always. A name the process gets from the profile, from connections or
+  devpit's own stays.
+  What the CLI would start in the place of one left out (a plugin's copy of it) is
+  left out too; when the node could not learn which, the process loads none of
+  the CLI's own.
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or
