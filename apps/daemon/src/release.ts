@@ -59,12 +59,17 @@ export async function fetchHttps(url: string, doFetch: typeof fetch = fetch): Pr
   throw new Error("too many redirects");
 }
 
-function webSource(base: string): Source {
-  if (!base.startsWith("https://")) throw new Error("Updates come over https or from a folder.");
+function webSource(address: string): Source {
+  const url = URL.parse(address);
+  if (url?.protocol !== "https:") throw new Error("Updates come over https or from a folder.");
+  // Not repeated in the refusal: it would be printed, and the name goes to the update log.
+  if (url.username || url.password || url.search || url.hash)
+    throw new Error("An update's address is only a host and a path: no user, password or query.");
+  const base = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
   return {
     name: base,
     async get(file, to, max) {
-      const answer = await fetchHttps(`${base.replace(/\/+$/, "")}/${file}`);
+      const answer = await fetchHttps(`${base}/${file}`);
       if (!answer.ok || !answer.body) throw new Error(`${file}: the server said ${answer.status}`);
       const out = Bun.file(to).writer();
       let size = 0;

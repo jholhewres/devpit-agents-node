@@ -1,5 +1,6 @@
 import {
   appendFile,
+  chmod,
   mkdtemp,
   readdir,
   readFile,
@@ -138,10 +139,12 @@ async function switchTo(
 
 /** One line per attempt, beside the versions: what was installed, from where and how it went. */
 async function record(layout: Layout, line: string): Promise<void> {
-  await appendFile(
-    join(layout.root, "updates.log"),
-    `${new Date().toISOString()} ${line.replace(/\s+/g, " ")}\n`,
-  ).catch(() => {});
+  const path = join(layout.root, "updates.log");
+  const text = `${new Date().toISOString()} ${line.replace(/\s+/g, " ")}\n`;
+  await appendFile(path, text, { mode: 0o600 })
+    // One an earlier version made is open to every account.
+    .then(() => chmod(path, 0o600))
+    .catch(() => {});
 }
 
 /** Keeps the version in use and the one before it. */
@@ -166,7 +169,11 @@ export const updateCommand: Command = async (args, ctx) => {
   const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
   const scratch = await mkdtemp(join(tmpdir(), "devpit-node-update-"));
   try {
-    const release = await latestRelease(releaseSources(values.from, ctx.env), scratch);
+    const sources = releaseSources(values.from, ctx.env);
+    const release = await latestRelease(sources, scratch).catch(async (error: Error) => {
+      if (layout && !values.check) await record(layout, `refused: ${error.message}`);
+      throw error;
+    });
     const { version } = release;
     const newer = compareVersions(version, VERSION);
     if (values.check) {

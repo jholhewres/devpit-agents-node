@@ -41,6 +41,12 @@ case "$(uname -m)" in
   *) die "no build for $(uname -m)" ;;
 esac
 asset="devpit-node-linux-$arch"
+# As `devpit-node update` takes it: a password there would be printed and shown to `ps`.
+case "$from" in
+  https://*)
+    host=${from#https://}
+    case "${host%%/*}" in *@*) die "--from takes no user or password in the address" ;; esac ;;
+esac
 
 if [ "$(id -u)" = 0 ]; then
   root=/opt/devpit-node
