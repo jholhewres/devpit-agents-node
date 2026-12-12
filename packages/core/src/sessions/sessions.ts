@@ -1362,7 +1362,9 @@ export class Sessions {
         }
         await this.options.tmux.paste(s.name, withoutMentions(text));
         await Bun.sleep(150);
-        if (parseAsk(await this.options.tmux.screen(s.name))) {
+        const after = await this.options.tmux.screen(s.name);
+        if (!after.length) throw new TmuxSilent(false);
+        if (parseAsk(after)) {
           this.log.warn("a prompt came up while a message was typed; it was not sent", {
             sessionId: s.start.sessionId,
           });
@@ -1597,6 +1599,13 @@ export class Sessions {
       checkout: checkoutOf(request.cwd, allowed),
       mask,
     });
+    if (!call) {
+      // Nobody answers for the operator what the operator was not shown.
+      taken.reading.approvable = false;
+      this.log.info("a prompt is told without its call: it may hold a secret, or it is too long", {
+        sessionId: s.start.sessionId,
+      });
+    }
     Object.assign(ask, taken, { call, seen: s.requests.last });
     return true;
   }

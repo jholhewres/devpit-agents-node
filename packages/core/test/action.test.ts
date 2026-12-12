@@ -189,11 +189,17 @@ describe("what a permission request would let happen", () => {
     for (const [command, kind] of kinds) expect(read(bash(command)).action.kind).toBe(kind);
   });
 
-  test("the summary hides secrets, and the kind is read from the whole command", () => {
+  test("a command that may hold a secret is not in its summary, its kind is still read, and no agent approves it", () => {
     const { action } = read(bash(`API_TOKEN='${"h8Zk2pQ9"}vLx7 rm' sh -c "$X"`));
-    expect(action).toMatchObject({ kind: "destructive" });
-    // A shell is given a text: more than one word is never hidden.
-    expect(action.summary).toBe(`API_TOKEN='[hidden] rm' sh -c "$X"`);
+    expect(action.kind).toBe("destructive");
+    expect(action.summary).toBe("a command shown only in the session: it may hold a secret");
+    const long = `cat ${"a ".repeat(9000)}`;
+    expect(read(bash(long)).action.summary).toBe(
+      "a command shown only in the session: it is too long",
+    );
+    expect(read(bash("cat a.txt")).approvable).toBe(true);
+    for (const command of ["cat password=h8Zk2pQ9", long])
+      expect(read(bash(command))).toMatchObject({ action: { kind: "read" }, approvable: false });
   });
 
   test("other tools are other, and the summary is bounded with no control character", () => {

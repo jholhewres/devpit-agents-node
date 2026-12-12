@@ -10,18 +10,12 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { type AskRequest, askRequest } from "@devpit/protocol";
 import { HIDDEN, type Mask, namesSecret } from "../mask.ts";
-import { shape, type ToolRequest } from "./action.ts";
+import { shape, type ToolRequest, tellCommand, visible } from "./action.ts";
 
 /** What the wire takes of each. */
-const MAX = { command: 16_384, diff: 32_768, input: 16_384, description: 500, path: 4096 } as const;
+const MAX = { diff: 32_768, input: 16_384, description: 500, path: 4096 } as const;
 
 export type Checkout = { branch?: string; worktree?: true };
-
-/** A character that shows nothing, or turns the text around it, is shown as its code: what is read is what runs. */
-const visible = (text: string) =>
-  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
-    c === "\n" || c === "\t" ? c : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`,
-  );
 
 const linesOf = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : []);
 
@@ -77,20 +71,18 @@ function hidden(value: unknown, mask: Mask, secret = false): unknown {
 /**
  * The call a permission prompt is about, for the operator to read: its secrets
  * hidden, its invisible characters shown, each text within what the wire
- * takes. Nothing when it cannot be told.
+ * takes. Nothing when it cannot be told, or is a command that may hold a secret.
  */
 export function callOf(
   request: ToolRequest,
   about: { partly: boolean; why?: AskRequest["why"]; checkout: Checkout; mask: Mask },
 ): AskRequest | undefined {
   const { tool, input, cwd, shown } = request;
-  const cut: ("command" | "diff" | "input")[] = [];
-  const told = (text: string, as?: "command") =>
-    visible(about.mask(text.replaceAll("\r\n", "\n"), as));
+  const cut: ("diff" | "input")[] = [];
+  const told = (text: string) => visible(about.mask(text.replaceAll("\r\n", "\n")));
   // Hidden before it is cut, so no secret is left in part.
-  const fit = (what: "command" | "diff" | "input", text: string | undefined) => {
-    const whole =
-      text === undefined ? undefined : told(text, what === "command" ? what : undefined);
+  const fit = (what: "diff" | "input", text: string | undefined) => {
+    const whole = text === undefined ? undefined : told(text);
     if (whole === undefined || whole.length > MAX[what]) cut.push(what);
     return whole === undefined ? {} : { [what]: whole.slice(0, MAX[what]).toWellFormed() };
   };
@@ -99,7 +91,10 @@ export function callOf(
   const said = shown?.input?.description;
   const call = () => {
     const is = shape(tool);
-    if (is === "command") return fit("command", input.command);
+    if (is === "command") {
+      const { text } = tellCommand(input.command ?? "", about.mask);
+      return text ? { command: text } : undefined;
+    }
     if (is === "read") return file;
     const args = () => shown?.input && JSON.stringify(hidden(shown.input, about.mask), null, 2);
     // Which cell, and whether it is added, replaced or deleted, is in its arguments alone.
@@ -109,6 +104,7 @@ export function callOf(
   };
   try {
     const body = call();
+    if (!body) return undefined;
     if (shown?.cut && !cut.length && "diff" in body) cut.push("diff");
     if (shown?.cut && !cut.length && "input" in body) cut.push("input");
     const read = askRequest.safeParse({

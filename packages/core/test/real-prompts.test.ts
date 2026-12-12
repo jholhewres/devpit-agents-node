@@ -113,11 +113,16 @@ afterAll(async () => {
 
 type Request = NonNullable<SessionAsk["request"]>;
 /** What the session is asked to do, one call after the other, and what its prompt must tell of each. */
-const STEPS: { ask: string; told: Partial<Request>; kind?: string; narrow?: boolean }[] = [];
-const command = (text: string, kind = "other", told = text) =>
+const STEPS: {
+  ask: string;
+  told: Partial<Request> | undefined;
+  kind?: string;
+  narrow?: boolean;
+}[] = [];
+const command = (text: string, kind = "other") =>
   STEPS.push({
     ask: `Bash, with exactly this command:\n\`\`\`sh\n${text}\n\`\`\``,
-    told: { tool: "Bash", command: told },
+    told: { tool: "Bash", command: text },
     kind,
     narrow: true,
   });
@@ -130,11 +135,12 @@ command(
   `cat > four.txt <<'EOF'\n${Array.from({ length: 70 }, (_, i) => `line ${i}`).join("\n")}\nEOF`,
 );
 const made = "h8Zk2pQ9" + "vLx7";
-command(
-  `API_TOKEN=${made} sh -c 'echo ok' && echo git push`,
-  "push",
-  "API_TOKEN=[hidden] sh -c 'echo ok' && echo git push",
-);
+STEPS.push({
+  ask: `Bash, with exactly this command:\n\`\`\`sh\nAPI_TOKEN=${made} sh -c 'echo ok' && echo git push\n\`\`\``,
+  told: undefined,
+  kind: "push",
+  narrow: true,
+});
 STEPS.push(
   {
     ask: "Read, the file OUTSIDE/info.txt",
@@ -198,7 +204,9 @@ test.if(enabled)(
       await show();
       const ask = asks().at(-1) as SessionAsk;
       if (process.env.SHOW) console.log(JSON.stringify(ask, null, 1));
-      expect(ask.request).toMatchObject(JSON.parse(placed(JSON.stringify(step.told))));
+      if (step.told)
+        expect(ask.request).toMatchObject(JSON.parse(placed(JSON.stringify(step.told))));
+      else expect(ask.request).toBeUndefined();
       if (step.kind) expect(ask.action?.kind).toBe(step.kind as "read");
       const said = cloud.messages("session.state").at(-1)?.question;
       expect(said).toContain("Do you want to");

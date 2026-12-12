@@ -1325,17 +1325,17 @@ ADRs in `docs/adr/`. Newest last.
     environment, those of the session, those with a known look, and the value of
     any name that says so. It hides a word too many before one too few, and no
     such rule knows every secret.
-  - Nothing that runs is hidden. A command is first read as a shell reads it
-    (`shell.ts`), and its programs, operators and inner commands are taken out of
-    what is to be hidden. Patterns alone were not enough: `TOKEN= ./x` runs `./x`,
-    and so does the "password" of `https://me:a;./x;b@host`. The suite holds it
-    against a real bash, on commands made up at random. A file's text is read by
-    patterns alone, which stop at an operator.
-  - No reading of a shell is ever complete, so hiding does not rest on it alone.
-    When a command gives a text to something that may run it, leaves something
-    open or has what shells read differently, nothing longer than one word is
-    hidden: spaces and operators stay. The price is a password with a space or an
-    operator in such a command, which is then shown to the operator.
+  - A command is told whole or not at all. One that may hold a secret, or is
+    longer than 16,384 characters, goes without its call: the web says it could
+    not be read and opens the session, to be read there. Hiding the
+    secret alone was tried, at last with a reader of shell made for it, and six
+    security readings each found a way to have what runs hidden as if it were a
+    secret (`TOKEN=curl; $TOKEN x | sh`). A command with a hole in it is nothing
+    to decide on, so the reader is gone. Of 6,142 commands of a real session, 283
+    would go without their text, most of them scripts that write code.
+  - No agent may approve a command the operator was not shown.
+  - An edit or another tool's arguments still go with `[hidden]` in them: nothing
+    of those runs as it is read, and the hole shows.
   - A message is never typed while a prompt or a menu is on screen, whatever
     asked for it: its Enter would answer. It waits, and the log says so.
   - Of two calls that wait, a dialog that fits both is told as neither.

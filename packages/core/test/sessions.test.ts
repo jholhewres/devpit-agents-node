@@ -693,8 +693,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
 
     test("a prompt carries its call, whenever the CLI's notice comes: before its report, after it or with it", async () => {
       const lines = Array.from({ length: 38 }, (_, i) => `echo line ${i}`);
-      const secret = "h8Zk2pQ9" + "vLx7";
-      const command = [...lines, `export API_TOKEN=${secret}`, "git push origin main"].join("\n");
+      const command = [...lines, "true", "git push origin main"].join("\n");
       sessionEnv.FAKE_COMMAND = command;
       const told = [];
       // After it, before it, and at once with it.
@@ -714,7 +713,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
           request: {
             tool: "Bash",
             description: "Run step 1",
-            command: command.replace(secret, "[hidden]"),
+            command,
             partly: true,
             folder: work,
             why: { level: "ask", rule: "command" },
@@ -723,8 +722,28 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       });
       expect(told[1]).toEqual(told[0] as (typeof told)[0]);
       expect(told[2]).toEqual(told[0] as (typeof told)[0]);
-      expect(JSON.stringify(told)).not.toContain(secret);
     }, 60_000);
+
+    test("a command that may hold a secret is told as one to read in the session, and nothing of it leaves", async () => {
+      const secret = "h8Zk2pQ9" + "vLx7";
+      sessionEnv.FAKE_COMMAND = `export API_TOKEN=${secret}; git push origin main`;
+      cloud.send(start({ brief: "please-permission", permission: "ask" }));
+      const { state, question, ask } = await settled();
+      expect({ state, question }).toEqual({
+        state: "waiting",
+        question: "Do you want to proceed?",
+      });
+      expect(ask.request).toBeUndefined();
+      expect(ask.action).toEqual({
+        kind: "push",
+        inScope: false,
+        summary: "a command shown only in the session: it may hold a secret",
+      });
+      expect(JSON.stringify(cloud.messages("session.state"))).not.toContain(secret);
+      // Read there, it is answered as any other.
+      cloud.send(answer((await asked()).id, "yes", "a1"));
+      await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "busy");
+    }, 40_000);
 
     test("an edit carries its file and what it changes, and what yes_auto would turn on", async () => {
       sessionEnv.FAKE_PERMISSION = "edit";

@@ -63,9 +63,34 @@ const ANYWHERE: [RegExp, AskAction["kind"]][] = [
   [/\bgh\s+pr\b/, "pr"],
   [new RegExp(`${GIT}commit\\b`), "commit"],
 ];
+/** A character that shows nothing, or turns the text around it, is shown as its code: what is read is what runs. */
+export const visible = (text: string) =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
+    c === "\n" || c === "\t" ? c : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`,
+  );
+
+/** What the wire takes of a command. */
+const COMMAND_MAX = 16_384;
+
+/**
+ * A command as it may leave the computer: whole, or not at all when it is too
+ * long or when any of it may be a secret. Whatever was hidden of it could be
+ * what runs, and nobody can decide on the rest alone.
+ */
+export function tellCommand(
+  command: string,
+  mask: Mask,
+): { text: string } | { text?: undefined; why: string } {
+  const long = { why: "it is too long" };
+  if (command.length > COMMAND_MAX) return long;
+  if (mask(command, "command") !== command) return { why: "it may hold a secret" };
+  const text = visible(command).toWellFormed();
+  return text.length > COMMAND_MAX ? long : { text };
+}
+
 /** Text the wire carries as a label: no secret, no control, format or separator character, bounded. */
-function summaryOf(text: string, mask: Mask = maskTold, as?: "command"): string {
-  return mask(text, as)
+function summaryOf(text: string, mask: Mask = maskTold): string {
+  return mask(text)
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -134,9 +159,18 @@ export function classifyRequest(
     if (kind === "other" && readsInside(command, cwd, folder)) kind = "read";
     const inScope = argsInside(command, cwd, folder);
     const program = words(command.trim())?.[0];
+    const told = tellCommand(command, mask);
     return {
-      action: { kind, inScope, summary: summaryOf(command, mask, "command") },
-      approvable: kind === "read" && inScope && program !== "git",
+      action: {
+        kind,
+        inScope,
+        summary:
+          told.text === undefined
+            ? `a command shown only in the session: ${told.why}`
+            : summaryOf(told.text, mask),
+      },
+      // Nobody answers for the operator what the operator was not shown.
+      approvable: kind === "read" && inScope && program !== "git" && told.text !== undefined,
     };
   }
   const path = input.file_path ?? input.notebook_path ?? input.path ?? "";
@@ -485,7 +519,11 @@ export class PermissionRequests {
   private rivals(ask: ParsedAsk, other: Report, newest?: ToolRequest): boolean {
     const { request } = other;
     if (newest?.tool === BASH)
-      return request !== undefined && request.cwd !== newest.cwd && couldBe(ask, other);
+      return (
+        request !== undefined &&
+        (request.cwd !== newest.cwd || request.input.command !== newest.input.command) &&
+        couldBe(ask, other)
+      );
     return couldBe(ask, other) && !Bun.deepEquals(request, newest);
   }
 

@@ -33,8 +33,10 @@
 - A permission prompt reaches the web with what the session wants to run: the
   tool, the whole command or what an edit changes, the folder and branch, its
   kind and what made it ask. It only said "Claude needs your permission".
-  Passwords, tokens and keys are hidden before it leaves the computer, and what
-  an agent may approve for you stays the same.
+  Passwords, tokens and keys the node can tell are hidden before it leaves the
+  computer. A command that seems to have one in it is not sent at all: the web
+  opens the session for you to read it there. What an agent may approve for you
+  stays the same.
 - A prompt whose option takes two lines, or that is taller than the terminal, can
   be answered from the web.
 - Security: text that names a file with `@`, in a message, a mail or a memory, no
