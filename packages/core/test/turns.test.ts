@@ -16,6 +16,7 @@ import {
   Turns,
   turnInput,
   turnSystemPrompt,
+  writePrivateFile,
 } from "@devpit/node-core";
 import { mcpProfile, type TurnStart } from "@devpit/protocol";
 import { fakeClaude } from "./fake-claude.ts";
@@ -919,7 +920,13 @@ describe("a turn the cloud sends again", () => {
     expect(again.get("t10")).toBeUndefined();
     expect(again.get("t11")).toEqual({});
     expect(again.get("last")).toEqual({});
-    await Bun.write(ranFile(), "not json");
+    // One it does not understand costs no other.
+    const odd = [{ id: "a", end: "ok" }, { id: "b", end: "later" }, { id: 7 }, { id: "c" }];
+    await writePrivateFile(ranFile(), JSON.stringify(odd));
+    const some = new RanTurns(ranFile());
+    await some.load();
+    expect(["a", "b", "c"].map((id) => some.get(id))).toEqual([{ end: "ok" }, {}, {}]);
+    await writePrivateFile(ranFile(), "not json");
     const broken = new RanTurns(ranFile());
     await broken.load();
     expect(broken.get("last")).toBeUndefined();

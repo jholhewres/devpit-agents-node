@@ -276,6 +276,7 @@ export async function features(
   });
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
   await ran.load();
+  node.announce("turn.once");
   const turns = new Turns({
     node,
     ran,

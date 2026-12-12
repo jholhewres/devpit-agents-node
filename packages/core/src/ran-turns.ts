@@ -13,7 +13,8 @@ const KEPT = 500;
 const ending = z.enum(["ok", "error", "cancelled", "stopped"]);
 export type Ending = z.infer<typeof ending>;
 
-const stored = z.array(z.object({ id: entityId, end: ending.optional() }));
+/** An end of a later version is one that is not known. */
+const ranTurn = z.object({ id: entityId, end: ending.optional().catch(undefined) });
 
 /**
  * The turns whose message a CLI was given, so that none runs twice: it may
@@ -33,12 +34,17 @@ export class RanTurns {
 
   async load(): Promise<void> {
     if (!this.path) return;
-    const read = stored.safeParse(
-      await readJson(this.path).catch((error: Error) => {
-        this.log.warn("could not read the turns that ran", { error: error.message });
-      }),
-    );
-    for (const { id, end } of read.data ?? []) this.turns.set(id, end);
+    const held = await readJson(this.path).catch((error: Error) => {
+      this.log.warn("could not read the turns that ran", { error: error.message });
+    });
+    if (held === undefined) return;
+    let odd = Array.isArray(held) ? 0 : 1;
+    for (const each of Array.isArray(held) ? held : []) {
+      const read = ranTurn.safeParse(each);
+      if (read.success) this.turns.set(read.data.id, read.data.end);
+      else odd++;
+    }
+    if (odd) this.log.warn("some of the turns that ran could not be read", { odd });
   }
 
   /** How a turn that ran here ended; undefined for one that did not run. */

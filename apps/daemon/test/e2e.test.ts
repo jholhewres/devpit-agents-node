@@ -132,6 +132,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     const hello = await cloud.waitFor("hello", () => true, 20_000);
     expect(cloud.authorizations).toContain(`Bearer ${TOKEN}`);
     expect(JSON.stringify(hello)).not.toContain(TOKEN);
+    expect(hello.capabilities).toContain("turn.once");
     const settings = await cloud.waitFor("settings.state", () => true, 10_000);
     expect(settings.settings.name).toBe("e2e-box");
     expect(settings.settings.allowList.folders).toEqual([work]);
