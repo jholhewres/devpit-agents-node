@@ -45,6 +45,12 @@
   `trust-key` to take a new one.
 - `devpit-node status` shows the sessions and turns that run now. It showed those
   of the last time the connection changed.
+- What does not fit now waits its turn instead of being refused: first what you
+  asked for, then agents, schedules and the rest. One place is kept for you, and
+  nothing new starts while the computer is short of memory.
+- How many sessions and turns run at once is worked out from the computer.
+  `devpit-node config set limits.sessions|limits.turns|limits.extractions`
+  changes it; the web may only choose less.
 - Looking after idle sessions costs one question to tmux every 5 seconds,
   whatever their number.
 

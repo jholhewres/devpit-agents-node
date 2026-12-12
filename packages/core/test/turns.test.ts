@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,7 +39,7 @@ let minuteMs: number | undefined;
 beforeEach(async () => {
   home = await tempHome();
   bin = await fakeClaude(join(home.home, "bin"));
-  cloud = new FakeCloud();
+  cloud = new FakeCloud({ capabilities: ["queue"] });
   const paths = nodePaths(join(home.home, "node"));
   const credentials: Credentials = {
     nodeId: "n1",
@@ -135,6 +135,82 @@ function start(
     mcp: { servers: [], loadCliServers: false },
   };
 }
+
+describe("a full node", () => {
+  const agent = (id: string) => ({
+    id,
+    type: "assistant" as const,
+    name: id,
+    prompt: "Be brief.",
+    cli: "claude" as const,
+  });
+  /** A node that takes one turn, taken by a CLI that says nothing more. */
+  async function full(): Promise<void> {
+    await node.settings.apply({ version: 1, settings: { limits: { maxTurns: 1 } } });
+    mode = "sleep";
+    cloud.send(start({ turnId: "long", agent: agent("a1") }));
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    mode = "ok";
+  }
+  const queued = (turnId: string) =>
+    cloud.waitFor("turn.event", (m) => m.turnId === turnId && m.event.kind === "queued");
+
+  test("a turn waits its turn, says so once, and starts when a place is free", async () => {
+    await full();
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    expect((await queued("next")).event).toEqual({ kind: "queued", reason: "limit", ahead: 0 });
+    await node.sendHealth();
+    // The first one says what ran as it connected.
+    await cloud.waitFor("node.health", (m) => m.turns === 1);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "next")).toMatchObject({
+      status: "ok",
+      result: "Hello",
+    });
+    const events = cloud.messages("turn.event").filter((m) => m.turnId === "next");
+    expect(events.filter((m) => m.event.kind === "queued")).toHaveLength(1);
+    expect(events.map((m) => m.seq)).toEqual(events.map((_, i) => i));
+  });
+
+  test("one that waits can be cancelled: its CLI never starts, and its agent is free", async () => {
+    await full();
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    await queued("next");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "next" });
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "next");
+    expect(done.status).toBe("cancelled");
+    cloud.send(start({ turnId: "again", agent: agent("a2") }));
+    await queued("again");
+    const calls = await Bun.file(join(home.home, "claude.calls")).text();
+    expect(calls.trim().split("\n")).toHaveLength(1);
+  });
+
+  test("a dropped connection drops what waits, without a word: the cloud sends it again", async () => {
+    await full();
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    await queued("next");
+    cloud.dropAll();
+    await until(() => cloud.connections === 2 && node.connection.online, 10_000);
+    await until(() => turns.count === 0);
+    await sleep(300);
+    expect(cloud.messages("turn.done")).toEqual([]);
+    const calls = await Bun.file(join(home.home, "claude.calls")).text();
+    expect(calls.trim().split("\n")).toHaveLength(1);
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "next")).toMatchObject({
+      status: "ok",
+    });
+  }, 20_000);
+
+  test("a cloud that does not know the queue is told at once there is no place", async () => {
+    const old = spyOn(node, "cloudCan").mockReturnValue(false);
+    await full();
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "next");
+    expect(done).toMatchObject({ status: "error", error: { code: "limit" } });
+    old.mockRestore();
+  });
+});
 
 describe("a turn whose CLI goes quiet", () => {
   test("it is ended after its limit, said to be stalled, and its agent is free again", async () => {

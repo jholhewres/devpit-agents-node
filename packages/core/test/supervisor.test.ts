@@ -63,23 +63,26 @@ const DEAF = `sh -c 'trap "" TERM; echo $$; while :; do sleep 1; done'`;
 describe("the supervisor", () => {
   test("no more of a kind run than may; ending one frees its place", async () => {
     const supervisor = new Supervisor({ limit: (kind) => (kind === "turn" ? 2 : 1) });
-    const a = supervisor.open("turn", "a", "x");
-    supervisor.open("turn", "b", "x");
-    expect(supervisor.open("turn", "c", "x")).toBeUndefined();
+    const place = (kind: "turn" | "session", id: string) =>
+      supervisor.place({ kind, id, agentId: "x", priority: "operator", size: 1 });
+    const a = await place("turn", "a");
+    await place("turn", "b");
+    expect(await place("turn", "c")).toBeUndefined();
     // Each kind is counted on its own.
-    expect(supervisor.open("session", "s", "x")).toBeDefined();
-    expect(supervisor.open("session", "t", "x")).toBeUndefined();
+    expect(await place("session", "s")).toBeDefined();
+    expect(await place("session", "t")).toBeUndefined();
     await a?.close();
-    expect(supervisor.open("turn", "c", "x")).toBeDefined();
+    expect(await place("turn", "c")).toBeDefined();
     expect(supervisor.count("turn")).toBe(2);
   });
 
-  test("work that outlived a node comes back past the limit, and counts", () => {
+  test("work that outlived a node comes back past the limit, and counts", async () => {
     const supervisor = make(1);
     supervisor.adopt("session", "a", "x");
     supervisor.adopt("session", "b", "x");
     expect(supervisor.count("session")).toBe(2);
-    expect(supervisor.open("session", "c", "x")).toBeUndefined();
+    const ask = { kind: "session", id: "c", agentId: "x", priority: "operator", size: 1 } as const;
+    expect(await supervisor.place(ask)).toBeUndefined();
   });
 
   test("what runs is written down before it gets its input, and struck out after", async () => {

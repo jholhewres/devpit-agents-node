@@ -12,6 +12,7 @@ import {
   streamLogger,
   turnOf,
   type Work,
+  type WorkKind,
 } from "@devpit/node-core";
 import type { NanobotDone, NanobotStart } from "@devpit/protocol";
 import { fakeClaude } from "./fake-claude.ts";
@@ -66,6 +67,9 @@ const done = async (n = 1): Promise<NanobotDone> => {
   await until(() => cloud.messages("nanobot.done").length >= n, 10_000);
   return cloud.messages("nanobot.done")[n - 1] as NanobotDone;
 };
+/** Takes a place for something else, as the operator. */
+const take = (kind: WorkKind, id: string) =>
+  supervisor.place({ kind, id, agentId: "other", priority: "operator", size: 1 });
 const runs = async () => ((await exists("runs")) ? Number(await read("runs")) : 0);
 
 beforeEach(async () => {
@@ -282,7 +286,7 @@ describe("a NanoBot's run", () => {
   });
 
   test("a connection lost while it runs does not stop it: the cloud asks again and gets its end", async () => {
-    const slow = supervisor.open("extraction", "other", "bot9") as Work;
+    const slow = (await take("extraction", "other")) as Work;
     cloud.send(order());
     await sleep(50);
     cloud.dropAll();
@@ -296,7 +300,7 @@ describe("a NanoBot's run", () => {
   });
 
   test("agents' turns go first: a NanoBot waits while they take all their places, and they never wait for it", async () => {
-    const turns = [1, 2].map((n) => supervisor.open("turn", `t${n}`, "ag1") as Work);
+    const turns = [await take("turn", "t1"), await take("turn", "t2")];
     cloud.send(order());
     cloud.send(order({ runId: "run2" }));
     await sleep(150);
@@ -304,12 +308,12 @@ describe("a NanoBot's run", () => {
     await answers(line(RESULT), line(RESULT));
     await turns[0]?.close();
     await done(2);
-    expect(supervisor.full("turn")).toBe(false);
+    expect(supervisor.count("turn")).toBe(1);
     await turns[1]?.close();
   });
 
   test("no more than a few wait; past that the cloud is told to come back later", async () => {
-    const busy = supervisor.open("extraction", "other", "bot9") as Work;
+    const busy = (await take("extraction", "other")) as Work;
     for (let i = 0; i < 21; i++) cloud.send(order({ runId: `run-${i}` }));
     expect(await done()).toMatchObject({ runId: "run-20", error: { code: "limit" } });
     for (let i = 0; i < 20; i++) cloud.send({ v: 1, type: "nanobot.cancel", runId: `run-${i}` });

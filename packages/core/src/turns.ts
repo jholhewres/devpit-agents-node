@@ -8,6 +8,7 @@ import {
   type TurnDone,
   type TurnEvent,
   type TurnStart,
+  type WorkPriority,
 } from "@devpit/protocol";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { withoutMentions } from "./claude/mentions.ts";
@@ -23,6 +24,7 @@ import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
+import { lower } from "./queue.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
@@ -101,6 +103,20 @@ export type TurnsOptions = {
   env?: Record<string, string | undefined>;
 };
 
+/** What a turn is for, from who wrote its input: the cloud may say it matters less, never more. */
+export function turnPriority({ input, priority }: TurnStart): WorkPriority {
+  const own =
+    input.source === "schedule"
+      ? "schedule"
+      : input.source === "nanobot"
+        ? "background"
+        : // A delegated turn carries the operator's source, and the agent that sent it.
+          input.source === "operator" && (input.from?.kind ?? "operator") === "operator"
+          ? "operator"
+          : "agent";
+  return lower(own, priority ?? own);
+}
+
 /** Minutes a turn's CLI may say nothing when the cloud names no limit. */
 const STALLED_MINUTES = 10;
 
@@ -114,8 +130,8 @@ export function turnOf(runDir: string): (args: string[]) => boolean {
 
 type Running = {
   agentId: string;
-  /** Its place among what the node runs, and its CLI's processes. */
-  work: Work;
+  /** Its place among what the node runs, and its CLI's processes; none while it waits for one. */
+  work?: Work;
   /** The CLI session it resumes, held so no other turn resumes it at once. */
   resume?: string;
   /** Its devpit MCP token, revoked the moment the turn is cancelled or lost. */
@@ -217,8 +233,9 @@ export class Turns {
     options.node.onDisconnect(() => this.loseAll());
   }
 
+  /** Those that run; what waits to is the supervisor's to count. */
   get count(): number {
-    return this.running.size;
+    return [...this.running.values()].filter((r) => r.work).length;
   }
 
   /** Sends a message; one that does not fit the protocol is dropped and logged, never thrown. */
@@ -280,7 +297,7 @@ export class Turns {
   }
 
   async start(message: TurnStart): Promise<void> {
-    const started = Date.now();
+    let started = Date.now();
     const { turnId, agent } = message;
     if (!ID.test(agent.id) || !ID.test(turnId)) {
       this.done(turnId, "error", started, {
@@ -321,25 +338,13 @@ export class Turns {
       });
       return;
     }
-    const bin = this.options.claudeBin();
-    if (!bin) {
-      this.done(turnId, "error", started, {
-        error: { code: "cli_missing", message: "Claude Code is not installed on this node." },
-      });
-      return;
-    }
-
-    const work = this.supervisor.open("turn", turnId, agent.id);
-    if (!work) {
-      this.done(turnId, "error", started, {
-        error: { code: "limit", message: "The node is running its maximum number of turns." },
-      });
-      return;
-    }
+    const missing = {
+      error: { code: "cli_missing", message: "Claude Code is not installed on this node." },
+    };
+    if (!this.options.claudeBin()) return this.done(turnId, "error", started, missing);
 
     const running: Running = {
       agentId: agent.id,
-      work,
       cancelled: false,
       timedOut: false,
       heardAt: started,
@@ -348,8 +353,62 @@ export class Turns {
     };
     this.running.set(turnId, running);
     if (running.resume) this.resumed.add(running.resume);
-    this.log.info("turn started", { turnId, agentId: agent.id });
     this.agents.add(agent.id);
+    const leave = () => {
+      if (running.resume) this.resumed.delete(running.resume);
+      this.running.delete(turnId);
+      this.agents.delete(agent.id);
+    };
+    let seq = 0;
+    const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
+    const sendEvent = (full: TurnEvent) => {
+      if (running.lost) return;
+      const event = quietly(full);
+      this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
+    };
+    const priority = turnPriority(message);
+    if (message.priority && message.priority !== priority)
+      this.log.warn("the cloud asked for a higher priority than the turn's input has", {
+        turnId,
+        asked: message.priority,
+        priority,
+      });
+    const work = await this.supervisor.place({
+      kind: "turn",
+      id: turnId,
+      agentId: agent.id,
+      priority,
+      size: JSON.stringify(message).length,
+      ...(this.options.node.cloudCan("queue")
+        ? {
+            onWait: (waiting) => {
+              this.log.info("turn waits to start", { turnId, priority, ...waiting });
+              sendEvent({ kind: "queued", ...waiting });
+            },
+          }
+        : {}),
+    });
+    started = Date.now();
+    // It may have waited: what it needs is looked for now.
+    const bin = this.options.claudeBin();
+    if (!work || !bin) {
+      const { lost, cancelled } = running;
+      await work?.close();
+      leave();
+      if (lost) return;
+      if (cancelled) return this.done(turnId, "cancelled", started);
+      return this.done(
+        turnId,
+        "error",
+        started,
+        work
+          ? missing
+          : { error: { code: "limit", message: "The node is running all it can for now." } },
+      );
+    }
+    running.work = work;
+    running.heardAt = started;
+    this.log.info("turn started", { turnId, agentId: agent.id });
     let prepared: PreparedMcp | undefined;
     let tooLong: Alarm | undefined;
     let quietFor: Alarm | undefined;
@@ -474,19 +533,6 @@ export class Turns {
             },
           ],
         },
-      };
-      let seq = 0;
-      const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
-      const sendEvent = (full: TurnEvent) => {
-        if (running.lost) return;
-        const event = quietly(full);
-        this.send({
-          v: PROTOCOL_MAJOR,
-          type: "turn.event",
-          turnId,
-          seq: seq++,
-          event,
-        });
       };
       // Text deltas arrive many per second: join them and send at most one per
       // DELTA_FLUSH_MS, so a long answer cannot flood the cloud's queue.
@@ -682,9 +728,7 @@ export class Turns {
       // The config holds resolved secrets: it lives only as long as the turn.
       await prepared?.dispose().catch(() => {});
       const lost = running.lost;
-      if (running.resume) this.resumed.delete(running.resume);
-      this.running.delete(turnId);
-      this.agents.delete(agent.id);
+      leave();
       if (!lost) finish?.();
     }
   }
@@ -693,13 +737,15 @@ export class Turns {
     const running = this.running.get(turnId);
     if (!running) return;
     running.cancelled = true;
+    this.supervisor.leave("turn", turnId);
     this.stop(running);
   }
 
   private loseAll(): void {
     for (const [turnId, running] of this.running) {
-      this.log.warn("connection lost: stopping a running turn", { turnId });
+      this.log.warn("connection lost: stopping a turn", { turnId, waiting: !running.work });
       running.lost = true;
+      this.supervisor.leave("turn", turnId);
       this.stop(running);
     }
   }
@@ -712,17 +758,18 @@ export class Turns {
 
   /** Ends every turn; their CLIs and all they started are gone when this settles. */
   async stopAll(): Promise<void> {
-    const all = [...this.running.values()];
-    for (const running of all) {
+    const all = [...this.running];
+    for (const [turnId, running] of all) {
       running.cancelled = true;
+      this.supervisor.leave("turn", turnId);
       this.stop(running);
     }
-    await Promise.all(all.map((running) => running.work.stop()));
+    await Promise.all(all.map(([, running]) => running.work?.stop()));
   }
 
   /** Ends the turn's CLI and everything it started: asked first, then made to. */
   private end(running: Running): void {
-    running.work.stop().catch((error: Error) => {
+    running.work?.stop().catch((error: Error) => {
       this.log.warn("could not end a turn's processes", { error: error.message });
     });
   }

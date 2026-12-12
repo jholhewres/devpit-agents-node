@@ -45,8 +45,9 @@ section > * { width: 100%; }
 code, .code { font-family: ui-monospace, monospace; }
 code { font-size: 13px; overflow-wrap: anywhere; }
 .code { font-size: 36px; letter-spacing: 0.08em; font-weight: 600; }
-button, select, input[type="text"] { font: inherit; min-height: 36px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); padding: 4px 12px; }
+button, select, input[type="text"], input[type="number"] { font: inherit; min-height: 36px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); padding: 4px 12px; }
 input[type="text"] { width: 100%; min-width: 0; }
+input[type="number"] { width: 96px; }
 button { cursor: pointer; }
 button.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
 button.danger { color: var(--danger); border-color: var(--danger); }
@@ -147,6 +148,9 @@ const EN = {
   "mcp.origins": ["MCP addresses", "Web MCP servers profiles may reach from this computer.", "https://mcp.example.com"],
   "mcp.commands": ["MCP commands", "Programs MCP profiles may start here. Add one with devpit-node mcp allow."],
   secrets: ["Secrets", "Names only. Set one with devpit-node secrets set."],
+  "limits.sessions": ["Sessions at once", "The most this computer runs, worked out from it. The web may choose less. Empty for the usual."],
+  "limits.turns": ["Agent turns at once", "As above. The rest wait their turn."],
+  "limits.extractions": ["Memory extractions at once", "As above."],
   local: "Only on this computer", shown: "Set here, shown on the web", cloudKeeps: "Kept in devpit Agents", relayed: "Passes through while you watch",
   cli_login: "Your Claude Code login. The node never reads it.", node_private_key: "This node's private key and token",
   secretsPlace: "Values of secrets", mcp_commands: "MCP commands and addresses you allowed", project_files: "Your project files, except the parts listed under agents' activity",
@@ -183,6 +187,9 @@ const PT = {
   "mcp.origins": ["Endereços de MCP", "Servidores MCP da web que os perfis podem acessar deste computador.", "https://mcp.exemplo.com"],
   "mcp.commands": ["Comandos de MCP", "Programas que os perfis de MCP podem iniciar aqui. Adicione com devpit-node mcp allow."],
   secrets: ["Segredos", "Só os nomes. Defina um com devpit-node secrets set."],
+  "limits.sessions": ["Sessões ao mesmo tempo", "O máximo que este computador roda, calculado a partir dele. A web pode escolher menos. Vazio para o padrão."],
+  "limits.turns": ["Turnos de agente ao mesmo tempo", "Como acima. Os demais esperam a vez."],
+  "limits.extractions": ["Extrações de memória ao mesmo tempo", "Como acima."],
   local: "Só neste computador", shown: "Definido aqui, mostrado na web", cloudKeeps: "Guardado no devpit Agents", relayed: "Só passa enquanto você assiste",
   cli_login: "Seu login do Claude Code. O nó nunca o lê.", node_private_key: "A chave privada e o token deste nó",
   secretsPlace: "Os valores dos segredos", mcp_commands: "Os comandos e endereços de MCP que você permitiu", project_files: "Os arquivos dos projetos, menos os trechos citados na atividade dos agentes",
@@ -246,7 +253,8 @@ const LEVELS = ["read-only", "ask", "default", "auto", "full"];
 const FLAGS = ["assistant-answers", "terminal-input", "mcp.cli-servers"];
 const LISTS = { folders: true, "mcp.origins": true, "mcp.commands": false, secrets: null };
 const ORDER = ["folders", "permissions.ceiling", "permissions.default", "assistant-answers", "terminal-input",
-  "claude-profile", "setting-sources", "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets"];
+  "claude-profile", "setting-sources", "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets",
+  "limits.sessions", "limits.turns", "limits.extractions"];
 
 function pick(id, value, options, change) {
   const select = el("select", { id }, ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
@@ -268,6 +276,11 @@ function row(key, value) {
     made.append(pick(id, value, LEVELS.map((l) => [l, l]), (v) => set(key, v)), note);
   } else if (key === "setting-sources") {
     made.append(pick(id, value, Object.entries(extra), (v) => set(key, v)), note);
+  } else if (key.startsWith("limits.")) {
+    const max = key === "limits.extractions" ? 8 : 64;
+    const field = el("input", { type: "number", id, value, min: 1, max, step: 1 });
+    field.onchange = () => set(key, field.value.trim() || "default");
+    made.append(field, note);
   } else if (key === "claude-profile") {
     const field = el("input", { type: "text", id, value: value || "", placeholder: T.usual, spellcheck: false });
     field.onchange = () => set(key, field.value.trim() || "default");

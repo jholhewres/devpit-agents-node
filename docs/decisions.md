@@ -1246,4 +1246,22 @@ ADRs in `docs/adr/`. Newest last.
     once: past that the answer is `limit`.
   - `folder.seen` is sent for the folder of a session, once while the node runs.
     Turns work in the agent's own folder, which is no project.
-
+- **What does not fit waits in one queue (card #10, docs/runtime.md).** A start
+  past a limit was refused, and the cloud tried again on its own clock.
+  - The limits come from the computer (cores and memory, the container's when
+    there is one) and are ceilings: the web may choose less, and only the node
+    raises them (`devpit-node config set limits.sessions|turns|extractions`). A
+    cloud that was broken into cannot have it run 64 CLIs. A computer that ran 8
+    sessions and 4 turns by default may now run more, or fewer.
+  - A turn's class comes from who wrote its input. The cloud's `priority` may
+    only lower it, and a difference is logged.
+  - One place for a turn and one for a session are the operator's alone, so
+    agents that write to each other cannot lock the operator out.
+  - Short of memory nothing new starts, and what runs is never ended to make
+    room. With busy processors only what the operator asked for starts.
+  - NanoBots wait in the same queue, last, in place of the list they had of
+    their own. They now count against the memory floor too.
+  - What waits was checked when it came and is checked again when its turn
+    comes: folder, scope and CLI.
+  - A cloud that does not announce `queue` is refused with `limit` at once, as
+    before: it would not know that a start waits.

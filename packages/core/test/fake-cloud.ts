@@ -21,6 +21,8 @@ export type FakeCloudOptions = {
   /** What to answer a hello with; default welcome. */
   onHello?: (hello: NodeToCloud, cloud: FakeCloud) => CloudToNode | undefined;
   heartbeatSec?: number;
+  /** What it says it understands past 1.1, in its welcome. */
+  capabilities?: string[];
   /** Serve the device-grant pairing endpoints; the grant is approved on the second poll. */
   pairing?: { token: string; nodeId: string; accountId: string };
   /** What the cloud's connections server answers, under /relay/. */
@@ -83,6 +85,7 @@ export class FakeCloud {
                   ...(this.options.approvalKeys
                     ? { approvalKeys: this.options.approvalKeys() }
                     : {}),
+                  ...(this.options.capabilities ? { capabilities: this.options.capabilities } : {}),
                 } as CloudToNode);
             if (answer) ws.send(encodeCloudToNode(answer));
           }

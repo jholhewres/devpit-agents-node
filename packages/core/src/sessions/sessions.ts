@@ -46,6 +46,7 @@ import {
   treeOf,
   useOf,
 } from "../processes.ts";
+import type { Waiting } from "../queue.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
@@ -85,6 +86,8 @@ const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/
 /** A Claude Code select menu: Enter would choose its highlighted option. */
 const MENU = /enter to confirm/i;
 const MINUTE_MS = 60_000;
+/** In a session's folder while it waits for a place to start. */
+const WAITS = "waits";
 /** How long a starting node waits for the sessions it closes; the rest go on behind it. */
 const RESTORE_MS = 10_000;
 /** How often a screen that matters is read; the sweep of all sessions comes every fifth time. */
@@ -190,8 +193,10 @@ type Live = {
   typedAt?: number;
   /** Past its idle limit but in use: when to look again. */
   lookAgainAt?: number;
-  /** Its place among what the node runs. */
-  work: Work;
+  /** Its place among what the node runs; none while it waits for one. */
+  work?: Work;
+  /** Why it waits to start, and how many started before it would. */
+  queued?: Waiting | undefined;
   /** The first process of its pane. */
   root?: Root;
   /** When its screen was last read for a prompt, and until when it is read closely. */
@@ -457,6 +462,7 @@ export class Sessions {
         : {}),
       ...(error ? { error } : {}),
       ...(s.level ? { permission: s.level } : {}),
+      ...(s.queued ? { queued: s.queued } : {}),
       ...(s.ask
         ? {
             ask: {
@@ -468,6 +474,43 @@ export class Sessions {
           }
         : {}),
     });
+  }
+
+  /** Where and with what a session may start now, or why it may not. */
+  private admissible(
+    start: SessionStart,
+  ): { folder: string; bin: string } | { code: string; reason: string } {
+    const folder = this.options.node.allowList.check(start.folder);
+    if (!folder.ok) return { code: "folder_not_allowed", reason: folder.reason };
+    if (!inScope(start.scope, folder.path)) return outsideScope(start.folder);
+    if (!this.options.node.detection.tmux.installed)
+      return { code: "tmux_missing", reason: "tmux is not installed on this node." };
+    if (start.cli !== "claude")
+      return {
+        code: "cli_unsupported",
+        reason: `${start.cli} is not supported on this node yet.`,
+      };
+    const bin = this.options.claudeBin();
+    if (!bin) return { code: "cli_missing", reason: "Claude Code is not installed on this node." };
+    if (start.purpose === "task" && !start.brief)
+      return { code: "no_brief", reason: "A task session needs a brief." };
+    return { folder: folder.path, bin };
+  }
+
+  /** It waits for a place: the cloud is told, and so is the node after this one. */
+  private wait(s: Live, why: Waiting): void {
+    const { sessionId } = s.start;
+    this.log.info("session waits to start", { sessionId, ...why });
+    s.queued = why;
+    this.report(s);
+    const dir = join(this.options.sessionsDir, sessionId);
+    s.saving = s.saving
+      .then(async () => {
+        if (s.ending) return;
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await writePrivateFile(join(dir, WAITS), "");
+      })
+      .catch(() => {});
   }
 
   private refuse(start: SessionStart, code: string, message: string): void {
@@ -573,13 +616,16 @@ export class Sessions {
           tail: "",
         });
       if (!data || !start?.success) {
+        const waited = await Bun.file(join(this.options.sessionsDir, id, WAITS)).exists();
         // What a late hook or state write left behind after its session ended, or one
         // whose record was spoiled: nothing says it is allowed, so it is not.
         if (open) this.log.warn("session's record cannot be read; ended", { sessionId: id });
         ending.push(
           this.endLeft(id, pane, true, {
             said: () => {
-              if (open) ended("stopped");
+              // One that waited to start on a node that stopped: the cloud may count on it.
+              if (waited && !pane) ended("lost");
+              else if (open) ended("stopped");
             },
           }),
         );
@@ -866,36 +912,14 @@ export class Sessions {
     }
     if ([this.live, this.leaving, this.unsettled].some((ids) => ids.has(start.sessionId)))
       return this.refuse(start, "exists", "A session with that id is running.");
-    const folder = this.options.node.allowList.check(start.folder);
-    if (!folder.ok) return this.refuse(start, "folder_not_allowed", folder.reason);
-    if (!inScope(start.scope, folder.path)) {
-      const { reason, code } = outsideScope(start.folder);
-      return this.refuse(start, code, reason);
-    }
-    if (!this.options.node.detection.tmux.installed)
-      return this.refuse(start, "tmux_missing", "tmux is not installed on this node.");
-    if (start.cli !== "claude")
-      return this.refuse(
-        start,
-        "cli_unsupported",
-        `${start.cli} is not supported on this node yet.`,
-      );
-    const bin = this.options.claudeBin();
-    if (!bin)
-      return this.refuse(start, "cli_missing", "Claude Code is not installed on this node.");
-    if (start.purpose === "task" && !start.brief)
-      return this.refuse(start, "no_brief", "A task session needs a brief.");
-
-    const work = this.supervisor.open("session", start.sessionId, start.agentId);
-    if (!work)
-      return this.refuse(start, "limit", "The node is running its maximum number of sessions.");
+    const asked = this.admissible(start);
+    if ("code" in asked) return this.refuse(start, asked.code, asked.reason);
 
     const dir = join(this.options.sessionsDir, start.sessionId);
     const name = `dp-${start.sessionId}`;
     const brief = start.purpose === "learn" ? learnBrief(start) : (start.brief ?? "");
     // Registered before the async work, so messages sent right after the start queue up.
     const live: Live = {
-      work,
       start,
       name,
       token: "",
@@ -914,6 +938,30 @@ export class Sessions {
       saving: Promise.resolve(),
     };
     this.live.set(start.sessionId, live);
+    const work = await this.supervisor.place({
+      kind: "session",
+      id: start.sessionId,
+      agentId: start.agentId,
+      priority: start.priority ?? "agent",
+      size: JSON.stringify(start).length,
+      ...(this.options.node.cloudCan("queue") ? { onWait: (why) => this.wait(live, why) } : {}),
+    });
+    live.queued = undefined;
+    await live.saving;
+    // Left as it is for the next node, or ended while it waited and said so already.
+    if (this.detached || live.ending) return work?.close();
+    // It may have waited, and nothing was settled meanwhile: what it needs is checked now.
+    const now = this.admissible(start);
+    if (!work || "code" in now) {
+      this.live.delete(start.sessionId);
+      await work?.close();
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      return "code" in now
+        ? this.refuse(start, now.code, now.reason)
+        : this.refuse(start, "limit", "The node is running all the sessions it can for now.");
+    }
+    live.work = work;
+    const { folder, bin } = now;
     let token: string | undefined;
     // An allow-list change can end it while it starts: what it made so far is undone.
     const abandoned = async (tmuxMade: boolean): Promise<boolean> => {
@@ -932,7 +980,7 @@ export class Sessions {
         await this.permissionModes(bin),
       );
       live.level = level;
-      const resume = start.resume ? await this.conversationOf(start, folder.path) : undefined;
+      const resume = start.resume ? await this.conversationOf(start, folder) : undefined;
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
       await this.channel.open();
@@ -994,7 +1042,7 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `${hook} PreToolUse ${[level, folder.path, ...connected].map(shellQuote).join(" ")}`,
+                  command: `${hook} PreToolUse ${[level, folder, ...connected].map(shellQuote).join(" ")}`,
                   timeout: 10,
                 },
               ],
@@ -1009,7 +1057,7 @@ export class Sessions {
         // both tell them from any other server's, one the folder brings included.
         unasked: [],
         own: this.options.cliServers,
-        folder: sources === "all" ? folder.path : undefined,
+        folder: sources === "all" ? folder : undefined,
         logger: this.log,
         of: { agentId: start.agentId, sessionId: start.sessionId },
       });
@@ -1108,7 +1156,7 @@ export class Sessions {
       ];
       await this.options.tmux.newSession({
         name,
-        cwd: folder.path,
+        cwd: folder,
         env: {},
         command: [...wrapper, ...command],
       });
@@ -1122,10 +1170,10 @@ export class Sessions {
       this.log.info("session started", {
         sessionId: start.sessionId,
         agentId: start.agentId,
-        folder: folder.path,
+        folder,
         permission: level,
       });
-      this.options.onFolder?.(folder.path);
+      this.options.onFolder?.(folder);
       this.watch();
       this.clock.after(this.options.briefFallbackMs ?? 20_000, () =>
         this.briefWhenReady(live).catch(() => {}),
@@ -1906,6 +1954,7 @@ export class Sessions {
   private end(s: Live, reason: EndReason, how: Ending = {}): Promise<void> {
     if (s.ending) return Promise.resolve();
     s.ending = true;
+    this.supervisor.leave("session", s.start.sessionId);
     const run = this.finish(s, reason, how);
     this.closing.add(run);
     return run.finally(() => this.closing.delete(run));
@@ -1937,7 +1986,7 @@ export class Sessions {
     await this.discard(s.start.sessionId, closed, how.revoked === true);
     await rm(join(this.endedDir, s.start.sessionId), { force: true }).catch(() => {});
     this.live.delete(s.start.sessionId);
-    await s.work.close();
+    await s.work?.close();
     for (const listener of this.endedListeners) listener(s.start.sessionId);
     this.options.node.send({
       v: PROTOCOL_MAJOR,
@@ -1977,6 +2026,7 @@ export class Sessions {
     this.retry?.cancel();
     this.unwatchFolders?.();
     this.rest();
+    for (const id of this.live.keys()) this.supervisor.leave("session", id);
     // One half closed would be taken back as open.
     await Promise.allSettled(this.closing);
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);

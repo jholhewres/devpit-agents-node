@@ -197,7 +197,10 @@ within each:
   arrived.
 - A lost connection drops queued turns without a word: the cloud puts them back
   in its own queue and sends them again under the same id. Running ones are
-  ended, as today. Queued sessions stay.
+  ended, as today. Queued sessions stay, and so do NanoBots: a run belongs to no
+  connection, and the cloud asks for it again on the next.
+- No NanoBot starts while turns have every place. At most 20 wait; the cloud is
+  told of their end alone, never that they wait.
 - What is cancelled while it waits ends like a running one: `turn.done` with
   `cancelled`, or `session.ended`.
 - The clock is the cloud's. The node queues what it was sent and schedules
@@ -210,7 +213,7 @@ within each:
   agent) is `agent`; `priority` may only lower it, and a difference is logged.
   A session has no source, so its `priority` is taken as sent, `agent` when
   absent.
-- `queued: {reason: "limit" | "memory", ahead}` on `session.state`, and one
+- `queued: {reason: "limit" | "memory" | "load", ahead}` on `session.state`, and one
   `queued` turn event per wait. Nothing else is sent about a turn until it
   starts: the cloud counts its clocks from the first other event.
 - The cloud says it knows all this with `queue` in `welcome.capabilities`.
@@ -291,7 +294,7 @@ could take while the node is down. `curl` may not be installed.
 
 `node.health` gains an optional `runtime`: the node's memory, CPU, threads and
 open files; the loop's delay (p99 and worst since the last report); sessions by
-state; the queue by class; and `pressure`: `memory`, `tmux` or `disk`. Each
+state; the queue by class; and `pressure`: `memory`, `load`, `tmux` or `disk`. Each
 session's memory and CPU go in `sessionUse` (card #3). All come from one look
 at the process table per report, every 60 s. `devpit-node status` and the local
 page show the same numbers.

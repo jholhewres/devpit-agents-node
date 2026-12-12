@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { Detected } from "./detect.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 
-export const DEFAULT_LIMITS: Limits = { maxSessions: 8, maxTurns: 4 };
+export const DEFAULT_LIMITS: Required<Limits> = { maxSessions: 8, maxTurns: 4, maxExtractions: 1 };
 
 const stored = z.object({
   version: z.number().int().min(0),
@@ -49,8 +49,19 @@ export class SettingsStore {
     return this.value.name;
   }
 
-  get limits(): Limits {
-    return { ...DEFAULT_LIMITS, ...this.value.limits };
+  /** The most this computer takes, set on the node only; the web's choice goes no higher. */
+  ceiling: Required<Limits> | undefined;
+
+  get limits(): Required<Limits> {
+    const { ceiling } = this;
+    const chosen = this.value.limits ?? {};
+    if (!ceiling) return { ...DEFAULT_LIMITS, ...chosen };
+    const low = (limit: keyof Limits) => Math.min(ceiling[limit], chosen[limit] ?? ceiling[limit]);
+    return {
+      maxSessions: low("maxSessions"),
+      maxTurns: low("maxTurns"),
+      maxExtractions: low("maxExtractions"),
+    };
   }
 
   /** Keeps the name the operator gave at pairing; a later settings.set from the web still wins. */
@@ -100,7 +111,7 @@ export class SettingsStore {
       clis: base.detected.clis,
       tmux: base.detected.tmux,
       allowList: { folders: base.folders, signed: false },
-      limits: this.limits,
+      limits: { ...this.limits, ...(this.ceiling ? { ceiling: this.ceiling } : {}) },
       ...base.local,
     };
   }

@@ -1,5 +1,6 @@
 export * from "./allowlist.ts";
 export * from "./approvals.ts";
+export * from "./ceilings.ts";
 export * from "./claude/conversations.ts";
 export * from "./claude/mentions.ts";
 export * from "./claude/nanobot.ts";
@@ -30,7 +31,9 @@ export * from "./pairing.ts";
 export * from "./paths.ts";
 export * from "./processes.ts";
 export * from "./profile.ts";
+export * from "./queue.ts";
 export * from "./repo.ts";
+export * from "./resources.ts";
 export * from "./scope.ts";
 export * from "./secrets.ts";
 export * from "./sessions/action.ts";

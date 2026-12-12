@@ -4,9 +4,12 @@ import {
   AllowList,
   AssistantAnswers,
   above,
+  Ceilings,
+  ceilingOf,
   changeConfig,
   claudeConfigDir,
   commandLine,
+  computer,
   loadConfig,
   McpCommands,
   ownEntry,
@@ -17,7 +20,7 @@ import {
   sourceChoice,
   TerminalInputConsent,
 } from "@devpit/node-core";
-import { type PermissionLevel, permissionLevel } from "@devpit/protocol";
+import { type Limits, limits, type PermissionLevel, permissionLevel } from "@devpit/protocol";
 import type { CommandContext } from "./context.ts";
 
 /**
@@ -33,6 +36,10 @@ export type LocalSettings = {
   "setting-sources": "user" | "all";
   /** Claude Code's config dir; null is its own default. */
   "claude-profile": string | null;
+  /** The most this computer runs at once; the web may only choose less. */
+  "limits.sessions": number;
+  "limits.turns": number;
+  "limits.extractions": number;
   "mcp.cli-servers": boolean;
   "mcp.origins": string[];
   /** Added with `devpit-node mcp allow`, where the whole command line is seen. */
@@ -60,6 +67,10 @@ export const READERS: {
   "terminal-input": ({ paths }) => new TerminalInputConsent(paths.terminal).allowed(),
   "setting-sources": ({ paths }) => new SettingSources(paths.sources).get(),
   "claude-profile": async ({ paths }) => (await loadConfig(paths.config)).claudeConfigDir ?? null,
+  "limits.sessions": async ({ paths }) => (await new Ceilings(paths.ceilings).get()).maxSessions,
+  "limits.turns": async ({ paths }) => (await new Ceilings(paths.ceilings).get()).maxTurns,
+  "limits.extractions": async ({ paths }) =>
+    (await new Ceilings(paths.ceilings).get()).maxExtractions,
   "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
   "mcp.origins": (ctx) => mcp(ctx).origins(),
   "mcp.commands": async (ctx) => (await mcp(ctx).list()).map(commandLine),
@@ -92,6 +103,25 @@ async function consent(value: string, set: (allowed: boolean) => Promise<void>):
   if (value !== "allow" && value !== "deny") return no("The value is allow or deny.");
   await set(value === "allow");
   return { ok: true };
+}
+
+/** A limit of this computer: a number, or `default` for the one worked out from it. */
+async function ceiling(
+  { paths }: CommandContext,
+  limit: keyof Limits,
+  value: string,
+): Promise<Changed> {
+  const set = value === "default" ? undefined : Number(value);
+  if (!limits.shape[limit].safeParse(set).success && set !== undefined)
+    return no(
+      `A limit is a whole number from 1 to ${limit === "maxExtractions" ? 8 : 64}, or default.`,
+    );
+  const ceilings = new Ceilings(paths.ceilings);
+  await ceilings.set(limit, set);
+  const own = ceilingOf(computer())[limit];
+  return set !== undefined && set > own
+    ? { ok: true, note: `More than the ${own} this computer is thought to take.` }
+    : { ok: true };
 }
 
 type Change = (ctx: CommandContext, value: string) => Promise<Changed>;
@@ -159,6 +189,9 @@ const CHANGES: Record<string, Change> = {
       note: "It applies when the node starts again. Agents begin new conversations in another profile.",
     };
   },
+  "limits.sessions": (ctx, value) => ceiling(ctx, "maxSessions", value),
+  "limits.turns": (ctx, value) => ceiling(ctx, "maxTurns", value),
+  "limits.extractions": (ctx, value) => ceiling(ctx, "maxExtractions", value),
   "mcp.cli-servers": ({ paths }, value) =>
     consent(value, (allowed) => new McpCommands(paths.mcpCommands).setCliServers(allowed)),
   "mcp.origins.add": async ({ paths }, value) =>

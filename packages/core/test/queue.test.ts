@@ -1,0 +1,267 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  Ceilings,
+  Clock,
+  ceilingOf,
+  type Free,
+  nodePaths,
+  Resources,
+  SettingsStore,
+  Supervisor,
+  turnPriority,
+  type Waiting,
+  type Work,
+  type WorkKind,
+} from "@devpit/node-core";
+import type { TurnStart, WorkPriority } from "@devpit/protocol";
+import { FakeTime } from "./fake-time.ts";
+import { tempHome } from "./helpers.ts";
+
+const GB = 1024 ** 3;
+const MINUTE = 60_000;
+
+let time: FakeTime;
+let free: Free;
+let limits: Record<WorkKind, number>;
+let supervisor: Supervisor;
+/** What was let in, in order, and what was refused. */
+let started: string[];
+let refused: string[];
+let works: Map<string, Work>;
+let waits: Map<string, Waiting>;
+
+beforeEach(() => {
+  time = new FakeTime();
+  free = { availableBytes: 16 * GB, load1: 0 };
+  limits = { turn: 2, session: 4, extraction: 1 };
+  started = [];
+  refused = [];
+  works = new Map();
+  waits = new Map();
+  const total = { cores: 4, totalBytes: 16 * GB };
+  supervisor = new Supervisor({
+    limit: (kind) => limits[kind],
+    resources: new Resources(
+      total,
+      async () => free,
+      () => time.now(),
+    ),
+    clock: new Clock(time),
+  });
+});
+
+/** Lets everything already due settle. */
+const settle = () => Bun.sleep(1);
+
+async function ask(
+  id: string,
+  priority: WorkPriority = "agent",
+  more: { kind?: WorkKind; size?: number } = {},
+) {
+  const { kind = "turn", size = 10 } = more;
+  supervisor
+    .place({
+      kind,
+      id,
+      agentId: id,
+      priority,
+      size,
+      onWait: (waiting) => waits.set(id, waiting),
+    })
+    .then((work) => {
+      if (work) works.set(id, work);
+      (work ? started : refused).push(id);
+    });
+  await settle();
+}
+async function end(id: string) {
+  await works.get(id)?.close();
+  await settle();
+}
+async function pass(ms: number) {
+  time.advance(ms);
+  await settle();
+}
+
+describe("what waits to start", () => {
+  test("starts by class, then by arrival; each is told once why it waits and behind how many", async () => {
+    limits.turn = 1;
+    await ask("now");
+    await ask("bot", "background");
+    await ask("cron", "schedule");
+    await ask("a");
+    await ask("b");
+    await ask("me", "operator");
+    expect(started).toEqual(["now"]);
+    expect(waits.get("bot")).toEqual({ reason: "limit", ahead: 0 });
+    expect(waits.get("b")).toEqual({ reason: "limit", ahead: 1 });
+    expect(waits.get("me")).toEqual({ reason: "limit", ahead: 0 });
+    for (const id of ["now", "me", "a", "b", "cron"]) await end(id);
+    expect(started).toEqual(["now", "me", "a", "b", "cron", "bot"]);
+    await end("bot");
+    // Nothing waits: nothing is looked at.
+    await pass(MINUTE);
+    expect(time.waiting).toBe(0);
+  });
+
+  test("agents that write to each other never take the operator's place", async () => {
+    for (const id of ["a", "b", "c"]) await ask(id);
+    expect(started).toEqual(["a"]);
+    await ask("me", "operator");
+    expect(started).toEqual(["a", "me"]);
+    await end("me");
+    expect(started).toEqual(["a", "me"]);
+    await end("a");
+    expect(started).toEqual(["a", "me", "b"]);
+    // A session's place is kept only from 4 on.
+    for (const id of ["s1", "s2", "s3", "s4"]) await ask(id, "agent", { kind: "session" });
+    expect(started.slice(3)).toEqual(["s1", "s2", "s3"]);
+    limits.session = 3;
+    await end("s1");
+    expect(started.slice(6)).toEqual(["s4"]);
+  });
+
+  test("what waited long moves up in the order, never before the operator", async () => {
+    limits.turn = 1;
+    await ask("now");
+    await ask("bot", "background");
+    await pass(11 * MINUTE);
+    await ask("a");
+    await ask("me", "operator");
+    for (const id of ["now", "me", "bot"]) await end(id);
+    expect(started).toEqual(["now", "me", "bot", "a"]);
+  });
+
+  test("memory under the floor stops every start until there is some to spare; nothing is ended", async () => {
+    limits.turn = 4;
+    // A tenth of 16 GB, and 400 MB held for each start of the last minute.
+    free.availableBytes = 1.5 * GB;
+    await ask("me", "operator");
+    expect(waits.get("me")).toEqual({ reason: "memory", ahead: 0 });
+    free.availableBytes = 1.8 * GB;
+    await pass(5000);
+    expect(started).toEqual([]);
+    free.availableBytes = 2.1 * GB;
+    await pass(5000);
+    expect(started).toEqual(["me"]);
+    // Over the floor, but the one just started has not taken its memory yet.
+    free.availableBytes = 1.9 * GB;
+    await ask("a");
+    expect(waits.get("a")?.reason).toBe("memory");
+    free.availableBytes = 2.1 * GB;
+    await pass(5000);
+    expect(started).toEqual(["me"]);
+    await pass(MINUTE);
+    expect(started).toEqual(["me", "a"]);
+  });
+
+  test("two starts at once are counted one after the other, not both against the same memory", async () => {
+    limits.turn = 4;
+    free.availableBytes = 1.9 * GB;
+    await Promise.all([ask("a"), ask("b")]);
+    expect(started).toEqual(["a"]);
+    expect(waits.get("b")?.reason).toBe("memory");
+  });
+
+  test("busy processors hold back all but the operator", async () => {
+    limits.turn = 4;
+    free.load1 = 8.5;
+    await ask("a");
+    await ask("me", "operator");
+    expect(started).toEqual(["me"]);
+    expect(waits.get("a")).toEqual({ reason: "load", ahead: 0 });
+    free.load1 = 7;
+    await pass(5000);
+    expect(started).toEqual(["me", "a"]);
+  });
+
+  test("a full queue refuses the newest of the lowest class, and keeps places for the operator", async () => {
+    limits.turn = 1;
+    await ask("now");
+    for (let i = 0; i < 80; i++) await ask(`a${i}`, i % 2 ? "agent" : "background");
+    expect(refused).toEqual([]);
+    await ask("late");
+    expect(refused).toEqual(["a78"]);
+    for (let i = 0; i < 20; i++) await ask(`me${i}`, "operator");
+    expect(refused).toEqual(["a78"]);
+    await ask("me20", "operator");
+    expect(refused).toEqual(["a78", "a76"]);
+    // Its size counts too.
+    await ask("huge", "operator", { size: 9 * 1024 * 1024 });
+    expect(refused.at(-1)).toBe("huge");
+  });
+
+  test("what may not wait is refused; what is cancelled leaves; a session waits an hour at most", async () => {
+    limits = { turn: 1, session: 1, extraction: 1 };
+    await ask("now");
+    const no = { kind: "turn", id: "no", agentId: "x", priority: "operator", size: 1 } as const;
+    expect(await supervisor.place(no)).toBeUndefined();
+    await ask("gone");
+    expect(supervisor.leave("turn", "gone")).toBe(true);
+    expect(supervisor.leave("turn", "gone")).toBe(false);
+    await settle();
+    expect(refused).toEqual(["gone"]);
+    await ask("s1", "agent", { kind: "session" });
+    await ask("s2", "agent", { kind: "session" });
+    await ask("turn");
+    expect(supervisor.waiting("agent")).toBe(2);
+    await pass(61 * MINUTE);
+    expect(refused).toEqual(["gone", "s2"]);
+    expect(supervisor.waiting("agent")).toBe(1);
+  });
+});
+
+describe("limits", () => {
+  test("a computer's ceiling follows its processors and memory, within bounds", () => {
+    const of = (cores: number, gb: number) =>
+      Object.values(ceilingOf({ cores, totalBytes: gb * GB }));
+    expect(of(1, 1)).toEqual([2, 1, 1]);
+    expect(of(2, 2)).toEqual([2, 1, 1]);
+    expect(of(4, 8)).toEqual([8, 4, 1]);
+    expect(of(12, 32)).toEqual([24, 8, 3]);
+    expect(of(128, 1024)).toEqual([24, 8, 3]);
+  });
+
+  test("abuse case: the web may choose less than the ceiling, never more", async () => {
+    const home = await tempHome("dpn-limits-");
+    const paths = nodePaths(home.home);
+    const settings = new SettingsStore(paths.settings);
+    const ceilings = new Ceilings(paths.ceilings, {
+      maxSessions: 6,
+      maxTurns: 3,
+      maxExtractions: 1,
+    });
+    settings.ceiling = await ceilings.get();
+    expect(settings.limits).toEqual({ maxSessions: 6, maxTurns: 3, maxExtractions: 1 });
+    const chosen = { maxSessions: 64, maxTurns: 2, maxExtractions: 8 };
+    await settings.apply({ version: 1, settings: { limits: chosen } });
+    expect(settings.limits).toEqual({ maxSessions: 6, maxTurns: 2, maxExtractions: 1 });
+    // Only the node raises it, and what the web chose then counts.
+    await ceilings.set("maxSessions", 40);
+    settings.ceiling = await ceilings.get();
+    expect(settings.limits.maxSessions).toBe(40);
+    await ceilings.set("maxSessions", undefined);
+    expect((await ceilings.get()).maxSessions).toBe(6);
+    expect(ceilings.set("maxTurns", 65)).rejects.toThrow();
+    await home.cleanup();
+  });
+
+  test("a turn's class comes from who wrote its input; the cloud may lower it, never raise it", () => {
+    const of = (source: string, from?: string, priority?: string) =>
+      turnPriority({
+        input: { source, text: "x", ...(from ? { from: { kind: from } } : {}) },
+        ...(priority ? { priority } : {}),
+      } as unknown as TurnStart);
+    expect(of("operator")).toBe("operator");
+    expect(of("operator", "operator")).toBe("operator");
+    // Delegated by an agent in the operator's name.
+    expect(of("operator", "agent")).toBe("agent");
+    expect(of("report", "session")).toBe("agent");
+    expect(of("peer", "agent")).toBe("agent");
+    expect(of("schedule")).toBe("schedule");
+    expect(of("nanobot")).toBe("background");
+    expect(of("operator", "operator", "schedule")).toBe("schedule");
+    expect(of("nanobot", "nanobot", "operator")).toBe("background");
+    expect(of("peer", "agent", "operator")).toBe("agent");
+  });
+});

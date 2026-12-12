@@ -80,7 +80,7 @@ beforeEach(async () => {
     FAKE_TRANSCRIPT: transcript,
     FAKE_PROMPT: "1",
   };
-  cloud = new FakeCloud();
+  cloud = new FakeCloud({ capabilities: ["queue"] });
   const paths = nodePaths(join(root, "node"));
   const credentials: Credentials = {
     nodeId: "n1",
@@ -194,6 +194,80 @@ async function allEnded() {
 
 const stop = (reason?: "done" | "idle" | "operator") =>
   cloud.send({ v: 1, type: "session.stop", sessionId: "s1", ...(reason ? { reason } : {}) });
+
+describe.if(hasTmux)("a session that waits for a place", () => {
+  const of = (id: string) => cloud.messages("session.state").filter((m) => m.sessionId === id);
+  /** A node that takes one session, taken by s1; s2 waits. */
+  async function full(overrides: Partial<SessionStart> = {}): Promise<void> {
+    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 1 } } });
+    await open();
+    cloud.send(start({ id: "req2", sessionId: "s2", ...overrides }));
+    await until(() => of("s2").length > 0);
+    expect(of("s2")[0]).toMatchObject({ state: "starting", queued: { reason: "limit", ahead: 0 } });
+  }
+
+  test("it starts when one closes, with what was sent to it meanwhile", async () => {
+    await full();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s2",
+      kind: "operator",
+      text: "and the lint",
+    });
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    stop("operator");
+    await until(() => of("s2").at(-1)?.state === "idle", 15_000);
+    expect(of("s2").filter((m) => m.queued)).toHaveLength(1);
+    await eventually(
+      async () => (await tmux.screen("dp-s2")).join("\n").includes("and the lint"),
+      10_000,
+    );
+  }, 40_000);
+
+  test("one that is stopped while it waits never starts, and says it ended", async () => {
+    await full();
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s2" });
+    const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s2");
+    expect(ended.reason).toBe("stopped");
+    stop("operator");
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 15_000);
+    await sleep(500);
+    expect(await tmux.list()).toEqual([]);
+    expect(await Bun.file(join(root, "node", "sessions", "s2")).exists()).toBe(false);
+    expect(
+      (await readdir(join(root, "node", "sessions"))).filter((n) => !n.startsWith(".")),
+    ).toEqual([]);
+  }, 40_000);
+
+  test("abuse case: a folder taken off the allow-list while it waits is not opened", async () => {
+    const other = join(root, "work", "other");
+    await mkdir(other);
+    await node.allowList.add(other);
+    await full({ folder: other });
+    await node.allowList.remove(other);
+    stop("operator");
+    await until(() => of("s2").at(-1)?.state === "error" || ended("s2") > 0, 15_000);
+    await sleep(500);
+    expect(await tmux.list()).toEqual([]);
+  }, 40_000);
+
+  const ended = (id: string) =>
+    cloud.messages("session.ended").filter((m) => m.sessionId === id).length;
+
+  test("a node that stops meanwhile: the next one says it was lost, and opens nothing", async () => {
+    await full();
+    await eventually(() => Bun.file(join(root, "node", "sessions", "s2", "waits")).exists());
+    await sessions.detach();
+    const again = newSessions();
+    await again.restore();
+    const lost = await cloud.waitFor("session.ended", (m) => m.sessionId === "s2");
+    expect(lost.reason).toBe("lost");
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    expect(await Bun.file(join(root, "node", "sessions", "s2", "waits")).exists()).toBe(false);
+    await again.detach();
+  }, 40_000);
+});
 
 describe.if(hasTmux)("a session's end", () => {
   test("finished: the CLI leaves by itself, and no process of it is left", async () => {
@@ -937,7 +1011,8 @@ describe.if(hasTmux)("looking after sessions", () => {
   }, 30_000);
 
   test("ten idle sessions cost one question to tmux at a time, and no screen is read", async () => {
-    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 10 } } });
+    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 11 } } });
+    // One more than it takes: the last place is kept for the operator.
     const ids = Array.from({ length: 10 }, (_, i) => `i${i}`);
     for (const id of ids) cloud.send(start({ id, sessionId: id }));
     const idle = () =>

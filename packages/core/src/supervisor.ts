@@ -1,4 +1,6 @@
+import type { WorkPriority } from "@devpit/protocol";
 import { z } from "zod";
+import { type Alarm, Clock } from "./clock.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import {
@@ -11,9 +13,8 @@ import {
   type Root,
   rootOf,
 } from "./processes.ts";
-
-/** What runs for long; each kind has a limit of its own. */
-export type WorkKind = "session" | "turn" | "extraction";
+import { type Ask, type Entry, type Room, StartQueue, type WorkKind } from "./queue.ts";
+import type { Resources, Shortage } from "./resources.ts";
 
 const recorded = z.object({
   boot: z.string(),
@@ -27,6 +28,15 @@ const recorded = z.object({
   ),
 });
 
+/** From this many places on, the last one is kept for what the operator asks for. */
+const KEEPS_ONE_FROM: Record<WorkKind, number> = {
+  turn: 2,
+  session: 4,
+  extraction: Number.POSITIVE_INFINITY,
+};
+/** How often what waits for memory, a calmer computer or a higher limit is looked at. */
+const LOOK_MS = 5000;
+
 type SpawnOptions = {
   cwd: string;
   env: Record<string, string>;
@@ -37,6 +47,9 @@ export type SupervisorOptions = {
   path?: string;
   /** The most of each kind that run at once. */
   limit: (kind: WorkKind) => number;
+  /** What the computer has to give; without it, only the limits count. */
+  resources?: Resources;
+  clock?: Clock;
   logger?: Logger;
   /** How long what is asked to end has before it is made to (tests). */
   graceMs?: number;
@@ -102,15 +115,19 @@ export class Work {
  */
 export class Supervisor {
   private readonly works = new Set<Work>();
-  private readonly freed: (() => void)[] = [];
   private readonly changed: (() => void)[] = [];
   private readonly log: Logger;
   private readonly boot = bootId();
+  private readonly clock: Clock;
+  private readonly queue = new StartQueue();
+  /** Looks whether what waits may start, while anything does. */
+  private looking: Alarm | undefined;
   /** Writes of the record, one at a time; each writes what runs by then. */
   private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: SupervisorOptions) {
     this.log = options.logger ?? silentLogger;
+    this.clock = options.clock ?? new Clock();
   }
 
   count(kind: WorkKind): number {
@@ -119,25 +136,82 @@ export class Supervisor {
     return n;
   }
 
-  /** Whether as many of a kind run as may. */
-  full(kind: WorkKind): boolean {
-    return this.count(kind) >= this.options.limit(kind);
-  }
-
-  /** Calls back each time a place is free again. */
-  onFree(listener: () => void): void {
-    this.freed.push(listener);
-  }
-
   /** Calls back each time work is taken or is over. */
   onChange(listener: () => void): void {
     this.changed.push(listener);
   }
 
-  /** Takes a place for new work; undefined when as many of its kind run as may. */
-  open(kind: WorkKind, id: string, agentId: string): Work | undefined {
-    if (this.full(kind)) return undefined;
-    return this.adopt(kind, id, agentId);
+  /** How many wait to start, by priority. */
+  waiting(priority: WorkPriority): number {
+    return this.queue.count(priority);
+  }
+
+  /** What the computer is short of, as last looked at. */
+  get shortages(): Shortage[] {
+    return this.options.resources?.shortages ?? [];
+  }
+
+  /**
+   * Takes a place for new work, now or when its turn comes. Undefined when it
+   * was refused: it does not fit and may not wait, the queue is full, it waited
+   * too long, or `leave` took it out.
+   */
+  async place(ask: Ask): Promise<Work | undefined> {
+    const { promise, resolve } = Promise.withResolvers<Work | undefined>();
+    const entry: Entry = {
+      ...ask,
+      at: this.clock.now(),
+      // Its place is taken as it is let in, so the next one is counted against it.
+      settle: (admitted) => {
+        if (admitted) this.options.resources?.started();
+        resolve(admitted ? this.adopt(ask.kind, ask.id, ask.agentId) : undefined);
+      },
+    };
+    this.queue.add(entry);
+    await this.look();
+    if (!this.queue.has(entry)) return promise;
+    if (!ask.onWait) this.queue.drop(ask.kind, ask.id);
+    else this.queue.trim();
+    if (ask.onWait && this.queue.has(entry)) {
+      // With nothing else in its way it waits for those before it: for a place too.
+      const reason = this.queue.reason(ask, this.room()) ?? "limit";
+      ask.onWait({ reason, ahead: this.queue.ahead(entry, entry.at) });
+      this.looking ??= this.clock.every(LOOK_MS, () => void this.look());
+    }
+    return promise;
+  }
+
+  /** Takes out what waits, as when it is cancelled; false when it does not wait. */
+  leave(kind: WorkKind, id: string): boolean {
+    return this.queue.drop(kind, id);
+  }
+
+  private async look(): Promise<void> {
+    await this.options.resources?.refresh();
+    this.admit();
+  }
+
+  private admit(): void {
+    this.queue.admit(this.clock.now(), () => this.room());
+    if (this.queue.length) return;
+    this.looking?.cancel();
+    this.looking = undefined;
+  }
+
+  private room(): Room {
+    return {
+      shortages: this.shortages,
+      // While agents' turns have no place left, no NanoBot starts either.
+      fits: ({ kind, priority }) =>
+        this.free(kind, priority) && (kind !== "extraction" || this.free("turn", "operator")),
+    };
+  }
+
+  private free(kind: WorkKind, priority: WorkPriority): boolean {
+    const limit = this.options.limit(kind);
+    // The last place is the operator's, so agents that write to each other cannot take every one.
+    const kept = priority !== "operator" && limit >= KEEPS_ONE_FROM[kind] ? 1 : 0;
+    return this.count(kind) < limit - kept;
   }
 
   /** Takes back work that outlived a node, whatever the limit. */
@@ -150,9 +224,10 @@ export class Supervisor {
 
   forget(work: Work): void {
     if (!this.works.delete(work)) return;
+    if (this.queue.length) void this.look();
     // Left in the file, it would only be looked for in vain.
     if (work.kind !== "session") this.record().catch(() => {});
-    for (const listener of [...this.changed, ...this.freed]) listener();
+    for (const listener of this.changed) listener();
   }
 
   /** Writes down the groups that run. Sessions are not among them: tmux keeps those. */

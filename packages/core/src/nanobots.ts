@@ -10,8 +10,6 @@ import type { DevpitNode } from "./node.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { childEnv } from "./turns.ts";
 
-/** How many run at once. A fixed few until the node's queue decides (docs/runtime.md). */
-export const NANOBOTS_AT_ONCE = 2;
 const MAX_WAITING = 20;
 const RUN_MS = 10 * 60_000;
 /** How long an end is kept to be told again: as long as the cloud waits for one. */
@@ -35,6 +33,7 @@ type Ended = Pick<NanobotDone, "status" | "outcome" | "error" | "usage">;
 type Run = {
   key: string;
   order: NanobotStart;
+  /** Its place among what the node runs; none while it waits for one. */
   work?: Work;
   /** Why it was stopped, when it was. */
   stopped?: "cancelled" | "timeout" | "not_isolated";
@@ -53,8 +52,8 @@ const keyOf = (order: NanobotStart) => `${order.runId} ${order.answers.length}`;
  * asks for it again on the next.
  */
 export class Nanobots {
-  private readonly running = new Map<string, Run>();
-  private waiting: Run[] = [];
+  /** Those that run and those that wait to. */
+  private readonly runs = new Map<string, Run>();
   private readonly ended = new Map<string, { at: number; message: NanobotDone }>();
   private readonly log: Logger;
   private closed = false;
@@ -63,40 +62,38 @@ export class Nanobots {
     this.log = options.logger ?? silentLogger;
     options.node.on("nanobot.start", (order) => this.start(order));
     options.node.on("nanobot.cancel", (m) => this.cancel(m.runId));
-    options.supervisor.onFree(() => this.next());
   }
 
-  private start(order: NanobotStart): void {
+  private async start(order: NanobotStart): Promise<void> {
     const key = keyOf(order);
     const before = this.ended.get(key);
     if (before) {
       this.options.node.send(before.message);
       return;
     }
-    if (this.running.has(key) || this.waiting.some((run) => run.key === key)) return;
-    if (this.waiting.length >= MAX_WAITING) {
-      this.done(order, Date.now(), {
-        status: "error",
-        error: { code: "limit", message: "As many NanoBots wait on this node as may." },
-      });
-      return;
-    }
-    this.waiting.push({ key, order });
-    this.next();
-  }
-
-  /** Starts the ones there is room for, unless the node has all the agents' turns it may: those go first. */
-  private next(): void {
-    const { supervisor } = this.options;
-    while (!this.closed && this.waiting.length && !supervisor.full("turn")) {
-      const { runId, nanobot } = (this.waiting[0] as Run).order;
-      const work = supervisor.open("extraction", runId, nanobot.id);
-      if (!work) return;
-      const run = this.waiting.shift() as Run;
+    if (this.closed || this.runs.has(key)) return;
+    const asked = Date.now();
+    const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
+    if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
+      return this.done(order, asked, full);
+    const run: Run = { key, order };
+    this.runs.set(key, run);
+    const work = await this.options.supervisor.place({
+      kind: "extraction",
+      id: key,
+      agentId: order.nanobot.id,
+      priority: "background",
+      size: JSON.stringify(order).length,
+      // The cloud hears how it ends: that it waits changes nothing for it.
+      onWait: () => {},
+    });
+    if (work && !run.stopped) {
       run.work = work;
-      this.running.set(run.key, run);
-      void this.run(run, work);
+      return this.run(run, work);
     }
+    await work?.close();
+    this.runs.delete(key);
+    if (!this.closed) this.done(order, asked, run.stopped ? { status: "cancelled" } : full);
   }
 
   private async run(run: Run, work: Work): Promise<void> {
@@ -120,10 +117,9 @@ export class Nanobots {
     // Neither its CLI nor anything that one started runs on.
     await work.close();
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
-    this.running.delete(key);
+    this.runs.delete(key);
     // The node is closing: the cloud hands the run out again, here or elsewhere.
     if (!this.closed) this.done(order, started, ended);
-    this.next();
   }
 
   /** Asks for the outcome, and once more when it could not be used. */
@@ -221,15 +217,13 @@ export class Nanobots {
   }
 
   private cancel(runId: string): void {
-    const waiting = this.waiting.filter((run) => run.order.runId === runId);
-    this.waiting = this.waiting.filter((run) => run.order.runId !== runId);
-    for (const { order } of waiting) this.done(order, Date.now(), { status: "cancelled" });
-    for (const run of this.running.values())
+    for (const run of this.runs.values())
       if (run.order.runId === runId) this.stop(run, "cancelled");
   }
 
   private stop(run: Run, why: NonNullable<Run["stopped"]>): void {
     run.stopped ??= why;
+    this.options.supervisor.leave("extraction", run.key);
     run.work?.stop().catch((error: Error) => {
       this.log.warn("could not end a nanobot's processes", { error: error.message });
     });
@@ -271,8 +265,7 @@ export class Nanobots {
   /** Ends every run and takes no other; their processes are gone when this settles. */
   async stopAll(): Promise<void> {
     this.closed = true;
-    this.waiting = [];
-    const all = [...this.running.values()];
+    const all = [...this.runs.values()];
     for (const run of all) this.stop(run, "cancelled");
     await Promise.all(all.map((run) => run.work?.stop()));
   }

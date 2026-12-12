@@ -87,7 +87,7 @@ describe("settings", () => {
     const ack = await cloud.waitFor("settings.state", (m) => m.re === "s1");
     expect(ack.version).toBe(3);
     expect(ack.settings.name).toBe("desk");
-    expect(ack.settings.limits).toEqual({ maxSessions: 2, maxTurns: 4 });
+    expect(ack.settings.limits).toEqual({ maxSessions: 2, maxTurns: 4, maxExtractions: 1 });
 
     cloud.send({ v: 1, type: "settings.set", id: "s2", version: 2, settings: { name: "old" } });
     const ignored = await cloud.waitFor("settings.state", (m) => m.re === "s2");

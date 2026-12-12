@@ -5,6 +5,7 @@ import {
   AnchoredBackend,
   Approvals,
   AssistantAnswers,
+  Ceilings,
   CliServers,
   Clock,
   ClosedSessions,
@@ -19,13 +20,13 @@ import {
   McpCommands,
   McpServer,
   Memory,
-  NANOBOTS_AT_ONCE,
   Nanobots,
   outsideScope,
   PermissionPolicy,
   type ProcessIdentity,
   projectInScope,
   Repositories,
+  Resources,
   SecretStore,
   Sessions,
   SettingSources,
@@ -107,12 +108,15 @@ async function reportLocal(
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   const input = new TerminalInputConsent(ctx.paths.terminal);
-  const choices = async () =>
+  const ceilings = new Ceilings(ctx.paths.ceilings);
+  const choices = async () => {
+    node.noteCeiling(await ceilings.get());
     node.note({
       permissions: await permissions.get(),
       assistantAnswers: await answers.allowed(),
       terminalInput: await input.allowed(),
     });
+  };
   const checks = async () => node.note({ checks: await reportedChecks(ctx) });
   const log = new ChoiceLog(ctx, logger);
   await log.look().catch(() => {});
@@ -197,14 +201,18 @@ export async function features(
   const clock = new Clock(undefined, (error) =>
     logger.error("a timer failed", { error: error.message }),
   );
+  // Known before anything may start.
+  node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
   const supervisor = new Supervisor({
     path: ctx.paths.owned,
     limit: (kind) =>
       ({
         session: node.settings.limits.maxSessions,
         turn: node.settings.limits.maxTurns,
-        extraction: NANOBOTS_AT_ONCE,
+        extraction: node.settings.limits.maxExtractions,
       })[kind],
+    resources: new Resources(),
+    clock,
     logger,
   });
   supervisor.onChange(() => node.recount());

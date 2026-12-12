@@ -2,6 +2,7 @@ import { freemem, loadavg, totalmem } from "node:os";
 import {
   type CloudToNode,
   type ErrorInfo,
+  type Limits,
   type McpState,
   type NodeHealth,
   type NodeSettings,
@@ -85,6 +86,7 @@ export class DevpitNode {
         capabilities: this.capabilities(),
       }),
       onOnline: (welcome) => {
+        this.cloudKnows = new Set(welcome.capabilities);
         for (const listener of this.welcomeListeners) listener(welcome);
         this.sendSettings();
         this.sendCliServers();
@@ -254,6 +256,20 @@ export class DevpitNode {
     if (Bun.deepEquals(next, this.local)) return;
     this.local = next;
     if (this.connection.online) this.sendSettings();
+  }
+
+  /** The most this computer takes, as last read; a change goes out in settings.state. */
+  noteCeiling(ceiling: Required<Limits>): void {
+    if (Bun.deepEquals(ceiling, this.settings.ceiling)) return;
+    this.settings.ceiling = ceiling;
+    if (this.connection.online) this.sendSettings();
+  }
+
+  private cloudKnows: ReadonlySet<string> = new Set();
+
+  /** Whether the cloud, as it last said, understands something this version's messages added. */
+  cloudCan(capability: string): boolean {
+    return this.cloudKnows.has(capability);
   }
 
   /** Tells the web which MCP servers the operator's own CLI has; a change only. */
