@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Clock } from "@devpit/node-core";
+import { atMost, Clock } from "@devpit/node-core";
 import { FakeTime } from "./fake-time.ts";
 
 describe("the node's clock", () => {
@@ -93,4 +93,16 @@ describe("the node's clock", () => {
     await new Promise<void>((resolve) => clock.after(20, resolve));
     expect(clock.size).toBe(0);
   });
+});
+
+test("a wait with a limit gives what came, or nothing, and holds up no exit", async () => {
+  expect(await atMost(10, new Promise(() => {}))).toBeUndefined();
+  expect(await atMost(1000, Promise.resolve("done"))).toBe("done");
+  expect(atMost(1000, Promise.reject(new Error("no")))).rejects.toThrow("no");
+  // A timer left behind would keep the process for its minute.
+  const script = `import { atMost } from "@devpit/node-core"; await atMost(60_000, Promise.resolve());`;
+  const at = Date.now();
+  const proc = Bun.spawn([process.execPath, "-e", script], { cwd: import.meta.dir });
+  expect(await proc.exited).toBe(0);
+  expect(Date.now() - at).toBeLessThan(4000);
 });

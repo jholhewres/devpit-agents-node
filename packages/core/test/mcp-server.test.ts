@@ -99,6 +99,51 @@ describe("devpit MCP", () => {
     expect((await rpc(token, "tools/list")).status).toBe(401);
   });
 
+  test("abuse case: a request whose body ends after its token was revoked does nothing", async () => {
+    const slow = (token: string, path: string, body: object) => {
+      const text = JSON.stringify(body);
+      let last = () => {};
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text.slice(0, -1)));
+          last = () => {
+            controller.enqueue(new TextEncoder().encode(text.slice(-1)));
+            controller.close();
+          };
+        },
+      });
+      const headers = { authorization: `Bearer ${token}`, host: "localhost" };
+      const request = new Request(`http://localhost${path}`, {
+        method: "POST",
+        headers,
+        body: stream,
+      });
+      return { answer: mcp.handle(request, "unix"), finish: () => last() };
+    };
+    const identity: ProcessIdentity = { category: "session", accountId: "acc1", sessionId: "s1" };
+    const hooks: string[] = [];
+    mcp.onHook(async (event) => {
+      hooks.push(JSON.stringify(event));
+    });
+    const call = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
+    for (const [path, body] of [
+      ["/mcp", call],
+      ["/hooks/s1/Stop", {}],
+    ] as const) {
+      const kept = mcp.grant(identity);
+      const fine = slow(kept, path, body);
+      fine.finish();
+      expect((await fine.answer).status).toBeLessThan(300);
+      const token = mcp.grant(identity);
+      const held = slow(token, path, body);
+      await Bun.sleep(20);
+      mcp.revoke(token);
+      held.finish();
+      expect((await held.answer).status).toBe(401);
+    }
+    expect(hooks).toHaveLength(1);
+  });
+
   test("initialize answers as the devpit server and the health check passes", async () => {
     const token = mcp.grant(technical);
     const init = await rpc(token, "initialize", {

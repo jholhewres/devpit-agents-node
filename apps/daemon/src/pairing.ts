@@ -1,13 +1,14 @@
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  closePane,
+  closeSurely,
   loadCredentials,
   type PairingCode,
   type PairResult,
   pair,
   privateDir,
   resolveCloud,
+  rootOf,
   SettingsStore,
   Tmux,
   tmuxSocketFor,
@@ -32,20 +33,32 @@ export type Paired =
   | (Extract<PairResult, { ok: true }> & { warning?: string })
   | { ok: false; message: string };
 
+/** The sessions an unpair ended, and those tmux has not said are gone. */
+type EndedSessions = { sessions: number; unsure: number };
+
 /** Ends this node's sessions: they belong to the pairing that opened them. */
-async function endSessions(ctx: CommandContext): Promise<number> {
+async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
-  const names = (await tmux.list().catch(() => [])).filter((name) => name.startsWith("dp-"));
-  await Promise.all(
-    names.map(async (name) => {
-      const dir = join(ctx.paths.sessions, name.slice("dp-".length));
-      await closePane(tmux, name, { dir, revoked: true });
+  const panes = await tmux.panes();
+  // While tmux does not answer, they are the ones with a folder.
+  const ids = panes
+    ? [...panes.keys()].map((name) => name.slice("dp-".length))
+    : (await readdir(ctx.paths.sessions).catch(() => [])).filter((id) => !id.startsWith("."));
+  const closed = await Promise.all(
+    ids.map(async (id) => {
+      const dir = join(ctx.paths.sessions, id);
+      const pid = panes?.get(`dp-${id}`)?.pid;
+      const options = { dir, revoked: true, root: pid === undefined ? undefined : rootOf(pid) };
+      const loop = { everyMs: 1000, leave: (round: number) => round >= 2 };
+      if (!(await closeSurely(tmux, `dp-${id}`, options, loop))) return false;
       await rm(dir, { recursive: true, force: true });
+      return true;
     }),
   );
   // The sessions closed before belong to that pairing too.
   await rm(ctx.paths.closedSessions, { force: true });
-  return names.length;
+  const sessions = closed.filter(Boolean).length;
+  return { sessions, unsure: closed.length - sessions };
 }
 
 /** Pairs this computer, for `pair` and the local screen alike. */
@@ -121,10 +134,10 @@ async function stillRunning(ctx: CommandContext, ms: number): Promise<boolean> {
 export async function unpairNode(
   ctx: CommandContext,
   stopMs = STOP_MS,
-): Promise<{ ended?: Unpaired; sessions: number; running: boolean }> {
+): Promise<{ ended?: Unpaired; running: boolean } & EndedSessions> {
   const ended = await unpair({ paths: ctx.paths });
   // Both without a pairing too: an unpair cut short may have left a node still
   // stopping, which could open one more session, and the sessions it had.
   const running = await stillRunning(ctx, stopMs);
-  return { ...(ended ? { ended } : {}), running, sessions: await endSessions(ctx) };
+  return { ...(ended ? { ended } : {}), running, ...(await endSessions(ctx)) };
 }

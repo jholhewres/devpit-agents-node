@@ -1038,7 +1038,12 @@ ADRs in `docs/adr/`. Newest last.
     end, and a revoked folder or level ends all its sessions at once.
   - While tmux does not answer, the processes are ended all the same, by the
     first one's pid and start time; the session is said to have ended only once
-    tmux confirms it. A node that starts then leaves every session as it is.
+    tmux confirms it, and tmux is told to close it only once all its windows are
+    known. A tmux that cannot be started counts as one that does not answer. A
+    node that starts then ends what is no longer allowed and leaves the rest as
+    it is; an unpair says how many it is not sure of and keeps their folders.
+  - A request's token is looked at again once its body was read: one sent before
+    a revocation and finished after it does nothing.
   - Which conversation a session is in comes from its hooks, which any program
     holding its token can send. Each change is logged, and one that is another
-    session's is not taken; one nobody else has is, since `/clear` begins one.
+    session's, by whatever path, is not taken; one nobody else has is, since `/clear` begins one.

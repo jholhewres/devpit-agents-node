@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { atMost } from "../clock.ts";
 import {
   alive,
   endProcesses,
@@ -113,10 +114,8 @@ export async function closePane(
   options: CloseOptions = {},
 ): Promise<Closed> {
   // With its first process known, what must end does not wait for a tmux that is stuck.
-  const panes = await Promise.race([
-    tmux.panesOf(name),
-    ...(options.root ? [Bun.sleep(2000).then(() => undefined)] : []),
-  ]);
+  const asked = tmux.panesOf(name);
+  const panes = await (options.root ? atMost(2000, asked) : asked);
   const roots = rootsOf(panes ?? [], options.root);
   const shells = new Set(roots.map((r) => r.pid));
   const found = new Map<string, Proc>();
@@ -150,7 +149,8 @@ export async function closePane(
     const last = seen.filter((p) => shells.has(p.pid));
     if ((await gone(last, 500)).length) stuck.push(...(await endProcesses(last, 500)));
   }
-  const silent = !(await tmux.kill(name)) || panes === undefined;
+  // Not while its panes are unknown: what runs in the others would be lost with them.
+  const silent = panes === undefined || !(await tmux.kill(name));
   if (!options.dir) return { silent, stuck, left: [] };
   let left = await leftBy(options.dir);
   // Again, as one may start another while it is ended.
@@ -159,4 +159,40 @@ export async function closePane(
     left = await leftBy(options.dir);
   }
   return { silent, stuck, left };
+}
+
+export type CloseLoop = {
+  /** Between one round and the next. */
+  everyMs: number;
+  /** Whether to leave it as it is, after a round that closed nothing for sure. */
+  leave: (round: number) => boolean;
+  /** The first round did not close it. */
+  onSilent?: () => void;
+  onError?: (error: Error) => void;
+};
+
+/**
+ * Closes a session until tmux confirms it is gone. Its processes are ended in
+ * the first round whatever tmux does; undefined when it was left unconfirmed.
+ */
+export async function closeSurely(
+  tmux: Tmux,
+  name: string,
+  options: CloseOptions,
+  loop: CloseLoop,
+): Promise<Closed | undefined> {
+  let root = options.root;
+  for (let round = 1; ; round++) {
+    const closed = await closePane(tmux, name, { ...options, root }).catch((error: Error) => {
+      loop.onError?.(error);
+      return undefined;
+    });
+    if (closed && !closed.silent) return closed;
+    // Its processes are gone: from now on that pid may be any other program's.
+    if (closed && !closed.stuck.length) root = undefined;
+    if (round === 1) loop.onSilent?.();
+    if (loop.leave(round)) return undefined;
+    await Bun.sleep(loop.everyMs);
+    if (loop.leave(round)) return undefined;
+  }
 }

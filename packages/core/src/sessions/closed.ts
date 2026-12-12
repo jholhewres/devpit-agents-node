@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { cliToken } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -18,6 +19,11 @@ export type ClosedSession = z.infer<typeof closedSession>;
 
 const stored = z.record(z.string(), closedSession);
 
+/** The conversation a transcript holds: its file's name, the same however the path is written. */
+export function conversationIn(transcript: string): string {
+  return basename(transcript, ".jsonl").toLowerCase();
+}
+
 /** What opening a closed session again needs (0600, local): never what was said in it. */
 export class ClosedSessions {
   /** Writes one at a time: two sessions may close at once. */
@@ -37,10 +43,12 @@ export class ClosedSessions {
   }
 
   /** Whether another session than `sessionId` was closed in this conversation. */
-  async keptByAnother(transcript: string, sessionId: string): Promise<boolean> {
+  async keptByAnother(conversation: string, sessionId: string): Promise<boolean> {
     await this.queue;
-    const all = await this.read().catch(() => ({}));
-    return Object.entries(all).some(([id, s]) => id !== sessionId && s.transcript === transcript);
+    const all = await this.read().catch(() => ({}) as Record<string, ClosedSession>);
+    return Object.entries(all).some(
+      ([id, s]) => id !== sessionId && conversationIn(s.transcript) === conversation,
+    );
   }
 
   keep(sessionId: string, session: ClosedSession): Promise<void> {

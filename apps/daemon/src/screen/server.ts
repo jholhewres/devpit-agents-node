@@ -159,10 +159,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     "POST /api/unpair": async () => {
       attempt?.abort();
       state = undefined;
-      const { ended, running } = await unpairNode(ctx);
+      const { ended, running, unsure } = await unpairNode(ctx);
       if (ended) options.log?.("Unpaired from the page.");
       return ended
-        ? { ok: true, revoked: ended.revoked, running }
+        ? { ok: true, revoked: ended.revoked, running, unsure }
         : {
             ok: false,
             reason: `This node is not paired.${running ? " A node still runs with the pairing it had: stop it." : ""}`,

@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, readdir, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readdir, realpath, symlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   ClosedSessions,
   type Credentials,
+  closeSurely,
   DevpitNode,
   forwardThrough,
   leftRunning,
   McpServer,
   nodePaths,
+  type Root,
+  rootOf,
   SecretStore,
   Sessions,
   streamLogger,
@@ -33,6 +36,8 @@ let node: DevpitNode;
 let mcp: McpServer;
 let tmux: Tmux;
 let sessions: Sessions;
+/** Another node over the same home, as after a restart. */
+let newSessions: () => Sessions;
 let env: Record<string, string | undefined>;
 let logged: string[];
 let transcript: string;
@@ -81,27 +86,29 @@ beforeEach(async () => {
   mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
   mcp.start();
   tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
-  sessions = new Sessions({
-    node,
-    mcp,
-    tmux,
-    secrets: new SecretStore(paths.secrets),
-    sessionsDir: paths.sessions,
-    closed: new ClosedSessions(paths.closedSessions),
-    permissions: new PermissionPolicy(paths.permissions),
-    accountId: "acc1",
-    nodeId: "n1",
-    claudeBin: () => bin,
-    hookCommand: [process.execPath, daemonMain, "hook"],
-    proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
-    env,
-    pollMs: 50,
-    briefFallbackMs: 5000,
-    // A limit of 5 minutes passes in one second.
-    minuteMs: 200,
-    closeMs: 1000,
-    logger: streamLogger((line) => logged.push(line)),
-  });
+  newSessions = () =>
+    new Sessions({
+      node,
+      mcp,
+      tmux,
+      secrets: new SecretStore(paths.secrets),
+      sessionsDir: paths.sessions,
+      closed: new ClosedSessions(paths.closedSessions),
+      permissions: new PermissionPolicy(paths.permissions),
+      accountId: "acc1",
+      nodeId: "n1",
+      claudeBin: () => bin,
+      hookCommand: [process.execPath, daemonMain, "hook"],
+      proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
+      env,
+      pollMs: 50,
+      briefFallbackMs: 5000,
+      // A limit of 5 minutes passes in one second.
+      minuteMs: 200,
+      closeMs: 1000,
+      logger: streamLogger((line) => logged.push(line)),
+    });
+  sessions = newSessions();
   await node.start();
   await until(() => node.connection.online);
 });
@@ -218,13 +225,74 @@ describe.if(hasTmux)("a session's end", () => {
     const kill = spyOn(tmux, "kill").mockResolvedValue(false);
     stop();
     await until(() => !all.some(running), 10_000);
-    await until(() => kill.mock.calls.length >= 2, 5000);
+    await until(() => panes.mock.calls.length >= 2, 5000);
+    // Its windows are not known yet: closing it now would lose what runs in them.
+    expect(kill).not.toHaveBeenCalled();
     expect(logged.join("\n")).toContain("tmux does not answer");
     expect(cloud.messages("session.ended")).toEqual([]);
     panes.mockRestore();
     kill.mockRestore();
     expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("stopped");
     expect(await tmux.list()).toEqual([]);
+  }, 30_000);
+
+  test("a tmux that cannot even be started is silent too: the session's processes end", async () => {
+    env.FAKE_CHILDREN = "child";
+    await open();
+    const all = await pids();
+    await sleep(500);
+    // As when the account may start no more processes.
+    const spawned = spyOn(tmux as unknown as { run: () => Promise<never> }, "run");
+    spawned.mockImplementation(() => Promise.reject(new Error("EAGAIN: posix_spawn")));
+    await node.allowList.remove(work);
+    await until(() => !all.some(running), 10_000);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    spawned.mockRestore();
+    expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("stopped");
+    expect(await tmux.list()).toEqual([]);
+  }, 30_000);
+
+  test("abuse case: a tmux slow to list its windows loses none of them", async () => {
+    await open();
+    await sleep(500);
+    const other = join(root, "other");
+    const script = `trap "" HUP TERM; echo $$ > ${other}.pid; while :; do sleep 1; done`;
+    Bun.spawnSync(["tmux", "-L", tmux.socket, "new-window", "-t", "=dp-s1:", "sh", "-c", script]);
+    await eventually(async () => (await Bun.file(`${other}.pid`).exists()) === true, 5000);
+    const pid = Number(await Bun.file(`${other}.pid`).text());
+    started.push(pid);
+    // The first list comes too late; everything else is answered at once.
+    const list = spyOn(tmux, "panesOf").mockImplementationOnce(() => sleep(60_000).then(() => []));
+    stop();
+    await cloud.waitFor("session.ended", undefined, 20_000);
+    expect(list.mock.calls.length).toBeGreaterThan(1);
+    expect(running(pid)).toBe(false);
+    list.mockRestore();
+  }, 40_000);
+
+  test("once a session's processes are gone, closing it again looks for no pid", async () => {
+    await open();
+    await sleep(500);
+    const pane = (await tmux.panesOf("dp-s1"))?.[0]?.pid as number;
+    const first = rootOf(pane) as Root;
+    let looked = 0;
+    const root = {
+      started: first.started,
+      get pid() {
+        looked++;
+        return first.pid;
+      },
+    };
+    const after: number[] = [];
+    const silent = spyOn(tmux, "panesOf").mockResolvedValue(undefined);
+    const leave = (round: number) => after.push(looked) > 0 && round >= 3;
+    const closed = await closeSurely(tmux, "dp-s1", { root, termMs: 1000 }, { everyMs: 10, leave });
+    silent.mockRestore();
+    expect(closed).toBeUndefined();
+    expect(running(pane)).toBe(false);
+    // Looked for in the first round, and in none of the others.
+    expect(after[0]).toBeGreaterThan(0);
+    expect(looked).toBe(after[0] as number);
   }, 30_000);
 
   test("another window opened in the session ends with it, and nothing is typed there", async () => {
@@ -361,6 +429,29 @@ describe.if(hasTmux)("opening a closed session again", () => {
     cloud.send(start({ id: "req2", sessionId: "s2" }));
     await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle", 15_000);
     expect(logged.join("\n")).toContain("another session's conversation");
+    // Nor by another spelling of it, or through a link.
+    const link = join(root, ".claude", "projects", "elsewhere");
+    await symlink(dirname(transcript), link);
+    const renamed = join(dirname(transcript), "0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0002.jsonl");
+    await symlink(transcript, renamed);
+    const meta = join(root, "node", "sessions", "s2", "meta.json");
+    const token = (await Bun.file(meta).json()).token as string;
+    const refusals = () =>
+      logged.filter((l) => l.includes("another session's conversation")).length;
+    for (const path of [
+      transcript.replace("/projects/p/", "/projects//p/../p/./"),
+      join(link, basename(transcript)),
+      renamed,
+    ]) {
+      const before = refusals();
+      const request = new Request("http://localhost/hooks/s2/Stop", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, host: "localhost" },
+        body: JSON.stringify({ transcript_path: path }),
+      });
+      expect((await mcp.handle(request, "unix")).status).toBeLessThan(300);
+      await until(() => refusals() > before, 2000);
+    }
     cloud.send({ v: 1, type: "session.stop", sessionId: "s2" });
     await cloud.waitFor("session.ended", (m) => m.sessionId === "s2", 15_000);
     cloud.send(start({ id: "req3", sessionId: "s2", resume: true }));
@@ -430,6 +521,32 @@ describe.if(hasTmux && linux)("what left a session's tree", () => {
 });
 
 describe.if(hasTmux)("looking after sessions", () => {
+  test("abuse case: a node that starts while tmux is stuck ends what is no longer allowed", async () => {
+    if (!linux) return;
+    env.FAKE_CHILDREN = "child";
+    await open();
+    const all = await pids();
+    await sessions.detach();
+    await node.allowList.remove(work);
+    const silent = [
+      spyOn(tmux, "panes").mockResolvedValue(undefined),
+      spyOn(tmux, "panesOf").mockResolvedValue(undefined),
+    ];
+    const again = newSessions();
+    const restored = again.restore();
+    await until(() => !all.some(running), 10_000);
+    const folder = join(root, "node", "sessions", "s1", "meta.json");
+    // Not ended for the cloud, nor forgotten, until tmux says so.
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect(await Bun.file(folder).exists()).toBe(true);
+    for (const spy of silent) spy.mockRestore();
+    expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("stopped");
+    await restored;
+    expect(await Bun.file(folder).exists()).toBe(false);
+    expect(await tmux.list()).toEqual([]);
+    await again.detach();
+  }, 40_000);
+
   test("a node that starts while tmux is stuck loses no session: their files stay", async () => {
     await open();
     await sessions.detach();

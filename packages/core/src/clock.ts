@@ -102,3 +102,14 @@ export class Clock {
     this.arm();
   }
 }
+
+/** What `work` gives, or undefined once `ms` have passed. No timer outlives it, to hold up an exit. */
+export async function atMost<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  const late = Promise.withResolvers<undefined>();
+  const timer = setTimeout(() => late.resolve(undefined), ms);
+  try {
+    return await Promise.race([work, late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

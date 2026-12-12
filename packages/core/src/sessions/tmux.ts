@@ -59,10 +59,16 @@ export class Tmux {
   ) {}
 
   private async tmux(args: string[], timeoutMs = 10_000, input?: string): Promise<ExecResult> {
-    return this.run([this.bin, "-L", this.socket, "-f", this.confPath, ...args], {
-      timeoutMs,
-      ...(input !== undefined ? { input } : {}),
-    });
+    try {
+      return await this.run([this.bin, "-L", this.socket, "-f", this.confPath, ...args], {
+        timeoutMs,
+        ...(input !== undefined ? { input } : {}),
+      });
+    } catch (error) {
+      // It could not even be started, as when the account has no process left to
+      // give: that too is silence, and no reason to stop halfway through a close.
+      return { code: -1, stdout: "", stderr: (error as Error).message, timedOut: true };
+    }
   }
 
   /**

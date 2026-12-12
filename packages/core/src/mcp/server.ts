@@ -369,6 +369,11 @@ export class McpServer {
     } catch {
       return Response.json(rpcError(null, -32700, "Parse error"), { status: 400 });
     }
+    // Its body may come long after its headers: the access it came with may be gone.
+    if (!this.grants.has(token)) {
+      this.refused("token revoked while the request was read");
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
     if (Array.isArray(body)) {
       return Response.json(rpcError(null, -32600, "Batches are not supported"), { status: 400 });
     }
@@ -413,6 +418,10 @@ export class McpServer {
       body = await req.json();
     } catch {
       body = {};
+    }
+    if (!this.bearer(req)) {
+      this.refused("hook token revoked while the request was read");
+      return new Response("unauthorized", { status: 401 });
     }
     const record =
       body && typeof body === "object" && !Array.isArray(body)

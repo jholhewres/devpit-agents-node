@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { childEnv, saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
@@ -583,6 +583,7 @@ describe("unpair", () => {
       ok: true,
       revoked: true,
       running: false,
+      unsure: 0,
     });
     expect(revoked).toEqual([{ auth: `Bearer ${TOKEN}` }]);
     for (const file of ["credentials.json", "node-key.pem"])
@@ -625,17 +626,50 @@ describe("unpair", () => {
     20_000,
   );
 
+  test.if(Bun.which("tmux") !== null && process.platform === "linux")(
+    "abuse case: an unpair while tmux is stuck ends what runs all the same, and says it is not sure",
+    async () => {
+      const ctx = await context();
+      const { Tmux, tmuxSocketFor } = await import("@devpit/node-core");
+      const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+      const folder = join(ctx.paths.sessions, "left");
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      await tmux.newSession({
+        name: "dp-left",
+        cwd: dir,
+        env: { DEVPIT_SESSION_DIR: folder },
+        command: ["sleep", "60"],
+      });
+      const pid = (await tmux.panes())?.get("dp-left")?.pid as number;
+      const stat = await Bun.file(`/proc/${pid}/stat`).text();
+      const server = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      process.kill(server, "SIGSTOP");
+      try {
+        expect(await unpairNode(ctx, 300)).toMatchObject({ sessions: 0, unsure: 1 });
+        // Ended; the tmux that would collect it is the one that is stopped.
+        expect(await Bun.file(`/proc/${pid}/stat`).text()).toContain(") Z ");
+        // Kept, so the next one finds it.
+        expect(await readdir(ctx.paths.sessions)).toEqual(["left"]);
+      } finally {
+        process.kill(server, "SIGCONT");
+      }
+      expect(await unpairNode(ctx, 300)).toMatchObject({ sessions: 1, unsure: 0 });
+      expect(await tmux.list()).toEqual([]);
+    },
+    60_000,
+  );
+
   test("abuse case: an unpair after one cut short waits for the node still stopping too", async () => {
     const ctx = await context();
     await mkdir(home, { recursive: true, mode: 0o700 });
     const running = await holdInstance(home);
     if (typeof running === "string") throw new Error(running);
     try {
-      expect(await unpairNode(ctx, 300)).toEqual({ running: true, sessions: 0 });
+      expect(await unpairNode(ctx, 300)).toEqual({ running: true, sessions: 0, unsure: 0 });
     } finally {
       await running.release();
     }
-    expect(await unpairNode(ctx, 300)).toEqual({ running: false, sessions: 0 });
+    expect(await unpairNode(ctx, 300)).toEqual({ running: false, sessions: 0, unsure: 0 });
   });
 
   test("abuse case: a node running in a terminal stops when unpaired, though the cloud kept its token", async () => {
