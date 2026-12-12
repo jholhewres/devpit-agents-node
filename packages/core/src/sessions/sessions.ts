@@ -495,11 +495,24 @@ export class Sessions {
     } catch {
       return;
     }
-    const running = new Set(await this.options.tmux.list());
+    const running = await this.options.tmux.panes();
+    if (!running) {
+      // Its silence does not make a session lost: their files stay as they are until it answers.
+      this.log.error("tmux does not answer; the sessions are taken back once it does");
+      this.clock.after(30_000, () => {
+        if (!this.detached)
+          this.restore().catch((error: Error) =>
+            this.log.error("could not take the sessions back", { error: error.message }),
+          );
+      });
+      return;
+    }
     const { ceiling } = await this.options.permissions.get();
     this.noteCeiling(ceiling);
+    // Ended side by side: one that will not go holds up no other.
+    const ending: Promise<unknown>[] = [];
     for (const id of ids) {
-      if (!ID.test(id)) continue;
+      if (!ID.test(id) || this.live.has(id)) continue;
       const dir = join(this.options.sessionsDir, id);
       const name = `dp-${id}`;
       const data = meta.safeParse(await readJson(join(dir, "meta.json")).catch(() => undefined));
@@ -518,8 +531,11 @@ export class Sessions {
       const foreign = (data.data.accountId ?? this.options.accountId) !== this.options.accountId;
       if (foreign) {
         this.log.warn("session was opened by another account; ended", { sessionId: id });
-        await closePane(this.options.tmux, name, { dir, revoked: true });
-        await rm(dir, { recursive: true, force: true });
+        ending.push(
+          closePane(this.options.tmux, name, { dir, revoked: true }).then(() =>
+            rm(dir, { recursive: true, force: true }),
+          ),
+        );
         continue;
       }
       if (!running.has(name) || !allowed || !reachable || !permitted) {
@@ -532,17 +548,21 @@ export class Sessions {
                 : "session's devpit MCP channel moved; ended",
             { sessionId: id },
           );
-          await closePane(this.options.tmux, name, { dir, revoked: !allowed || !permitted });
         }
-        await this.keepClosed(start.data, data.data.transcript);
-        this.options.node.send({
-          v: PROTOCOL_MAJOR,
-          type: "session.ended",
-          sessionId: id,
-          reason: running.has(name) ? "stopped" : "lost",
-          tail: "",
-        });
-        await rm(join(this.options.sessionsDir, id), { recursive: true, force: true });
+        const end = async () => {
+          if (running.has(name))
+            await closePane(this.options.tmux, name, { dir, revoked: !allowed || !permitted });
+          await this.keepClosed(start.data, data.data.transcript);
+          this.options.node.send({
+            v: PROTOCOL_MAJOR,
+            type: "session.ended",
+            sessionId: id,
+            reason: running.has(name) ? "stopped" : "lost",
+            tail: "",
+          });
+          await rm(dir, { recursive: true, force: true });
+        };
+        ending.push(end());
         continue;
       }
       const last = await this.lastState(id);
@@ -582,6 +602,9 @@ export class Sessions {
       // Held behind a startup menu when the node stopped: the brief still waits to go.
       if (!live.briefed) this.clock.after(1000, () => this.briefWhenReady(live).catch(() => {}));
     }
+    for (const end of await Promise.allSettled(ending))
+      if (end.status === "rejected")
+        this.log.error("session end failed", { error: (end.reason as Error).message });
     if (!this.live.size) return;
     await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
     this.watch();
@@ -645,7 +668,8 @@ export class Sessions {
       this.log.warn("session folder no longer allowed; ending it", {
         sessionId: s.start.sessionId,
       });
-      await this.end(s, "stopped", { revoked: true });
+      // All at once: one that ignores its end keeps no other working in its folder.
+      this.endSoon(s, "stopped", { revoked: true });
     }
   }
 
@@ -1018,8 +1042,7 @@ export class Sessions {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
-    if (transcript && transcript !== s.transcript && this.transcriptAllowed(transcript)) {
-      s.transcript = transcript;
+    if (transcript && transcript !== s.transcript && (await this.takeTranscript(s, transcript))) {
       await writePrivateFile(
         join(this.options.sessionsDir, s.start.sessionId, "meta.json"),
         JSON.stringify({
@@ -1282,6 +1305,31 @@ export class Sessions {
       this.modes = { bin, modes };
     }
     return this.modes.modes;
+  }
+
+  /**
+   * Notes the conversation a session's CLI says it is in, which opening it
+   * again goes on with: never one that is another session's.
+   */
+  private async takeTranscript(s: Live, path: string): Promise<boolean> {
+    if (!this.transcriptAllowed(path)) return false;
+    const { sessionId } = s.start;
+    const others =
+      [...this.live.values()].some((other) => other !== s && other.transcript === path) ||
+      (await this.options.closed?.keptByAnother(path, sessionId));
+    if (others) {
+      this.log.warn("a session named another session's conversation; not taken", { sessionId });
+      return false;
+    }
+    // Claude Code begins another one at `/clear`, and so may whatever posts as it.
+    if (s.transcript)
+      this.log.info("a session went on in another conversation", {
+        sessionId,
+        from: basename(s.transcript, ".jsonl"),
+        to: basename(path, ".jsonl"),
+      });
+    s.transcript = path;
+    return true;
   }
 
   private transcriptAllowed(path: string): boolean {
@@ -1600,19 +1648,38 @@ export class Sessions {
   private async finish(s: Live, reason: EndReason, how: Ending): Promise<void> {
     const { exitCode } = how;
     const dir = join(this.options.sessionsDir, s.start.sessionId);
+    // Its access goes first: what ignores its end could still act for seconds.
+    if (s.token) this.options.mcp.revoke(s.token);
     let tail = "";
     if (reason !== "lost") {
-      const lines = await this.options.tmux.capture(s.name, TAIL_LINES);
+      // Its last lines are worth a moment, not the seconds of a tmux that is stuck.
+      const lines = await Promise.race([
+        this.options.tmux.capture(s.name, TAIL_LINES),
+        Bun.sleep(1000).then((): string[] => []),
+      ]);
       tail = stripControl(lines.join("\n")).slice(-(TAIL_CHARS - 400));
     }
     const closeMs = this.options.closeMs;
-    const { stuck, left } = await closePane(this.options.tmux, s.name, {
+    const close = {
       // At its prompt with nothing open, the CLI may leave as the operator would have it.
       exit: s.state === "idle" && !s.ask && s.briefed && !how.revoked,
       dir,
       ...(how.revoked ? { revoked: true } : {}),
+      root: s.root,
       ...(closeMs !== undefined ? { exitMs: closeMs, termMs: closeMs } : {}),
-    });
+    };
+    let closed = await closePane(this.options.tmux, s.name, close);
+    if (closed.silent)
+      this.log.warn("tmux does not answer; closing the session again until it does", {
+        sessionId: s.start.sessionId,
+      });
+    while (closed.silent) {
+      // The node after this one finds it still there, and decides again.
+      if (this.detached) return;
+      await Bun.sleep(5 * (this.options.pollMs ?? GLANCE_MS));
+      closed = await closePane(this.options.tmux, s.name, close);
+    }
+    const { stuck, left } = closed;
     if (stuck.length || (how.revoked && left.length))
       this.log.warn("processes of a closed session could not be ended", {
         sessionId: s.start.sessionId,
@@ -1623,7 +1690,6 @@ export class Sessions {
         sessionId: s.start.sessionId,
         processes: namesOf(left, nameOf),
       });
-    this.options.mcp.revoke(s.token);
     await this.keepClosed(s.start, s.transcript);
     await s.dispose?.().catch(() => {});
     this.live.delete(s.start.sessionId);

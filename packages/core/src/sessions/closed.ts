@@ -36,6 +36,13 @@ export class ClosedSessions {
     return Object.hasOwn(all, sessionId) ? all[sessionId] : undefined;
   }
 
+  /** Whether another session than `sessionId` was closed in this conversation. */
+  async keptByAnother(transcript: string, sessionId: string): Promise<boolean> {
+    await this.queue;
+    const all = await this.read().catch(() => ({}));
+    return Object.entries(all).some(([id, s]) => id !== sessionId && s.transcript === transcript);
+  }
+
   keep(sessionId: string, session: ClosedSession): Promise<void> {
     const run = this.queue.then(async () => {
       const valid = closedSession.safeParse(session);

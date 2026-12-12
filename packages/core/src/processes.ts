@@ -136,7 +136,11 @@ export function groupOf(root: Root, all = processes()): Proc[] {
   const leader = all.get(root.pid);
   if (leader && leader.started !== root.started) return [];
   return descendants(
-    [...all.values()].filter((p) => p.pgrp === root.pid),
+    // Started in a terminal session of its own, so a later job of some shell,
+    // whose leader had this pid and left too, is told apart where the system says.
+    [...all.values()].filter(
+      (p) => p.pgrp === root.pid && (p.sid === undefined || p.sid === root.pid),
+    ),
     all,
   );
 }
@@ -238,10 +242,12 @@ export async function matching(
   return found;
 }
 
-/** A process's name, for the log. */
+/** A process's name, to be shown: the process chose it, so nothing in it may move a terminal's cursor. */
 export function nameOf(pid: number): string {
   try {
-    return readFileSync(`/proc/${pid}/comm`, "utf8").trim();
+    return readFileSync(`/proc/${pid}/comm`, "utf8")
+      .replace(/[^\p{L}\p{N}\p{P}\p{S}]+/gu, " ")
+      .trim();
   } catch {
     return "";
   }

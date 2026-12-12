@@ -7,10 +7,11 @@ import {
   matching,
   type Proc,
   processes,
+  type Root,
   rootOf,
   treeOf,
 } from "../processes.ts";
-import type { Tmux } from "./tmux.ts";
+import type { Pane, Tmux } from "./tmux.ts";
 
 /** The CLI's input line: its prompt sign and what is typed after it, alone or inside a box. */
 const INPUT = /^[\s│|]*[❯›>](?:\s+(.*?))?[\s│|]*$/u;
@@ -69,6 +70,8 @@ export async function leftRunning(sessionsDir: string): Promise<Proc[]> {
 export type CloseOptions = {
   /** The CLI may leave by itself: it sits idle at its prompt. */
   exit?: boolean;
+  /** Its first process, as last seen: known even while tmux does not answer. */
+  root?: Root | undefined;
   /** The session's folder, to find what left its tree. */
   dir?: string;
   /** The node no longer allows the session: what left its tree is ended too. */
@@ -78,60 +81,82 @@ export type CloseOptions = {
 };
 
 export type Closed = {
+  /** tmux did not answer, so the session may still be there: close it again. */
+  silent: boolean;
   /** Ran even after SIGKILL, such as another account's. */
   stuck: Proc[];
   /** Left its tree before, and left running. */
   left: Proc[];
 };
 
+/** The first process of each pane of a session, by what tmux says and what was known. */
+function rootsOf(panes: Pane[], known: Root | undefined): Root[] {
+  const all = processes();
+  const roots = new Map<number, Root>();
+  if (known) roots.set(known.pid, known);
+  for (const { pid, dead } of panes) {
+    // The process of a dead pane is gone: one with its pid is someone else's.
+    if (pid === undefined || roots.has(pid) || (dead && all.has(pid))) continue;
+    roots.set(pid, rootOf(pid) ?? { pid, started: "" });
+  }
+  return [...roots.values()];
+}
+
 /**
- * Closes a session's pane and everything that runs in it. The CLI leaves by
- * itself when it may, is asked to (SIGTERM), and then is made to (SIGKILL);
- * nothing in its tree outlives it.
+ * Closes a session and everything that runs in it, in whatever pane. The CLI
+ * leaves by itself when it may, is asked to (SIGTERM), and then is made to
+ * (SIGKILL); nothing in its tree outlives it.
  */
 export async function closePane(
   tmux: Tmux,
   name: string,
   options: CloseOptions = {},
 ): Promise<Closed> {
-  const pane = await tmux.pane(name);
-  const pid = pane?.pid;
-  const all = processes();
-  // The process of a dead pane is gone: one with its pid is someone else's.
-  const taken = pane?.dead && pid !== undefined && all.has(pid);
-  const root = pid !== undefined && !taken ? (rootOf(pid) ?? { pid, started: "" }) : undefined;
+  // With its first process known, what must end does not wait for a tmux that is stuck.
+  const panes = await Promise.race([
+    tmux.panesOf(name),
+    ...(options.root ? [Bun.sleep(2000).then(() => undefined)] : []),
+  ]);
+  const roots = rootsOf(panes ?? [], options.root);
+  const shells = new Set(roots.map((r) => r.pid));
   const found = new Map<string, Proc>();
   /** Adds what runs in it now: a process whose parent ended is found only by having been seen. */
   const look = () => {
-    if (root) for (const p of treeOf(root)) found.set(`${p.pid} ${p.started}`, p);
+    const all = processes();
+    for (const root of roots)
+      for (const p of treeOf(root, all)) found.set(`${p.pid} ${p.started}`, p);
   };
   look();
   let stuck: Proc[] = [];
-  if (root && found.size) {
-    if (options.exit && !pane?.dead && (await typeExit(tmux, name).catch(() => false))) {
+  if (found.size) {
+    if (
+      options.exit &&
+      panes?.[0]?.dead === false &&
+      (await typeExit(tmux, name).catch(() => false))
+    ) {
       const deadline = Date.now() + (options.exitMs ?? 5000);
-      while (Date.now() < deadline && alive([...found.values()]).some((p) => p.pid === root.pid)) {
+      while (Date.now() < deadline && alive([...found.values()]).some((p) => shells.has(p.pid))) {
         look();
         await Bun.sleep(100);
       }
     }
     look();
     const seen = [...found.values()];
-    // The pane's shell goes last: its end would take the terminal from a CLI still saving.
+    // A pane's shell goes last: its end would take the terminal from a CLI still saving.
     stuck = await endProcesses(
-      seen.filter((p) => p.pid !== root.pid),
+      seen.filter((p) => !shells.has(p.pid)),
       options.termMs ?? 5000,
     );
-    const shell = seen.filter((p) => p.pid === root.pid);
-    if ((await gone(shell, 500)).length) stuck.push(...(await endProcesses(shell, 500)));
+    const last = seen.filter((p) => shells.has(p.pid));
+    if ((await gone(last, 500)).length) stuck.push(...(await endProcesses(last, 500)));
   }
-  await tmux.kill(name);
-  if (!options.dir) return { stuck, left: [] };
+  const silent = !(await tmux.kill(name)) || panes === undefined;
+  if (!options.dir) return { silent, stuck, left: [] };
   let left = await leftBy(options.dir);
   // Again, as one may start another while it is ended.
   for (let round = 0; options.revoked && left.length && round < 3; round++) {
     await endProcesses(left, options.termMs ?? 5000);
     left = await leftBy(options.dir);
   }
-  return { stuck, left };
+  return { silent, stuck, left };
 }

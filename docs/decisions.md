@@ -1034,3 +1034,11 @@ ADRs in `docs/adr/`. Newest last.
   - A turn's CLI leads a process group of its own. What stays in the group ends
     with the turn, also when the CLI left first; a daemon with a session of its
     own does not.
+  - Closing takes the session's access to the node away before its processes
+    end, and a revoked folder or level ends all its sessions at once.
+  - While tmux does not answer, the processes are ended all the same, by the
+    first one's pid and start time; the session is said to have ended only once
+    tmux confirms it. A node that starts then leaves every session as it is.
+  - Which conversation a session is in comes from its hooks, which any program
+    holding its token can send. Each change is logged, and one that is another
+    session's is not taken; one nobody else has is, since `/clear` begins one.

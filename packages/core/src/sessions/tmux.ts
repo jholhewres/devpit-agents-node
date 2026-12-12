@@ -39,8 +39,12 @@ function parsePane(text: string): Pane {
   };
 }
 
-/** What tmux answers when its server does not run: it has no session then. */
-const NO_SERVER = /no server running|error connecting to/i;
+/** What tmux answers when there is no such session, or no server and so none at all. */
+const NONE = /can't find|no server running|error connecting to/i;
+
+/** Whether tmux answered at all. Its silence says nothing about a session. */
+const answered = (result: ExecResult) =>
+  !result.timedOut && (result.code === 0 || NONE.test(result.stderr));
 
 /** tmux on the node's own server (`-L`), always called with an argument list, never a shell. */
 export class Tmux {
@@ -61,10 +65,13 @@ export class Tmux {
     });
   }
 
-  /** An exact-match target: the session itself, or its current pane. */
+  /**
+   * An exact-match target: the session itself, or the pane the node made in it,
+   * the first of its first window, whichever one is shown now.
+   */
   private target(name: string, pane = true): string {
     if (!NAME.test(name)) throw new Error("invalid tmux session name");
-    return pane ? `=${name}:` : `=${name}`;
+    return pane ? `=${name}:0.0` : `=${name}`;
   }
 
   async newSession(input: {
@@ -120,8 +127,9 @@ export class Tmux {
     return result.stdout.split("\n").filter((n) => NAME.test(n));
   }
 
-  async kill(name: string): Promise<void> {
-    await this.tmux(["kill-session", "-t", this.target(name, false)]);
+  /** Ends a session; false when tmux did not answer, so it may still be there. */
+  async kill(name: string): Promise<boolean> {
+    return answered(await this.tmux(["kill-session", "-t", this.target(name, false)]));
   }
 
   /** The pane's visible screen only, without history. */
@@ -148,10 +156,21 @@ export class Tmux {
     return out.slice(-lines);
   }
 
-  /** One session's pane; undefined when there is no such session. */
-  async pane(name: string): Promise<Pane | undefined> {
-    const result = await this.tmux(["list-panes", "-t", this.target(name), "-F", PANE]);
-    return result.code === 0 ? parsePane(result.stdout.split("\n")[0] ?? "") : undefined;
+  /**
+   * Every pane of one session, the node's own first, then those opened in it
+   * since; none when there is no such session, undefined when tmux did not answer.
+   */
+  async panesOf(name: string): Promise<Pane[] | undefined> {
+    const result = await this.tmux([
+      "list-panes",
+      "-s",
+      "-t",
+      this.target(name, false),
+      "-F",
+      PANE,
+    ]);
+    if (!answered(result)) return undefined;
+    return result.code === 0 ? result.stdout.split("\n").filter(Boolean).map(parsePane) : [];
   }
 
   /**
@@ -160,8 +179,7 @@ export class Tmux {
    */
   async panes(): Promise<Map<string, Pane> | undefined> {
     const result = await this.tmux(["list-panes", "-a", "-F", `#{session_name} ${PANE}`]);
-    if (result.code !== 0)
-      return !result.timedOut && NO_SERVER.test(result.stderr) ? new Map() : undefined;
+    if (!answered(result)) return undefined;
     const panes = new Map<string, Pane>();
     for (const line of result.stdout.split("\n")) {
       const name = line.slice(0, line.indexOf(" "));

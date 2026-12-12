@@ -209,6 +209,39 @@ describe.if(hasTmux)("a session's end", () => {
     expect(await tmux.list()).toEqual([]);
   }, 30_000);
 
+  test("a tmux that does not answer holds up no process's end, and the session ends once it does", async () => {
+    env.FAKE_CHILDREN = "deaf";
+    await open();
+    const all = await pids();
+    await sleep(500);
+    const panes = spyOn(tmux, "panesOf").mockResolvedValue(undefined);
+    const kill = spyOn(tmux, "kill").mockResolvedValue(false);
+    stop();
+    await until(() => !all.some(running), 10_000);
+    await until(() => kill.mock.calls.length >= 2, 5000);
+    expect(logged.join("\n")).toContain("tmux does not answer");
+    expect(cloud.messages("session.ended")).toEqual([]);
+    panes.mockRestore();
+    kill.mockRestore();
+    expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("stopped");
+    expect(await tmux.list()).toEqual([]);
+  }, 30_000);
+
+  test("another window opened in the session ends with it, and nothing is typed there", async () => {
+    await open();
+    const other = join(root, "other");
+    const script = `trap "" HUP TERM; echo $$ > ${other}.pid; cat > ${other}.typed`;
+    Bun.spawnSync(["tmux", "-L", tmux.socket, "new-window", "-t", "=dp-s1:", "sh", "-c", script]);
+    await eventually(async () => (await Bun.file(`${other}.pid`).exists()) === true, 5000);
+    const pid = Number(await Bun.file(`${other}.pid`).text());
+    started.push(pid);
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(await Bun.file(join(root, "claude.left")).exists()).toBe(true);
+    expect(running(pid)).toBe(false);
+    expect(await Bun.file(`${other}.typed`).text()).toBe("");
+  }, 30_000);
+
   test("with no limit it stays open however long it is idle", async () => {
     await open();
     await sleep(2500);
@@ -320,6 +353,21 @@ describe.if(hasTmux)("opening a closed session again", () => {
     expect(sessions.count).toBe(0);
   }, 40_000);
 
+  test("abuse case: a session cannot name another one's conversation as its own", async () => {
+    await open();
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    // The same file again, from a session that never had it.
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle", 15_000);
+    expect(logged.join("\n")).toContain("another session's conversation");
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s2" });
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s2", 15_000);
+    cloud.send(start({ id: "req3", sessionId: "s2", resume: true }));
+    const refused = await cloud.waitFor("error", (m) => m.re === "req3");
+    expect(refused.code).toBe("conversation_missing");
+  }, 40_000);
+
   test("abuse case: another agent cannot open it, nor can it be opened in another folder", async () => {
     await open();
     stop("done");
@@ -350,6 +398,27 @@ describe.if(hasTmux && linux)("what left a session's tree", () => {
     expect(left.map((p) => p.pid)).toEqual([daemon]);
   }, 30_000);
 
+  test("abuse case: one that ignores its end keeps no other session, nor its own access", async () => {
+    env.FAKE_CHILDREN = "deaf";
+    env.FAKE_DEAF = "1";
+    await open();
+    const [cli] = (await pids()) as [number];
+    env.FAKE_DEAF = undefined;
+    env.FAKE_CHILDREN = undefined;
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle", 15_000);
+    const meta = join(root, "node", "sessions", "s1", "meta.json");
+    const token = (await Bun.file(meta).json()).token as string;
+    expect(mcp.identity(token)?.sessionId).toBe("s1");
+    await node.allowList.remove(work);
+    await until(() => mcp.identity(token) === undefined, 500);
+    expect(running(cli)).toBe(true);
+    // The second does not wait its turn behind the first.
+    expect((await cloud.waitFor("session.ended", undefined, 15_000)).sessionId).toBe("s2");
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 15_000);
+    expect(running(cli)).toBe(false);
+  }, 40_000);
+
   test("abuse case: detaching does not outlive the folder's permission", async () => {
     env.FAKE_CHILDREN = "daemon";
     await open();
@@ -361,6 +430,17 @@ describe.if(hasTmux && linux)("what left a session's tree", () => {
 });
 
 describe.if(hasTmux)("looking after sessions", () => {
+  test("a node that starts while tmux is stuck loses no session: their files stay", async () => {
+    await open();
+    await sessions.detach();
+    const silent = spyOn(tmux, "panes").mockResolvedValue(undefined);
+    await sessions.restore();
+    silent.mockRestore();
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect(await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).exists()).toBe(true);
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+  }, 30_000);
+
   test("tmux that does not answer says nothing about a session: it is not called lost", async () => {
     await open();
     const silent = spyOn(tmux, "panes").mockResolvedValue(undefined);
@@ -386,7 +466,7 @@ describe.if(hasTmux)("looking after sessions", () => {
     await sleep(500);
     const asked = spyOn(tmux, "panes");
     const read = spyOn(tmux, "screen");
-    const one = spyOn(tmux, "pane");
+    const one = spyOn(tmux, "panesOf");
     await sleep(1500);
     expect(asked.mock.calls.length).toBeLessThanOrEqual(8);
     expect([read.mock.calls.length, one.mock.calls.length]).toEqual([0, 0]);

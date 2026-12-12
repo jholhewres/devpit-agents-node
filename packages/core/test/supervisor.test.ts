@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { chmod, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   bootId,
   groupOf,
+  nameOf,
   parsePs,
   parseStat,
   processes,
@@ -222,6 +223,29 @@ describe("the process table", () => {
     expect(parsePs("501 1 501 0 Z 0:00.00 Fri Dec 11 10:00:01 2026")).toBeUndefined();
     expect(parsePs("")).toBeUndefined();
     expect(psTime("2-03:04:05")).toBe((2 * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000);
+  });
+
+  test("abuse case: a group whose leader is gone is told from a later one with its number", () => {
+    const proc = { ppid: 1, started: "9", cpuMs: 0 };
+    const table = new Map([
+      [51, { ...proc, pid: 51, pgrp: 50, sid: 50 }],
+      // A shell's pipeline whose first command had pid 50 and left: another terminal session.
+      [52, { ...proc, pid: 52, pgrp: 50, sid: 40 }],
+    ]);
+    expect(groupOf({ pid: 50, started: "1" }, table).map((p) => p.pid)).toEqual([51]);
+    const taken = new Map(table).set(50, { ...proc, pid: 50, pgrp: 50, sid: 50 });
+    expect(groupOf({ pid: 50, started: "1" }, taken)).toEqual([]);
+  });
+
+  test("abuse case: a process's name cannot act on the terminal it is shown in", async () => {
+    if (!linux) return;
+    const evil = join(home.home, "\x1b[2K\rok\x07");
+    await Bun.write(evil, Bun.file(Bun.which("sleep") as string));
+    await chmod(evil, 0o755);
+    const proc = Bun.spawn([evil, "60"], { stdio: ["ignore", "ignore", "ignore"] });
+    started.push(proc.pid);
+    await eventually(async () => nameOf(proc.pid).includes("ok"));
+    expect(nameOf(proc.pid)).toBe("[2K ok");
   });
 
   test("this process is in the table, and no list of what to end ever holds it", async () => {

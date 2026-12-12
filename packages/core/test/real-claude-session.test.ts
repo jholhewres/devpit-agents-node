@@ -149,7 +149,7 @@ test.if(enabled)(
     const screen = (await tmux.capture("dp-real1", 200)).join("\n");
     expect(screen).toContain("PONG");
     expect(briefCalled).toBe(true);
-    const pid = (await tmux.pane("dp-real1"))?.pid as number;
+    const pid = (await tmux.panesOf("dp-real1"))?.[0]?.pid as number;
     const before = processes();
     const root = before.get(pid) as Proc;
     const tree = treeOf(root, before);

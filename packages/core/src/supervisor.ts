@@ -7,6 +7,7 @@ import {
   groupOf,
   matching,
   type Proc,
+  processes,
   type Root,
   rootOf,
 } from "./processes.ts";
@@ -176,7 +177,12 @@ export class Supervisor {
     }
     // Only one that leads its group: what merely names the same files is not the node's.
     for (const p of await matching("cmdline", ours)) if (p.pgrp === p.pid) found.set(p.pid, p);
-    const running = [...found.values()].filter((root) => groupOf(root).length > 0);
+    const all = processes();
+    const running = [...found.values()].filter((root) => {
+      const group = groupOf(root, all);
+      // Without its leader it is known by its terminal session alone; macOS does not tell that.
+      return group.length > 0 && (all.has(root.pid) || group.every((p) => p.sid !== undefined));
+    });
     if (running.length)
       this.log.warn("ending what the node before this one left running", {
         groups: running.length,
