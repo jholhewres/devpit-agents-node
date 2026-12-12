@@ -1,5 +1,5 @@
-import { lstat, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, readdir, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   PROTOCOL_MAJOR,
   type RepoQuery,
@@ -64,9 +64,15 @@ const OPENED = [
 ];
 /** Refusals logged about one folder at most this often. */
 const LOG_MS = 60_000;
+/** And about this many folders in that time. */
+const LOG_FOLDERS = 256;
 
-/** A repository all of which is allowed: its files, where git keeps it, and its filters' names. */
-type Place = { root: string; gitDir: string; filters: string[]; fetches: boolean };
+/** A repository all of which is allowed: its files, where git keeps it, and how that stood. */
+type Place = { root: string; gitDir: string; stood: string[] };
+
+const openedOf = (gitDir: string, common: string) => [
+  ...new Set([gitDir, common].flatMap((dir) => OPENED.map((name) => join(dir, name)))),
+];
 
 /** One line of text the wire takes, whatever the repository wrote. */
 const line = (text: string, max: number) => flatten(text).slice(0, max).toWellFormed().trim();
@@ -185,9 +191,13 @@ export class Repositories {
     const now = Date.now();
     for (const [key, at] of this.logged) if (now - at >= LOG_MS) this.logged.delete(key);
     const key = `${code} ${folder}`;
-    if (this.logged.has(key) || this.logged.size >= 256) return;
+    if (this.logged.has(key) || this.logged.size > LOG_FOLDERS) return;
     this.logged.set(key, now);
-    this.log.warn("did not read a repository", { code, folder });
+    if (this.logged.size > LOG_FOLDERS)
+      this.log.warn("more repositories refused than are logged; leaving the next ones out", {
+        folders: LOG_FOLDERS,
+      });
+    else this.log.warn("did not read a repository", { code, folder });
   }
 
   /** Tells the cloud of a folder a session works in, once while the node runs. */
@@ -197,8 +207,8 @@ export class Repositories {
     if (!check.ok || this.told.has(check.path)) return;
     this.told.add(check.path);
     try {
-      const place = await this.find(check.path);
-      const remote = place && (await this.remote(place));
+      const found = await this.steady(check.path, (place) => this.remote(place));
+      const [place, remote] = found ?? [];
       node.send({
         v: PROTOCOL_MAJOR,
         type: "folder.seen",
@@ -212,22 +222,22 @@ export class Repositories {
   }
 
   async read(folder: string): Promise<Repository> {
-    const place = await this.find(folder);
-    if (!place) return { git: false };
-    const [named, commits, remote] = await Promise.all([
-      this.git(place, ["symbolic-ref", "-q", "--short", "HEAD"], [0, 1]),
-      this.commits(place),
-      this.remote(place),
-    ]);
-    const branch = named.code === 0 ? named.stdout.trimEnd() : undefined;
-    const [upstream, dirty, prs] = await Promise.all([
-      branch && commits.length ? this.upstream(place, branch) : undefined,
-      this.dirty(place),
-      remote ? this.pulls(remote) : undefined,
-    ]);
-    // A session may change it meanwhile: what was read counts only if it is still the same one.
-    if (!Bun.deepEquals(await this.find(folder), place))
-      throw new Error("the repository changed while it was read");
+    const found = await this.steady(folder, async (place) => {
+      const [named, commits, remote] = await Promise.all([
+        this.git(place, ["symbolic-ref", "-q", "--short", "HEAD"], [0, 1]),
+        this.commits(place),
+        this.remote(place),
+      ]);
+      const branch = named.code === 0 ? named.stdout.trimEnd() : undefined;
+      const [upstream, dirty] = await Promise.all([
+        branch && commits.length ? this.upstream(place, branch) : undefined,
+        this.dirty(place),
+      ]);
+      return { branch, commits, remote, upstream, dirty };
+    });
+    if (!found) return { git: false };
+    const { branch, commits, remote, upstream, dirty } = found[1];
+    const prs = remote && (await this.pulls(remote));
     const [newest] = commits;
     return {
       git: true,
@@ -239,6 +249,24 @@ export class Repositories {
       ...(remote ? { remote } : {}),
       ...(prs ? { prs } : {}),
     };
+  }
+
+  /**
+   * What `get` reads of the repository a folder is in. It counts only if the
+   * repository stood the same before and after, as a session may write there
+   * meanwhile; then it is read once more.
+   */
+  private async steady<T>(
+    folder: string,
+    get: (place: Place) => Promise<T>,
+  ): Promise<[Place, T] | undefined> {
+    for (let again = true; ; again = false) {
+      const place = await this.find(folder);
+      if (!place) return undefined;
+      const got = await get(place);
+      if (Bun.deepEquals(await this.find(folder), place)) return [place, got];
+      if (!again) throw new Error("the repository changed while it was read");
+    }
   }
 
   /**
@@ -254,8 +282,10 @@ export class Repositories {
     const paths = told.stdout.replace(/\n$/, "").split("\n");
     const [root, gitDir, common] = paths.map((path) => this.allowed(path));
     if (paths.length === at.length && root && gitDir && common && within(folder, root)) {
-      const config = await this.config({ root, gitDir });
-      if (config && (await this.ownHistory(gitDir, common))) return { root, gitDir, ...config };
+      // Looked at first: what is put in its place while it is checked shows too.
+      const stood = await this.stood(gitDir, common);
+      if ((await this.config({ root, gitDir })) && (await this.ownHistory(gitDir, common)))
+        return { root, gitDir, stood };
     }
     this.refused("outside", folder);
     return undefined;
@@ -266,10 +296,22 @@ export class Repositories {
     return check.ok ? check.path : undefined;
   }
 
+  /** Which file each thing git opens is, and when it last changed, the folders of the objects too. */
+  private async stood(gitDir: string, common: string): Promise<string[]> {
+    const objects = join(common, "objects");
+    const inside = await readdir(objects).catch(() => []);
+    const paths = [gitDir, common, ...openedOf(gitDir, common)];
+    const all = [...paths, ...inside.map((name) => join(objects, name))].map(async (path) => {
+      const is = await lstat(path).catch(() => undefined);
+      return is ? `${path} ${is.dev} ${is.ino} ${is.ctimeMs}` : path;
+    });
+    return Promise.all(all);
+  }
+
   /** Whether what git opens there is there: no link, and no other repository's objects borrowed. */
   private async ownHistory(gitDir: string, common: string): Promise<boolean> {
     const opened: string[] = [];
-    for (const path of new Set([gitDir, common].flatMap((dir) => OPENED.map((o) => join(dir, o)))))
+    for (const path of openedOf(gitDir, common))
       if (await lstat(path).catch(() => undefined)) opened.push(path);
     for (const name of ["alternates", "http-alternates"])
       if (await lstat(join(common, "objects", "info", name)).catch(() => undefined)) return false;
@@ -289,7 +331,7 @@ export class Repositories {
   /** What its config says that matters here; none when part of it is read from a file not allowed. */
   private async config(
     place: Pick<Place, "root" | "gitDir">,
-  ): Promise<Pick<Place, "filters" | "fetches"> | undefined> {
+  ): Promise<{ filters: string[]; fetches: boolean } | undefined> {
     const list = ["config", "--show-scope", "--show-origin", "--name-only", "-z", "--list"];
     const told = (await this.git(place, list)).stdout.split("\0");
     const filters = new Set<string>();
@@ -299,11 +341,13 @@ export class Repositories {
       const filter = FILTER.exec(name)?.[1];
       if (filter !== undefined) filters.add(filter);
       if (/^(?:system|global|command)$/.test(scope)) continue;
-      const file = resolve(place.root, origin.replace(/^file:/, ""));
-      if (!origin.startsWith("file:") || !this.allowed(file)) return undefined;
+      if (!origin.startsWith("file:")) return undefined;
+      // As git opens it: a link is followed before the `..` after it, so nothing is tidied here.
+      const named = origin.slice("file:".length);
+      if (!this.allowed(isAbsolute(named) ? named : `${place.root}/${named}`)) return undefined;
       fetches ||= FETCHES.test(name);
     }
-    return { filters: [...filters].sort(), fetches };
+    return { filters: [...filters], fetches };
   }
 
   private async commits(place: Place) {
@@ -345,7 +389,9 @@ export class Repositories {
    * where the repository says. Not counted when one cannot be turned off.
    */
   private async dirty(place: Place): Promise<number | undefined> {
-    const { filters, fetches } = place;
+    const config = await this.config(place);
+    if (!config) return undefined;
+    const { filters, fetches } = config;
     if (fetches || filters.length > 50 || filters.some((name) => !/^[\w.-]+$/.test(name)))
       return undefined;
     const off = filters.flatMap((name) =>

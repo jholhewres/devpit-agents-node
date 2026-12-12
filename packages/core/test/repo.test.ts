@@ -233,6 +233,33 @@ describe("a repository's state", () => {
     expect(await ask(tree)).toMatchObject({ git: false });
   });
 
+  test("abuse case: one whose objects are swapped while it is read, and put back, is not told of", async () => {
+    await commit(app, "First");
+    const objects = join(app, ".git", "objects");
+    // Its git says the log only after the objects were moved away and back.
+    const bin = join(root, "swap");
+    await mkdir(bin);
+    const real = Bun.which("git") as string;
+    const swap = async (when: string) => {
+      const script = `#!/bin/sh\ncase "$*" in *" log "*) ${when} mv '${objects}' '${objects}.x' && mv '${objects}.x' '${objects}';; esac\nexec '${real}' "$@"\n`;
+      await writeFile(join(bin, "git"), script);
+      await chmod(join(bin, "git"), 0o755);
+    };
+    const path = env.PATH as string;
+    env.PATH = `${bin}:${path}`;
+    try {
+      await swap("");
+      cloud.send({ v: 1, type: "repo.query", queryId: "swapped", folder: app });
+      const error = await cloud.waitFor("error", (m) => m.subject === "swapped");
+      expect(error.code).toBe("repo_failed");
+      // Changed once, as by a session at work, it is read again.
+      await swap(`mkdir '${root}/once' 2>/dev/null &&`);
+      expect(await ask(app)).toMatchObject({ git: true, head: { subject: "First" } });
+    } finally {
+      env.PATH = path;
+    }
+  });
+
   test("askers at once share one reading", async () => {
     await commit(app, "First");
     const states = await Promise.all(Array.from({ length: 12 }, () => ask(app)));
@@ -337,6 +364,12 @@ describe("what a repository may not do to the node that reads it", () => {
     await git(secret, "remote", "add", "origin", "https://github.com/op/secret-name");
     await git(app, "config", "include.path", join(secret, ".git", "config"));
     await told(app);
+    // The same, through a link and the folder above where it leads, as git opens it.
+    await symlink(join(secret, ".git", "objects"), join(app, "link"));
+    await git(app, "config", "include.path", `${app}/link/../config`);
+    expect(await git(app, "remote", "get-url", "origin")).toContain("secret-name");
+    await told(app);
+    await rm(join(app, "link"));
     await git(app, "config", "--unset", "include.path");
     // A repository of its own whose files are said to be elsewhere.
     await git(app, "config", "core.worktree", secret);

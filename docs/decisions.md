@@ -1206,9 +1206,13 @@ ADRs in `docs/adr/`. Newest last.
   - An agent's yes is checked again on the screen read right before Enter: all of
     the request must show, and any other request of that turn the dialog could be
     about must be one an agent may approve too.
-  - A report may come just after its dialog. An answer to a dialog that does not
-    show whole waits a second and reads the screen again before Enter, so a like
-    one drawn in its place is told apart by then.
+  - A report may come just after its dialog, and only a key at the terminal
+    closes the dialog before it. So an answer waits two seconds, reading the
+    screen again, after such a key, after the drawing changed, and when the
+    dialog does not show whole. Otherwise it goes out at once. A report later
+    than that is not told apart.
+  - An edit is told from another of the same file by what it changes, which only
+    the drawing says.
 - **A project's repository, read on the node (card #7, part 5 and B13).**
   - `repo.query` is answered from git as it is on the computer: nothing is
     fetched. It needs the whole repository allowed: the folder, the root, and
@@ -1218,8 +1222,12 @@ ADRs in `docs/adr/`. Newest last.
     borrowed from another (`git clone --shared`), or with config included from a
     file that is not allowed: each is a way to show another repository's history.
     git never looks for one above the allowed folder.
-  - It is found again after it was read, and the answer dropped when it changed
-    meanwhile: a session may write there.
+  - It is found again after it was read, and read once more when it changed
+    meanwhile: a session may write there. Changed twice, it is not told of. What
+    is compared is which files git opened and when each last changed.
+  - Accepted: a program that puts a filter in the config between the moment the
+    node lists them and the moment `git status` starts has it run. It takes a
+    program already running as the operator in that folder.
   - What is refused is logged on the node, once a minute for each folder.
   - A repository's config may name programs, and a session writes that config.
     Those git lets a flag put aside are (file monitor, hooks, signature check).

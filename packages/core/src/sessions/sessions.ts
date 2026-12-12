@@ -273,7 +273,9 @@ export type SessionsOptions = {
 };
 
 /** How long after its dialog a request's report may come. */
-const REPORT_MS = 1000;
+const REPORT_MS = 2000;
+/** How long an answer waits for its dialog to be told apart, and then to take the keys. */
+const ANSWER_MS = 15_000;
 
 const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
 
@@ -1414,7 +1416,8 @@ export class Sessions {
       return refuse("ask_closed", "That permission prompt is no longer open.", action);
     s.ask = undefined;
     const at = Date.now();
-    s.answered = { ask, at };
+    // Until Enter goes out, what is on screen is this prompt.
+    s.answered = { ask, at: Number.POSITIVE_INFINITY };
     // Another may follow it at once, or it may not have been taken.
     this.attend(s, 10_000);
     s.requests.closeBefore(at);
@@ -1463,21 +1466,33 @@ export class Sessions {
   /**
    * Moves the dialog's selection to option `index` and confirms it, while it is
    * still that dialog and, for an agent's yes, one an agent may approve.
+   *
+   * Another request's dialog may be in its place, with its report still on the
+   * way. Only a key at the terminal closes the one before, so after one, after
+   * a change of the drawing, and when it does not show whole, it is watched for
+   * as long as a report may take.
    */
   private async choose(s: Live, ask: OpenAsk, index: number, agents: boolean): Promise<boolean> {
     await s.typing;
-    let waited = false;
-    for (let step = 0; step < 8; step++) {
+    const from = Date.now();
+    let drawn = ask.parsed.fingerprint;
+    let since = s.requests.whole(ask.parsed, ask) ? 0 : from;
+    while (Date.now() - from < ANSWER_MS) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
       if (!shown || !s.requests.same(shown, ask) || shown.selected === undefined) return false;
-      if (!waited && !s.requests.whole(shown, ask)) {
-        // Showing only in part, it may be another's, whose report is still on its way.
-        waited = true;
-        await Bun.sleep(REPORT_MS);
+      if (shown.fingerprint !== drawn) since = Date.now();
+      drawn = shown.fingerprint;
+      // Read after the screen, so the key that brought this drawing counts. tmux tells the second.
+      const key = Math.max(s.typedAt ?? 0, await this.options.tmux.lastInput(s.name)) + 1000;
+      const early = Math.max(since, key) + REPORT_MS - Date.now();
+      if (early > 0) {
+        await Bun.sleep(Math.min(early, 200));
         continue;
       }
       if (agents && !s.requests.approvable(shown, ask, folderOf(s))) return false;
       if (shown.selected === index) {
+        // The moment it takes to close is not read as a new one.
+        if (s.answered?.ask === ask) s.answered.at = Date.now();
         await this.options.tmux.keys(s.name, "Enter");
         return true;
       }

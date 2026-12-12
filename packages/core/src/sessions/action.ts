@@ -309,11 +309,15 @@ export class PermissionRequests {
     if (newer.length && (now.cut || own === "partly")) return false;
     if (now.fingerprint === open.parsed.fingerprint) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
-    if (open.request) return own !== undefined;
-    return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
+    if (open.request && !EDITS.has(open.request.tool)) return own !== undefined;
+    // An edit is told by what it changes, which only its drawing says.
+    return (
+      (own !== undefined || !this.reports.some((report) => couldBe(now, report))) &&
+      flat(now) === flat(open.parsed)
+    );
   }
 
-  /** Whether all of the request `open` was read from shows, as it was written. */
+  /** Whether `now` shows all that tells the request `open` was read from: no other looks the same. */
   whole(now: ParsedAsk, open: OpenAsk): boolean {
     return open.request !== undefined && renders(now, open.request) === "exact";
   }
