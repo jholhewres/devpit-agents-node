@@ -5,6 +5,13 @@ const MAX_TEXT = 64_000;
 const clip = (text: string, max = MAX_TEXT) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
+/** What a tool returned is shown, not kept: its start and its end say what it did. */
+const TOOL_END = 8000;
+const ends = (text: string) =>
+  text.length > 2 * TOOL_END
+    ? `${text.slice(0, TOOL_END)}\n… ${text.length - 2 * TOOL_END} characters left out …\n${text.slice(-TOOL_END)}`
+    : text;
+
 /**
  * How the CLI says it has no conversation with the id it was asked to resume
  * (Claude Code 2.1.345, `errors` of its result line; guarded by real-claude.test.ts).
@@ -175,7 +182,7 @@ export function parseStreamLine(line: string): StreamItem[] {
           kind: "tool_result",
           toolUseId: (str(part.tool_use_id) ?? "").slice(0, 128),
           isError: part.is_error === true,
-          text: clip(toolResultText(part.content)),
+          text: ends(toolResultText(part.content)),
         },
       });
     }

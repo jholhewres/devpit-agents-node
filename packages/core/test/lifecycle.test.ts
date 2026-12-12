@@ -32,6 +32,7 @@ import {
   Sessions,
   streamLogger,
   Tmux,
+  TmuxSilent,
   tmuxSocketFor,
   writePrivateFile,
 } from "@devpit/node-core";
@@ -847,6 +848,50 @@ describe.if(hasTmux)("looking after sessions", () => {
     expect((await cloud.waitFor("error", (m) => m.re === "req9")).code).toBe("exists");
     await again.detach();
   }, 40_000);
+
+  test("a message sent while tmux hangs is typed once it answers, and once only", async () => {
+    await open();
+    const socket = tmuxSocketFor(join(root, "node"));
+    const server = Number(await Bun.$`tmux -L ${socket} display -p ${"#{pid}"}`.text());
+    process.kill(server, "SIGSTOP");
+    try {
+      cloud.send({
+        v: 1,
+        type: "session.send",
+        sessionId: "s1",
+        kind: "operator",
+        text: "late one",
+      });
+      await until(() => logged.some((l) => l.includes("typing failed")), 20_000);
+      expect(tmux.silent).toBe(true);
+      cloud.send({
+        v: 1,
+        type: "session.send",
+        sessionId: "s1",
+        kind: "operator",
+        text: "and two",
+      });
+    } finally {
+      process.kill(server, "SIGCONT");
+    }
+    const shown = async () => (await tmux.capture("dp-s1", 200)).join("\n");
+    await eventually(async () => (await shown()).includes("GOT<<and two>>"), 20_000);
+    await until(() => lastState() === "idle");
+    expect((await shown()).match(/GOT<<late one>>/g)).toHaveLength(1);
+    expect((await shown()).indexOf("late one")).toBeLessThan((await shown()).indexOf("and two"));
+    expect(cloud.messages("session.ended")).toEqual([]);
+  }, 60_000);
+
+  test("a message tmux may still type is not typed again: the operator is told", async () => {
+    await open();
+    const paste = spyOn(tmux, "paste").mockRejectedValue(new TmuxSilent(false));
+    cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "half" });
+    await until(() => lastState() === "waiting");
+    expect(cloud.messages("session.state").at(-1)?.question).toContain("look at its terminal");
+    await Bun.sleep(600);
+    expect(paste).toHaveBeenCalledTimes(1);
+    paste.mockRestore();
+  }, 30_000);
 
   test("abuse case: a start that comes while the sessions are being taken back takes no id", async () => {
     await open();

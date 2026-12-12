@@ -37,7 +37,7 @@ export class ChoiceLog {
     private readonly logger: Logger,
   ) {}
 
-  private get path(): string {
+  get path(): string {
     return join(this.ctx.paths.home, "choices.json");
   }
 

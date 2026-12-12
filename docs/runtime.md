@@ -236,9 +236,9 @@ where the node keeps its files, what asks to start and what waits end with
 | A session idle too long | (card #3) | The sweep compares its date; tmux is asked more only once it is past |
 | A turn that went quiet | (card #3) | One date per turn in the clock |
 | Allow-list, permission ceiling | A `stat` every 2 s; a read every second | A file watch, and a `stat` of both every 2 s: a revocation always arrives |
-| Choices only shown on the web | 8 files read every 5 s | The file watch, and a read every 60 s |
+| Choices only shown on the web | 8 files read every 5 s | The file watch, and a read every 60 s (built) |
 | Typing and Assistant answers allowed | Read on every use | The same: never from memory |
-| A watched terminal's output | `stat` every 50 ms | A file watch, joined for 50 ms or 4 KB; nothing when nobody watches |
+| A watched terminal's output | `stat` every 50 ms | A file watch: the first change at once, then every 50 ms at most, and a `stat` a second; nothing when nobody watches (built) |
 
 **The sweep** is one `list-panes -a` every 5 s while there are sessions. At 3.4
 ms it costs 0.07% of a core, the same for 1 session and for 24. With 20 working
@@ -250,7 +250,9 @@ A sweep still waiting is not asked again, and a session has one `session.read`
 waiting at most; another gets `busy`. A question gives up after 10 s. From then
 on every question fails at once, and one asked 5 s later is tried, until tmux
 answers; health says `tmux` in `pressure` meanwhile. No session is called lost
-because tmux was silent.
+because tmux was silent. A message it did not take is typed once it answers.
+One it may still type (a stopped tmux runs what a dead client asked, measured
+on 3.4) is not typed again: the session shows as waiting, and says why.
 
 If the lane ever costs too much, one client in control mode answers the same
 questions about 30 times cheaper. It is not used now: it adds a protocol to

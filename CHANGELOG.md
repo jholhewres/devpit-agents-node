@@ -61,6 +61,9 @@
 - With the disk full nothing new starts, and the reason is given.
 - After a long time offline, what waited reaches the web: sent all at once it
   made the cloud drop the connection, and was lost.
+- A message sent to a session while tmux hangs is no longer lost: it is typed
+  once tmux answers, or the session says it needs a look.
+- A long output of a tool is shown by its start and its end.
 
 ## 0.2.0
 

@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   AnchoredBackend,
   Approvals,
@@ -42,6 +42,7 @@ import {
   textOutcome,
   tmuxSocketFor,
   turnOf,
+  watchChanges,
 } from "@devpit/node-core";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
@@ -97,14 +98,19 @@ export function anchoredBin(ctx: CommandContext): string | undefined {
   return Bun.file(fallback).size > 0 ? fallback : undefined;
 }
 
-/** How often the operator's own choices are read again, and this computer is checked. */
-const CHOICES_MS = 5000;
+/**
+ * How often the operator's own choices are read again, whatever the system told
+ * of their files, and how often this computer is checked.
+ */
+const CHOICES_MS = 60_000;
 const CHECKS_MS = 5 * 60_000;
+const FIRST_SERVERS_MS = 5000;
 
 /** Keeps the web told of what is chosen and found on this computer; returns how to stop. */
 async function reportLocal(
   node: DevpitNode,
   ctx: CommandContext,
+  clock: Clock,
   logger: Logger,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
@@ -125,23 +131,48 @@ async function reportLocal(
   await choices();
   // Not waited for: systemd may take its time, and nothing here depends on it.
   void checks().catch(() => {});
-  const timers = [
-    setInterval(() => void choices().catch(() => {}), CHOICES_MS),
-    setInterval(() => void log.look().catch(() => {}), CHOICES_MS),
-    setInterval(() => void checks().catch(() => {}), CHECKS_MS),
+  const look = () => {
+    void choices().catch(() => {});
+    void log.look().catch(() => {});
+  };
+  const own = new Set([ctx.paths.state, log.path].map((path) => basename(path)));
+  const stops = [
+    // The node's own files change as it works, and are no choice of anyone's.
+    watchChanges(ctx.paths.home, look, {
+      only: (file) => file.endsWith(".json") && !own.has(file),
+    }),
+    clock.every(CHOICES_MS, look).cancel,
+    clock.every(CHECKS_MS, () => void checks().catch(() => {})).cancel,
   ];
-  return () => timers.forEach(clearInterval);
+  return () => {
+    for (const stop of stops) stop();
+  };
 }
 
 /** Keeps the web told which MCP servers the operator's own Claude Code has; returns how to stop. */
-function reportCliServers(node: DevpitNode, commands: McpCommands, own: CliServers): () => void {
+function reportCliServers(
+  node: DevpitNode,
+  commands: McpCommands,
+  own: CliServers,
+  ctx: CommandContext,
+  clock: Clock,
+): () => void {
   const look = async () => {
     const servers = (await own.look())?.servers;
     if (servers)
       node.noteCliServers({ cli: "claude", allowed: await commands.cliServersAllowed(), servers });
   };
-  const timer = setInterval(() => void look().catch(() => {}), CHOICES_MS);
-  return () => clearInterval(timer);
+  const again = () => void look().catch(() => {});
+  const commandsFile = basename(ctx.paths.mcpCommands);
+  const stops = [
+    // Listing them starts each one: after the node's own start.
+    clock.after(FIRST_SERVERS_MS, again).cancel,
+    clock.every(CHOICES_MS, again).cancel,
+    watchChanges(ctx.paths.home, again, { only: (file) => file === commandsFile }),
+  ];
+  return () => {
+    for (const stop of stops) stop();
+  };
 }
 
 /** Starts the devpit MCP, memory and agent turns; returns how to stop them. */
@@ -310,9 +341,9 @@ export async function features(
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
-  const stopReporting = await reportLocal(node, ctx, logger);
+  const stopReporting = await reportLocal(node, ctx, clock, logger);
   node.announce("cli_servers");
-  const stopServers = reportCliServers(node, commands, cliServers);
+  const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   const terminals = new Terminals({
     node,
     tmux,

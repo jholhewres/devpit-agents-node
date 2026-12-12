@@ -4,6 +4,7 @@ import { PROTOCOL_MAJOR, type TerminalOpen } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
+import { watchChanges } from "../watch.ts";
 import type { Sessions } from "./sessions.ts";
 import type { Tmux } from "./tmux.ts";
 
@@ -15,7 +16,9 @@ const MAX_STREAM_BYTES = 64 * 1024 * 1024;
 const READ_BYTES = 1024 * 1024;
 /** Lines of scrollback in a new stream's snapshot. */
 const SNAPSHOT_LINES = 200;
-const POLL_MS = 50;
+/** Output is told by the system as it comes; this finds what an event did not. */
+const POLL_MS = 1000;
+const BEHIND_MS = 100;
 /** Terminal messages waiting their turn; past it, input is refused. */
 const MAX_QUEUED = 256;
 
@@ -30,7 +33,11 @@ type Stream = {
   seq: number;
   /** Set once the snapshot is out, so no piped byte goes before it. */
   timer?: ReturnType<typeof setInterval>;
+  unwatch?: () => void;
+  later?: ReturnType<typeof setTimeout>;
   reading: boolean;
+  /** More came while it was read. */
+  more: boolean;
   closed: boolean;
   /** Bytes typed from the web, logged when the stream closes. */
   typed: number;
@@ -45,6 +52,8 @@ export type TerminalsOptions = {
   dir: string;
   logger?: Logger;
   pollMs?: number;
+  /** False reads only every `pollMs`, as where the system tells of no change. */
+  events?: boolean;
   /** Past this many bytes of pane output a stream closes (default 64 MiB). */
   maxStreamBytes?: number;
   /** The operator's consent to typing from the web; without it, streams are watch-only. */
@@ -199,9 +208,18 @@ export class Terminals {
         streamId,
         sessionId: stream.sessionId,
       });
-    stream.typed += bytes.length;
     this.options.sessions.typed(stream.sessionId);
-    await tmux.bytes(stream.name, bytes);
+    try {
+      await tmux.bytes(stream.name, bytes);
+      stream.typed += bytes.length;
+    } catch (error) {
+      this.log.warn("terminal input not typed", { streamId, error: (error as Error).message });
+      node.sendError(
+        { code: "not_typed", message: "The session's terminal does not answer; input dropped." },
+        re,
+        streamId,
+      );
+    }
   }
 
   private output(stream: Stream, bytes: Uint8Array): void {
@@ -260,6 +278,7 @@ export class Terminals {
       offset: 0,
       seq: 0,
       reading: false,
+      more: false,
       closed: false,
       typed: 0,
       refusedLogged: false,
@@ -288,6 +307,10 @@ export class Terminals {
       return;
     }
     stream.timer = setInterval(() => this.read(stream), this.options.pollMs ?? POLL_MS);
+    if (this.options.events !== false)
+      stream.unwatch = watchChanges(file, () => void this.read(stream));
+    // What came before the watch.
+    void this.read(stream);
     this.log.info("terminal stream opened", {
       streamId: stream.streamId,
       sessionId: stream.sessionId,
@@ -295,12 +318,24 @@ export class Terminals {
   }
 
   private async read(stream: Stream): Promise<void> {
-    if (stream.reading || stream.closed) return;
+    if (stream.closed) return;
+    if (stream.reading) {
+      stream.more = true;
+      return;
+    }
     // Pane output sent while offline would wait in the node's send queue and push out the
     // reports it owes the cloud: the stream ends, and the web opens a new one once back.
     if (this.options.node.connection?.online === false) {
       this.log.info("terminal stream closed: the node is offline", { streamId: stream.streamId });
       await this.close(stream.streamId, "error");
+      return;
+    }
+    // Faster than the cloud takes it: it waits in its file, not before what others have to say.
+    if (this.options.node.connection?.behind) {
+      stream.later ??= setTimeout(() => {
+        stream.later = undefined;
+        void this.read(stream);
+      }, BEHIND_MS);
       return;
     }
     stream.reading = true;
@@ -321,6 +356,7 @@ export class Terminals {
         const buffer = new Uint8Array(length);
         const { bytesRead } = await handle.read(buffer, 0, length, stream.offset);
         stream.offset += bytesRead;
+        if (stream.offset < size) stream.more = true;
         this.output(stream, buffer.subarray(0, bytesRead));
       } finally {
         await handle.close();
@@ -329,6 +365,10 @@ export class Terminals {
       this.log.debug("terminal read failed", { error: (error as Error).message });
     } finally {
       stream.reading = false;
+      if (stream.more) {
+        stream.more = false;
+        setImmediate(() => void this.read(stream));
+      }
     }
   }
 
@@ -343,6 +383,8 @@ export class Terminals {
     if (!stream) return;
     stream.closed = true;
     clearInterval(stream.timer);
+    clearTimeout(stream.later);
+    stream.unwatch?.();
     this.streams.delete(streamId);
     this.log.info("terminal stream closed", {
       streamId,

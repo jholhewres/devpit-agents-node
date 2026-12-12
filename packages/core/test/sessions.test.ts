@@ -8,7 +8,7 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { mkdir, readdir, realpath, stat, symlink } from "node:fs/promises";
+import { appendFile, mkdir, readdir, realpath, stat, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
@@ -25,6 +25,7 @@ import {
   TERMINAL_CHUNK_BYTES,
   Terminals,
   Tmux,
+  TmuxSilent,
   tmuxSocketFor,
 } from "@devpit/node-core";
 import type { SessionAnswer, SessionStart } from "@devpit/protocol";
@@ -478,6 +479,22 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         action?: { kind: string; inScope: boolean; summary: string };
       };
     const chose = () => Bun.file(join(root, "claude.chose")).text();
+
+    test("an Enter tmux did not confirm is not told as a refusal", async () => {
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      const keys = spyOn(tmux, "keys").mockRejectedValue(new TmuxSilent(false));
+      cloud.send(answer(ask.id, "yes"));
+      const error = await cloud.waitFor("error", (m) => m.re === "a1", 10_000);
+      expect(error.code).toBe("ask_closed");
+      expect(error.message).toContain("cannot say whether");
+      keys.mockRestore();
+      // Still on screen, it comes again and can be answered.
+      const again = () => cloud.messages("session.state").findLast((m) => m.ask)?.ask?.id;
+      await until(() => again() !== ask.id, 10_000);
+      cloud.send(answer(again() as string, "yes", "a2"));
+      await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
+    }, 40_000);
 
     test("a prompt drawn again at another size keeps its id and its command, and its answer is taken", async () => {
       const command = `echo ${"0123456789".repeat(15)} && echo done`;
@@ -1976,14 +1993,53 @@ describe.if(hasTmux)("abuse cases", () => {
     );
   }, 30_000);
 
+  test("abuse case: a pane that floods its terminal costs no other message", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "sf", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "sf");
+    const seen = (seq: number) => cloud.messages("turn.event").some((m) => m.seq === seq);
+    const report = (seq: number) =>
+      node.send({
+        v: 1,
+        type: "turn.event",
+        turnId: "t1",
+        seq,
+        event: { kind: "text_delta", text: "x" },
+      });
+    const file = join(root, "node", "run", "term-sf.out");
+    // 30 MB: some 1900 chunks, when 1000 messages fit in what waits to go out.
+    for (let i = 0; i < 30; i++) {
+      await appendFile(file, "y".repeat(1024 * 1024));
+      report(i);
+    }
+    await until(() => seen(29), 10_000);
+    for (let i = 0; i < 30; i++) expect(seen(i)).toBe(true);
+  }, 40_000);
+
+  test("keystrokes tmux did not take are told, and not counted as typed", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    cloud.send({ v: 1, type: "terminal.open", streamId: "sk", sessionId: "s1" });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "sk");
+    const bytes = spyOn(tmux, "bytes").mockRejectedValue(new TmuxSilent(false));
+    cloud.send({ v: 1, type: "terminal.input", id: "k1", streamId: "sk", data: "eA==" });
+    expect((await cloud.waitFor("error", (m) => m.re === "k1")).code).toBe("not_typed");
+    bytes.mockRestore();
+    cloud.send({ v: 1, type: "terminal.close", streamId: "sk" });
+    await until(() => logged.some((l) => l.includes("terminal stream closed")));
+    expect(logged.find((l) => l.includes("terminal stream closed"))).toContain("typedBytes=0");
+  }, 30_000);
+
   test("output chunks are bounded in size", async () => {
-    // A slow poll, so one read finds far more than a chunk.
+    // A slow poll and no events, so one read finds far more than a chunk.
     terminals = new Terminals({
       node,
       tmux,
       sessions,
       dir: join(root, "node", "run"),
       pollMs: 1500,
+      events: false,
       input: { allowed: async () => true },
     });
     cloud.send(start());

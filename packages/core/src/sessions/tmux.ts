@@ -47,6 +47,13 @@ const NONE = /can't find|no server running|error connecting to/i;
 const answered = (result: ExecResult) =>
   !result.timedOut && (result.code === 0 || NONE.test(result.stderr));
 
+/** tmux did not answer. Asked to type, it still may once it wakes up, unless `untouched`. */
+export class TmuxSilent extends Error {
+  constructor(readonly untouched: boolean) {
+    super("tmux did not answer");
+  }
+}
+
 /**
  * tmux on the node's own server (`-L`), always called with an argument list,
  * never a shell, and asked one thing at a time.
@@ -212,6 +219,8 @@ export class Tmux {
   async paste(name: string, text: string): Promise<void> {
     const buffer = `${name}-in`;
     const loaded = await this.tmux("type", ["load-buffer", "-b", buffer, "-"], text);
+    // The text goes with its sender: a tmux that wakes up later has nothing to paste.
+    if (loaded.timedOut) throw new TmuxSilent(true);
     if (loaded.code !== 0) throw new Error("tmux load-buffer failed");
     // -r keeps each LF: tmux would turn it into CR, an Enter that submits the line on its
     // own whenever the CLI has not turned on bracketed paste yet. LF is a newline in the input.
@@ -225,11 +234,17 @@ export class Tmux {
       "-t",
       this.target(name),
     ]);
+    if (result.timedOut) throw new TmuxSilent(false);
     if (result.code !== 0) throw new Error("tmux paste-buffer failed");
   }
 
   async keys(name: string, ...keys: string[]): Promise<void> {
+    await this.press(name, ...keys);
+  }
+
+  private async press(name: string, ...keys: string[]): Promise<void> {
     const result = await this.tmux("type", ["send-keys", "-t", this.target(name), ...keys]);
+    if (result.timedOut) throw new TmuxSilent(false);
     if (result.code !== 0) throw new Error("tmux send-keys failed");
   }
 
@@ -237,7 +252,7 @@ export class Tmux {
   async bytes(name: string, data: Uint8Array): Promise<void> {
     if (!data.length) return;
     const hex = [...data].map((b) => b.toString(16).padStart(2, "0"));
-    await this.tmux("type", ["send-keys", "-t", this.target(name), "-H", ...hex]);
+    await this.press(name, "-H", ...hex);
   }
 
   /**

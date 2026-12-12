@@ -76,7 +76,7 @@ import {
 } from "./permissions.ts";
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
-import type { Pane, Tmux } from "./tmux.ts";
+import { type Pane, type Tmux, TmuxSilent } from "./tmux.ts";
 import { lastReplies } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -222,6 +222,8 @@ type Live = {
   ready: boolean;
   /** Typing into the pane, one text at a time. */
   typing: Promise<void>;
+  /** What tmux did not take because it did not answer: typed once it does. */
+  untyped: string[];
   /** Writes of its state file, one at a time. */
   saving: Promise<void>;
   /** States reported since this node tracked it. */
@@ -297,6 +299,9 @@ function shellQuote(arg: string): string {
 }
 
 /** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
+const HALF_TYPED =
+  "tmux stopped answering while a message was typed into this session. It may be at its prompt, not sent: look at its terminal.";
+
 /** The profile goes with project memory: only to a session the node bound to its project. */
 function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean {
   return identity.projectId !== undefined && identity.projectId === start.project?.id;
@@ -713,6 +718,7 @@ export class Sessions {
         startedAt: Date.now(),
         ready: true,
         typing: Promise.resolve(),
+        untyped: [],
         saving: Promise.resolve(),
       });
       this.unsettled.delete(id);
@@ -959,6 +965,7 @@ export class Sessions {
       startedAt: Date.now(),
       ready: false,
       typing: Promise.resolve(),
+      untyped: [],
       saving: Promise.resolve(),
     };
     this.live.set(start.sessionId, live);
@@ -1270,9 +1277,13 @@ export class Sessions {
         await Bun.sleep(150);
         await this.options.tmux.keys(s.name, "Enter");
       });
-    return s.typing.catch((error: Error) =>
-      this.log.warn("typing failed", { error: error.message }),
-    );
+    return s.typing.catch((error: Error) => {
+      this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message });
+      if (s.ending || !(error instanceof TmuxSilent)) return;
+      if (error.untouched) s.untyped.push(text);
+      // tmux may still type it, so it is not typed twice: the operator sees how it stands.
+      else this.state(s, "waiting", HALF_TYPED);
+    });
   }
 
   async send(message: SessionSend): Promise<void> {
@@ -1508,14 +1519,24 @@ export class Sessions {
       () => undefined,
       () => undefined,
     );
+    let unsure = false;
     const taken = await chosen.catch((error: Error) => {
-      this.log.warn("could not answer a permission prompt", { error: error.message });
+      unsure = error instanceof TmuxSilent;
+      this.log.warn(
+        unsure
+          ? "a permission prompt may have been answered: tmux did not say"
+          : "could not answer a permission prompt",
+        { ...who, option: option.text.slice(0, 200), error: error.message },
+      );
       return false;
     });
     if (!taken) {
       // Still on screen, it is read again as a new prompt.
       s.answered = undefined;
-      return refuse("ask_closed", "That permission prompt is no longer open.", action);
+      const why = unsure
+        ? "tmux did not answer, so the node cannot say whether the prompt took this answer. If it is still open, it comes again."
+        : "That permission prompt is no longer open.";
+      return refuse("ask_closed", why, action);
     }
     this.log.info("permission prompt answered", {
       ...who,
@@ -1677,7 +1698,13 @@ export class Sessions {
     // Looked at again: whatever runs in the session can put another file there.
     const file = s.transcript && (await this.conversationFile(s.transcript, s.start.sessionId));
     if (!file || file !== s.transcript) return [];
-    return lastReplies(file, limit).catch(() => []);
+    return lastReplies(file, limit).catch((error: Error) => {
+      this.log.warn("a session's transcript cannot be read", {
+        sessionId: s.start.sessionId,
+        error: error.message,
+      });
+      return [];
+    });
   }
 
   async stop(sessionId: string, reason?: SessionStop["reason"]): Promise<void> {
@@ -1897,6 +1924,7 @@ export class Sessions {
 
   private async lookAt(s: Live, pane: Pane): Promise<void> {
     if (pane.pid !== undefined && s.root?.pid !== pane.pid) await this.know(s, pane);
+    for (const text of s.untyped.splice(0)) void this.type(s, text);
     if (s.state === "idle") return this.closeIdle(s);
     if (s.state !== "busy" && s.state !== "waiting") return;
     const now = Date.now();

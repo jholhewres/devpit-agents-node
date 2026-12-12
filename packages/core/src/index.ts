@@ -59,3 +59,4 @@ export * from "./state.ts";
 export * from "./supervisor.ts";
 export * from "./turns.ts";
 export * from "./unpair.ts";
+export * from "./watch.ts";

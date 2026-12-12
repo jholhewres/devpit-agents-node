@@ -78,8 +78,10 @@ export class Connection {
   private socket: WebSocket | undefined;
   private state: ConnectionState = { kind: "idle" };
   /** What waits to go out, offline or past a slice: encoded, so the ceiling counts what will be sent. */
-  private queue: { id?: string; data: string }[] = [];
+  private queue: { id?: string; type: string; data: string }[] = [];
   private queuedBytes = 0;
+  /** What a full queue lost, by type, until it is empty again: said at the first and at the end. */
+  private readonly dropped = new Map<string, number>();
   /** How many of this slice went out, and what ends it. */
   private sent = 0;
   private pause: ReturnType<typeof setTimeout> | undefined;
@@ -103,6 +105,11 @@ export class Connection {
   /** Welcomed and able to send now: a socket already closing is not online. */
   get online(): boolean {
     return this.state.kind === "online" && this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  /** More waits than goes out at once: what can wait where it is, such as a terminal's output, should. */
+  get behind(): boolean {
+    return this.queue.length > SLICE;
   }
 
   start(): void {
@@ -143,17 +150,17 @@ export class Connection {
       this.log.warn("dropped a message larger than the send queue", { type: message.type });
       return false;
     }
-    this.queue.push({ ...(message.id ? { id: message.id } : {}), data });
+    this.queue.push({ ...(message.id ? { id: message.id } : {}), type: message.type, data });
     this.queuedBytes += data.length;
     if (this.online) this.flush();
-    let dropped = 0;
     while (this.queue.length > limit || this.queuedBytes > byteLimit) {
       const oldest = this.queue.shift();
       if (!oldest) break;
       this.queuedBytes -= oldest.data.length;
-      dropped++;
+      if (!this.dropped.size)
+        this.log.warn("send queue full: the oldest messages are dropped", { type: oldest.type });
+      this.dropped.set(oldest.type, (this.dropped.get(oldest.type) ?? 0) + 1);
     }
-    if (dropped) this.log.warn("send queue full, dropped oldest messages", { dropped });
     return true;
   }
 
@@ -343,6 +350,12 @@ export class Connection {
       this.queuedBytes -= next.data.length;
       this.socket?.send(next.data);
       this.sent++;
+    }
+    if (!this.queue.length && this.dropped.size) {
+      this.log.warn("messages dropped while the send queue was full", {
+        dropped: [...this.dropped].map(([type, n]) => `${n} ${type}`).join(", "),
+      });
+      this.dropped.clear();
     }
     if (!this.sent) return;
     this.pause ??= setTimeout(() => {

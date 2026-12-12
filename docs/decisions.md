@@ -1291,3 +1291,10 @@ ADRs in `docs/adr/`. Newest last.
     long time offline the whole backlog went at once, the cloud closed the
     connection, and the backlog was lost with it.
   - The Anchored the node starts ends after 10 idle minutes.
+  - A terminal's output waits in its file while more than 32 messages wait to go
+    out, so a pane that floods its stream costs no agent's report.
+  - What a tool returned reaches the web as its first and last 8000 characters.
+  - A transcript is opened without following a link or waiting, lines over 512 KB
+    are passed over, and a malformed one hides no other.
+  - The suite keeps the sockets of its tmux servers in a folder of its own,
+    removed when it ends or by the next run. It had left 14 thousand in two days.
