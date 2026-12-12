@@ -506,10 +506,14 @@ export class Sessions {
 
   /** Again for those still held, when tmux may answer or what is allowed changed. */
   private restoreAgain(): void {
-    if (this.detached || !this.unsettled.size) return;
-    this.restore().catch((error: Error) =>
-      this.log.error("could not take the sessions back", { error: error.message }),
-    );
+    // Asked when its turn comes: the one running now may settle them all.
+    this.restoring = this.restoring
+      .then(async () => {
+        if (!this.detached && this.unsettled.size) await this.takeBack();
+      })
+      .catch((error: Error) =>
+        this.log.error("could not take the sessions back", { error: error.message }),
+      );
   }
 
   private async takeBack(): Promise<void> {
@@ -816,6 +820,13 @@ export class Sessions {
   /** Ends the sessions whose folder the operator took off the allow-list. */
   private async endDisallowed(): Promise<void> {
     this.restoreAgain();
+    this.endLiveDisallowed();
+    // One being taken back meanwhile was checked against the list as it was.
+    await this.restoring;
+    this.endLiveDisallowed();
+  }
+
+  private endLiveDisallowed(): void {
     for (const s of [...this.live.values()]) {
       if (s.ending || this.options.node.allowList.check(s.start.folder).ok) continue;
       this.log.warn("session folder no longer allowed; ending it", {

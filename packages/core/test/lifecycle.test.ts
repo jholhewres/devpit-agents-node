@@ -656,7 +656,17 @@ describe.if(hasTmux)("looking after sessions", () => {
     const p = processes().get(stays.pid) as Proc;
     const closing = spyOn(again as unknown as { close: () => Promise<Closed> }, "close");
     closing.mockResolvedValue({ silent: false, stuck: [p], left: [] });
+    const inside = again as unknown as { restoring: Promise<void>; restoreAgain: () => void };
+    // The allow-list changes while it runs: with all settled, there is nothing to do again.
+    const panes = tmux.panes.bind(tmux);
+    const asked = spyOn(tmux, "panes").mockImplementationOnce(() => {
+      inside.restoreAgain();
+      return panes();
+    });
     await again.restore();
+    await inside.restoring;
+    asked.mockRestore();
+    expect(closing).toHaveBeenCalledTimes(1);
     expect(logged.join("\n")).toMatch(/could not be ended.*sleep\(\d+\)/);
     expect(await readdir(join(root, "node", "sessions", "s1"))).toEqual([]);
     await tmux.kill("dp-s1");
@@ -668,6 +678,28 @@ describe.if(hasTmux)("looking after sessions", () => {
     // The cloud hears once that it ended.
     expect(await allEnded()).toHaveLength(1);
     closing.mockRestore();
+    await again.detach();
+  }, 30_000);
+
+  test("abuse case: a folder disallowed while its session is taken back ends it all the same", async () => {
+    await open();
+    await sessions.detach();
+    const again = newSessions();
+    const inside = again as unknown as {
+      lastState: (id: string) => Promise<unknown>;
+      endDisallowed: () => Promise<void>;
+    };
+    const last = inside.lastState.bind(again);
+    const heard = spyOn(inside, "endDisallowed");
+    // Its folder passed the check already; it is not among the live ones yet.
+    spyOn(inside, "lastState").mockImplementation(async (id) => {
+      await node.allowList.remove(work);
+      await until(() => heard.mock.calls.length > 0);
+      await sleep(300);
+      return last(id);
+    });
+    await again.restore();
+    expect(await allEnded()).toMatchObject([{ sessionId: "s1", reason: "stopped" }]);
     await again.detach();
   }, 30_000);
 
