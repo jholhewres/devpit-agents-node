@@ -135,9 +135,11 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
       const changed = await changeSetting(ctx, key, value);
-      // An MCP address may carry a key in it.
+      // Of an address only its origin is kept, so only that is told: the rest may hold a key.
       if (changed.ok)
-        options.log?.(`Changed from the page: ${key}${key.startsWith("mcp.") ? "" : ` ${value}`}`);
+        options.log?.(
+          `Changed from the page: ${key} ${key === "mcp.origins.add" ? new URL(value).origin : value}`,
+        );
       return changed;
     },
     "POST /api/pair": async (body) => {
@@ -154,10 +156,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     "POST /api/unpair": async () => {
       attempt?.abort();
       state = undefined;
-      const result = await unpairNode(ctx);
-      if (result) options.log?.("Unpaired from the page.");
-      return result
-        ? { ok: true, revoked: result.revoked, running: result.running }
+      const { ended, running } = await unpairNode(ctx);
+      if (ended) options.log?.("Unpaired from the page.");
+      return ended
+        ? { ok: true, revoked: ended.revoked, running }
         : { ok: false, reason: "This node is not paired." };
     },
   };
@@ -210,8 +212,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         });
       const route = `${req.method} ${url.pathname}`;
       if (route === "POST /api/open") {
-        const link = once;
         const body: unknown = await req.json().catch(() => undefined);
+        // Read once the body is in, with nothing awaited until it is spent: two
+        // requests that overlap never both find it.
+        const link = once;
         const code: unknown = body && typeof body === "object" && Reflect.get(body, "code");
         if (!link || Date.now() > link.until || typeof code !== "string" || !same(code, link.code))
           return refuse(401, "its link was used already, or is old");

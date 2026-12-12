@@ -7,7 +7,7 @@ import {
   commandLine,
   loadConfig,
   McpCommands,
-  ownFolder,
+  ownProfile,
   PermissionPolicy,
   SecretStore,
   SettingSources,
@@ -124,7 +124,7 @@ const CHANGES: Record<string, Change> = {
     // Claude Code runs the hooks this folder's settings name.
     if (value !== "default") {
       try {
-        await ownFolder(value);
+        if (!(await ownProfile(value))) return no(`${value} does not exist.`);
       } catch (error) {
         return no((error as Error).message);
       }

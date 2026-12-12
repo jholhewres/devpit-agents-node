@@ -30,6 +30,7 @@ import {
 import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
 import { selfCommand } from "./install.ts";
+import { readSettings } from "./local-settings.ts";
 import { VERSION } from "./version.ts";
 
 /** A project or company named in a call, refused when outside the caller's scope. */
@@ -83,7 +84,11 @@ const CHOICES_MS = 5000;
 const CHECKS_MS = 5 * 60_000;
 
 /** Keeps the web told of what is chosen and found on this computer; returns how to stop. */
-async function reportLocal(node: DevpitNode, ctx: CommandContext): Promise<() => void> {
+async function reportLocal(
+  node: DevpitNode,
+  ctx: CommandContext,
+  logger: Logger,
+): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   const input = new TerminalInputConsent(ctx.paths.terminal);
@@ -94,11 +99,29 @@ async function reportLocal(node: DevpitNode, ctx: CommandContext): Promise<() =>
       terminalInput: await input.allowed(),
     });
   const checks = async () => node.note({ checks: await reportedChecks(ctx) });
+  let known = await readSettings(ctx).catch(() => undefined);
+  /** What the operator allows, kept in this computer's log; folders are logged by the allow-list. */
+  const record = async () => {
+    const now = await readSettings(ctx);
+    for (const key of Object.keys(now) as (keyof typeof now)[]) {
+      if (key === "folders" || !known || Bun.deepEquals(known[key], now[key])) continue;
+      // A command's arguments are the operator's own words: only how many there are.
+      const said = (v: typeof now) =>
+        key === "mcp.commands" ? v[key].length : JSON.stringify(v[key]);
+      logger.warn("a choice of this node changed", {
+        choice: key,
+        from: said(known),
+        to: said(now),
+      });
+    }
+    known = now;
+  };
   await choices();
   // Not waited for: systemd may take its time, and nothing here depends on it.
   void checks().catch(() => {});
   const timers = [
     setInterval(() => void choices().catch(() => {}), CHOICES_MS),
+    setInterval(() => void record().catch(() => {}), CHOICES_MS),
     setInterval(() => void checks().catch(() => {}), CHECKS_MS),
   ];
   return () => timers.forEach(clearInterval);
@@ -185,7 +208,7 @@ export async function features(
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
-  const stopReporting = await reportLocal(node, ctx);
+  const stopReporting = await reportLocal(node, ctx, logger);
   const terminals = new Terminals({
     node,
     tmux,

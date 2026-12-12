@@ -1,7 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { chmod, lstat, mkdir, open, readlink, rename, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readlink,
+  rename,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 const MAX_LINKS = 40;
 
@@ -10,10 +20,15 @@ const MAX_LINKS = 40;
  * someone other than this account or root, or writable by group or others
  * (as OpenSSH's StrictModes). A sticky folder such as /tmp is fine.
  */
-function openFolder(info: Stats, uid: number): boolean {
+function openFolder(info: Stats, uid: number, own?: number): boolean {
   if (info.uid !== uid && info.uid !== 0) return true;
   if (info.mode & 0o1000) return false;
-  return (info.mode & 0o022) !== 0;
+  return writableByOthers(info, own);
+}
+
+/** Writable by someone else; `own` is a group this account is alone in. */
+function writableByOthers(info: Stats, own?: number): boolean {
+  return (info.mode & (own !== undefined && info.gid === own ? 0o002 : 0o022)) !== 0;
 }
 
 /** Whether another account could change a file: not ours or root's, or writable by group or others. */
@@ -30,6 +45,7 @@ function openFile(info: Stats, uid: number): boolean {
 async function resolveSafely(
   path: string,
   uid: number,
+  own?: number,
 ): Promise<{ real: string; missing: string[] }> {
   const queue = (isAbsolute(path) ? path : `${process.cwd()}/${path}`).split("/");
   let current = "/";
@@ -41,7 +57,7 @@ async function resolveSafely(
       current = dirname(current);
       continue;
     }
-    if (openFolder(await stat(current), uid)) {
+    if (openFolder(await stat(current), uid, own)) {
       throw new Error(
         `${current} can be changed by other accounts; refusing to keep private files under it.`,
       );
@@ -59,6 +75,9 @@ async function resolveSafely(
     }
     if (info.isSymbolicLink()) {
       if (++links > MAX_LINKS) throw new Error(`${path} goes through too many links`);
+      // Its owner could point it elsewhere once it has been checked.
+      if (info.uid !== uid && info.uid !== 0)
+        throw new Error(`${next} is a link another account made.`);
       const target = await readlink(next);
       queue.unshift(...target.split("/"));
       if (isAbsolute(target)) current = "/";
@@ -101,19 +120,74 @@ export async function privateDir(dir: string): Promise<string> {
 }
 
 /**
- * Refuses a folder another account could change, or put files in: it must
- * exist, be this account's and be writable by it alone, as every folder on the
- * way. For one whose files this account runs; nothing is changed.
+ * This account's own group, when nobody else is in it, as Debian and Ubuntu
+ * give each user one: a file its group may write is then still this account's
+ * alone. Undefined where the system's files do not say so.
  */
-export async function ownFolder(dir: string): Promise<void> {
-  if (!process.getuid) return;
+async function privateGroup(uid: number): Promise<number | undefined> {
+  const rows = async (path: string) =>
+    (await readFile(path, "utf8").catch(() => "")).split("\n").map((line) => line.split(":"));
+  const users = await rows("/etc/passwd");
+  const me = users.find((u) => Number(u[2]) === uid && u[2] !== "");
+  const gid = me?.[3];
+  if (!gid || users.some((u) => u[3] === gid && u !== me)) return undefined;
+  const group = (await rows("/etc/group")).find((g) => g[2] === gid);
+  const members = (group?.[3] ?? "").split(",").filter((m) => m && m !== me[0]);
+  return group && members.length === 0 ? Number(gid) : undefined;
+}
+
+/**
+ * Refuses a Claude Code profile another account could change: the CLI runs the
+ * commands its settings name. The folder must be this account's, and it, its
+ * settings files and every folder on the way to them, links followed, writable
+ * by this account alone. Answers whether it exists: the CLI makes a missing
+ * one, where nobody else could. Nothing is changed.
+ */
+export async function ownProfile(dir: string): Promise<boolean> {
+  if (!process.getuid) return true;
   const uid = process.getuid();
-  const { real, missing } = await resolveSafely(dir, uid);
-  if (missing.length > 0) throw new Error(`${dir} does not exist.`);
+  const own = await privateGroup(uid);
+  const { real, missing } = await resolveSafely(dir, uid, own);
+  if (missing.length > 0) {
+    if (openFolder(await stat(real), uid, own))
+      throw new Error(`${real} can be changed by other accounts.`);
+    return false;
+  }
   const info = await stat(real);
   if (info.uid !== uid) throw new Error(`${dir} belongs to another account.`);
-  if (info.mode & 0o022)
+  // Not `openFolder`: in a sticky folder others can still add files.
+  if (writableByOthers(info, own))
     throw new Error(`${dir} can be changed by other accounts (chmod go-w ${dir}).`);
+  for (const name of ["settings.json", "settings.local.json"])
+    await ownFile(join(real, name), uid, own);
+  return true;
+}
+
+/** Refuses a file another account could change, wherever its links lead; a missing one is fine. */
+async function ownFile(path: string, uid: number, own: number | undefined): Promise<void> {
+  let at = path;
+  for (let links = 0; links <= MAX_LINKS; links++) {
+    const { real, missing } = await resolveSafely(dirname(at), uid, own);
+    if (missing.length > 0) return;
+    if (openFolder(await stat(real), uid, own))
+      throw new Error(`${real}, which ${path} leads to, can be changed by other accounts.`);
+    at = join(real, basename(at));
+    let info: Stats;
+    try {
+      info = await lstat(at);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      at = resolve(real, await readlink(at));
+      continue;
+    }
+    if ((info.uid !== uid && info.uid !== 0) || writableByOthers(info, own))
+      throw new Error(`${at} can be changed by other accounts (chmod go-w ${at}).`);
+    return;
+  }
+  throw new Error(`${path} goes through too many links`);
 }
 
 /**

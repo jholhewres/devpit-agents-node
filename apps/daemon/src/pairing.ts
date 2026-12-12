@@ -115,9 +115,9 @@ async function stillRunning(ctx: CommandContext, ms: number): Promise<boolean> {
 export async function unpairNode(
   ctx: CommandContext,
   stopMs = STOP_MS,
-): Promise<(Unpaired & { sessions: number; running: boolean }) | undefined> {
-  const result = await unpair({ paths: ctx.paths });
-  if (!result) return undefined;
-  const running = await stillRunning(ctx, stopMs);
-  return { ...result, running, sessions: await endSessions(ctx) };
+): Promise<{ ended?: Unpaired; sessions: number; running: boolean }> {
+  const ended = await unpair({ paths: ctx.paths });
+  const running = ended !== undefined && (await stillRunning(ctx, stopMs));
+  // Without a pairing too: an unpair cut short may have left them.
+  return { ...(ended ? { ended } : {}), running, sessions: await endSessions(ctx) };
 }

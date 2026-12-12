@@ -6,7 +6,7 @@ import {
   isAlive,
   type Logger,
   loadCredentials,
-  ownFolder,
+  ownProfile,
   readRuntimeState,
   streamLogger,
 } from "@devpit/node-core";
@@ -100,14 +100,14 @@ export const runCommand: Command = async (args, ctx) => {
     );
     return values.service ? EXIT_CONFIG : 1;
   }
-  // Checked again at each start: the CLI runs the hooks this folder's settings name.
-  const profile = ctx.config.claudeConfigDir;
+  // Checked at each start, wherever it was named: the CLI runs the hooks its settings name.
+  const profile = ctx.env.CLAUDE_CONFIG_DIR;
   if (profile) {
     try {
-      await ownFolder(profile);
+      await ownProfile(profile);
     } catch (error) {
       ctx.err(
-        `The Claude Code profile cannot be used: ${(error as Error).message} Choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
+        `The Claude Code profile cannot be used: ${(error as Error).message} Fix it, or choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
       );
       return values.service ? EXIT_CONFIG : 1;
     }

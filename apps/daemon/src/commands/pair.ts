@@ -71,19 +71,22 @@ export const pairCommand: Command = async (args, ctx) => {
 
 export const unpairCommand: Command = async (args, ctx) => {
   parseArgs({ args, options: {} });
-  const result = await unpairNode(ctx);
-  if (!result) {
-    ctx.err("This node is not paired.");
+  ctx.out("Unpairing: a running node stops first, which takes a few seconds.");
+  const { ended, sessions, running } = await unpairNode(ctx);
+  if (!ended) {
+    ctx.err(
+      `This node is not paired.${sessions ? ` ${sessions} session(s) it had left were ended.` : ""}`,
+    );
     return 1;
   }
   ctx.out(
-    `Unpaired${result.nodeId ? ` (node ${result.nodeId})` : ""}: its token and key are deleted here, and ${result.sessions} session(s) ended.`,
+    `Unpaired${ended.nodeId ? ` (node ${ended.nodeId})` : ""}: its token and key are deleted here, and ${sessions} session(s) ended.`,
   );
-  if (result.running)
+  if (running)
     ctx.err("A node is still running with that pairing. Stop it: it can still open sessions.");
-  if (!result.revoked) {
+  if (!ended.revoked) {
     ctx.err(
-      `Its token was not revoked in devpit Agents: ${result.reason}. Revoke this computer there too, under Computers.`,
+      `Its token was not revoked in devpit Agents: ${ended.reason}. Revoke this computer there too, under Computers.`,
     );
   }
   return 0;

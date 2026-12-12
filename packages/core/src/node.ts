@@ -209,17 +209,8 @@ export class DevpitNode {
    * read; a change goes out in settings.state. The web only shows it.
    */
   note(report: LocalReport): void {
-    const before = this.local;
-    const next = { ...before, ...report };
-    if (Bun.deepEquals(next, before)) return;
-    // What the operator allows, kept in this computer's own log too.
-    for (const key of ["permissions", "assistantAnswers", "terminalInput"] as const)
-      if (before[key] !== undefined && !Bun.deepEquals(before[key], next[key]))
-        this.log.warn("a choice of this node changed", {
-          choice: key,
-          from: JSON.stringify(before[key]),
-          to: JSON.stringify(next[key]),
-        });
+    const next = { ...this.local, ...report };
+    if (Bun.deepEquals(next, this.local)) return;
     this.local = next;
     if (this.connection.online) this.sendSettings();
   }

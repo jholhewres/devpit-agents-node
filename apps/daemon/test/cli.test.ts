@@ -485,8 +485,13 @@ describe("run", () => {
     await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
     const proc = Bun.spawn([process.execPath, main, "run"], {
       env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
-      stderr: "ignore",
+      stderr: "pipe",
     });
+    let log = "";
+    void (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of proc.stderr) log += decoder.decode(chunk);
+    })();
     try {
       const first = await cloud.waitFor(
         "settings.state",
@@ -507,6 +512,13 @@ describe("run", () => {
         (m) => m.settings.permissions?.ceiling === "auto" && m.settings.assistantAnswers === true,
         10_000,
       );
+      // And this computer's own log keeps every choice, sent or not.
+      expect(
+        cli(["config", "set", "mcp.origins.add", "https://mcp.example.com/?k=SECRET"]).code,
+      ).toBe(0);
+      await until(() => log.includes("https://mcp.example.com"), 10_000);
+      expect(log).toMatch(/a choice of this node changed choice="permissions.ceiling".*auto/);
+      expect(log).not.toContain("SECRET");
     } finally {
       proc.kill("SIGTERM");
       await proc.exited;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { networkInterfaces, tmpdir } from "node:os";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { saveCredentials, saveNodeKey } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
@@ -106,9 +106,9 @@ async function paired() {
   });
 }
 
-function cli(args: string[]) {
+function cli(args: string[], env: Record<string, string> = {}) {
   const proc = Bun.spawnSync([process.execPath, main, ...args], {
-    env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+    env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin", ...env },
     cwd: dir,
   });
   return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
@@ -332,6 +332,32 @@ describe("the local screen", () => {
     expect(said.join("\n")).not.toContain(token);
   });
 
+  test("abuse case: a request for the link's code held half-sent gets nothing once it is used", async () => {
+    const { base } = await open();
+    const code = (screen?.openLink() ?? "").split("#open.")[1] ?? "";
+    const body = JSON.stringify({ code });
+    let answer = "";
+    const held = await Bun.connect({
+      hostname: "127.0.0.1",
+      port: screen?.port ?? 0,
+      socket: {
+        data: (_s, data) => {
+          answer += data.toString();
+        },
+      },
+    });
+    held.write(
+      `POST /api/open HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${body.length}\r\n\r\n${body[0]}`,
+    );
+    await Bun.sleep(100);
+    expect((await fetch(`${base}api/open`, { method: "POST", body })).status).toBe(200);
+    held.write(body.slice(1));
+    await until(() => answer.includes("\r\n\r\n"), 5000);
+    held.end();
+    expect(answer).toStartWith("HTTP/1.1 401");
+    expect(answer).not.toContain("token");
+  });
+
   test("changes from the page are told in the terminal, without an address's secret", async () => {
     const said: string[] = [];
     const { set } = await open({ log: (l) => said.push(l) });
@@ -339,6 +365,7 @@ describe("the local screen", () => {
     await set("mcp.origins.add", "https://mcp.example.com/?key=SECRET");
     await set("permissions.default", "full");
     expect(said).toContain("Changed from the page: permissions.ceiling auto");
+    expect(said).toContain("Changed from the page: mcp.origins.add https://mcp.example.com");
     expect(said.join("\n")).not.toContain("SECRET");
     expect(said.join("\n")).not.toContain("permissions.default");
   });
@@ -367,6 +394,41 @@ describe("the local screen", () => {
     const r = cli(["--env", "dev", "run"]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("The Claude Code profile cannot be used");
+    // The same when the shell or the service's unit names it.
+    expect(await set("claude-profile", "default")).toMatchObject({ ok: true });
+    for (const args of [["run"], ["service", "install"]]) {
+      const named = cli(["--env", "dev", ...args], { CLAUDE_CONFIG_DIR: own });
+      expect(named.code).toBe(1);
+      expect(named.err).toContain("The Claude Code profile cannot be used");
+    }
+  }, 20_000);
+
+  test("abuse case: a profile's settings another account could change are refused, links followed", async () => {
+    const { set } = await open();
+    const own = join(dir, "own");
+    const shared = join(dir, "shared");
+    await mkdir(own, { mode: 0o700 });
+    await mkdir(shared);
+    await chmod(shared, 0o777);
+    const settings = join(own, "settings.json");
+    const choose = () => set("claude-profile", own);
+    await writeFile(settings, "{}", { mode: 0o600 });
+    expect(await choose()).toMatchObject({ ok: true });
+    await chmod(settings, 0o666);
+    expect(await choose()).toMatchObject({ ok: false, reason: expect.stringContaining(settings) });
+    await rm(settings);
+    await writeFile(join(shared, "dotfile.json"), "{}", { mode: 0o600 });
+    await symlink(join(shared, "dotfile.json"), settings);
+    expect(await choose()).toMatchObject({ ok: false, reason: expect.stringContaining(shared) });
+    // A group nobody else is in, as Debian and Ubuntu give each account, is not another account.
+    await rm(settings);
+    await writeFile(settings, "{}");
+    await chmod(settings, 0o664);
+    const alone =
+      Bun.spawnSync(["sh", "-c", 'getent group "$(id -g)" | cut -d: -f1,4'])
+        .stdout.toString()
+        .trim() === `${userInfo().username}:`;
+    expect(await choose()).toMatchObject({ ok: alone });
   });
 
   test("the account of a connection is read from its own live row only", () => {
@@ -427,8 +489,7 @@ describe("unpair", () => {
     const ctx = await context();
     const { unpairNode } = await import("../src/pairing.ts");
     expect(await unpairNode(ctx)).toMatchObject({
-      revoked: false,
-      reason: "the cloud answered 429",
+      ended: { revoked: false, reason: "the cloud answered 429" },
     });
     expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(false);
     await paired();
@@ -440,6 +501,22 @@ describe("unpair", () => {
     expect(r.out + r.err).not.toContain("SECRET");
     expect(cli(["--env", "dev", "unpair"]).code).toBe(1);
   }, 20_000);
+
+  test.if(Bun.which("tmux") !== null)(
+    "abuse case: sessions an unpair cut short left running end with the next one",
+    async () => {
+      const ctx = await context();
+      const { Tmux, tmuxSocketFor } = await import("@devpit/node-core");
+      const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+      const command = ["sleep", "60"];
+      await tmux.newSession({ name: "dp-left", cwd: dir, env: {}, command });
+      const r = cli(["--env", "dev", "unpair"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("1 session(s) it had left were ended");
+      expect(await tmux.list()).toEqual([]);
+    },
+    20_000,
+  );
 
   test("abuse case: a node running in a terminal stops when unpaired, though the cloud kept its token", async () => {
     await paired();

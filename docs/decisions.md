@@ -992,11 +992,15 @@ ADRs in `docs/adr/`. Newest last.
     another account could still be first to use it; the operator's page then
     does not open.
   - The page's changes, and the requests it turns away, are printed in the
-    terminal that serves it; the node logs each change of level or consent.
+    terminal that serves it.
   - A node in a terminal also stops when its pairing is gone, and unpairing
     waits for the running node to stop before it ends the sessions.
-  - A Claude Code profile must exist, be this account's and be writable by it
-    alone, when chosen and at each start: its settings name commands to run.
+  - A Claude Code profile, with its settings files, must be this account's and
+    writable by it alone, links followed, when chosen, at `service install`
+    and at each start: its settings name commands to run. A group nobody else
+    is in counts as this account, since Debian and Ubuntu give each user one.
+  - The node logs every choice changed on this computer, from the page or the
+    CLI; of an MCP address only the origin, and of MCP commands how many.
   - An agent's process runs as the same account and could run the CLI itself:
     the page gives it nothing it did not have.
   - stdio MCP commands and secrets are added in the terminal only; the page
