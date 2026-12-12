@@ -14,7 +14,8 @@ import {
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import { z } from "zod";
-import { alone, readJson, writePrivateFile } from "./files.ts";
+import { alone } from "./alone.ts";
+import { readJson, writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
 

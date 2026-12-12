@@ -1,4 +1,5 @@
 export * from "./allowlist.ts";
+export * from "./alone.ts";
 export * from "./approvals.ts";
 export * from "./ceilings.ts";
 export * from "./claude/conversations.ts";
