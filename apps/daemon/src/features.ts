@@ -2,9 +2,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   AnchoredBackend,
+  Approvals,
   AssistantAnswers,
   Clock,
   ClosedSessions,
+  ConnectionRelay,
+  cloudEndpoint,
   type DevpitNode,
   forwardThrough,
   InMemoryBackend,
@@ -123,10 +126,23 @@ export async function features(
   logger: Logger,
 ): Promise<() => Promise<void>> {
   const credentials = node.credentials;
+  const approvals = new Approvals({
+    node,
+    nodeId: credentials.nodeId,
+    path: ctx.paths.approvals,
+    keysPath: ctx.paths.approvalKeys,
+    logger,
+  });
   const mcp = new McpServer({
     forward: forwardThrough(node.connection),
     version: VERSION,
     logger,
+    connections: new ConnectionRelay({
+      cloud: cloudEndpoint(credentials.cloud).http,
+      version: VERSION,
+      permit: (call) => approvals.permit(call),
+      logger,
+    }),
     ...(ctx.config.mcpPort !== undefined ? { port: ctx.config.mcpPort } : {}),
   });
   const found = anchoredBin(ctx);

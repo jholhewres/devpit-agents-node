@@ -1,0 +1,391 @@
+import { type ConnectionServer, connectionTool, jsonValue } from "@devpit/protocol";
+import { z } from "zod";
+import type { Permit, WantedCall } from "../approvals.ts";
+import { type Logger, silentLogger } from "../logger.ts";
+import { originOf } from "../secrets.ts";
+import { McpConfigError } from "./config.ts";
+import { flatten, markData } from "./data.ts";
+
+/** The version this node speaks with a connections server. */
+const VERSION = "2025-06-18";
+const ANSWER_MAX = 8 * 1024 * 1024;
+const MAX_TOOLS = 1000;
+const MAX_PAGES = 20;
+
+/** A tool whose name has one of these writes, whatever its server says of it. */
+const WRITE_WORDS = new Set([
+  "SEND",
+  "CREATE",
+  "UPDATE",
+  "DELETE",
+  "POST",
+  "REPLY",
+  "REMOVE",
+  "ADD",
+  "INSERT",
+  "PATCH",
+  "UPLOAD",
+  "MOVE",
+  "ARCHIVE",
+  "MERGE",
+  "INVITE",
+  "CANCEL",
+]);
+
+const toolShape = z.object({
+  name: connectionTool,
+  title: z.string().max(256).optional().catch(undefined),
+  description: z.string().max(16_000).optional().catch(undefined),
+  inputSchema: z.record(z.string(), z.unknown()),
+  annotations: z
+    .object({
+      readOnlyHint: z.boolean().optional(),
+      destructiveHint: z.boolean().optional(),
+    })
+    .optional()
+    .catch(undefined),
+});
+type Tool = z.infer<typeof toolShape>;
+const toolsPage = z.object({
+  tools: z.array(z.unknown()),
+  nextCursor: z.string().max(4096).optional(),
+});
+const toolCall = z.object({
+  name: connectionTool,
+  arguments: jsonValue
+    .refine((v) => typeof v === "object" && v !== null && !Array.isArray(v))
+    .optional(),
+});
+const callResult = z.object({
+  content: z.array(z.looseObject({ type: z.string() })).default([]),
+  structuredContent: z.unknown().optional(),
+  isError: z.boolean().optional(),
+});
+
+/** Whether a call of this tool only reads: its server must say so, and nothing may speak against it. */
+export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
+  const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
+  return (
+    readOnlyHint === true &&
+    destructiveHint !== true &&
+    !tool.name
+      .toUpperCase()
+      .split(/[_-]/)
+      .some((word) => WRITE_WORDS.has(word))
+  );
+}
+
+/** Who a process is, as far as its calls to a connection need. */
+export type ConnectionCaller = Omit<WantedCall, "server" | "tool" | "args">;
+export type ConnectionAnswer =
+  | { result: Record<string, unknown> }
+  | { error: { code: number; message: string } };
+
+/** A refusal whose text may go to the process: it never holds an address or a token. */
+class Unanswered extends Error {}
+
+/** The messages an answer holds: one JSON body, or the data of an event stream. */
+function messagesIn(type: string, body: string): unknown[] {
+  const texts = type.includes("text/event-stream")
+    ? body.split(/\r?\n\r?\n/).map((event) =>
+        event
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n"),
+      )
+    : [body];
+  return texts.flatMap((text) => {
+    try {
+      return text ? [JSON.parse(text) as unknown] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+async function bodyOf(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength;
+    if (size > ANSWER_MAX) throw new Unanswered("the answer is too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const answerShape = z.object({
+  id: z.number(),
+  result: z.record(z.string(), z.unknown()).optional(),
+  error: z.object({ message: z.string() }).optional(),
+});
+
+/** One process's line to one connections server: the node is the client, the process never is. */
+class Line {
+  private ids = 0;
+  private opened: Promise<{ session?: string }> | undefined;
+  private tools: Map<string, Tool> | undefined;
+  readonly closing = new AbortController();
+
+  constructor(
+    private readonly server: ConnectionServer,
+    private readonly options: { fetch: typeof fetch; timeoutMs: number; version: string },
+  ) {}
+
+  private async post(body: object, session?: string): Promise<Response> {
+    try {
+      return await this.options.fetch(this.server.url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.server.token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": VERSION,
+          ...(session ? { "mcp-session-id": session } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", ...body }),
+        // The token is for this address alone.
+        redirect: "error",
+        signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.options.timeoutMs)]),
+      });
+    } catch {
+      // Its message may name the address.
+      throw new Unanswered("devpit Agents could not be reached, or took too long");
+    }
+  }
+
+  private async read(response: Response, id: number): Promise<Record<string, unknown>> {
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => {});
+      throw new Unanswered("this connection is no longer open to this process");
+    }
+    const type = response.headers.get("content-type") ?? "";
+    const body = await bodyOf(response).catch((error: Error) => {
+      throw error instanceof Unanswered ? error : new Unanswered("the answer was cut short");
+    });
+    for (const message of messagesIn(type, body)) {
+      const answer = answerShape.safeParse(message);
+      if (!answer.success || answer.data.id !== id) continue;
+      if (answer.data.result) return answer.data.result;
+      if (answer.data.error) throw new Unanswered(flatten(answer.data.error.message).slice(0, 300));
+    }
+    throw new Unanswered(`devpit Agents answered ${response.status}`);
+  }
+
+  private async open(): Promise<{ session?: string }> {
+    const id = ++this.ids;
+    const response = await this.post({
+      id,
+      method: "initialize",
+      params: {
+        protocolVersion: VERSION,
+        capabilities: {},
+        clientInfo: { name: "devpit-node", version: this.options.version },
+      },
+    });
+    const session = response.headers.get("mcp-session-id") ?? undefined;
+    await this.read(response, id);
+    const said = await this.post({ method: "notifications/initialized" }, session);
+    await said.body?.cancel().catch(() => {});
+    return session ? { session } : {};
+  }
+
+  private async request(method: string, params: object): Promise<Record<string, unknown>> {
+    for (let again = false; ; again = true) {
+      this.opened ??= this.open();
+      const { session } = await this.opened.catch((error: Error) => {
+        this.opened = undefined;
+        throw error;
+      });
+      const id = ++this.ids;
+      const response = await this.post({ id, method, params }, session);
+      // The server forgot this client before it looked at the request: begin again, once.
+      if (response.status === 404 && !again) {
+        await response.body?.cancel().catch(() => {});
+        this.opened = undefined;
+        continue;
+      }
+      return this.read(response, id);
+    }
+  }
+
+  async list(): Promise<Map<string, Tool>> {
+    const found = new Map<string, Tool>();
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const raw = await this.request("tools/list", cursor ? { cursor } : {});
+      const read = toolsPage.safeParse(raw);
+      if (!read.success) throw new Unanswered("the list of tools cannot be read");
+      for (const each of read.data.tools) {
+        const tool = toolShape.safeParse(each);
+        if (tool.success && found.size < MAX_TOOLS) found.set(tool.data.name, tool.data);
+      }
+      cursor = read.data.nextCursor;
+      if (!cursor) break;
+    }
+    this.tools = found;
+    return found;
+  }
+
+  /** A tool by name, asking again when the list at hand does not have it. */
+  async tool(name: string): Promise<Tool | undefined> {
+    return this.tools?.get(name) ?? (await this.list()).get(name);
+  }
+
+  call(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request("tools/call", { name, arguments: args });
+  }
+}
+
+const said = (text: string, isError = true): ConnectionAnswer => ({
+  result: { content: [{ type: "text", text }], isError },
+});
+
+/** A tool's answer as its process reads it: what others wrote is marked as data. */
+function marked(
+  raw: Record<string, unknown>,
+  source: string,
+): { failed: boolean; answer: ConnectionAnswer } {
+  const read = callResult.safeParse(raw);
+  if (!read.success) return { failed: true, answer: said("The service's answer cannot be read.") };
+  const { content, structuredContent, isError } = read.data;
+  const parts = content.map((part) => {
+    if ((part.type === "image" || part.type === "audio") && typeof part.data === "string")
+      return { type: part.type, data: part.data, mimeType: String(part.mimeType ?? "") };
+    const text = part.type === "text" && typeof part.text === "string" ? part.text : undefined;
+    return { type: "text", text: markData(text ?? JSON.stringify(part), source) };
+  });
+  if (!parts.length)
+    parts.push({ type: "text", text: markData(JSON.stringify(structuredContent ?? {}), source) });
+  return {
+    failed: isError === true,
+    answer: { result: { content: parts, isError: isError === true } },
+  };
+}
+
+/**
+ * The operator's outside services, as the processes that may use them see them
+ * (docs/protocol.md, Connections). The node is the client of the cloud's
+ * server and keeps its address and token; a process reaches it only through
+ * here, with its own token, so no write goes out without an approval.
+ */
+export class ConnectionRelay {
+  private readonly lines = new Map<string, Map<string, Line>>();
+  private readonly log: Logger;
+
+  constructor(
+    private readonly options: {
+      /** The cloud this node is paired with: the only place a connection may be. */
+      cloud: string;
+      version: string;
+      permit: (call: WantedCall) => Promise<Permit>;
+      logger?: Logger;
+      fetch?: typeof fetch;
+      timeoutMs?: number;
+    },
+  ) {
+    this.log = options.logger ?? silentLogger;
+  }
+
+  /** Gives the process holding `token` its connections, in place of any it had. */
+  open(token: string, servers: ConnectionServer[]): void {
+    const home = originOf(this.options.cloud);
+    for (const server of servers)
+      if (!home || originOf(server.url) !== home)
+        throw new McpConfigError(
+          `The connections server ${server.name} is not at the devpit Agents this node is paired with.`,
+          "mcp_not_allowed",
+        );
+    this.close(token);
+    if (!servers.length) return;
+    const line = (server: ConnectionServer) =>
+      new Line(server, {
+        fetch: this.options.fetch ?? fetch,
+        // The service has two minutes to answer the cloud.
+        timeoutMs: this.options.timeoutMs ?? 130_000,
+        version: this.options.version,
+      });
+    this.lines.set(token, new Map(servers.map((s) => [s.name, line(s)])));
+  }
+
+  close(token: string): void {
+    for (const line of this.lines.get(token)?.values() ?? []) line.closing.abort();
+    this.lines.delete(token);
+  }
+
+  has(token: string, name: string): boolean {
+    return this.lines.get(token)?.has(name) ?? false;
+  }
+
+  /** Answers one request a process made of the connections server `name`. */
+  async answer(
+    token: string,
+    name: string,
+    caller: ConnectionCaller,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<ConnectionAnswer> {
+    const line = this.lines.get(token)?.get(name);
+    if (!line) return { error: { code: -32001, message: "No such connection." } };
+    if (method === "tools/list") {
+      try {
+        const tools = [...(await line.list()).values()].map((tool) => ({
+          ...tool,
+          annotations: { readOnlyHint: onlyReads(tool) },
+        }));
+        return { result: { tools } };
+      } catch (error) {
+        const why = error instanceof Unanswered ? error.message : "the node failed";
+        this.log.warn("could not list a connection's tools", { server: name, why });
+        return { error: { code: -32002, message: `The connection did not answer: ${why}.` } };
+      }
+    }
+    if (method !== "tools/call") return { error: { code: -32601, message: "Method not found" } };
+    const call = toolCall.safeParse(params);
+    if (!call.success)
+      return { error: { code: -32602, message: "A tool's name, and its arguments as an object." } };
+    const tool = call.data.name;
+    const args = (call.data.arguments ?? {}) as Record<string, unknown>;
+    /** Which tool, for whom and how it went: never what it was asked or said. */
+    const record = (outcome: "ok" | "failed" | "refused", fields: Record<string, string> = {}) =>
+      this.log.info("connection call", {
+        server: name,
+        tool,
+        outcome,
+        ...fields,
+        agentId: caller.agentId,
+        ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
+        ...(caller.turnId ? { turnId: caller.turnId } : {}),
+      });
+    try {
+      const known = await line.tool(tool);
+      if (!known) {
+        record("refused", { why: "unknown tool" });
+        return said(`${tool} is not one of this agent's tools.`);
+      }
+      let connection: string | undefined;
+      if (!onlyReads(known)) {
+        const permit = await this.options.permit({ ...caller, server: name, tool, args });
+        if (!permit.ok) {
+          record("refused", { why: "no approval" });
+          return said(permit.message);
+        }
+        connection = permit.grant.connection;
+        // It may have been stopped while it waited.
+        if (this.lines.get(token)?.get(name) !== line) return said(`${tool} did not run.`);
+      }
+      const { failed, answer } = marked(await line.call(tool, args), `${name}:${tool}`);
+      record(failed ? "failed" : "ok", connection ? { connection } : {});
+      return answer;
+    } catch (error) {
+      record("failed");
+      if (error instanceof Unanswered)
+        return said(
+          `${tool} did not answer: ${error.message}. If it writes, check before trying again.`,
+        );
+      this.log.error("connection call failed on the node", { error: (error as Error).message });
+      return said(`${tool} failed on the node.`);
+    }
+  }
+}

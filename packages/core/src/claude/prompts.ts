@@ -1,5 +1,6 @@
 import type { TurnStart } from "@devpit/protocol";
 import { markData, markRelayed } from "../mcp/data.ts";
+import { connectionsPrompt } from "./connections.ts";
 
 const ROLE: Record<TurnStart["agent"]["type"], string> = {
   assistant:
@@ -26,6 +27,8 @@ export function turnSystemPrompt(start: TurnStart): string {
     parts.push(
       `This turn is about the company ${JSON.stringify(start.company.name)} (${start.company.id}).`,
     );
+  const connections = connectionsPrompt(start.connections);
+  if (connections) parts.push(connections);
   return parts.join("\n\n");
 }
 

@@ -1,18 +1,21 @@
 import { isAbsolute } from "node:path";
 
 /**
- * `devpit-node mcp-proxy`: a session's stdio MCP server. Each JSON-RPC line
- * from the CLI goes to the node's private socket with the session's token;
- * each answer comes back as one line.
+ * `devpit-node mcp-proxy [NAME]`: a session's stdio MCP server, the devpit
+ * Agents MCP or the connections server NAME. Each JSON-RPC line from the CLI
+ * goes to the node's private socket with the session's token; each answer
+ * comes back as one line.
  */
 export async function runMcpProxy(
   env: Record<string, string | undefined>,
   input: ReadableStream<Uint8Array>,
   write: (line: string) => void,
+  connection?: string,
 ): Promise<void> {
   const socket = env.DEVPIT_NODE_SOCKET ?? "";
   const token = env.DEVPIT_SESSION_TOKEN ?? "";
   if (!isAbsolute(socket) || !token) return;
+  const path = connection === undefined ? "mcp" : `connections/${encodeURIComponent(connection)}`;
   const relay = async (line: string): Promise<void> => {
     let id: unknown;
     try {
@@ -25,7 +28,7 @@ export async function runMcpProxy(
         write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }));
     };
     try {
-      const response = await fetch("http://localhost/mcp", {
+      const response = await fetch(`http://localhost/${path}`, {
         unix: socket,
         method: "POST",
         headers: {

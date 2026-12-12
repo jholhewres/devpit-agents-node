@@ -646,6 +646,14 @@ export class Sessions {
       this.held.delete(id);
       // Granted once it is tracked, so no hook it sends is lost; one sent before is kept on disk.
       this.options.mcp.grant(this.identity(start.data), data.token);
+      try {
+        this.options.mcp.connect(data.token, start.data.connections ?? []);
+      } catch (error) {
+        this.log.warn("a session goes on without its connections", {
+          sessionId: id,
+          why: (error as Error).message,
+        });
+      }
       const late = await this.missedHook(id);
       const now = late ?? last;
       const live = this.live.get(id) as Live;
@@ -933,16 +941,18 @@ export class Sessions {
         logger: this.log,
         channel: {
           socket: this.channel.path,
-          server: (token) => ({
+          server: (token, connection) => ({
             type: "stdio",
             // Claude Code starts it in the repository; it runs from `/` instead.
             command: "/bin/sh",
-            args: ["-c", 'cd / && exec "$0" "$@"', ...proxy],
+            args: ["-c", 'cd / && exec "$0" "$@"', ...proxy, ...(connection ? [connection] : [])],
             env: { DEVPIT_NODE_SOCKET: this.channel.path, DEVPIT_SESSION_TOKEN: token },
           }),
         },
+        ...(start.connections ? { connections: start.connections } : {}),
         ...(this.options.commands ? { commands: this.options.commands } : {}),
       });
+      const connected = (start.connections ?? []).map((c) => c.name);
       token = prepared.token;
       live.token = token;
       live.dispose = prepared.dispose;
@@ -974,7 +984,7 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `${hook} PreToolUse ${shellQuote(level)} ${shellQuote(folder.path)}`,
+                  command: `${hook} PreToolUse ${[level, folder.path, ...connected].map(shellQuote).join(" ")}`,
                   timeout: 10,
                 },
               ],
@@ -1017,9 +1027,10 @@ export class Sessions {
         settingSources(sources),
         "--permission-mode",
         CLI_MODE[level],
-        // Only devpit's own tools go unasked; another server's ask the person, as Bash does.
+        // Only devpit's own tools go unasked, and a connection's, which the node holds to
+        // an approval itself; another server's ask the person, as Bash does.
         "--allowedTools",
-        `mcp__${DEVPIT_MCP_NAME}`,
+        [DEVPIT_MCP_NAME, ...connected].map((server) => `mcp__${server}`).join(","),
         "--append-system-prompt",
         sessionSystemPrompt(start, boundToProject(start, identity)),
         ...(start.model ? ["--model", start.model] : []),

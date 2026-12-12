@@ -432,6 +432,34 @@ describe("folders", () => {
   });
 });
 
+describe("approvals", () => {
+  const key = (id: string) => ({ id, publicKey: id.padEnd(43, "A") });
+  const keys = (value: object) =>
+    writeFile(join(home, "approval-keys.json"), JSON.stringify(value), { mode: 0o600 });
+
+  test("shows the key trusted, and takes another only once the operator says so", async () => {
+    await pairedHome();
+    expect(cli(["approvals"]).out).toContain("No approval key yet");
+    await keys({ nodeId: "n1", keys: [key("k1")] });
+    expect(cli(["approvals", "show"]).out).toBe(`Trusted: k1 ${key("k1").publicKey}\n`);
+    expect(cli(["approvals", "trust-key"]).out).toContain("names no key other than");
+    await keys({ nodeId: "n1", keys: [key("k1")], offered: [key("k2")] });
+    expect(cli(["approvals"]).out).toContain(`Refused: k2 ${key("k2").publicKey}`);
+    expect(cli(["approvals", "trust-key"]).out).toContain("Trusted from now on: k2");
+    expect(cli(["approvals"]).out).toBe(`Trusted: k2 ${key("k2").publicKey}\n`);
+    expect((await stat(join(home, "approval-keys.json"))).mode & 0o777).toBe(0o600);
+  });
+
+  test("another pairing's keys are not this one's, and anything else is refused", async () => {
+    await pairedHome();
+    await keys({ nodeId: "n0", keys: [key("k1")], offered: [key("k2")] });
+    expect(cli(["approvals"]).out).toContain("No approval key yet");
+    expect(cli(["approvals", "trust-key"]).out).toContain("names no key other than");
+    expect(cli(["approvals", "trust-key", "k2"]).code).toBe(2);
+    expect(cli(["approvals", "forget"]).code).toBe(2);
+  });
+});
+
 describe("permissions", () => {
   test("default and ceiling start at default, are set by the operator and kept 0600", async () => {
     expect(cli(["permissions"]).out).toMatch(

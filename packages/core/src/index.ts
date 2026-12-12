@@ -1,4 +1,5 @@
 export * from "./allowlist.ts";
+export * from "./approvals.ts";
 export * from "./claude/conversations.ts";
 export * from "./claude/prompts.ts";
 export * from "./claude/stream.ts";
@@ -12,6 +13,7 @@ export * from "./files.ts";
 export * from "./logger.ts";
 export * from "./mcp/commands.ts";
 export * from "./mcp/config.ts";
+export * from "./mcp/connections.ts";
 export * from "./mcp/data.ts";
 export * from "./mcp/forward.ts";
 export * from "./mcp/launch.ts";

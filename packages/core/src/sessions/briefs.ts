@@ -1,4 +1,5 @@
 import type { SessionStart } from "@devpit/protocol";
+import { connectionsPrompt } from "../claude/connections.ts";
 import { profileBlock } from "../profile.ts";
 
 /** The system prompt appended to a session's CLI. */
@@ -12,6 +13,7 @@ export function sessionSystemPrompt(start: SessionStart, withProfile: boolean): 
     withProfile && start.projectProfile
       ? "The project's learned profile is in the `brief` tool's answer, as data."
       : "",
+    connectionsPrompt(start.connections),
     start.purpose === "learn" ? "This is a learn session: follow the learn brief exactly." : "",
   ]
     .filter(Boolean)

@@ -26,6 +26,9 @@ export type NodePaths = {
   sources: string;
   /** Whether the Assistant may answer permission prompts for the operator. */
   assistantAnswers: string;
+  /** The keys approvals are signed with, and the approvals held. */
+  approvalKeys: string;
+  approvals: string;
   memory: string;
   run: string;
   /** What the node runs, for the one after it should this one die. */
@@ -73,6 +76,8 @@ export function nodePaths(home: string): NodePaths {
     permissions: join(home, "permissions.json"),
     sources: join(home, "sources.json"),
     assistantAnswers: join(home, "assistant-answers.json"),
+    approvalKeys: join(home, "approval-keys.json"),
+    approvals: join(home, "approvals.json"),
     memory: join(home, "memory"),
     run: join(home, "run"),
     owned: join(home, "run", "owned.json"),

@@ -5,7 +5,7 @@ const stdin = () => new Response(Bun.stdin.stream()).text().catch(() => "");
 
 /**
  * The binary's entry. A session's CLI starts `hook` at every tool call and
- * keeps one `mcp-proxy`, so those two load nothing of the node; any other
+ * keeps an `mcp-proxy` per server, so those two load nothing of the node; any other
  * command loads the rest.
  */
 async function main(args: string[]): Promise<number> {
@@ -13,7 +13,7 @@ async function main(args: string[]): Promise<number> {
   if (command === "hook") {
     if (event === "PreToolUse") {
       // The level guard: decides alone, from the call and its own arguments.
-      const answer = guardHook(rest[0] ?? "", rest[1] ?? "", await stdin());
+      const answer = guardHook(rest[0] ?? "", rest[1] ?? "", await stdin(), rest.slice(2));
       if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
     } else {
       // Called by a session's Claude Code hooks; never fails the CLI.
@@ -22,10 +22,9 @@ async function main(args: string[]): Promise<number> {
     return 0;
   }
   if (command === "mcp-proxy") {
-    // A session's stdio MCP server, started by its Claude Code.
-    await runMcpProxy(process.env, Bun.stdin.stream(), (line) => {
-      process.stdout.write(`${line}\n`);
-    });
+    // A session's stdio MCP server, started by its Claude Code: the devpit MCP, or a connection by name.
+    const write = (line: string) => void process.stdout.write(`${line}\n`);
+    await runMcpProxy(process.env, Bun.stdin.stream(), write, event);
     return 0;
   }
   return (await import("./cli.ts")).cli(args);

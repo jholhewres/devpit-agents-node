@@ -14,7 +14,7 @@ export type Unpaired = {
 
 /**
  * Ends this node's pairing: asks the cloud to revoke its token, then deletes
- * the token and the node's key here whatever it answered. Undefined when there
+ * the token, the node's key and the approvals here whatever it answered. Undefined when there
  * was no pairing.
  */
 export async function unpair(options: {
@@ -59,5 +59,7 @@ export async function unpair(options: {
   }
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });
+  await rm(paths.approvals, { force: true });
+  await rm(paths.approvalKeys, { force: true });
   return result;
 }

@@ -1,6 +1,6 @@
 import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { McpProfile } from "@devpit/protocol";
+import type { ConnectionServer, McpProfile } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
 import type { Logger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -118,7 +118,9 @@ export async function prepareMcp(input: {
    * The node's private socket a session reaches the devpit MCP through, and the
    * server entry that does it; without it, loopback TCP with the token.
    */
-  channel?: { socket: string; server: (token: string) => ClaudeServer };
+  channel?: { socket: string; server: (token: string, connection?: string) => ClaudeServer };
+  /** The outside services it may use: their address and token stay in the node. */
+  connections?: ConnectionServer[];
 }): Promise<PreparedMcp> {
   const token = input.mcp.grant(input.identity, input.token);
   let stdioDir = "";
@@ -139,6 +141,13 @@ export async function prepareMcp(input: {
         "mcp_unreachable",
       );
     }
+    input.mcp.connect(token, input.connections ?? []);
+    const connection = (name: string): ClaudeServer =>
+      input.channel?.server(token, name) ?? {
+        type: "http",
+        url: input.mcp.connectionUrl(name),
+        headers: { Authorization: `Bearer ${token}` },
+      };
     // Where this process's stdio servers start: its own, empty and read-only, so
     // no server can leave code there for another, and a relative argument reaches nothing.
     stdioDir = join(startsDir(input.dir, input.root), tokenDigest(token));
@@ -154,6 +163,9 @@ export async function prepareMcp(input: {
       devpitUrl: input.mcp.url,
       token,
       ...(input.channel ? { devpitServer: input.channel.server(token) } : {}),
+      connections: Object.fromEntries(
+        (input.connections ?? []).map(({ name }) => [name, connection(name)]),
+      ),
       profile: input.profile,
       secrets: input.secrets,
       nodeId: input.nodeId,

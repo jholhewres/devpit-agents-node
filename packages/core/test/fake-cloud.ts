@@ -1,4 +1,5 @@
 import {
+  type ApprovalKey,
   type CloudToNode,
   decodeNodeToCloud,
   encodeCloudToNode,
@@ -22,6 +23,10 @@ export type FakeCloudOptions = {
   heartbeatSec?: number;
   /** Serve the device-grant pairing endpoints; the grant is approved on the second poll. */
   pairing?: { token: string; nodeId: string; accountId: string };
+  /** What the cloud's connections server answers, under /relay/. */
+  relay?: (req: Request) => Response | Promise<Response>;
+  /** The keys a welcome names for approvals. */
+  approvalKeys?: () => ApprovalKey[];
 };
 
 /** An in-process cloud for tests: the node WebSocket plus recorded traffic. */
@@ -43,6 +48,10 @@ export class FakeCloud {
       fetch: async (req, server) => {
         const path = new URL(req.url).pathname;
         if (path.startsWith("/api/node/grants")) return this.pairingAnswer(req, path);
+        if (path.startsWith("/relay/") && options.relay) {
+          server.timeout(req, 60);
+          return options.relay(req);
+        }
         if (path !== "/node") return new Response("not found", { status: 404 });
         const authorization = req.headers.get("authorization");
         if (server.upgrade(req, { data: { id: ++next, authorization } })) return undefined;
@@ -71,6 +80,9 @@ export class FakeCloud {
                   nodeId: "n1",
                   accountId: "acc1",
                   heartbeatSec: this.options.heartbeatSec ?? 30,
+                  ...(this.options.approvalKeys
+                    ? { approvalKeys: this.options.approvalKeys() }
+                    : {}),
                 } as CloudToNode);
             if (answer) ws.send(encodeCloudToNode(answer));
           }

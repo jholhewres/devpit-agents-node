@@ -7,6 +7,7 @@ import {
   type NodeToCloud,
   PROTOCOL_MAJOR,
   PROTOCOL_VERSION,
+  type Welcome,
 } from "@devpit/protocol";
 import { AllowList, type AllowListChange } from "./allowlist.ts";
 import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
@@ -58,6 +59,8 @@ export class DevpitNode {
   private stateWrite: Promise<void> = Promise.resolve();
   private lastState: ConnectionState["kind"] = "idle";
   private disconnectListeners: (() => void)[] = [];
+  private welcomeListeners: ((welcome: Welcome) => void)[] = [];
+  private features = new Set<string>();
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
@@ -74,7 +77,8 @@ export class DevpitNode {
         node: { version: options.version, os: options.os, arch: options.arch },
         capabilities: this.capabilities(),
       }),
-      onOnline: () => {
+      onOnline: (welcome) => {
+        for (const listener of this.welcomeListeners) listener(welcome);
         this.sendSettings();
         this.sendHealth();
       },
@@ -148,6 +152,16 @@ export class DevpitNode {
     // A start after this reads the files again.
     this.loading = undefined;
     await this.stateWrite;
+  }
+
+  /** Calls back with each welcome, before anything the cloud sends after it. */
+  onWelcome(listener: (welcome: Welcome) => void): void {
+    this.welcomeListeners.push(listener);
+  }
+
+  /** Has the next `hello` say that this node does `capability`; set before it starts. */
+  announce(capability: string): void {
+    this.features.add(capability);
   }
 
   /** Calls back each time a welcomed connection is lost. */
@@ -261,7 +275,7 @@ export class DevpitNode {
   }
 
   private capabilities(): string[] {
-    const caps: string[] = ["mcp", "session.resume", "session.idle_close"];
+    const caps: string[] = ["mcp", "session.resume", "session.idle_close", ...this.features];
     if (this.detected.tmux.installed) caps.push("tmux");
     for (const cli of this.detected.clis) if (cli.installed) caps.push(cli.name);
     return caps;

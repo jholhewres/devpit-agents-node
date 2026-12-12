@@ -578,6 +578,8 @@ describe("the local screen", () => {
 describe("unpair", () => {
   test("revokes the token with the cloud, then deletes it and the key", async () => {
     await paired();
+    for (const file of ["approvals.json", "approval-keys.json"])
+      await writeFile(join(home, file), "{}", { mode: 0o600 });
     const { call, state } = await open();
     expect(await (await call("/api/unpair", {})).json()).toEqual({
       ok: true,
@@ -586,7 +588,7 @@ describe("unpair", () => {
       unsure: 0,
     });
     expect(revoked).toEqual([{ auth: `Bearer ${TOKEN}` }]);
-    for (const file of ["credentials.json", "node-key.pem"])
+    for (const file of ["credentials.json", "node-key.pem", "approvals.json", "approval-keys.json"])
       expect(await Bun.file(join(home, file)).exists()).toBe(false);
     expect((await state()).paired).toBe(false);
     expect(await (await call("/api/unpair", {})).json()).toMatchObject({ ok: false });

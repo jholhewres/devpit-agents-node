@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { privateDir } from "../files.ts";
-import { MAX_BODY, type McpServer } from "../mcp/server.ts";
+import { ANSWER_SEC, MAX_BODY, type McpServer } from "../mcp/server.ts";
 
 /**
  * The node's private Unix socket for sessions: their devpit MCP and hooks.
@@ -39,7 +39,10 @@ export class SessionChannel {
     this.server = Bun.serve({
       unix: path,
       maxRequestBodySize: MAX_BODY,
-      fetch: (req) => this.mcp.handle(req, "unix"),
+      fetch: (req, server) => {
+        server.timeout(req, ANSWER_SEC);
+        return this.mcp.handle(req, "unix");
+      },
     });
     await chmod(path, 0o600);
   }

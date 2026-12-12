@@ -1064,3 +1064,34 @@ ADRs in `docs/adr/`. Newest last.
   - Which conversation a session is in comes from its hooks, which any program
     holding its token can send. Each change is logged, and one that is another
     session's, by whatever path or as a second name of its file, is not taken; one nobody else has is, since `/clear` begins one.
+- 2026-12-12 · Connections (Gmail, GitHub... through Composio, board card #6):
+  - The node is the only client of the cloud's connections server. A process
+    gets the node's address and its own token; the cloud's address and token
+    stay in the node's memory and, for a session, in its `meta.json` (0600), so
+    that a restarted node serves it again. They go with the session's folder.
+  - The node answers `initialize` and `ping` itself and opens the cloud's server
+    on the first list or call. It gives the CLI each tool's name, title,
+    description, input and whether it only reads; server instructions and output
+    schemas are dropped.
+  - Only `readOnlyHint` with no word of a write in the name makes a read. A read
+    taken for a write costs one approval; the other way round, a message sent.
+  - What a tool returns is marked as data (text, and anything not an image or a
+    sound). `structuredContent` is dropped: the CLI would show it unmarked.
+  - An approval's use is on disk before the call goes out. If the call then
+    fails, the approval is spent all the same: whether the service acted is not
+    known. The agent is told to check before it tries again.
+  - Used-up approvals are remembered by id until they would have expired. At
+    most 500 are held and 10,000 remembered; past that new ones are refused.
+  - The node waits 10 s for the cloud's word on a write, then tells the agent it
+    did not run. The operator's click reaches the agent later, through the cloud.
+  - The first key `welcome` names after pairing is kept; `devpit-node approvals`
+    shows it, and `trust-key` takes a new one. An unpair deletes the key and the
+    approvals.
+  - At every permission level the node's check decides these calls alone: the
+    CLI does not ask as well. The level is about this computer.
+  - Limit accepted: a program of a session runs as the operator and can read
+    `meta.json`, so it can reach the cloud's server directly. The cloud checks
+    each write by itself, so it gains nothing but a read the agent already has.
+  - Bun closes a request after 10 s without an answer, which also cut off any
+    devpit tool the cloud took longer to answer. Both listeners now wait 3
+    minutes.

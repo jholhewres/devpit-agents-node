@@ -19,6 +19,9 @@
 - A turn whose CLI says nothing for 10 minutes is ended, and its agent is free.
 - After a crash, the next start ends what the turns left running.
 - The web is told what each session uses of memory and processor.
+- A devpit tool the cloud takes more than 10 seconds to answer is no longer cut
+  off.
+- `devpit-node approvals`: the key your approvals are signed with.
 - Looking after idle sessions costs one question to tmux every 5 seconds,
   whatever their number.
 

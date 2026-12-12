@@ -127,6 +127,22 @@ type Running = {
   lost?: boolean;
 };
 
+/**
+ * Takes out of a turn's events what a connection's tools were given and gave
+ * back: mail, documents and the like. Which tool was used, and how it went, stay.
+ */
+export function withoutContent(servers: string[]): (event: TurnEvent) => TurnEvent {
+  const calls = new Set<string>();
+  return (event) => {
+    if (event.kind === "tool_use" && servers.some((s) => event.name.startsWith(`mcp__${s}__`))) {
+      calls.add(event.toolUseId);
+      return { ...event, input: {} };
+    }
+    if (event.kind === "tool_result" && calls.has(event.toolUseId)) return { ...event, text: "" };
+    return event;
+  };
+}
+
 /** Builds the headless CLI command for a turn. Input goes on stdin, never through a shell. */
 export function claudeTurnArgs(input: {
   bin: string;
@@ -361,6 +377,7 @@ export class Turns {
         root: this.options.runDir,
         systemPrompt: turnSystemPrompt(message),
         logger: this.log,
+        ...(message.connections ? { connections: message.connections } : {}),
         ...(this.options.commands ? { commands: this.options.commands } : {}),
       });
       running.token = prepared.token;
@@ -449,8 +466,10 @@ export class Turns {
         },
       };
       let seq = 0;
-      const sendEvent = (event: TurnEvent) => {
+      const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
+      const sendEvent = (full: TurnEvent) => {
         if (running.lost) return;
+        const event = quietly(full);
         this.send({
           v: PROTOCOL_MAJOR,
           type: "turn.event",

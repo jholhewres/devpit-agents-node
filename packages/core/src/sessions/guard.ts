@@ -20,6 +20,8 @@ export type GuardInput = {
   toolInput: Record<string, unknown>;
   /** The CLI's working folder for this call. */
   cwd: string;
+  /** The session's connections servers: the node itself holds their calls to an approval. */
+  connections?: string[];
 };
 
 const READS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
@@ -169,7 +171,8 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   if (!GUARDED.includes(level)) return undefined;
   const text = (key: string) =>
     typeof toolInput[key] === "string" ? (toolInput[key] as string) : undefined;
-  if (tool.startsWith(`mcp__${DEVPIT_MCP_NAME}__`)) return undefined;
+  const own = [DEVPIT_MCP_NAME, ...(input.connections ?? [])];
+  if (own.some((name) => tool.startsWith(`mcp__${name}__`))) return undefined;
   if (tool.startsWith("mcp__"))
     return {
       decision: "ask",
@@ -220,6 +223,7 @@ export function guardHook(
   level: string,
   folder: string,
   stdin: string,
+  connections: string[] = [],
 ): { hookSpecificOutput: Record<string, string> } | undefined {
   let decided: GuardDecision | undefined;
   try {
@@ -240,6 +244,7 @@ export function guardHook(
           ? (body.tool_input as Record<string, unknown>)
           : {},
       cwd: typeof body.cwd === "string" && isAbsolute(body.cwd) ? body.cwd : root,
+      connections,
     });
   } catch {
     decided = { decision: "ask", reason: "devpit Agents could not read this call, so it asks." };

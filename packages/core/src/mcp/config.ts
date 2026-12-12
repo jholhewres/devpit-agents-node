@@ -1,4 +1,5 @@
 import {
+  CONNECTIONS_NAME,
   DEVPIT_MCP_NAME,
   type McpProfile,
   type McpServer as ProfileServer,
@@ -164,6 +165,8 @@ export async function buildMcpConfig(input: {
   token: string;
   /** How the CLI reaches the devpit MCP instead of `devpitUrl` with the token. */
   devpitServer?: ClaudeServer;
+  /** How the CLI reaches each connections server, always at the node. */
+  connections?: Record<string, ClaudeServer>;
   profile: McpProfile;
   secrets: SecretStore;
   nodeId: string;
@@ -177,10 +180,12 @@ export async function buildMcpConfig(input: {
       url: input.devpitUrl,
       headers: { Authorization: `Bearer ${input.token}` },
     },
+    ...input.connections,
   };
   for (const server of input.profile.servers) {
     // The protocol reserves every name starting with it: the CLI names tools mcp__<server>__<tool>.
-    if (server.name.toLowerCase().startsWith(DEVPIT_MCP_NAME)) continue;
+    const named = server.name.toLowerCase();
+    if (named.startsWith(DEVPIT_MCP_NAME) || named.startsWith(CONNECTIONS_NAME)) continue;
     if (server.nodeId && server.nodeId !== input.nodeId) continue;
     if (Object.hasOwn(servers, server.name)) continue;
     if (server.transport === "stdio") {
