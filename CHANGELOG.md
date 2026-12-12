@@ -18,6 +18,9 @@ Security fixes, from an attack on the node.
   readable by you alone. A release refused before its download is recorded too.
 - On a Mac, `screen --open` no longer shows the page's one-use link in the list
   of running programs, where another account could take it.
+- What an edit would have a shell run is never hidden with the password before
+  it: `TOKEN=\"; program`, `TOKEN= program` and others like them showed as
+  `[hidden]` in the prompt.
 - A permission prompt shows every character that cannot be seen, and odd spaces,
   as its code. An edit is drawn by what its tool does, and not at all when it
   also says something else. A line break that only one of the two texts ends with

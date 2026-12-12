@@ -1449,9 +1449,17 @@ ADRs in `docs/adr/`. Newest last.
     to this process alone.
   - An edit that has the fields of two tools is not drawn. Whether the CLI drops
     the extra field was not checked; not drawing holds either way.
-  - In a file, what looks like a secret is hidden past a shell's sign too, short
-    pieces included unless the word calls something or a shell would run the
-    piece; one that reads as a plain word is not. In commands, any word that looks
+  - What follows a secret's name is read in two ways. A command is told whole or
+    not at all, so what is in doubt is a secret. In a file what a shell would run
+    must be read, so there only the value goes: after a `;`, a blank or another
+    sign that may end it, a part is hidden when it looks random, and one that
+    reads as a path, a flag or a program is not, a password's last letters
+    included. Quotes are read as a shell reads the line.
+    Three readings each found another line that hid what runs, so bash is the
+    judge now: random lines are run with harmless programs, and each that ran has
+    to be in the masked text. What was found is in `mask.test.ts`. The lines
+    before an edit are not known here, so a quote opened there can still make
+    bash read a value in another way; `[hidden]` says to look in the session. In commands, any word that looks
     random was not made a reason to withhold: ids and hashes are too common.
   - The node's own tools count among the 8 calls a process may have waiting:
     they ask tmux in the queue the operator's screens are in.
