@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { availableParallelism, cpus } from "node:os";
 import {
   Ceilings,
   Clock,
@@ -188,7 +189,8 @@ describe("what waits to start", () => {
     };
     expect(await short({ cores: 2, totalBytes: 8 * GB })).toEqual(["load"]);
     expect(await short({ cores: 2, totalBytes: 8 * GB, loadCores: 12 })).toEqual([]);
-    expect(computer().loadCores).toBeGreaterThanOrEqual(computer().cores);
+    expect(computer().loadCores).toBe(cpus().length);
+    expect(computer().cores).toBeLessThanOrEqual(availableParallelism());
   });
 
   test("with the disk full nothing starts nor waits, the operator's included; what runs goes on", async () => {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
-import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
+import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
 import type { Limits } from "@devpit/protocol";
 import { exec } from "./exec.ts";
 
@@ -47,8 +47,9 @@ const number = (text: string | undefined): number | undefined => {
 };
 
 export function computer(): Computer {
-  const loadCores = availableParallelism();
-  let cores = loadCores;
+  // A container has its own processors, while the load it sees is of all the computer's.
+  let cores = availableParallelism();
+  const loadCores = Math.max(cores, cpus().length);
   let totalBytes = totalmem();
   for (const group of groups()) {
     // `<quota> <period>`, or `max <period>` for none.
