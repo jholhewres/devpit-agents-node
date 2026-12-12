@@ -244,7 +244,8 @@ export async function features(
     env: ctx.env,
   });
 
-  new Repositories({ node, env: ctx.env, logger });
+  node.announce("repo");
+  const repositories = new Repositories({ node, env: ctx.env, logger });
 
   const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
   const sessions = new Sessions({
@@ -266,6 +267,7 @@ export async function features(
     claudeBin,
     hookCommand: selfCommand("hook"),
     proxyCommand: selfCommand("mcp-proxy"),
+    onFolder: (folder) => void repositories.seen(folder),
     logger,
     env: ctx.env,
   });
