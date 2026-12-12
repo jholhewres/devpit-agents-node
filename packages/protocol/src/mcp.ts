@@ -4,6 +4,7 @@ import {
   cliToken,
   effortLevel,
   entityId,
+  jsonValue,
   label,
   permissionLevel,
   typedText,
@@ -120,6 +121,84 @@ function tool<const A extends z.ZodObject>(
 ): Omit<ToolSpec, "args"> & { args: A } {
   return spec;
 }
+
+/** A name the items of a NanoBot's result are read by. */
+export const nanobotFieldName = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
+export const nanobotField = z.object({ name: nanobotFieldName, about: label(200) });
+
+/** The agents' NanoBot tools, all answered by the cloud: part of `TOOLS`. */
+const categories = ["assistant", "technical", "normal"] as const;
+const words = z.array(z.string().min(1).max(80)).max(20).optional();
+export const NANOBOT_TOOLS = {
+  nanobot_list: {
+    categories,
+    local: false,
+    data: true,
+    description:
+      "The NanoBots you may use and the connections one can read: their connectionId and reading tools.",
+    args: z.object({}).strict(),
+  },
+  nanobot_run: {
+    categories,
+    local: false,
+    data: false,
+    description: "Run a NanoBot now. Its result or its question reaches you when it is done.",
+    args: z.object({ nanobotId: entityId }).strict(),
+  },
+  nanobot_answer: {
+    categories,
+    local: false,
+    data: false,
+    description: "Answer the question a NanoBot's run waits on.",
+    args: z.object({ runId: entityId, answer: z.string().min(1).max(4000) }).strict(),
+  },
+  nanobot_result: {
+    categories,
+    local: false,
+    data: true,
+    description: "What a NanoBot's run brought.",
+    args: z.object({ runId: entityId }).strict(),
+  },
+  nanobot_propose: {
+    categories,
+    local: false,
+    data: false,
+    description:
+      "Propose a NanoBot: a small robot with one job that reads outside services on its own and brings you only the result or a question. Use a connectionId and a reading tool from nanobot_list. In args, {{since}} (ISO), {{since_unix}} (seconds) or {{since_date}} (a day) become the moment of its last reading. It is a draft: nothing runs until the operator confirms it in the web.",
+    args: z
+      .object({
+        name: z.string().min(1).max(60),
+        instruction: z.string().min(1).max(4000),
+        /** The caller when absent; only the Assistant may name others. */
+        agentIds: z.array(entityId).min(1).max(8).optional(),
+        reads: z
+          .array(
+            z
+              .object({
+                connectionId: entityId,
+                tool: z.string().min(1).max(128),
+                args: z
+                  .record(z.string().max(128), jsonValue)
+                  .refine((args) => JSON.stringify(args).length <= 8000, {
+                    message: "args are too large",
+                  })
+                  .optional(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(5),
+        keepWords: words,
+        skipWords: words,
+        fields: z.array(nanobotField).max(12).optional(),
+        askHours: z.number().int().min(1).max(168).optional(),
+        /** As `schedule_create` takes it, checked by the cloud; null or absent: only when asked. */
+        rhythm: z.record(z.string(), jsonValue).nullish(),
+        timezone: z.string().min(1).max(64).optional(),
+      })
+      .strict(),
+  },
+} as const;
 
 export const TOOLS = {
   memory_search: tool({
@@ -469,6 +548,7 @@ export const TOOLS = {
     local: false,
     data: false,
   }),
+  ...NANOBOT_TOOLS,
 } as const satisfies Record<string, ToolSpec>;
 
 export type ToolName = keyof typeof TOOLS;

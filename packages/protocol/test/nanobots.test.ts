@@ -43,9 +43,9 @@ describe("NanoBots (since 1.2)", () => {
       expect(node({ outcome })).toMatchObject({ ok: false });
   });
 
-  test("the agents' tools are not offered yet, and take nothing they do not name", () => {
+  test("no session has the agents' tools, and they take nothing they do not name", () => {
     for (const [name, tool] of Object.entries(NANOBOT_TOOLS)) {
-      expect(isToolName(name)).toBe(false);
+      expect(isToolName(name)).toBe(true);
       expect((tool.categories as readonly string[]).includes("session")).toBe(false);
       expect(tool.args.safeParse({ extra: 1 }).success).toBe(false);
     }

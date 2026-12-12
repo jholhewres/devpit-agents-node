@@ -210,7 +210,7 @@ export async function features(
   const [ofTurn, ofNanobot] = [turnOf(turnsDir), turnOf(nanobotsDir)];
   await supervisor.reconcile((args) => ofTurn(args) || ofNanobot(args));
   await rm(nanobotsDir, { recursive: true, force: true });
-  // Not announced yet: the cloud sends none until it is.
+  node.announce("nanobots");
   const nanobots = new Nanobots({
     node,
     supervisor,

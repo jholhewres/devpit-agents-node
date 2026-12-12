@@ -58,6 +58,11 @@ A session's context gets the project and company memory of its folder.
 | `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). The node refuses a project outside the caller's scope, and a company to a scoped caller (`outside_scope`). |
 | `asks_list` | Since 1.2: the permission prompts open in sessions of the Assistant's chains, with what each would let happen (`action`), its options and whether a rule covers it. Data. |
 | `session_answer` | Since 1.2: answer such a prompt for the operator, `yes` or `no`, with the reason; the cloud sends it only on the operator's chat message or a rule they set. The node answers only while the operator allowed it there (`devpit-node permissions assistant-answers allow`), and for `yes` only plain reads in the session's folder (not git, whose repository config can run programs). An edit, a test or a commit can run the session's own code and hooks, so they, and anything critical, are refused with `needs_operator` and go to the operator in the web. |
+| `nanobot_list` | Since 1.2: the NanoBots it may use, and the connections one can read, each with its reading tools. Data. |
+| `nanobot_run` | Since 1.2: run a NanoBot now; its result, or its question, arrives as input when it is done. |
+| `nanobot_answer` | Since 1.2: answer the question a NanoBot's run waits on. |
+| `nanobot_result` | Since 1.2: what a NanoBot's run brought. Data. |
+| `nanobot_propose` | Since 1.2: propose a NanoBot, a draft until the operator confirms it in the web. |
 
 ## `technical` — developer agents
 
@@ -76,6 +81,11 @@ A session's context gets the project and company memory of its folder.
 | `task_get` | The task this agent is working on. |
 | `report_up` | Report the task's result (`done`, `blocked`, `question`) to whoever delegated it. |
 | `agent_send` | Send a message to another agent of the same operator; it arrives as peer text, not a task. |
+| `nanobot_list` | Since 1.2: the NanoBots it may use, and the connections one can read, each with its reading tools. Data. |
+| `nanobot_run` | Since 1.2: run a NanoBot now; its result, or its question, arrives as input when it is done. |
+| `nanobot_answer` | Since 1.2: answer the question a NanoBot's run waits on. |
+| `nanobot_result` | Since 1.2: what a NanoBot's run brought. Data. |
+| `nanobot_propose` | Since 1.2: propose a NanoBot, a draft until the operator confirms it in the web. |
 
 With devflow on (ADR-0010, after the MVP), technical agents also get
 `devflow_status`.
@@ -88,6 +98,11 @@ With devflow on (ADR-0010, after the MVP), technical agents also get
 | `report_up` | Report to whoever delegated it. |
 | `session_activity` | Since 1.2: what one of its task chain's sessions did, as data. |
 | `agent_send` | Send a message to another agent of the same operator, as peer text. |
+| `nanobot_list` | Since 1.2: the NanoBots it may use, and the connections one can read, each with its reading tools. Data. |
+| `nanobot_run` | Since 1.2: run a NanoBot now; its result, or its question, arrives as input when it is done. |
+| `nanobot_answer` | Since 1.2: answer the question a NanoBot's run waits on. |
+| `nanobot_result` | Since 1.2: what a NanoBot's run brought. Data. |
+| `nanobot_propose` | Since 1.2: propose a NanoBot, a draft until the operator confirms it in the web. |
 
 ## `session` — tmux sessions started by a technical agent
 

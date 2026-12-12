@@ -28,7 +28,8 @@
   choose which an agent does without: those are not started for it.
 - NanoBots' reasoning runs here: the cloud collects, and a Claude Code process
   with no tool, no MCP server, none of your settings and an empty folder reads
-  what was collected and answers in the fields asked for. Not offered yet.
+  what was collected and answers in the fields asked for. Agents can run one,
+  answer its question, or propose one for you to confirm.
 - A permission prompt for a command of several lines, or a long one, reaches the
   web with that command. It only asked "Do you want to proceed?".
 - `devpit-node approvals`: the key your approvals are signed with, and
