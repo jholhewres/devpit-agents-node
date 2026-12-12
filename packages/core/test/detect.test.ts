@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { detect, parseLoggedIn } from "@devpit/node-core";
+import { detect, parseStatus } from "@devpit/node-core";
 import { fakeBin } from "./fake-bin.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -64,15 +64,27 @@ describe("detection", () => {
     ]);
   });
 
+  test("it searches the web only when its login is with Anthropic itself", async () => {
+    for (const [apiProvider, searches] of [
+      ["firstParty", true],
+      ["bedrock", false],
+      [undefined, false],
+    ] as const) {
+      const env = await fakeTools(JSON.stringify({ loggedIn: true, apiProvider }));
+      expect((await detect({ env })).searchesWeb).toBe(searches);
+    }
+  });
+
   test("missing binaries are reported as not installed", async () => {
     const found = await detect({ env: { PATH: join(dir.home, "empty") } });
     expect(found).toEqual({
       clis: [{ name: "claude", installed: false }],
       tmux: { installed: false },
+      searchesWeb: false,
     });
   });
 
-  test("only the loggedIn boolean from claude auth status leaves detection", async () => {
+  test("only whether it is logged in, and to whom, is read from claude auth status", async () => {
     const env = await fakeTools(JSON.stringify({ loggedIn: false, email: "x@y.z" }));
     const [claude] = (await detect({ env })).clis;
     expect(claude?.loggedIn).toBe(false);
@@ -83,8 +95,8 @@ describe("detection", () => {
       "path",
       "version",
     ]);
-    expect(parseLoggedIn("not json")).toBeUndefined();
-    expect(parseLoggedIn('{"loggedIn":"yes"}')).toBeUndefined();
+    for (const said of ["not json", "null", "[]", "3"]) expect(parseStatus(said)).toEqual({});
+    expect(parseStatus('{"loggedIn":"yes","apiProvider":1}')).toEqual({});
   });
 });
 

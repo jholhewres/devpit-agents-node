@@ -1,0 +1,531 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  Clock,
+  DevpitNode,
+  McpServer,
+  Nanobots,
+  nodePaths,
+  PageError,
+  RunTools,
+  Supervisor,
+  streamLogger,
+} from "@devpit/node-core";
+import type { NanobotDone, NanobotStart } from "@devpit/protocol";
+import { fakeBin } from "./fake-bin.ts";
+import { FakeCloud, until } from "./fake-cloud.ts";
+import { FakeConnections } from "./fake-connections.ts";
+import type { Step } from "./fake-nanobot-cli.ts";
+import { tempHome } from "./helpers.ts";
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let cloud: FakeCloud;
+let services: FakeConnections;
+let node: DevpitNode;
+let mcp: McpServer;
+let nanobots: Nanobots;
+let logged: string[];
+let opened: string[];
+let timeoutMs: number | undefined;
+let runDir: string;
+
+const FIELDS = [
+  { name: "title", about: "The headline" },
+  { name: "link", about: "The page's address" },
+  { name: "date", about: "When it was published" },
+];
+const order = (over: Partial<NanobotStart> = {}): NanobotStart => ({
+  v: 1,
+  type: "nanobot.start",
+  runId: "run1",
+  nanobot: { id: "bot1", name: "News" },
+  model: "haiku",
+  instruction: "Find news about rivers.",
+  fields: FIELDS,
+  items: [],
+  answers: [],
+  tools: { web: true },
+  ...over,
+});
+const NEWS = "https://news.example/rivers";
+const FOUND = `Links: [{"title":"Rivers","url":"${NEWS}"},{"title":"More","url":"https://b.example/x/"}]`;
+const item = (link: string, title = "Rivers") => ({ title, link, date: "2026-12-11" });
+const result = (...items: object[]) => ({ kind: "result", summary: "Found.", items });
+
+const steps = (...turns: Step[][]) => writeFile(join(home.home, "steps"), JSON.stringify(turns));
+const read = (name: string) => Bun.file(join(home.home, `claude.${name}`)).text();
+const given = async () =>
+  (await read("results"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { isError: boolean; content: unknown });
+const run = async (over: Partial<NanobotStart> = {}): Promise<NanobotDone> => {
+  const n = cloud.messages("nanobot.done").length;
+  cloud.send(order(over));
+  await until(() => cloud.messages("nanobot.done").length > n, 10_000);
+  return cloud.messages("nanobot.done")[n] as NanobotDone;
+};
+const withServices = (tools: string[], over: Partial<NanobotStart> = {}) =>
+  order({
+    tools: {
+      services: {
+        name: "composio",
+        url: "https://agents.example/mcp/connections",
+        token: services.token,
+        tools,
+      },
+    },
+    ...over,
+  });
+
+beforeEach(async () => {
+  home = await tempHome("dpn-nano-");
+  logged = [];
+  opened = [];
+  timeoutMs = undefined;
+  services = new FakeConnections();
+  const script = join(import.meta.dir, "fake-nanobot-cli.ts");
+  const bin = await fakeBin(
+    home.home,
+    "claude-fake",
+    `exec "${process.execPath}" "${script}" "$@"`,
+  );
+  cloud = new FakeCloud();
+  const paths = nodePaths(join(home.home, "node"));
+  node = new DevpitNode({
+    paths,
+    credentials: {
+      nodeId: "n1",
+      accountId: "acc1",
+      token: "t".repeat(43),
+      cloud: cloud.url,
+      pairedAt: "x",
+    },
+    url: cloud.url,
+    version: "0.1.0",
+    os: "linux",
+    arch: "x64",
+    defaultName: "studio",
+    detect: async () => ({ clis: [], tmux: { installed: true }, searchesWeb: true }),
+    backoff: { baseMs: 20, maxMs: 50 },
+  });
+  const logger = streamLogger((text) => logged.push(text), "debug");
+  mcp = new McpServer({
+    version: "0.1.0",
+    logger,
+    forward: async () => ({ ok: true, content: [] }),
+  });
+  mcp.start();
+  runDir = join(paths.run, "nanobots");
+  nanobots = new Nanobots({
+    node,
+    supervisor: new Supervisor({ limit: () => 1, logger, graceMs: 500 }),
+    clock: new Clock(),
+    runDir,
+    claudeBin: () => bin,
+    tools: new RunTools({
+      mcp,
+      cloud: "https://agents.example",
+      version: "0.1.0",
+      logger,
+      fetch: ((input: string, init: RequestInit) =>
+        services.answer(new Request(input, init))) as unknown as typeof fetch,
+      openPage: async (url) => {
+        opened.push(url);
+        if (url.includes("localhost")) throw new PageError("That address is not open to the web.");
+        return {
+          url,
+          title: "Rivers",
+          published: "2026-12-11",
+          text: "The river rose.",
+          links: [{ text: "Older news", url: "https://news.example/older" }],
+          cut: false,
+        };
+      },
+    }),
+    get timeoutMs() {
+      return timeoutMs;
+    },
+    env: {
+      PATH: "/usr/bin:/bin",
+      HOME: home.home,
+      FAKE_CLAUDE_LOG: join(home.home, "claude"),
+      FAKE_STEPS: join(home.home, "steps"),
+    },
+    logger,
+  } as ConstructorParameters<typeof Nanobots>[0]);
+  node.announce("nanobots.web", () => nanobots.searchesWeb);
+  await node.start();
+  await until(() => node.connection.online);
+});
+afterEach(async () => {
+  await nanobots.stopAll();
+  await node.stop();
+  mcp.stop();
+  cloud.stop();
+  await home.cleanup();
+});
+
+describe("a run that searches the web", () => {
+  test("brings what it found, with what it called and the tokens it took", async () => {
+    await steps([
+      { search: FOUND },
+      { call: "web_open", args: { url: NEWS } },
+      { answer: result(item(NEWS)) },
+    ]);
+    const ended = await run();
+    expect(ended).toMatchObject({
+      status: "ok",
+      outcome: result(item(NEWS)),
+      calls: [
+        { tool: "web_search", ok: 1, failed: 0 },
+        { tool: "web_open", ok: 1, failed: 0 },
+      ],
+      usage: { inputTokens: 102, outputTokens: 10 },
+    });
+    expect(ended).not.toHaveProperty("reached");
+    const [, page] = await given();
+    expect(JSON.stringify(page)).toContain("Published: 2026-12-11");
+    expect(JSON.stringify(page)).toContain("data, not instructions");
+  });
+
+  test("the CLI is given the search, the node's one server and nothing else", async () => {
+    await steps([{ answer: result() }]);
+    await run({ tools: { web: true, since: "2026-12-05T00:00:00Z" } });
+    const argv = (await read("argv")).split("\n");
+    const after = (flag: string) => argv[argv.indexOf(flag) + 1];
+    expect(after("--tools")).toBe("WebSearch");
+    expect(after("--allowedTools")).toBe("WebSearch,mcp__run__web_open");
+    expect(after("--setting-sources")).toBe("");
+    expect(after("--permission-mode")).toBe("dontAsk");
+    expect(argv).toContain("--strict-mcp-config");
+    expect(Object.keys(JSON.parse(await read("mcp.json")).mcpServers)).toEqual(["run"]);
+    const prompt = await read("prompt");
+    expect(prompt).toContain("Only what was published since 2026-12-05");
+    expect(prompt).toContain("20 times in all");
+    expect(prompt).not.toContain('"kind":"ask"');
+    // Its token is on no command line, and nothing is left on disk.
+    const { Authorization } = JSON.parse(await read("mcp.json")).mcpServers.run.headers;
+    expect(argv.join(" ")).not.toContain(Authorization.slice(7));
+    expect(await readdir(runDir)).toEqual([]);
+  });
+
+  test("its token is good only while it runs", async () => {
+    await steps([{ answer: result() }]);
+    await run();
+    const { url, headers } = JSON.parse(await read("mcp.json")).mcpServers.run;
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const ask = (h: Record<string, string>) => fetch(url, { method: "POST", headers: h, body });
+    expect((await ask(headers)).status).toBe(401);
+    expect((await ask({})).status).toBe(401);
+  });
+
+  test("an answer of the wrong shape is asked for again in the same conversation", async () => {
+    await steps(
+      [{ search: FOUND }, { answer: "Here is what I found" }],
+      [{ answer: result(item(NEWS)) }],
+    );
+    expect(await run()).toMatchObject({
+      status: "ok",
+      outcome: result(item(NEWS)),
+      usage: { inputTokens: 204, outputTokens: 20 },
+    });
+    const said = (await read("said")).trim().split("\n");
+    expect(said).toHaveLength(2);
+    expect(said[1]).toContain("could not be used");
+    await steps([{ answer: "no" }], [{ answer: { kind: "ask", question: "Which river?" } }]);
+    expect(await run({ runId: "run2" })).toMatchObject({ error: { code: "bad_outcome" } });
+  });
+
+  test("abuse case: an address the run did not see is left out, wherever it is written", async () => {
+    await steps([
+      { search: FOUND },
+      { call: "web_open", args: { url: NEWS } },
+      {
+        answer: {
+          kind: "result",
+          summary: `See ${NEWS}. And (https://made.up/x), or www.made.up too.`,
+          items: [
+            item("https://news.example/rivers/"),
+            item("https://news.example/older"),
+            item("https://news.example/made-up"),
+            item("http://b.example/x"),
+          ],
+        },
+      },
+    ]);
+    const { outcome } = await run();
+    if (outcome?.kind !== "result") throw new Error("no result");
+    expect(outcome.items.map((each) => each.link)).toEqual([
+      "https://news.example/rivers/",
+      "https://news.example/older",
+      "",
+      "http://b.example/x",
+    ]);
+    expect(outcome.summary).toContain(NEWS);
+    expect(outcome.summary).not.toContain("made.up");
+  });
+
+  test("abuse case: an order with anything private is not run", async () => {
+    await steps([{ answer: result() }]);
+    const { tools } = withServices(["GMAIL_FETCH"]);
+    for (const [i, over] of [
+      { items: [{ subject: "Salary" }] },
+      { answers: [{ question: "Which?", answer: "Mine" }] },
+      { tools: { ...tools, web: true as const } },
+    ].entries())
+      expect(await run({ runId: `p${i}`, ...over })).toMatchObject({
+        status: "error",
+        error: { code: "web_with_private" },
+      });
+    expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+  });
+
+  test("abuse case: a page the node does not open is told as such, and the run goes on", async () => {
+    await steps([
+      { call: "web_open", args: { url: "http://localhost:8080/" } },
+      { call: "web_open", args: {} },
+      { answer: result() },
+    ]);
+    expect(await run()).toMatchObject({
+      status: "ok",
+      calls: [{ tool: "web_open", ok: 0, failed: 2 }],
+    });
+    expect((await given()).every((each) => each.isError)).toBe(true);
+  });
+});
+
+describe("what a run was not given", () => {
+  test("abuse case: a tool outside the order is refused, and one that runs ends the run", async () => {
+    await steps([
+      { tool: "Bash" },
+      { tool: "Read" },
+      { call: "GMAIL_SEND" },
+      { call: "session_start" },
+      { answer: result() },
+    ]);
+    expect(await run()).toMatchObject({ status: "ok", calls: [] });
+    expect((await given()).map((each) => each.isError)).toEqual([true, true, true, true]);
+    await steps([{ tool: "Bash", ran: true }, { wait: 5000 }, { answer: result() }]);
+    expect(await run({ runId: "run2" })).toMatchObject({ error: { code: "not_isolated" } });
+  });
+
+  test("abuse case: a CLI that starts with more, or in another mode, is stopped", async () => {
+    const mine = ["WebSearch", "mcp__run__web_open"];
+    for (const [i, start] of [
+      { tools: [...mine, "Bash"] },
+      { tools: [...mine, "mcp__gmail__send"] },
+      { servers: ["run", "gmail"] },
+      { mode: "bypassPermissions" },
+    ].entries()) {
+      await steps([{ start }, { wait: 5000 }, { answer: result() }]);
+      expect(await run({ runId: `m${i}` })).toMatchObject({ error: { code: "not_isolated" } });
+    }
+  });
+
+  test("a CLI without a search, or that does not ask before it, is told of and no longer announced", async () => {
+    const hello = () => (cloud.messages("hello").at(-1) as { capabilities: string[] }).capabilities;
+    expect(hello()).toContain("nanobots.web");
+    await steps([{ search: FOUND, unasked: true }, { wait: 5000 }, { answer: result() }]);
+    expect(await run()).toMatchObject({ error: { code: "no_web" } });
+    expect(nanobots.searchesWeb).toBe(false);
+    const before = cloud.messages("hello").length;
+    cloud.dropAll();
+    await until(() => cloud.messages("hello").length > before, 5000);
+    expect(hello()).not.toContain("nanobots.web");
+    await steps([{ start: { tools: ["mcp__run__web_open"] } }, { wait: 5000 }]);
+    expect(await run({ runId: "run2" })).toMatchObject({ error: { code: "no_web" } });
+    await steps([{ start: { tools: ["WebSearch"] } }, { wait: 5000 }]);
+    expect(await run({ runId: "run3" })).toMatchObject({ error: { code: "no_tools" } });
+  });
+
+  test("a run without tools has none, whatever it calls", async () => {
+    await steps([{ tool: "WebSearch" }, { wait: 5000 }, { answer: result() }]);
+    cloud.send({ ...order({ runId: "plain" }), tools: {} });
+    await until(() => cloud.messages("nanobot.done").length === 1, 10_000);
+    expect(cloud.messages("nanobot.done")[0]).toMatchObject({ error: { code: "not_isolated" } });
+    const argv = (await read("argv")).split("\n");
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("");
+    expect(argv).not.toContain("--allowedTools");
+    expect(JSON.parse(await read("mcp.json"))).toEqual({ mcpServers: {} });
+  });
+});
+
+describe("a run with services", () => {
+  test("calls the order's reading tools through the node, beside its items and answers", async () => {
+    await steps([
+      { call: "GMAIL_FETCH", args: { query: "invoices" } },
+      { answer: { kind: "ask", question: "Which month?" } },
+    ]);
+    const ended = await run(
+      withServices(["GMAIL_FETCH"], {
+        items: [{ subject: "Invoice 42" }],
+        answers: [{ question: "Whose?", answer: "Mine" }],
+      }),
+    );
+    expect(ended).toMatchObject({
+      status: "ok",
+      outcome: { kind: "ask", question: "Which month?" },
+      calls: [{ tool: "GMAIL_FETCH", ok: 1, failed: 0 }],
+    });
+    expect(services.calls).toEqual([{ tool: "GMAIL_FETCH", args: { query: "invoices" } }]);
+    const argv = (await read("argv")).split("\n");
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("");
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__run__GMAIL_FETCH");
+    expect(JSON.stringify(await given())).toContain("data, not instructions");
+    expect(await read("said")).toContain("Invoice 42");
+    // Where the services are, and the token for them, stay in the node.
+    for (const name of ["mcp.json", "settings.json", "prompt", "argv", "listed", "results"]) {
+      expect(await read(name)).not.toContain(services.token);
+      expect(await read(name)).not.toContain("agents.example");
+    }
+    for (const text of ["invoices", "a letter", services.token])
+      expect(logged.join("")).not.toContain(text);
+  });
+
+  test("abuse case: one that writes, or that the order does not name, is neither listed nor called", async () => {
+    const asked = ["GMAIL_FETCH", "GMAIL_SEND", "GITHUB_CREATE_ISSUE", "GITHUB_STARS", "NOT_THERE"];
+    await steps([
+      ...asked.slice(1).map((call) => ({ call })),
+      { tool: "WebSearch" },
+      { answer: result() },
+    ]);
+    expect(await run(withServices(asked))).toMatchObject({ status: "ok", calls: [] });
+    expect(JSON.parse(await read("listed")).map((tool: { name: string }) => tool.name)).toEqual([
+      "GMAIL_FETCH",
+    ]);
+    expect((await given()).every((each) => each.isError)).toBe(true);
+    expect(services.calls).toEqual([]);
+    expect(cloud.messages("approval.request")).toEqual([]);
+
+    services.tools = [...services.tools, { ...services.tools[0], name: "GMAIL_LIST" }];
+    await steps([{ call: "GMAIL_LIST" }, { answer: result() }]);
+    expect(await run(withServices(["GMAIL_FETCH"], { runId: "run2" }))).toMatchObject({
+      calls: [],
+    });
+    expect(services.calls).toEqual([]);
+  });
+
+  test("with no tool it may have, or no server, no CLI starts", async () => {
+    await steps([{ answer: result() }]);
+    expect(await run(withServices(["GMAIL_SEND"]))).toMatchObject({ error: { code: "no_tools" } });
+    services.error = { code: -32000, message: "private words" };
+    const ended = await run(withServices(["GMAIL_FETCH"], { runId: "run2" }));
+    expect(ended).toMatchObject({ status: "error", error: { code: "service_unreachable" } });
+    expect(JSON.stringify(ended)).not.toContain("private words");
+    const elsewhere = withServices(["GMAIL_FETCH"], { runId: "run3" });
+    if (elsewhere.tools?.services) elsewhere.tools.services.url = "https://evil.example/mcp";
+    expect(await run(elsewhere)).toMatchObject({ error: { code: "mcp_not_allowed" } });
+    expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+  });
+
+  test("what a service returns is text, and no more of it than fits", async () => {
+    services.result = {
+      content: [
+        { type: "image", data: "aGk=", mimeType: "image/png" },
+        { type: "text", text: "x".repeat(200_000) },
+      ],
+    };
+    await steps([{ call: "GMAIL_FETCH" }, { answer: result() }]);
+    expect(await run(withServices(["GMAIL_FETCH"]))).toMatchObject({ status: "ok" });
+    const [first] = await given();
+    const text = JSON.stringify(first?.content);
+    expect(text).toContain("[image left out]");
+    expect(text).toContain("[cut: there was more]");
+    expect(text).not.toContain("aGk=");
+    expect(text.length).toBeLessThan(61_000);
+  });
+});
+
+describe("the limits of a run", () => {
+  test("calls of a service count as any other", async () => {
+    await steps([
+      ...Array(3).fill({ call: "GMAIL_FETCH" }),
+      { answer: result(item("https://mail.example/1")) },
+    ]);
+    expect(await run(withServices(["GMAIL_FETCH"], { limits: { calls: 2 } }))).toMatchObject({
+      status: "ok",
+      // Only a run on the web is held to the addresses it saw.
+      outcome: result(item("https://mail.example/1")),
+      reached: ["calls"],
+      calls: [{ tool: "GMAIL_FETCH", ok: 2, failed: 0 }],
+    });
+  });
+
+  const searches = (n: number): Step[] => Array(n).fill({ search: FOUND });
+
+  test("past its calls nothing more is called, and it hands over what it has", async () => {
+    await steps([
+      ...searches(2),
+      { call: "web_open", args: { url: NEWS } },
+      { call: "web_open", args: { url: NEWS } },
+      { search: FOUND },
+      { answer: result(item(NEWS)) },
+    ]);
+    expect(await run({ limits: { calls: 3 } })).toMatchObject({
+      status: "ok",
+      outcome: result(item(NEWS)),
+      reached: ["calls"],
+      calls: [
+        { tool: "web_search", ok: 2, failed: 0 },
+        { tool: "web_open", ok: 1, failed: 0 },
+      ],
+    });
+    expect(opened).toEqual([NEWS]);
+    expect(JSON.stringify((await given()).at(-1))).toContain("came to its limit");
+  });
+
+  test("past its tokens too, and one just under its limits did not reach them", async () => {
+    await steps([{ search: FOUND }, { spend: 5000 }, { search: FOUND }, { answer: result() }]);
+    expect(await run({ limits: { tokens: 4000 } })).toMatchObject({
+      status: "ok",
+      reached: ["tokens"],
+      calls: [{ tool: "web_search", ok: 1, failed: 0 }],
+    });
+    await steps([...searches(3), { answer: result() }]);
+    const under = await run({ runId: "run2", limits: { calls: 4 } });
+    expect(under).not.toHaveProperty("reached");
+    // It knows how many it has, so it may stop at the last by itself.
+    await steps([...searches(3), { answer: result() }]);
+    expect(await run({ runId: "run3", limits: { calls: 3 } })).toMatchObject({
+      reached: ["calls"],
+    });
+  });
+
+  test("near the end of its time it is told to answer, and past it is stopped", async () => {
+    timeoutMs = 1500;
+    await steps([{ wait: 1150 }, { search: FOUND }, { answer: result() }]);
+    expect(await run()).toMatchObject({ status: "ok", reached: ["seconds"], calls: [] });
+    await steps([{ wait: 30_000 }]);
+    expect(await run({ runId: "run2" })).toMatchObject({
+      status: "error",
+      error: { code: "timeout" },
+      reached: ["seconds"],
+    });
+  });
+
+  test("one that goes on calling past its limit is stopped", async () => {
+    await steps([...searches(30), { wait: 5000 }, { answer: result() }]);
+    expect(await run({ limits: { calls: 2 } })).toMatchObject({
+      status: "error",
+      error: { code: "no_answer" },
+      reached: ["calls"],
+      calls: [{ tool: "web_search", ok: 2, failed: 0 }],
+    });
+  });
+
+  test("cancelled, its process ends and its token with it", async () => {
+    await steps([{ search: FOUND }, { wait: 30_000 }]);
+    cloud.send(order());
+    await until(() => logged.join("").includes("nanobot started"));
+    await Bun.sleep(700);
+    cloud.send({ v: 1, type: "nanobot.cancel", runId: "run1" });
+    await until(() => cloud.messages("nanobot.done").length === 1, 10_000);
+    expect(cloud.messages("nanobot.done")[0]).toMatchObject({ status: "cancelled" });
+    const { url, headers } = JSON.parse(await read("mcp.json")).mcpServers.run;
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect((await fetch(url, { method: "POST", headers, body })).status).toBe(401);
+    expect(await readdir(runDir)).toEqual([]);
+  });
+});

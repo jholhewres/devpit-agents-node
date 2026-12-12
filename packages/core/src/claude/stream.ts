@@ -23,6 +23,8 @@ export type StreamResult = {
   result?: string;
   cliSessionId?: string;
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
+  /** Input read for the first time and put in the CLI's cache; not in `usage`. */
+  cachedTokens?: number;
   errorMessage?: string;
   /** The CLI found no conversation with the id it was asked to resume. */
   conversationMissing?: boolean;
@@ -34,6 +36,11 @@ export type StreamItem =
   | { kind: "event"; event: TurnEvent }
   | { kind: "result"; result: StreamResult }
   | { kind: "mcp"; servers: { name: string; status: string }[] }
+  /**
+   * What one message of the model's took: what it read for the first time and what
+   * it wrote, not what it read again. Told again, by the same id, with each part of it.
+   */
+  | { kind: "spent"; id: string; tokens: number }
   /** What the CLI says it started with: its tools and permission mode. */
   | { kind: "setup"; tools?: string[]; permissionMode?: string };
 
@@ -77,6 +84,11 @@ function startedWith(init: Record<string, unknown>): Pick<InitEvent, "mcp"> {
   });
   return { mcp: mcp.slice(0, MAX_SERVERS) };
 }
+
+const newTokens = (usage: Record<string, unknown> | undefined) =>
+  ["input_tokens", "cache_creation_input_tokens", "output_tokens"]
+    .map((name) => Math.max(0, Math.floor(num(usage?.[name]) ?? 0)))
+    .reduce((a, b) => a + b);
 
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -147,8 +159,12 @@ export function parseStreamLine(line: string): StreamItem[] {
   }
 
   if (type === "assistant") {
-    const content = obj(value.message)?.content;
-    if (!Array.isArray(content)) return [];
+    const message = obj(value.message);
+    const id = str(message?.id);
+    const tokens = message?.usage ? newTokens(obj(message.usage)) : undefined;
+    if (id && tokens !== undefined) items.push({ kind: "spent", id, tokens });
+    const content = message?.content;
+    if (!Array.isArray(content)) return items;
     for (const part of content.map(obj)) {
       if (!part) continue;
       if (part.type === "text" && str(part.text)) {
@@ -219,6 +235,9 @@ export function parseStreamLine(line: string): StreamItem[] {
                 ...(cost !== undefined ? { costUsd: cost } : {}),
               },
             }
+          : {}),
+        ...(num(usage?.cache_creation_input_tokens)
+          ? { cachedTokens: Math.floor(num(usage?.cache_creation_input_tokens) ?? 0) }
           : {}),
         ...(isError
           ? {

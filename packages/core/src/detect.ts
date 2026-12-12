@@ -18,20 +18,20 @@ function which(name: string, env: Record<string, string | undefined>): string | 
 }
 
 /**
- * Reads only `loggedIn` from `claude auth status --json`. The rest of that
- * output (account, email, organization) is dropped here and never stored.
+ * Reads only `loggedIn` and `apiProvider` from `claude auth status --json`. The
+ * rest of that output (account, email, organization) is dropped here and never stored.
  */
-export function parseLoggedIn(stdout: string): boolean | undefined {
+export function parseStatus(stdout: string): { loggedIn?: boolean; provider?: string } {
   try {
-    const value: unknown = JSON.parse(stdout);
-    if (value && typeof value === "object" && "loggedIn" in value) {
-      const loggedIn = (value as { loggedIn: unknown }).loggedIn;
-      return typeof loggedIn === "boolean" ? loggedIn : undefined;
-    }
+    const { loggedIn, apiProvider } = Object(JSON.parse(stdout)) as Record<string, unknown>;
+    return {
+      ...(typeof loggedIn === "boolean" ? { loggedIn } : {}),
+      ...(typeof apiProvider === "string" ? { provider: apiProvider.slice(0, 64) } : {}),
+    };
   } catch {
     // Not JSON: unknown.
+    return {};
   }
-  return undefined;
 }
 
 /** Keeps only values the wire accepts, so one odd path or version cannot stop settings.state. */
@@ -49,22 +49,31 @@ function wireSafe(info: CliInfo): CliInfo {
 }
 
 export async function detectClaude(options: DetectOptions = {}): Promise<CliInfo> {
+  return (await lookAtClaude(options)).info;
+}
+
+async function lookAtClaude(
+  options: DetectOptions,
+): Promise<{ info: CliInfo; searchesWeb: boolean }> {
   const env = options.env ?? process.env;
   const run = options.exec ?? defaultExec;
   const path = options.claudeBin ?? which("claude", env);
-  if (!path) return { name: "claude", installed: false };
+  if (!path) return { info: { name: "claude", installed: false }, searchesWeb: false };
   const info: CliInfo = { name: "claude", installed: true, path };
+  let searchesWeb = false;
   try {
     const version = await run([path, "--version"], { env, timeoutMs: 10_000 });
     const match = version.code === 0 ? VERSION.exec(firstLine(version.stdout)) : null;
     if (match) info.version = match[0];
     const status = await run([path, "auth", "status", "--json"], { env, timeoutMs: 15_000 });
-    const loggedIn = parseLoggedIn(status.stdout);
+    const { loggedIn, provider } = parseStatus(status.stdout);
     if (loggedIn !== undefined) info.loggedIn = loggedIn;
+    // Its search is Anthropic's own: other providers may not have it.
+    searchesWeb = provider === "firstParty";
   } catch {
     // Installed but not runnable: leave version and login unknown.
   }
-  return wireSafe(info);
+  return { info: wireSafe(info), searchesWeb };
 }
 
 export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo> {
@@ -82,9 +91,14 @@ export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo>
   }
 }
 
-export type Detected = { clis: CliInfo[]; tmux: TmuxInfo };
+export type Detected = {
+  clis: CliInfo[];
+  tmux: TmuxInfo;
+  /** Claude Code here has a web search, as far as its login says. */
+  searchesWeb?: boolean;
+};
 
 export async function detect(options: DetectOptions = {}): Promise<Detected> {
-  const [claude, tmux] = await Promise.all([detectClaude(options), detectTmux(options)]);
-  return { clis: [claude], tmux };
+  const [claude, tmux] = await Promise.all([lookAtClaude(options), detectTmux(options)]);
+  return { clis: [claude.info], tmux, searchesWeb: claude.searchesWeb };
 }

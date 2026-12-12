@@ -16,6 +16,7 @@ import { type Logger, silentLogger } from "../logger.ts";
 import { McpConfigError } from "./config.ts";
 import type { ConnectionRelay } from "./connections.ts";
 import { markData } from "./data.ts";
+import { bearerOf, MCP_VERSION, rpcError, rpcRequest, rpcResult, rpcWelcome } from "./rpc.ts";
 
 /** Who a process is; set by the node when it starts the process, never by tool arguments. */
 export type ProcessIdentity = {
@@ -84,27 +85,11 @@ export type McpServerOptions = {
   connections?: ConnectionRelay;
 };
 
-const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 /** The largest request body either listener takes. */
 export const MAX_BODY = 1024 * 1024;
 /** How long either listener waits for an answer, where Bun's own limit is 10 s; a connection's may take over two minutes. */
 export const ANSWER_SEC = 180;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
-
-const rpcRequest = z.object({
-  jsonrpc: z.literal("2.0"),
-  id: z.union([z.string().max(128), z.number()]).optional(),
-  method: z.string().max(128),
-  params: z.record(z.string(), z.unknown()).optional(),
-});
-
-type RpcId = string | number | null;
-const rpcError = (id: RpcId, code: number, message: string) => ({
-  jsonrpc: "2.0" as const,
-  id,
-  error: { code, message },
-});
-const rpcResult = (id: RpcId, result: unknown) => ({ jsonrpc: "2.0" as const, id, result });
 
 /** The text of an error that came without one: its code and message, never empty. */
 function refusalText(tool: string, error: ErrorInfo | undefined): string {
@@ -154,6 +139,9 @@ const REFUSAL_LOG_MS = 10_000;
 /** Where a process reaches one of its connections servers. */
 const CONNECTION_PATH = /^\/connections\/([A-Za-z0-9_-]{1,64})$/;
 
+/** Under it the tools of NanoBots' runs are, which know their callers by tokens of their own. */
+const RUN_PATH = "/run/";
+
 /** Forwarded calls one process may have waiting on the cloud at once. */
 const MAX_IN_FLIGHT = 8;
 
@@ -176,6 +164,7 @@ export class McpServer {
   private refusalLogged = new Map<string, number>();
   private inFlight = new Map<string, number>();
   private hookHandler: HookHandler | undefined;
+  private runHandler: ((req: Request, path: string) => Promise<Response>) | undefined;
   private observers: CallObserver[] = [];
   private readonly log: Logger;
 
@@ -200,6 +189,11 @@ export class McpServer {
   /** Where a turn reaches its connections server `name`. */
   connectionUrl(name: string): string {
     return `http://127.0.0.1:${this.port}/connections/${name}`;
+  }
+
+  /** Where a NanoBot's run reaches what `onRun` answers at `path`. */
+  runUrl(path: string): string {
+    return `http://127.0.0.1:${this.port}${RUN_PATH}${path}`;
   }
 
   /** The address the server is bound to. */
@@ -241,6 +235,11 @@ export class McpServer {
 
   onHook(handler: HookHandler): void {
     this.hookHandler = handler;
+  }
+
+  /** Answers what NanoBots' runs ask over loopback TCP; `handler` checks who asks. */
+  onRun(handler: (req: Request, path: string) => Promise<Response>): void {
+    this.runHandler = handler;
   }
 
   /** Sees every answered tool call, after it is answered. */
@@ -328,7 +327,7 @@ export class McpServer {
           id: 1,
           method: "initialize",
           params: {
-            protocolVersion: SUPPORTED_VERSIONS[0],
+            protocolVersion: MCP_VERSION,
             capabilities: {},
             clientInfo: { name: "devpit-node-check", version: "1" },
           },
@@ -375,13 +374,17 @@ export class McpServer {
       }
       return this.hook(req, url.pathname);
     }
+    if (url.pathname.startsWith(RUN_PATH) && this.runHandler && via === "tcp") {
+      const answer = await this.runHandler(req, url.pathname.slice(RUN_PATH.length));
+      if (answer.status === 401) this.refused("not the token of a NanoBot's run");
+      return answer;
+    }
     const connection = CONNECTION_PATH.exec(url.pathname)?.[1];
     if (url.pathname !== "/mcp" && !connection) return new Response("not found", { status: 404 });
     if (req.method !== "POST") {
       return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
     }
-    const auth = req.headers.get("authorization") ?? "";
-    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const token = bearerOf(req);
     const granted = token ? this.grants.get(token) : undefined;
     const identity =
       granted && (granted.category === "session") === (via === "unix") ? granted : undefined;
@@ -495,17 +498,11 @@ export class McpServer {
   }
 
   private welcome(params: Record<string, unknown>, name: string, title: string) {
-    const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
-    return {
-      protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name, title, version: this.options.version },
-    };
+    return rpcWelcome(params, { name, title, version: this.options.version });
   }
 
   private bearer(req: Request): ProcessIdentity | undefined {
-    const auth = req.headers.get("authorization") ?? "";
-    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const token = bearerOf(req);
     const identity = token ? this.grants.get(token) : undefined;
     return identity ? { ...identity } : undefined;
   }

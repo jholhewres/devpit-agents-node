@@ -133,6 +133,9 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(cloud.authorizations).toContain(`Bearer ${TOKEN}`);
     expect(JSON.stringify(hello)).not.toContain(TOKEN);
     expect(hello.capabilities).toContain("turn.once");
+    expect(hello.capabilities).toContain("nanobots.services");
+    // This one does not say whom it is logged in to, so whether it searches is not known.
+    expect(hello.capabilities).not.toContain("nanobots.web");
     const settings = await cloud.waitFor("settings.state", () => true, 10_000);
     expect(settings.settings.name).toBe("e2e-box");
     expect(settings.settings.allowList.folders).toEqual([work]);

@@ -357,14 +357,34 @@ const said = (...texts: string[]): ConnectionAnswer => ({
   result: { content: texts.map((text) => ({ type: "text", text })), isError: true },
 });
 
-/** A tool's answer as its process reads it: what others wrote is marked as data. */
+/**
+ * A tool's answer as its process reads it: what others wrote is marked as data.
+ * With `textMax` it is text alone, and no more of it than that.
+ */
 function marked(
   raw: Record<string, unknown>,
   source: string,
+  textMax?: number,
 ): { failed: boolean; answer: ConnectionAnswer } {
   const read = callResult.safeParse(raw);
   if (!read.success) return { failed: true, answer: said("The service's answer cannot be read.") };
   const { content, structuredContent, isError } = read.data;
+  if (textMax !== undefined) {
+    const all = content
+      .map((part) => (typeof part.text === "string" ? part.text : `[${part.type} left out]`))
+      .concat(content.length ? [] : JSON.stringify(structuredContent ?? {}))
+      .join("\n");
+    const text = all.length > textMax ? `${all.slice(0, textMax)}\n[cut: there was more]` : all;
+    return {
+      failed: isError === true,
+      answer: {
+        result: {
+          content: [{ type: "text", text: markData(text, source) }],
+          isError: isError === true,
+        },
+      },
+    };
+  }
   const parts = content.map((part) => {
     if ((part.type === "image" || part.type === "audio") && typeof part.data === "string")
       return { type: part.type, data: part.data, mimeType: String(part.mimeType ?? "") };
@@ -395,6 +415,8 @@ export class ConnectionRelay {
       cloud: string;
       version: string;
       permit: (call: WantedCall) => Promise<Permit>;
+      /** How much of an answer a process is given, which is then text alone; all of it without this. */
+      textMax?: number;
       logger?: Logger;
       fetch?: typeof fetch;
       timeoutMs?: number;
@@ -500,7 +522,11 @@ export class ConnectionRelay {
           return said(`${tool} did not run.`);
         }
       }
-      const { failed, answer } = marked(await line.call(tool, args), `${name}:${tool}`);
+      const { failed, answer } = marked(
+        await line.call(tool, args),
+        `${name}:${tool}`,
+        this.options.textMax,
+      );
       record(failed ? "failed" : "ok", connection ? { connection } : {});
       return answer;
     } catch (error) {

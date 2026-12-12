@@ -71,7 +71,7 @@ export class DevpitNode {
   private disconnectListeners: (() => void)[] = [];
   private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
-  private features = new Set<string>();
+  private features = new Map<string, () => boolean>();
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
@@ -173,9 +173,9 @@ export class DevpitNode {
     this.welcomeListeners.push(listener);
   }
 
-  /** Has the next `hello` say that this node does `capability`; set before it starts. */
-  announce(capability: string): void {
-    this.features.add(capability);
+  /** Has each `hello` from the next say that this node does `capability`, while `when` holds. */
+  announce(capability: string, when: () => boolean = () => true): void {
+    this.features.set(capability, when);
   }
 
   /** Calls back each time a welcomed connection is lost. */
@@ -347,7 +347,8 @@ export class DevpitNode {
   }
 
   private capabilities(): string[] {
-    const caps: string[] = ["mcp", "session.resume", "session.idle_close", ...this.features];
+    const caps: string[] = ["mcp", "session.resume", "session.idle_close"];
+    for (const [capability, when] of this.features) if (when()) caps.push(capability);
     if (this.detected.tmux.installed) caps.push("tmux");
     for (const cli of this.detected.clis) if (cli.installed) caps.push(cli.name);
     return caps;

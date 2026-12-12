@@ -30,6 +30,7 @@ import {
   RanTurns,
   Repositories,
   Resources,
+  RunTools,
   SecretStore,
   Sessions,
   SettingSources,
@@ -271,9 +272,17 @@ export async function features(
     clock,
     runDir: nanobotsDir,
     claudeBin,
+    tools: new RunTools({
+      mcp,
+      cloud: cloudEndpoint(credentials.cloud).http,
+      version: VERSION,
+      logger,
+    }),
     env: ctx.env,
     logger,
   });
+  node.announce("nanobots.services");
+  node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
   // The cloud lets a turn wait only for a node that can say whether it ran here.
   if (await ran.load()) node.announce("turn.once");
