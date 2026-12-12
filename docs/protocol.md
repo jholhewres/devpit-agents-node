@@ -167,12 +167,14 @@ in each; what waited 5 minutes moves up one class, never among the operator's.
 The last turn place (of 2 or more) and session place (of 4 or more) are kept
 for the operator. `turn.cancel` and `session.stop` take out what waits. A
 dropped connection drops the turns that wait, without a word: the cloud sends
-them again. Sessions that wait stay, up to an hour. Everything the node checks
+them again. Sessions that wait stay, up to an hour, and so do NanoBots, of which
+the cloud is told nothing until they end. Everything the node checks
 at a start is checked when it leaves the queue.
 
 Refused with `limit`: what does not fit while the cloud does not know `queue`,
-and what is past the queue's size (100 entries, 20 of them the operator's) or a
-session's hour.
+what is past the queue's size (100 entries, 20 of them the operator's) or that
+hour, and a turn that waits when the operator's own message to the same agent
+comes: send it again.
 
 ## Pairing (ADR-0011)
 

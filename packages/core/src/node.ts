@@ -334,6 +334,14 @@ export class DevpitNode {
       version: message.version,
       fields: Object.keys(message.settings).join(","),
     });
+    const { ceiling } = this.settings;
+    const asked = Object.entries(message.settings.limits ?? {}) as [keyof Limits, number][];
+    const over = asked.filter(([limit, value]) => value > ceiling[limit]);
+    if (applied && over.length)
+      this.log.warn("the cloud asked for more than this computer's limits: they hold", {
+        asked: over.map(([limit, value]) => `${limit} ${value}`).join(", "),
+        hold: over.map(([limit]) => `${limit} ${ceiling[limit]}`).join(", "),
+      });
     this.sendSettings(message.id);
   }
 

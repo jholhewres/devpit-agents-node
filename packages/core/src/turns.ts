@@ -130,6 +130,7 @@ export function turnOf(runDir: string): (args: string[]) => boolean {
 
 type Running = {
   agentId: string;
+  priority: WorkPriority;
   /** Its place among what the node runs, and its CLI's processes; none while it waits for one. */
   work?: Work;
   /** The CLI session it resumes, held so no other turn resumes it at once. */
@@ -137,6 +138,8 @@ type Running = {
   /** Its devpit MCP token, revoked the moment the turn is cancelled or lost. */
   token?: string;
   cancelled: boolean;
+  /** Taken out of the queue for what the operator asked of the same agent. */
+  passed?: boolean;
   timedOut: boolean;
   /** Ended because its CLI said nothing for this many minutes. */
   stalled?: number;
@@ -213,8 +216,6 @@ type TurnRestart = NonNullable<TurnDone["restarted"]>;
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
   private running = new Map<string, Running>();
-  private agents = new Set<string>();
-  private resumed = new Set<string>();
   private readonly log: Logger;
   private readonly clock: Clock;
   private readonly supervisor: Supervisor;
@@ -316,19 +317,6 @@ export class Turns {
       });
       return;
     }
-    if (this.agents.has(agent.id)) {
-      this.done(turnId, "error", started, {
-        error: { code: "busy", message: "This agent is already in a turn." },
-      });
-      return;
-    }
-    // Two CLIs resuming one CLI session at once would interleave its history.
-    if (agent.cliSessionId && this.resumed.has(agent.cliSessionId)) {
-      this.done(turnId, "error", started, {
-        error: { code: "busy", message: "This CLI session is already in a turn." },
-      });
-      return;
-    }
     if (agent.cli !== "claude") {
       this.done(turnId, "error", started, {
         error: {
@@ -342,9 +330,14 @@ export class Turns {
       error: { code: "cli_missing", message: "Claude Code is not installed on this node." },
     };
     if (!this.options.claudeBin()) return this.done(turnId, "error", started, missing);
+    const priority = turnPriority(message);
+    const held = this.heldBy(agent, priority);
+    if (held)
+      return this.done(turnId, "error", started, { error: { code: "busy", message: held } });
 
     const running: Running = {
       agentId: agent.id,
+      priority,
       cancelled: false,
       timedOut: false,
       heardAt: started,
@@ -352,13 +345,6 @@ export class Turns {
       ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
     };
     this.running.set(turnId, running);
-    if (running.resume) this.resumed.add(running.resume);
-    this.agents.add(agent.id);
-    const leave = () => {
-      if (running.resume) this.resumed.delete(running.resume);
-      this.running.delete(turnId);
-      this.agents.delete(agent.id);
-    };
     let seq = 0;
     const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
     const sendEvent = (full: TurnEvent) => {
@@ -366,7 +352,6 @@ export class Turns {
       const event = quietly(full);
       this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
     };
-    const priority = turnPriority(message);
     if (message.priority && message.priority !== priority)
       this.log.warn("the cloud asked for a higher priority than the turn's input has", {
         turnId,
@@ -392,9 +377,9 @@ export class Turns {
     // It may have waited: what it needs is looked for now.
     const bin = this.options.claudeBin();
     if (!work || !bin) {
-      const { lost, cancelled } = running;
+      const { lost, cancelled, passed } = running;
       await work?.close();
-      leave();
+      this.running.delete(turnId);
       if (lost) return;
       if (cancelled) return this.done(turnId, "cancelled", started);
       return this.done(
@@ -403,7 +388,14 @@ export class Turns {
         started,
         work
           ? missing
-          : { error: { code: "limit", message: "The node is running all it can for now." } },
+          : {
+              error: {
+                code: "limit",
+                message: passed
+                  ? "The operator's own message to this agent goes first."
+                  : "The node is running all it can for now.",
+              },
+            },
       );
     }
     running.work = work;
@@ -728,9 +720,28 @@ export class Turns {
       // The config holds resolved secrets: it lives only as long as the turn.
       await prepared?.dispose().catch(() => {});
       const lost = running.lost;
-      leave();
+      this.running.delete(turnId);
       if (!lost) finish?.();
     }
+  }
+
+  /**
+   * Why an agent cannot take another turn now; undefined when it can. One that
+   * only waits to start gives way to the operator: other agents' messages must
+   * not keep them from an agent that runs nothing.
+   */
+  private heldBy(agent: TurnStart["agent"], priority: WorkPriority): string | undefined {
+    for (const [turnId, other] of this.running) {
+      const same = other.agentId === agent.id;
+      // Two CLIs resuming one CLI session at once would interleave its history.
+      if (!same && !(agent.cliSessionId && other.resume === agent.cliSessionId)) continue;
+      const passes = priority === "operator" && other.priority !== "operator";
+      if (!passes || !this.supervisor.leave("turn", turnId))
+        return same ? "This agent is already in a turn." : "This CLI session is already in a turn.";
+      other.passed = true;
+      this.log.info("a turn that waited gives way to the operator's", { turnId });
+    }
+    return undefined;
   }
 
   cancel(turnId: string): void {

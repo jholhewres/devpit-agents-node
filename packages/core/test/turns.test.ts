@@ -185,6 +185,37 @@ describe("a full node", () => {
     expect(calls.trim().split("\n")).toHaveLength(1);
   });
 
+  test("abuse case: an agent's turn that waits does not keep the operator from that agent", async () => {
+    await full();
+    await node.settings.apply({ version: 2, settings: { limits: { maxTurns: 2 } } });
+    // The last place is the operator's: what another agent sent this one waits.
+    const same = { ...agent("a2"), cliSessionId: "prev-sess" };
+    cloud.send(start({ turnId: "peer", agent: same, source: "peer" }));
+    await queued("peer");
+    // Another agent's turn never passes it, nor does one for the CLI session it holds.
+    cloud.send(start({ turnId: "peer2", agent: agent("a2"), source: "peer" }));
+    cloud.send(start({ turnId: "peer3", agent: { ...same, id: "a3" }, source: "peer" }));
+    for (const turnId of ["peer2", "peer3"])
+      expect(await cloud.waitFor("turn.done", (m) => m.turnId === turnId)).toMatchObject({
+        error: { code: "busy" },
+      });
+    cloud.send(start({ turnId: "mine", agent: same }));
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "peer")).toMatchObject({
+      status: "error",
+      error: { code: "limit" },
+    });
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "mine")).toMatchObject({
+      status: "ok",
+    });
+    // One that runs is never passed.
+    cloud.send(start({ turnId: "late", agent: agent("a1") }));
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "late")).toMatchObject({
+      error: { code: "busy" },
+    });
+    const calls = await Bun.file(join(home.home, "claude.calls")).text();
+    expect(calls.trim().split("\n")).toHaveLength(2);
+  });
+
   test("a dropped connection drops what waits, without a word: the cloud sends it again", async () => {
     await full();
     cloud.send(start({ turnId: "next", agent: agent("a2") }));

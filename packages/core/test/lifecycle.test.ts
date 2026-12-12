@@ -225,6 +225,25 @@ describe.if(hasTmux)("a session that waits for a place", () => {
     );
   }, 40_000);
 
+  test("it holds only so much text while it waits", async () => {
+    await full();
+    const say = (id: string, size: number) =>
+      cloud.send({
+        v: 1,
+        type: "session.send",
+        id,
+        sessionId: "s2",
+        kind: "operator",
+        text: "x".repeat(size),
+      });
+    for (const id of ["m1", "m2"]) say(id, 30_000);
+    say("m3", 30_000);
+    expect((await cloud.waitFor("error", (m) => m.re === "m3")).code).toBe("queue_full");
+    say("m4", 1000);
+    await sleep(300);
+    expect(cloud.messages("error").map((m) => m.re)).toEqual(["m3"]);
+  }, 40_000);
+
   test("one that is stopped while it waits never starts, and says it ended", async () => {
     await full();
     cloud.send({ v: 1, type: "session.stop", sessionId: "s2" });
@@ -1011,7 +1030,7 @@ describe.if(hasTmux)("looking after sessions", () => {
   }, 30_000);
 
   test("ten idle sessions cost one question to tmux at a time, and no screen is read", async () => {
-    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 11 } } });
+    node.noteCeiling({ maxSessions: 11, maxTurns: 4, maxExtractions: 1 });
     // One more than it takes: the last place is kept for the operator.
     const ids = Array.from({ length: 10 }, (_, i) => `i${i}`);
     for (const id of ids) cloud.send(start({ id, sessionId: id }));

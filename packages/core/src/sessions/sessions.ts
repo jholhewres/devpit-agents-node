@@ -102,6 +102,10 @@ const IDLE_MINUTES = 30;
 const JUST_TYPED_MS = 2 * MINUTE_MS;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
+/** Characters of them held for one that waits to start: a hundred of those may wait. */
+const MAX_HELD = 64_000;
+/** Whose a session is in the queue, as the cloud says. */
+const classOf = (start: SessionStart) => start.priority ?? "agent";
 /**
  * Claude Code suggests a next prompt as grey text in an empty input, and an
  * Enter there sends it: in a session anyone drives from afar, a suggestion such
@@ -500,7 +504,7 @@ export class Sessions {
   /** It waits for a place: the cloud is told, and so is the node after this one. */
   private wait(s: Live, why: Waiting): void {
     const { sessionId } = s.start;
-    this.log.info("session waits to start", { sessionId, ...why });
+    this.log.info("session waits to start", { sessionId, priority: classOf(s.start), ...why });
     s.queued = why;
     this.report(s);
     const dir = join(this.options.sessionsDir, sessionId);
@@ -942,7 +946,7 @@ export class Sessions {
       kind: "session",
       id: start.sessionId,
       agentId: start.agentId,
-      priority: start.priority ?? "agent",
+      priority: classOf(start),
       size: JSON.stringify(start).length,
       ...(this.options.node.cloudCan("queue") ? { onWait: (why) => this.wait(live, why) } : {}),
     });
@@ -1172,6 +1176,8 @@ export class Sessions {
         agentId: start.agentId,
         folder,
         permission: level,
+        // As the cloud said: nothing on the node tells whose a session is.
+        priority: classOf(start),
       });
       this.options.onFolder?.(folder);
       this.watch();
@@ -1270,7 +1276,10 @@ export class Sessions {
     }
     const text = typedText(message.kind, message.text, message.from);
     if (s.state === "idle" && s.briefed && s.ready) await this.type(s, text);
-    else if (s.queue.length >= MAX_QUEUE) {
+    else if (
+      s.queue.length >= MAX_QUEUE ||
+      (s.queued && s.queue.join("").length + text.length > MAX_HELD)
+    ) {
       this.log.warn("session queue full; message refused", { sessionId: s.start.sessionId });
       this.options.node.sendError(
         { code: "queue_full", message: "The session already holds the most messages it may." },

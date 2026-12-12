@@ -8,10 +8,12 @@ import {
   Resources,
   SettingsStore,
   Supervisor,
+  silentLogger,
   turnPriority,
   type Waiting,
   type Work,
   type WorkKind,
+  writePrivateFile,
 } from "@devpit/node-core";
 import type { TurnStart, WorkPriority } from "@devpit/protocol";
 import { FakeTime } from "./fake-time.ts";
@@ -191,7 +193,7 @@ describe("what waits to start", () => {
     expect(refused.at(-1)).toBe("huge");
   });
 
-  test("what may not wait is refused; what is cancelled leaves; a session waits an hour at most", async () => {
+  test("what may not wait is refused; what is cancelled leaves; a session and a NanoBot wait an hour at most", async () => {
     limits = { turn: 1, session: 1, extraction: 1 };
     await ask("now");
     const no = { kind: "turn", id: "no", agentId: "x", priority: "operator", size: 1 } as const;
@@ -203,10 +205,11 @@ describe("what waits to start", () => {
     expect(refused).toEqual(["gone"]);
     await ask("s1", "agent", { kind: "session" });
     await ask("s2", "agent", { kind: "session" });
+    await ask("bot", "background", { kind: "extraction" });
     await ask("turn");
     expect(supervisor.waiting("agent")).toBe(2);
     await pass(61 * MINUTE);
-    expect(refused).toEqual(["gone", "s2"]);
+    expect(refused.toSorted()).toEqual(["bot", "gone", "s2"]);
     expect(supervisor.waiting("agent")).toBe(1);
   });
 });
@@ -243,6 +246,30 @@ describe("limits", () => {
     await ceilings.set("maxSessions", undefined);
     expect((await ceilings.get()).maxSessions).toBe(6);
     expect(ceilings.set("maxTurns", 65)).rejects.toThrow();
+    await home.cleanup();
+  });
+
+  test("a limit that cannot be read is the lowest, never the computer's own", async () => {
+    const home = await tempHome("dpn-limits-");
+    const path = nodePaths(home.home).ceilings;
+    const told: unknown[] = [];
+    const log = { ...silentLogger, warn: (_: string, more?: unknown) => told.push(more) };
+    const own = { maxSessions: 6, maxTurns: 3, maxExtractions: 2 };
+    const ceilings = new Ceilings(path, own, log);
+    expect(await ceilings.get()).toEqual(own);
+    expect(told).toEqual([]);
+    await writePrivateFile(path, '{"maxTurns": 2, "maxSessions": 0}');
+    const lowest = { maxSessions: 1, maxTurns: 2, maxExtractions: 2 };
+    expect(await ceilings.get()).toEqual(lowest);
+    expect(await ceilings.get()).toEqual(lowest);
+    expect(told).toEqual([{ path, limits: "maxSessions" }]);
+    for (const broken of ["{", "[]", "null", '"8"']) {
+      await writePrivateFile(path, broken);
+      expect(await ceilings.get()).toEqual({ maxSessions: 1, maxTurns: 1, maxExtractions: 1 });
+    }
+    // Setting one leaves the others as careful as they were, and the file whole.
+    await ceilings.set("maxTurns", 3);
+    expect(await ceilings.get()).toEqual({ maxSessions: 1, maxTurns: 3, maxExtractions: 1 });
     await home.cleanup();
   });
 

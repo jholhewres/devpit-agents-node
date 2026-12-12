@@ -190,8 +190,10 @@ within each:
   `operator`. The kept slot goes by the class it came with.
 - The queue holds 100 entries and 8 M characters, 20 of the entries kept for
   the operator. Past that the newest of the lowest class is refused with
-  `limit`, as every start past a limit is today. A session that waited an hour
-  is refused too.
+  `limit`, as every start past a limit is today. A session or a
+  NanoBot that waited an hour is refused too.
+- A turn that waits gives way to the operator's for the same agent: it ends with
+  `limit`, and the cloud sends it again.
 - Nothing is settled while it waits: allow-list, scope, permission ceiling and
   MCP approvals are checked when an entry leaves the queue, as if it had just
   arrived.

@@ -108,7 +108,7 @@ async function reportLocal(
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   const input = new TerminalInputConsent(ctx.paths.terminal);
-  const ceilings = new Ceilings(ctx.paths.ceilings);
+  const ceilings = new Ceilings(ctx.paths.ceilings, undefined, logger);
   const choices = async () => {
     node.noteCeiling(await ceilings.get());
     node.note({

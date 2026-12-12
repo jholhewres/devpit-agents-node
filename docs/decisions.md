@@ -1265,6 +1265,11 @@ ADRs in `docs/adr/`. Newest last.
     room. With busy processors only what the operator asked for starts.
   - NanoBots wait in the same queue, last, in place of the list they had of
     their own. They now count against the memory floor too.
+  - A turn that waits gives way to the operator's for the same agent or CLI
+    session: it ends with `limit` and the cloud sends it again. Without this a
+    peer's message held an agent that ran nothing.
+  - A limit set on the node that cannot be read counts as 1, not as the
+    computer's own.
   - What waits was checked when it came and is checked again when its turn
     comes: folder, scope and CLI.
   - A cloud that does not announce `queue` is refused with `limit` at once, as

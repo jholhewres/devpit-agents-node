@@ -50,12 +50,11 @@ export class SettingsStore {
   }
 
   /** The most this computer takes, set on the node only; the web's choice goes no higher. */
-  ceiling: Required<Limits> | undefined;
+  ceiling: Required<Limits> = DEFAULT_LIMITS;
 
   get limits(): Required<Limits> {
     const { ceiling } = this;
     const chosen = this.value.limits ?? {};
-    if (!ceiling) return { ...DEFAULT_LIMITS, ...chosen };
     const low = (limit: keyof Limits) => Math.min(ceiling[limit], chosen[limit] ?? ceiling[limit]);
     return {
       maxSessions: low("maxSessions"),
@@ -111,7 +110,7 @@ export class SettingsStore {
       clis: base.detected.clis,
       tmux: base.detected.tmux,
       allowList: { folders: base.folders, signed: false },
-      limits: { ...this.limits, ...(this.ceiling ? { ceiling: this.ceiling } : {}) },
+      limits: { ...this.limits, ceiling: this.ceiling },
       ...base.local,
     };
   }

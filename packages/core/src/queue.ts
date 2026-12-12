@@ -42,8 +42,12 @@ const OPERATOR_ENTRIES = 20;
 const MAX_SIZE = 8 * 1024 * 1024;
 /** After this long one goes a class up in the order, never among the operator's. */
 const AGES_MS = 5 * 60_000;
-/** A session that waited this long is refused: what asked for it has moved on. */
-const SESSION_WAITS_MS = 60 * 60_000;
+/**
+ * A session or a NanoBot that waited this long is refused. What asked for the
+ * session has moved on, and the cloud gives a run up some time after. A turn
+ * waits as long as the cloud lets it.
+ */
+const WAITS_MS = 60 * 60_000;
 
 /** What waits to start, in the order it will (docs/runtime.md). It starts nothing itself. */
 export class StartQueue {
@@ -94,7 +98,7 @@ export class StartQueue {
   /** Lets in what may start, first in order first; `room` is asked anew after each. */
   admit(now: number, room: () => Room): void {
     for (const entry of this.ordered(now)) {
-      if (entry.kind === "session" && now - entry.at >= SESSION_WAITS_MS) this.settle(entry, false);
+      if (entry.kind !== "turn" && now - entry.at >= WAITS_MS) this.settle(entry, false);
       else if (!this.reason(entry, room())) this.settle(entry, true);
     }
   }
