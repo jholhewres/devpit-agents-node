@@ -31,7 +31,7 @@ Measured on 2026-12-11 in a container with 1 CPU and 1 GB (Ubuntu 24.04, tmux
 | Operation | CPU |
 |---|---|
 | Starting `/bin/true` | 0.9 ms |
-| `tmux display-message`, one pane | 2.9 ms |
+| `tmux display-message`, one pane (as `list-panes` for one) | 2.9 ms |
 | `tmux capture-pane`, one pane | 3.6 ms |
 | `tmux list-panes -a`, 20 panes at once | 3.4 ms |
 | The same question to a tmux client kept open (control mode), in the node | 0.1 ms |
@@ -78,7 +78,7 @@ the core stays embeddable. It holds one record per thing that runs:
 | `owner` | The agent, and the task or session it works for |
 | `priority` | See below |
 | `state` | `queued`, `starting`, `running`, `ending`, `ended` |
-| `root` | pid and start time: together they name one process for good |
+| `root` | pid and start time: together they name one process until the computer restarts |
 | `since`, `activeAt` | When it came into its state; when it last did anything |
 | `use` | Memory and CPU of the root and all under it, as last measured |
 
@@ -86,38 +86,56 @@ Features ask it for a slot, start through it and end through it. They keep
 their own logic (what a prompt is, when a turn is over) and no process
 handling. Short commands (`tmux`, `git`, `--version`) are not records: they go
 through `exec`, which has a timeout and an output limit (built), at most 8 at
-once.
+once. tmux is not one of those 8: it has a lane of its own, below.
 
 ### Who may be ended, and how
 
 | Kind | Started as | Ended by |
 |---|---|---|
 | Session | A pane on the node's tmux server; outlives the node on purpose | `/exit` when idle, then SIGTERM, then SIGKILL, to its tree |
-| Turn, extraction | A process group of its own | SIGTERM to the group, SIGKILL after 5 s |
+| Turn, extraction | A process group of its own | SIGTERM to the group and all descendants, SIGKILL after 5 s |
 | Service | A process group of its own | The same, also after 10 idle minutes; started again on demand |
 
 A session's tree is the pane's process, all descendants, and what shares its
 terminal session, looked at before anything is asked to stop: a process whose
-parent ended is only found by having been seen. A program that had already
-left the tree by then, with a session of its own and no parent in it, is a
-daemon the operator started (a tmux server, a gpg agent). It is left running
-and named in the log.
+parent ended is only found by having been seen.
 
-A pid is never signalled on its number alone: its start time must match. The
-node never signals itself or pid 1.
+**What left the tree** by then, with a session of its own and no parent in it,
+may be a daemon the operator started (a tmux server, a gpg agent) or something
+an agent detached; the node cannot tell. It carries the session's id in its
+environment, so on Linux the node finds it, and why the session ends decides:
+
+- closed as done, idle or by the operator: it is left running, and the log and
+  `devpit-node status` name it;
+- ended because the node no longer allows it (folder taken off the allow-list,
+  ceiling lowered, another account, unpaired): it is ended too.
+
+macOS shows no other process's environment, so there only what was seen in the
+tree is known.
+
+**Whom a signal reaches.** A pid is never signalled on its number alone: its
+start time must match. A group outlives its leader, and the system gives no new
+process a pid that is still some group's id. So the group is the node's while
+its leader matches or is gone, and not when another process has the leader's
+pid. Who is in it is looked up before the first signal and again before
+SIGKILL. The node never signals itself or pid 1.
 
 ### After a crash
 
 `kill -9` on the node leaves tmux and its sessions, and the CLIs of turns.
 
 - **Sessions** are taken back from tmux at the next start (built).
-- **Turns and extractions** are ended at the next start, since nobody reads
-  their output any more. The supervisor writes each group's pid and start time
-  to `run/owned.json` (0600) before the CLI gets its input. For the moment
-  between the two, each child also carries an id of the node's home and of this
-  run in its environment; on Linux, start looks once among this account's
-  processes for the same home with another run. The home matters: the dev node
-  never ends production's turns. macOS has the file only.
+- **Turns, extractions and services** are ended at the next start, since nobody
+  reads their output any more. The supervisor writes each group's pid and start
+  time to `run/owned.json` (0600) before the CLI gets its input, with the id of
+  this boot: after a restart of the computer the file says nothing.
+- **Between the start of a CLI and that write** there is a moment. For it, the
+  CLIs of turns and extractions, never sessions or tmux, carry an id of the
+  node's home and of this run in their environment. On Linux, start looks once
+  for one with the same home and another run, and ends its group only if it
+  leads that group and is the CLI the node starts: what merely inherited the
+  id is left alone. The home matters, so the dev node never ends production's
+  turns. macOS has the file only.
 - **What they left on disk** (MCP configs with tokens, terminal pipes, hook
   files) is removed at start (partly built).
 
@@ -133,10 +151,12 @@ load tests show one session starving the others.
 
 ## Limits and the queue
 
-Defaults come from the computer, until the operator sets their own in the web
-(`limits`, which gains `maxExtractions`):
+The computer sets a ceiling for each limit. The web may choose less (`limits`,
+which gains `maxExtractions`, 1 to 8) and never more: the lower of the two
+applies. Only the node raises a ceiling, with `devpit-node config set`, as with
+permissions: a cloud that was broken into cannot make this computer run 64 CLIs.
 
-| Limit | Default | 2 cores, 2 GB | 12 cores, 32 GB |
+| Limit | Ceiling, and the default | 2 cores, 2 GB | 12 cores, 32 GB |
 |---|---|---|---|
 | Sessions | the lower of 2 per core and 1 per 600 MB past the first 2 GB; 2 to 24 | 2 | 24 |
 | Turns | the lower of 1 per core and 1 per 2 GB; 1 to 8 | 1 | 8 |
@@ -149,6 +169,9 @@ memory some seconds after it starts, so each start holds back 400 MB for its
 first minute. Starting goes on again at 25% over the floor. The node never
 ends something that runs to make room.
 
+**Busy processor.** While the one-minute load is over 2 per core, only what the
+operator asked for starts.
+
 **Order.** What does not fit waits, in this order, first come first served
 within each:
 
@@ -157,44 +180,65 @@ within each:
 3. `schedule`
 4. `background`: NanoBots
 
-- Schedules and background work never take the last turn slot, so the operator
-  does not wait behind them. With a single slot there is nothing to keep back,
-  and the operator goes first in the queue.
-- What has waited 5 minutes moves up one class, but never into `operator`.
-- The queue holds 100 entries. Past that the newest of the lowest class is
-  refused with `limit`, as every start past a limit is today.
-- A lost connection clears queued turns, as it ends running ones: the cloud has
-  already failed them. Queued sessions stay.
+- The last turn slot is the operator's alone when there are 2 or more, and the
+  last session slot when there are 4 or more. Agents that write to each other
+  can fill the rest, not that one. Below that, the operator goes first in the
+  queue.
+- What has waited 5 minutes moves up one class in the order, never into
+  `operator`. The kept slot goes by the class it came with.
+- The queue holds 100 entries and 8 M characters, 20 of the entries kept for
+  the operator. Past that the newest of the lowest class is refused with
+  `limit`, as every start past a limit is today. A session that waited an hour
+  is refused too.
+- Nothing is settled while it waits: allow-list, scope, permission ceiling and
+  MCP approvals are checked when an entry leaves the queue, as if it had just
+  arrived.
+- A lost connection drops queued turns without a word: the cloud puts them back
+  in its own queue and sends them again under the same id. Running ones are
+  ended, as today. Queued sessions stay.
+- What is cancelled while it waits ends like a running one: `turn.done` with
+  `cancelled`, or `session.ended`.
 - The clock is the cloud's. The node queues what it was sent and schedules
   nothing itself; on reconnecting it takes one batch of scheduled turns.
 
-**On the wire** (since 1.2, to settle with the cloud): an optional `priority`
-on `turn.start` and `session.start`, taken from a turn's `input.source` when
-absent; `queued: {reason: "limit" | "memory", ahead}` on `session.state`, and a
-`queued` turn event.
+**On the wire** (since 1.2, agreed with the cloud):
+
+- `priority` on `turn.start` and `session.start`. The node reads a turn's class
+  from its `input.source`, where a delegated turn (source `operator`, from an
+  agent) is `agent`; `priority` may only lower it, and a difference is logged.
+  A session has no source, so its `priority` is taken as sent, `agent` when
+  absent.
+- `queued: {reason: "limit" | "memory", ahead}` on `session.state`, and one
+  `queued` turn event per wait. Nothing else is sent about a turn until it
+  starts: the cloud counts its clocks from the first other event.
+- The cloud says it knows all this with `queue` in `welcome.capabilities`.
+  Without it, a start past a limit is refused with `limit`, as today.
 
 ## Events instead of polls
 
 | What | Today | Design |
 |---|---|---|
-| A pane ended | `tmux display-message` per session, every second | The pane's shell leaves a file in one watched folder; the sweep is the safety net |
+| A pane ended | `tmux list-panes` per session, every second | The pane's shell leaves a file in one watched folder. It is a hint: tmux is asked, and only its answer ends a session. The sweep is the safety net |
 | A permission prompt | `capture-pane` per working session, every second | The hook says so and the screen is read then; again each second only while it waits, as it may be answered at the terminal |
 | A prompt no hook announced | The same poll | The sweep shows a working session whose screen stood still for 3 s: it is read once |
 | The folder trust menu | The same poll | Read while starting only, until the first hook, at most 60 s |
 | Session idle or stalled too long | (card #3) | One date per record in the clock |
-| Operator's choices, allow-list | Files read every 2 and 5 s | One file watch on the node's home, with a sweep every 60 s |
+| Allow-list, permission ceiling | A `stat` every 2 s; a read every second | A file watch, and a `stat` of both every 2 s: a revocation always arrives |
+| Choices only shown on the web | 8 files read every 5 s | The file watch, and a read every 60 s |
+| Typing and Assistant answers allowed | Read on every use | The same: never from memory |
 | A watched terminal's output | `stat` every 50 ms | A file watch, joined for 50 ms or 4 KB; nothing when nobody watches |
 
 **The sweep** is one `list-panes -a` every 5 s while there are sessions. At 3.4
 ms it costs 0.07% of a core, the same for 1 session and for 24. With 20 working
 sessions, today's polls cost 13%.
 
-**When tmux does not answer.** All questions to it go through one lane: what is
-typed goes before what is read, and a sweep still waiting is not asked again. A
-question gives up after 10 s. From then on reads fail at once and the lane
+**When tmux does not answer.** All questions to it go through one lane, in this
+order: ending a session, typing, the node's own reads, then reads for the cloud.
+A sweep still waiting is not asked again, and a session has one `session.read`
+waiting at most; another gets `busy`. A question gives up after 10 s. From then on reads fail at once and the lane
 tries one question every 5 s until tmux answers; health says `tmux` is stuck
-meanwhile. No session is called lost because tmux was silent: today an unanswered
-question ends it.
+meanwhile. No session is called lost because tmux was silent: today an
+unanswered question ends it.
 
 If the lane ever costs too much, one client in control mode answers the same
 questions about 30 times cheaper. It is not used now: it adds a protocol to
@@ -271,7 +315,7 @@ permission and writes a JSONL transcript, at a pace the scenario sets.
 | Full disk | Running work goes on; new work is refused with the reason |
 | Cloud offline, then back with a batch | Bounded memory; one scheduled batch is taken |
 | `kill -9` on the node with sessions and turns | After the restart: sessions back, no turn's process left |
-| Schedules all at once | Order by class; the operator's turn goes first |
+| Schedules all at once, and agents writing to each other without end | Order by class; the operator's turn still starts at once |
 | Idle sessions | Closed at their limit, with no process left |
 | 24 simulated hours | Memory within its budget |
 
