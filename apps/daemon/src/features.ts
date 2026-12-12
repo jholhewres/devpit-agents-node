@@ -133,6 +133,7 @@ export async function features(
     keysPath: ctx.paths.approvalKeys,
     logger,
   });
+  node.announce("connections");
   const mcp = new McpServer({
     forward: forwardThrough(node.connection),
     version: VERSION,

@@ -21,7 +21,11 @@
 - The web is told what each session uses of memory and processor.
 - A devpit tool the cloud takes more than 10 seconds to answer is no longer cut
   off.
-- `devpit-node approvals`: the key your approvals are signed with.
+- Agents can use the services you connected on the web (Gmail, GitHub...), each
+  only those you gave it. Reading runs; anything that writes waits for your
+  approval, and the node checks the cloud's signature on it.
+- `devpit-node approvals`: the key your approvals are signed with, and
+  `trust-key` to take a new one.
 - Looking after idle sessions costs one question to tmux every 5 seconds,
   whatever their number.
 
