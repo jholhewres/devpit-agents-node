@@ -18,10 +18,10 @@ Security fixes, from an attack on the node.
   readable by you alone. A release refused before its download is recorded too.
 - On a Mac, `screen --open` no longer shows the page's one-use link in the list
   of running programs, where another account could take it.
-- What an edit would have a shell run is never hidden with the password before
-  it: `TOKEN=\"; program`, `TOKEN= program` and others like them showed as
-  `[hidden]` in the prompt. When the node cannot tell a password from what runs,
-  the edit is not drawn and the prompt says to read it in the session.
+- A permission prompt never hides a part of what it asks about. An edit or a
+  tool's arguments that may hold a secret are not shown in the web at all, as a
+  command already was: the prompt says to read them in the session. Before, what
+  runs could show as `[hidden]`, as if it were a password.
 - A permission prompt shows every character that cannot be seen, and odd spaces,
   as its code. An edit is drawn by what its tool does, and not at all when it
   also says something else. A line break that only one of the two texts ends with

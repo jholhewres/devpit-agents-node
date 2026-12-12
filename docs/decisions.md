@@ -1334,8 +1334,6 @@ ADRs in `docs/adr/`. Newest last.
     to decide on, so the reader is gone. Of 6,142 commands of a real session, 283
     would go without their text, most of them scripts that write code.
   - No agent may approve a command the operator was not shown.
-  - An edit or another tool's arguments still go with `[hidden]` in them: nothing
-    of those runs as it is read, and the hole shows.
   - A message is never typed while a prompt or a menu is on screen, whatever
     asked for it: its Enter would answer. It waits, and the log says so.
   - Of two calls that wait, a dialog that fits both is told as neither.
@@ -1437,9 +1435,6 @@ ADRs in `docs/adr/`. Newest last.
   - macOS has no way here to tell whose connection the page has, so there the
     one-use link goes to the browser in a 0600 file. Not tried on a Mac: no
     release for it yet.
-  - What an edit adds, takes away and leaves is told from its raw texts, and only
-    then are secrets hidden, line by line: compared after hiding, two different
-    lines that were both hidden read as one that did not change.
   - A turn is noted, on disk, right before its CLI is given the message, not when
     the CLI first speaks: between the two it may already act. The last 500 are
     kept with how each ended, and never what was said. The cloud sends again only
@@ -1449,20 +1444,19 @@ ADRs in `docs/adr/`. Newest last.
     to this process alone.
   - An edit that has the fields of two tools is not drawn. Whether the CLI drops
     the extra field was not checked; not drawing holds either way.
-  - An edit is drawn with a secret hidden in it only when that hides nothing a
-    shell could run by itself: one word with no blank or sign in it, in the same
-    word as the name (`TOKEN=x`), or one that looks too random to be a program. In
-    any other doubt the edit is not drawn and `cut` names its diff, so the
-    operator reads it in the session, as already with a command. A private key is
-    never drawn. Before, what to hide was told by reading quotes as a shell does,
-    and three readings each found another line that fooled it; a file's lines
-    before the edit are not known here, so no such reading can be right. Bash is
-    the judge of the rule: random lines are run with harmless programs, and each
-    that ran has to be read in what is drawn. Of 1,847 real edits 33 are not
-    drawn, most of them this masking's own tests.
-    Left: a password that is one plain word after a blank (`--token word`,
-    `TOKEN= word`) is told in an edit, as it may be a program; and a hidden word
-    given to a program that runs what it is given shows only as `[hidden]`.
+  - What the operator decides on is told whole or not at all: a command, an
+    edit, another tool's arguments, the path of a file. When any of it may be a
+    secret nothing of it goes, `cut` names the diff or the arguments, and the
+    operator reads them in the session. Edits and arguments went with `[hidden]`
+    in them until four security readings each found another way to have what runs
+    hidden as a secret, and no rule here can tell the two apart: the lines of a
+    file before the edit are not known, and so neither are its quotes. Now only
+    labels have `[hidden]` in them: what the session says a call is for, a
+    question, a summary. Of 1,851 real edits 138 are not drawn, many of them of
+    code about tokens; drawing more of them is for later.
+    What is left to get right is to find the secret, and a word too many is taken
+    for one. Bash checks that too: random passwords, quoted in every way it reads
+    back, put after names and flags; none of 115,000 was told.
     In commands, any word that looks
     random was not made a reason to withhold: ids and hashes are too common.
   - The node's own tools count among the 8 calls a process may have waiting:
