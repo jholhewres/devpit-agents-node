@@ -8,7 +8,12 @@ const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
 /** What this computer, or the container the node runs in, has to give. */
-export type Computer = { cores: number; totalBytes: number };
+export type Computer = {
+  cores: number;
+  totalBytes: number;
+  /** Those its load is spread over: the whole computer's, whatever a container has of them. */
+  loadCores?: number;
+};
 /** What it has free now. */
 export type Free = {
   availableBytes: number;
@@ -42,7 +47,8 @@ const number = (text: string | undefined): number | undefined => {
 };
 
 export function computer(): Computer {
-  let cores = availableParallelism();
+  const loadCores = availableParallelism();
+  let cores = loadCores;
   let totalBytes = totalmem();
   for (const group of groups()) {
     // `<quota> <period>`, or `max <period>` for none.
@@ -50,7 +56,7 @@ export function computer(): Computer {
     if (quota && period) cores = Math.min(cores, quota / period);
     totalBytes = Math.min(totalBytes, number(read(`${group}/memory.max`)) ?? totalBytes);
   }
-  return { cores: Math.max(1, Math.floor(cores)), totalBytes };
+  return { cores: Math.max(1, Math.floor(cores)), totalBytes, loadCores };
 }
 
 /** Free memory as Linux counts it, in the tightest of the groups the node is in. */
@@ -162,7 +168,9 @@ export class Resources {
     this.short = left < this.floorBytes * (this.short ? 1.25 : 1);
     return [
       ...(this.short ? (["memory"] as const) : []),
-      ...(this.free.load1 > BUSY_LOAD * this.total.cores ? (["load"] as const) : []),
+      ...(this.free.load1 > BUSY_LOAD * (this.total.loadCores ?? this.total.cores)
+        ? (["load"] as const)
+        : []),
     ];
   }
 }

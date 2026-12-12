@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import {
   Ceilings,
   Clock,
+  type Computer,
   ceilingOf,
+  computer,
   type Free,
   nodePaths,
   Resources,
@@ -175,6 +177,18 @@ describe("what waits to start", () => {
     free.load1 = 7;
     await pass(5000);
     expect(started).toEqual(["me", "a"]);
+  });
+
+  test("in a container the load is the whole computer's, spread over all it has", async () => {
+    const look = async () => ({ availableBytes: 16 * GB, load1: 8.5 });
+    const short = async (total: Computer) => {
+      const resources = new Resources(total, look);
+      await resources.refresh();
+      return resources.shortages;
+    };
+    expect(await short({ cores: 2, totalBytes: 8 * GB })).toEqual(["load"]);
+    expect(await short({ cores: 2, totalBytes: 8 * GB, loadCores: 12 })).toEqual([]);
+    expect(computer().loadCores).toBeGreaterThanOrEqual(computer().cores);
   });
 
   test("with the disk full nothing starts nor waits, the operator's included; what runs goes on", async () => {
