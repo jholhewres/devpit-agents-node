@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `devpit-node screen` (or `pair --screen`): a page on 127.0.0.1 to pair, change
+  this node's settings and see what stays on the computer.
+- `devpit-node config show|set`: the settings only this computer changes, in one
+  place, with the Claude Code profile agents use.
+- `devpit-node unpair`: revokes the node's token, deletes it and the key, and
+  ends its sessions.
+- The web is told the node's permission levels and what `doctor` finds.
+
 ## 0.2.0
 
 - The node runs as a service: your own on a desktop (`systemd --user`, started

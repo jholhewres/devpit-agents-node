@@ -226,6 +226,34 @@ describe("boundaries", () => {
     });
   });
 
+  test("settings.state may carry the node's levels, the Assistant's consent and its checks (since 1.2)", () => {
+    const state = messages.nodeToCloud["settings.state"];
+    const check = { id: "boot", ok: false, required: false, detail: "no", fix: "sudo loginctl x" };
+    const local = {
+      permissions: { default: "ask", ceiling: "auto" },
+      assistantAnswers: false,
+      checks: [check, { id: "git", ok: true, required: true }],
+    };
+    const decode = (more: object) =>
+      decodeNodeToCloud(
+        JSON.stringify({ ...state, settings: { ...state.settings, ...local, ...more } }),
+      );
+    expect(decode({})).toMatchObject({ ok: true, message: { settings: local } });
+    for (const bad of [
+      { checks: [{ ...check, id: "Not a slug" }] },
+      { checks: [{ ...check, fix: "a\nb" }] },
+      { checks: Array.from({ length: 17 }, () => check) },
+      { permissions: { default: "root", ceiling: "full" } },
+    ])
+      expect(decode(bad)).toMatchObject({ ok: false });
+    // None of it is the web's to change (ADR-0003).
+    const set = messages.cloudToNode["settings.set"];
+    for (const [key, value] of Object.entries(local))
+      expect(
+        decodeCloudToNode(JSON.stringify({ ...set, settings: { [key]: value } })),
+      ).toMatchObject({ ok: false });
+  });
+
   test("settings.state may say whether the web may type into terminals (since 1.2)", () => {
     const state = messages.nodeToCloud["settings.state"];
     for (const terminalInput of [true, false])

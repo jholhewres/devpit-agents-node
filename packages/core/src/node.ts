@@ -13,7 +13,7 @@ import type { Credentials } from "./credentials.ts";
 import { type Detected, detect as defaultDetect } from "./detect.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { NodePaths } from "./paths.ts";
-import { SettingsStore } from "./settings.ts";
+import { type LocalReport, SettingsStore } from "./settings.ts";
 import { writeRuntimeState } from "./state.ts";
 
 /** Handles one kind of cloud message; registered by the node's features. */
@@ -29,6 +29,8 @@ export type NodeOptions = {
   defaultName: string;
   logger?: Logger;
   detect?: () => Promise<Detected>;
+  /** What the CLIs are looked for and asked with; the process's own by default. */
+  env?: Record<string, string | undefined>;
   createSocket?: SocketFactory;
   healthEverySec?: number;
   backoff?: { baseMs: number; maxMs: number };
@@ -41,7 +43,7 @@ export class DevpitNode {
   readonly connection: Connection;
   readonly log: Logger;
   private detected: Detected = { clis: [], tmux: { installed: false } };
-  private terminalInput: boolean | undefined;
+  private local: LocalReport = {};
   private handlers = new Map<string, MessageHandler>();
   private counters = { sessions: () => 0, turns: () => 0 };
   private healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -105,7 +107,10 @@ export class DevpitNode {
 
   async start(): Promise<void> {
     await this.load();
-    this.detected = await (this.options.detect ?? (() => defaultDetect()))();
+    this.detected = await (
+      this.options.detect ??
+      (() => defaultDetect(this.options.env ? { env: this.options.env } : {}))
+    )();
     this.unwatch = this.allowList.watch(
       (change) => {
         // Local log only: which folders agents gained or lost.
@@ -195,19 +200,24 @@ export class DevpitNode {
       nodeVersion: this.options.version,
       detected: this.detected,
       folders: this.allowList.list(),
-      terminalInput: this.terminalInput,
+      local: this.local,
     });
   }
 
   /**
-   * Notes whether the web may type into live terminals, as last read from the
-   * operator's setting; a change goes out in settings.state, so the web shows
-   * the terminal read-only before anything is refused.
+   * Notes what the operator chose and the node found on this computer, as last
+   * read; a change goes out in settings.state. The web only shows it.
    */
-  noteTerminalInput(allowed: boolean): void {
-    if (this.terminalInput === allowed) return;
-    this.terminalInput = allowed;
+  note(report: LocalReport): void {
+    const next = { ...this.local, ...report };
+    if (Bun.deepEquals(next, this.local)) return;
+    this.local = next;
     if (this.connection.online) this.sendSettings();
+  }
+
+  /** So the web shows a terminal read-only before anything typed is refused. */
+  noteTerminalInput(allowed: boolean): void {
+    this.note({ terminalInput: allowed });
   }
 
   sendSettings(re?: string): void {

@@ -19,6 +19,12 @@ const stored = z.object({
 });
 type Stored = z.infer<typeof stored>;
 
+/** What is set or found on the node only, and shown on the web. */
+export type LocalReport = Pick<
+  NodeSettings,
+  "terminalInput" | "permissions" | "assistantAnswers" | "checks"
+>;
+
 /** The node's editable settings, versioned; the web changes them with settings.set. */
 export class SettingsStore {
   private value: Stored = { version: 0 };
@@ -83,7 +89,7 @@ export class SettingsStore {
     nodeVersion: string;
     detected: Detected;
     folders: string[];
-    terminalInput?: boolean | undefined;
+    local?: LocalReport;
   }): NodeSettings {
     return {
       name: this.value.name ?? base.defaultName,
@@ -95,7 +101,7 @@ export class SettingsStore {
       tmux: base.detected.tmux,
       allowList: { folders: base.folders, signed: false },
       limits: this.limits,
-      ...(base.terminalInput !== undefined ? { terminalInput: base.terminalInput } : {}),
+      ...base.local,
     };
   }
 }

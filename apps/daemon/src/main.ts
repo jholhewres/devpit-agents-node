@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 import { guardHook, NODE_ENVS, nodeEnv, postHook, runMcpProxy } from "@devpit/node-core";
+import { configCommand } from "./commands/config.ts";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
-import { pairCommand } from "./commands/pair.ts";
+import { pairCommand, unpairCommand } from "./commands/pair.ts";
 import { permissionsCommand } from "./commands/permissions.ts";
 import { runCommand } from "./commands/run.ts";
+import { screenCommand } from "./commands/screen.ts";
 import { secretsCommand } from "./commands/secrets.ts";
 import { commandFor, serviceCommand, systemServiceUser } from "./commands/service.ts";
 import { settingsCommand } from "./commands/settings.ts";
@@ -18,9 +20,16 @@ import { VERSION } from "./version.ts";
 const USAGE = `Usage: devpit-node [--env prod|dev] <command> [options]
 
 Commands:
-  pair [--code] [--cloud URL] [--name NAME] [--force]
+  pair [--cloud URL] [--name NAME] [--force] [--screen] [--open]
                                      Pair this computer with devpit Agents: shows a
-                                     code and a link to approve from any device
+                                     code and a link to approve from any device;
+                                     --screen also serves the local page, --open opens it
+  unpair                             Revoke this node's token, delete it and the key,
+                                     and end its sessions
+  screen [--port N] [--open]         A page on 127.0.0.1 with the pairing, this node's
+                                     settings and what stays on this computer
+  config [show [--json]|set KEY VALUE]
+                                     The settings only this computer changes, in one place
   run [--debug]                      Run the node in the foreground
   status [--json]                    Paired, running and connected
   doctor                             Check everything the node needs, with how to fix it
@@ -64,6 +73,9 @@ For dev the cloud must be named when pairing: --cloud ws://127.0.0.1:8787/node.
 
 const COMMANDS: Record<string, Command> = {
   pair: pairCommand,
+  unpair: unpairCommand,
+  screen: screenCommand,
+  config: configCommand,
   run: runCommand,
   status: statusCommand,
   doctor: doctorCommand,
@@ -78,7 +90,7 @@ const COMMANDS: Record<string, Command> = {
 };
 
 /** What would make a node of root's own. */
-const ROOTLESS = new Set(["run", "pair"]);
+const ROOTLESS = new Set(["run", "pair", "screen"]);
 
 export async function main(args: string[]): Promise<number> {
   const { argv, env } = takeEnvFlag(args);

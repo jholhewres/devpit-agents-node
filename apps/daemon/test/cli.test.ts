@@ -479,6 +479,41 @@ describe("run", () => {
     }
   });
 
+  test("the cloud is told the node's own choices and checks, and again when one changes", async () => {
+    const cloud = new FakeCloud();
+    await pairedHome(cloud.url);
+    await fakeBin(bin, "tmux", 'echo "tmux 3.4"');
+    const proc = Bun.spawn([process.execPath, main, "run"], {
+      env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+      stderr: "ignore",
+    });
+    try {
+      const first = await cloud.waitFor(
+        "settings.state",
+        (m) => m.settings.checks !== undefined,
+        15_000,
+      );
+      expect(first.settings).toMatchObject({
+        permissions: { default: "default", ceiling: "default" },
+        assistantAnswers: false,
+        terminalInput: false,
+      });
+      const ids = first.settings.checks?.map((c) => c.id) ?? [];
+      for (const id of ["git", "service", "memory"]) expect(ids).toContain(id);
+      expect(cli(["permissions", "ceiling", "auto"]).code).toBe(0);
+      expect(cli(["permissions", "assistant-answers", "allow"]).code).toBe(0);
+      await cloud.waitFor(
+        "settings.state",
+        (m) => m.settings.permissions?.ceiling === "auto" && m.settings.assistantAnswers === true,
+        10_000,
+      );
+    } finally {
+      proc.kill("SIGTERM");
+      await proc.exited;
+      cloud.stop();
+    }
+  }, 40_000);
+
   test("as a service it waits to be paired, then connects, and ends when the pairing changes", async () => {
     const cloud = new FakeCloud();
     const proc = Bun.spawn([process.execPath, main, "run", "--service"], {

@@ -38,3 +38,4 @@ export * from "./sessions/tmux.ts";
 export * from "./settings.ts";
 export * from "./state.ts";
 export * from "./turns.ts";
+export * from "./unpair.ts";

@@ -60,7 +60,16 @@ export async function createContext(
       );
   }
   const config = await loadConfig(paths.config);
-  return { env, nodeEnv: which, paths, config, out, err };
+  // The profile chosen on the node wins over the one its service or shell carries.
+  const profile = config.claudeConfigDir;
+  return {
+    env: profile ? { ...env, CLAUDE_CONFIG_DIR: profile } : env,
+    nodeEnv: which,
+    paths,
+    config,
+    out,
+    err,
+  };
 }
 
 export type Command = (args: string[], ctx: CommandContext) => Promise<number>;

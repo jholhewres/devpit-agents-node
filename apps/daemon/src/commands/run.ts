@@ -127,6 +127,7 @@ export const runCommand: Command = async (args, ctx) => {
     arch: nodeArch(),
     defaultName: ctx.config.name ?? defaultName(),
     logger,
+    env: ctx.env,
   });
   const stopFeatures = await features(node, ctx, logger);
   await node.start();

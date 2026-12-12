@@ -27,6 +27,7 @@ import {
   textOutcome,
   tmuxSocketFor,
 } from "@devpit/node-core";
+import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
 import { selfCommand } from "./install.ts";
 import { VERSION } from "./version.ts";
@@ -69,12 +70,38 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
   mcp.guard("agent_update", settings);
 }
 
-function anchoredBin(ctx: CommandContext): string | undefined {
+export function anchoredBin(ctx: CommandContext): string | undefined {
   if (ctx.config.anchored) return ctx.config.anchored;
   const onPath = Bun.which("anchored", { PATH: ctx.env.PATH ?? "" });
   if (onPath) return onPath;
   const fallback = join(ctx.env.HOME || homedir(), ".anchored", "bin", "anchored");
   return Bun.file(fallback).size > 0 ? fallback : undefined;
+}
+
+/** How often the operator's own choices are read again, and this computer is checked. */
+const CHOICES_MS = 5000;
+const CHECKS_MS = 5 * 60_000;
+
+/** Keeps the web told of what is chosen and found on this computer; returns how to stop. */
+async function reportLocal(node: DevpitNode, ctx: CommandContext): Promise<() => void> {
+  const permissions = new PermissionPolicy(ctx.paths.permissions);
+  const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
+  const input = new TerminalInputConsent(ctx.paths.terminal);
+  const choices = async () =>
+    node.note({
+      permissions: await permissions.get(),
+      assistantAnswers: await answers.allowed(),
+      terminalInput: await input.allowed(),
+    });
+  const checks = async () => node.note({ checks: await reportedChecks(ctx) });
+  await choices();
+  // Not waited for: systemd may take its time, and nothing here depends on it.
+  void checks().catch(() => {});
+  const timers = [
+    setInterval(() => void choices().catch(() => {}), CHOICES_MS),
+    setInterval(() => void checks().catch(() => {}), CHECKS_MS),
+  ];
+  return () => timers.forEach(clearInterval);
 }
 
 /** Starts the devpit MCP, memory and agent turns; returns how to stop them. */
@@ -158,6 +185,7 @@ export async function features(
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
+  const stopReporting = await reportLocal(node, ctx);
   const terminals = new Terminals({
     node,
     tmux,
@@ -171,6 +199,7 @@ export async function features(
   await terminals.reset();
 
   return async () => {
+    stopReporting();
     await terminals.closeAll();
     await sessions.detach();
     turns.stopAll();

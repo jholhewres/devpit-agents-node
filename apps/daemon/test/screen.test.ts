@@ -1,0 +1,410 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join } from "node:path";
+import { saveCredentials, saveNodeKey } from "@devpit/node-core";
+import { DATA_PLACES } from "@devpit/protocol";
+import { until } from "../../../packages/core/test/fake-cloud.ts";
+import { type CommandContext, createContext } from "../src/context.ts";
+import { uidInTable } from "../src/screen/peer.ts";
+import { type Screen, type ScreenOptions, startScreen } from "../src/screen/server.ts";
+
+const TOKEN = "tok_SECRET_q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2";
+const main = new URL("../src/main.ts", import.meta.url).pathname;
+
+let dir: string;
+let home: string;
+let cloud: ReturnType<typeof Bun.serve>;
+let approved: boolean;
+let grants: number;
+let revoked: { auth: string | null }[];
+let revokeStatus: number;
+let screen: Screen | undefined;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "devpit-screen-"));
+  home = join(dir, "node");
+  approved = false;
+  grants = 0;
+  revoked = [];
+  revokeStatus = 204;
+  cloud = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/node/revoke") {
+        revoked.push({ auth: req.headers.get("authorization") });
+        return new Response(null, { status: revokeStatus });
+      }
+      if (path === "/api/node/grants") grants++;
+      if (path === "/api/node/grants")
+        return Response.json({
+          grantId: "g1",
+          userCode: "WDJB-MJHT",
+          verificationUri: "http://127.0.0.1:5173/pair",
+          pollSecret: "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3",
+          interval: 1,
+          expiresIn: 60,
+        });
+      return Response.json(
+        approved
+          ? { status: "approved", nodeId: "n1", accountId: "acc1", token: TOKEN }
+          : { status: "pending" },
+      );
+    },
+  });
+});
+afterEach(async () => {
+  screen?.stop();
+  screen = undefined;
+  cloud.stop(true);
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** What the page is told. */
+type Shown = {
+  paired: boolean;
+  pairing?: { code?: string; error?: string };
+  settings: Record<string, unknown>;
+};
+
+const context = (): Promise<CommandContext> =>
+  createContext(
+    { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+    () => {},
+    () => {},
+    "dev",
+  );
+
+async function open(options: ScreenOptions = {}) {
+  const ctx = await context();
+  const opened = startScreen(ctx, options);
+  screen = opened;
+  const [base = "", token = ""] = opened.url.split("#");
+  const call = (path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    fetch(new URL(path, base), {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const state = async () => (await call("/api/state")).json() as Promise<Shown>;
+  const set = async (key: string, value: string) =>
+    (await call("/api/settings", { key, value })).json();
+  return { ctx, base, token, call, state, set };
+}
+
+async function paired() {
+  const ctx = await context();
+  await saveNodeKey(ctx.paths, { publicKey: "x", privateKeyPem: "PEM" });
+  await saveCredentials(ctx.paths, {
+    nodeId: "n1",
+    accountId: "acc1",
+    token: TOKEN,
+    cloud: `ws://127.0.0.1:${cloud.port}/node`,
+    pairedAt: "2026-12-11T00:00:00.000Z",
+  });
+}
+
+function cli(args: string[]) {
+  const proc = Bun.spawnSync([process.execPath, main, ...args], {
+    env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+    cwd: dir,
+  });
+  return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+}
+
+describe("the local screen", () => {
+  test("pairs: the code and link show, and an approval ends in a paired node", async () => {
+    const { call, state } = await open();
+    expect(await state()).toMatchObject({ env: "dev", paired: false, places: DATA_PLACES });
+    const started = Date.now();
+    expect(
+      await (await call("/api/pair", { cloud: `http://127.0.0.1:${cloud.port}` })).json(),
+    ).toEqual({ ok: true });
+    let shown = await state();
+    while (!shown.pairing?.code) shown = await state();
+    expect(shown.pairing).toMatchObject({ code: "WDJB-MJHT", uri: "http://127.0.0.1:5173/pair" });
+    approved = true;
+    while (!shown.paired) {
+      await Bun.sleep(100);
+      shown = await state();
+    }
+    expect(shown).toMatchObject({ nodeId: "n1" });
+    expect(shown.pairing).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    // What the page is told never holds the node's token or the poll secret.
+    expect(JSON.stringify(shown)).not.toContain("SECRET");
+    expect(JSON.stringify(shown)).not.toContain("q8Yk3l2Vw9sX0aB4");
+  }, 20_000);
+
+  test("a home the node cannot keep a key in is refused before any code is asked for", async () => {
+    await mkdir(join(dir, "shared"));
+    await chmod(join(dir, "shared"), 0o777);
+    home = join(dir, "shared", "node");
+    const { call, state } = await open();
+    await call("/api/pair", { cloud: `http://127.0.0.1:${cloud.port}` });
+    let shown = await state();
+    while (!shown.pairing?.error) shown = await state();
+    expect(shown.pairing.error).toContain("can be changed by other accounts");
+    expect(grants).toBe(0);
+  });
+
+  test("a pairing that fails says why, and one cancelled leaves nothing behind", async () => {
+    const { call, state } = await open();
+    await call("/api/pair", { cloud: "http://127.0.0.1:1" });
+    let shown = await state();
+    while (!shown.pairing?.error) shown = await state();
+    expect(shown.pairing?.error).toContain("Could not reach the cloud");
+    await call("/api/pair", { cloud: `http://127.0.0.1:${cloud.port}` });
+    while (!shown.pairing?.code) shown = await state();
+    await call("/api/pair/cancel", {});
+    approved = true;
+    await Bun.sleep(1500);
+    expect(await state()).toMatchObject({ paired: false });
+    expect((await state()).pairing).toBeUndefined();
+  }, 20_000);
+
+  test("edits each setting through the node's own stores, and the CLI shows the same", async () => {
+    const { set, state } = await open();
+    const work = join(dir, "work");
+    await mkdir(work);
+    expect(await set("folders.add", work)).toEqual({ ok: true });
+    expect(await set("permissions.ceiling", "auto")).toEqual({ ok: true });
+    expect(await set("permissions.default", "ask")).toEqual({ ok: true });
+    expect(await set("assistant-answers", "allow")).toEqual({ ok: true });
+    expect(await set("terminal-input", "allow")).toEqual({ ok: true });
+    expect(await set("setting-sources", "user")).toEqual({ ok: true });
+    expect(await set("mcp.cli-servers", "allow")).toEqual({ ok: true });
+    expect(await set("mcp.origins.add", "https://mcp.example.com/x")).toEqual({ ok: true });
+    expect(await set("claude-profile", join(dir, "profile"))).toMatchObject({ ok: true });
+    const { settings } = await state();
+    expect(settings).toMatchObject({
+      folders: [work],
+      "permissions.ceiling": "auto",
+      "permissions.default": "ask",
+      "assistant-answers": true,
+      "terminal-input": true,
+      "setting-sources": "user",
+      "mcp.cli-servers": true,
+      "mcp.origins": ["https://mcp.example.com"],
+      "claude-profile": join(dir, "profile"),
+    });
+    expect(JSON.parse(cli(["config", "show", "--json"]).out)).toEqual(settings);
+    // Agents then run with that profile, whatever the shell or the service carries.
+    expect((await context()).env.CLAUDE_CONFIG_DIR).toBe(join(dir, "profile"));
+    expect(await set("permissions.ceiling", "read-only")).toMatchObject({
+      ok: true,
+      note: expect.any(String),
+    });
+    expect((await state()).settings["permissions.default"]).toBe("read-only");
+    expect(await set("folders.remove", work)).toEqual({ ok: true });
+    expect((await state()).settings.folders).toEqual([]);
+  }, 20_000);
+
+  test("abuse case: a setting it does not know, or a value a store refuses, changes nothing", async () => {
+    const { set, call, state } = await open();
+    const before = (await state()).settings;
+    for (const [key, value] of [
+      ["constructor", "x"],
+      ["__proto__", "x"],
+      ["secrets.set", "x"],
+      ["mcp.commands.add", "sh -c evil"],
+      ["folders.add", "relative"],
+      ["folders.add", "/"],
+      ["folders.add", home],
+      ["permissions.ceiling", "root"],
+      ["permissions.default", "full"],
+      ["assistant-answers", "yes"],
+      ["claude-profile", "../x"],
+      ["mcp.origins.add", "file:///etc"],
+    ] as const)
+      expect(await set(key, value)).toMatchObject({ ok: false, reason: expect.any(String) });
+    expect((await call("/api/settings", { key: 1, value: [] })).status).toBe(400);
+    expect((await call("/api/settings", null)).status).toBe(400);
+    expect((await state()).settings).toEqual(before);
+  }, 20_000);
+
+  test("abuse case: without the token nothing is said or changed, and the page itself says nothing", async () => {
+    await paired();
+    const { base, token } = await open();
+    for (const authorization of [
+      "",
+      "Bearer ",
+      `Bearer ${token}x`,
+      token,
+      `Bearer ${"A".repeat(43)}`,
+    ]) {
+      for (const [path, method] of [
+        ["api/state", "GET"],
+        ["api/settings", "POST"],
+        ["api/unpair", "POST"],
+      ] as const) {
+        const r = await fetch(`${base}${path}`, { method, headers: { authorization } });
+        expect(r.status).toBe(401);
+        expect(await r.text()).toBe("");
+      }
+    }
+    // The token in the query, as a site might guess, is no token.
+    expect((await fetch(`${base}api/state?token=${token}`)).status).toBe(401);
+    const page = await fetch(base);
+    const html = await page.text();
+    expect(page.status).toBe(200);
+    for (const secret of [token, home, "n1", TOKEN]) expect(html).not.toContain(`"${secret}"`);
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(revoked).toEqual([]);
+    expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(true);
+  }, 20_000);
+
+  test("abuse case: a website that points its own name at 127.0.0.1 is refused, page included", async () => {
+    const { base, token } = await open();
+    for (const host of ["evil.example", `evil.example:${screen?.port}`, "127.0.0.1.evil.example"]) {
+      const headers = { host, authorization: `Bearer ${token}` };
+      expect((await fetch(base, { headers })).status).toBe(403);
+      expect((await fetch(`${base}api/state`, { headers })).status).toBe(403);
+    }
+    expect(
+      (
+        await fetch(`${base}api/state`, {
+          headers: { host: "localhost:9", authorization: `Bearer ${token}` },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  test.if(process.platform === "linux")(
+    "abuse case: another account's program is refused even with the token",
+    async () => {
+      const other = (process.getuid?.() ?? 0) + 1;
+      const first = await open({ peer: async () => other });
+      expect((await first.call("/api/state")).status).toBe(403);
+      expect((await fetch(first.base)).status).toBe(403);
+      screen?.stop();
+      const unknown = await open({ peer: async () => undefined });
+      expect((await unknown.call("/api/state")).status).toBe(403);
+      screen?.stop();
+      // Who ran sudo, whose browser or ssh tunnel it is.
+      const sudo = await open({ peer: async () => other, alsoUids: [other] });
+      expect((await sudo.call("/api/state")).status).toBe(200);
+    },
+  );
+
+  test("the account of a connection is read from its own live row only", () => {
+    const row = (local: string, remote: string, state: string, uid: number) =>
+      `   1: ${local} ${remote} ${state} 00000000:00000000 00:00000000 00000000  ${uid}        0 12345 1`;
+    const table = [
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      row("0100007F:1F90", "0100007F:C350", "01", 1),
+      row("0100007F:C350", "0100007F:1F90", "06", 0),
+      row("0200007F:C350", "0100007F:1F90", "01", 2),
+      row("0100007F:C350", "0100007F:1F90", "01", 1001),
+    ].join("\n");
+    expect(uidInTable(table, 50_000, 8080)).toBe(1001);
+    expect(uidInTable(table, 50_001, 8080)).toBeUndefined();
+    expect(uidInTable("", 50_000, 8080)).toBeUndefined();
+    const mapped = "0000000000000000FFFF00000100007F";
+    expect(uidInTable(row(`${mapped}:C350`, `${mapped}:1F90`, "01", 7), 50_000, 8080)).toBe(7);
+  });
+
+  test("it listens on 127.0.0.1 only", async () => {
+    await open();
+    const outside = Object.values(networkInterfaces())
+      .flat()
+      .filter((i) => i && !i.internal && i.family === "IPv4")
+      .map((i) => i?.address);
+    for (const address of outside)
+      await expect(
+        fetch(`http://${address}:${screen?.port}/`, { signal: AbortSignal.timeout(2000) }),
+      ).rejects.toThrow();
+  }, 20_000);
+
+  test("it closes by itself when no page uses it", async () => {
+    const { base } = await open({ idleMs: 200 });
+    await screen?.closed;
+    await expect(fetch(base)).rejects.toThrow();
+  });
+});
+
+describe("unpair", () => {
+  test("revokes the token with the cloud, then deletes it and the key", async () => {
+    await paired();
+    const { call, state } = await open();
+    expect(await (await call("/api/unpair", {})).json()).toEqual({ ok: true, revoked: true });
+    expect(revoked).toEqual([{ auth: `Bearer ${TOKEN}` }]);
+    for (const file of ["credentials.json", "node-key.pem"])
+      expect(await Bun.file(join(home, file)).exists()).toBe(false);
+    expect((await state()).paired).toBe(false);
+    expect(await (await call("/api/unpair", {})).json()).toMatchObject({ ok: false });
+  });
+
+  test("a cloud that cannot revoke it, or is gone, never keeps the node paired; the operator is told", async () => {
+    await paired();
+    revokeStatus = 429;
+    const ctx = await context();
+    const { unpairNode } = await import("../src/pairing.ts");
+    expect(await unpairNode(ctx)).toMatchObject({
+      revoked: false,
+      reason: "the cloud answered 429",
+    });
+    expect(await Bun.file(join(home, "credentials.json")).exists()).toBe(false);
+    await paired();
+    cloud.stop(true);
+    const r = cli(["--env", "dev", "unpair"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Unpaired (node n1)");
+    expect(r.err).toContain("could not be reached");
+    expect(r.out + r.err).not.toContain("SECRET");
+    expect(cli(["--env", "dev", "unpair"]).code).toBe(1);
+  }, 20_000);
+});
+
+describe("config and pair --screen", () => {
+  test("config set takes a folder relative to the shell, and refuses with the reason", async () => {
+    await mkdir(join(dir, "app"));
+    expect(cli(["config", "set", "folders.add", "app"]).code).toBe(0);
+    expect(cli(["config", "show"]).out).toContain(join(dir, "app"));
+    const refused = cli(["config", "set", "permissions.default", "full"]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("cannot go past the ceiling");
+    expect(cli(["config", "set", "nothing", "x"]).err).toContain("folders.add");
+    expect(cli(["config", "set"]).code).toBe(2);
+  }, 20_000);
+
+  test("pair --screen prints the code and the page's link, and serves the same pairing", async () => {
+    const proc = Bun.spawn(
+      [
+        process.execPath,
+        main,
+        "--env",
+        "dev",
+        "pair",
+        "--screen",
+        "--cloud",
+        `http://127.0.0.1:${cloud.port}`,
+      ],
+      {
+        env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    let out = "";
+    void (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of proc.stdout) out += decoder.decode(chunk);
+    })();
+    await until(() => out.includes("WDJB-MJHT"), 10_000);
+    const url = /http:\/\/127\.0\.0\.1:\d+\/#\S+/.exec(out)?.[0] ?? "";
+    const [base = "", token = ""] = url.split("#");
+    const r = await fetch(`${base}api/state`, { headers: { authorization: `Bearer ${token}` } });
+    expect(((await r.json()) as Shown).pairing?.code).toBe("WDJB-MJHT");
+    approved = true;
+    await until(() => out.includes("Paired as node n1."), 10_000);
+    expect(out).not.toContain("SECRET");
+    expect(JSON.parse(await readFile(join(home, "credentials.json"), "utf8")).nodeId).toBe("n1");
+    proc.kill("SIGINT");
+    expect(await proc.exited).toBe(0);
+  }, 30_000);
+});

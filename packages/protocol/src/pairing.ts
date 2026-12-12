@@ -12,6 +12,8 @@ import { nodeArch, nodeOs } from "./handshake.ts";
 export const PAIRING_PATHS = {
   grants: "/api/node/grants",
   poll: "/api/node/grants/poll",
+  /** The node gives up its own token (its Bearer, an empty body): 204, or 401 when it was already refused. */
+  revoke: "/api/node/revoke",
 } as const;
 
 /** Path of the node WebSocket on the cloud. */

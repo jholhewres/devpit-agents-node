@@ -158,6 +158,22 @@ leave the computer.
 
 ## Settings
 
+Everything only this computer decides is in one place, in the terminal or on a
+local page:
+
+```
+devpit-node config show
+devpit-node config set folders.add ~/code/app
+devpit-node config set permissions.ceiling auto
+devpit-node screen --open     # or: devpit-node pair --screen
+devpit-node unpair            # revokes the token and deletes it and the key
+```
+
+The page listens on 127.0.0.1 only and needs the token in its link, new each
+time. It shows the pairing, edits the settings and lists what stays on the
+computer and what devpit Agents keeps. On a server, reach it with
+`ssh -L 8790:127.0.0.1:8790 HOST` and `devpit-node screen --port 8790`.
+
 ### MCP servers from a profile
 
 MCP profiles are edited on the web. The node still decides what runs on the

@@ -976,3 +976,20 @@ ADRs in `docs/adr/`. Newest last.
 - 2026-12-11 · A permission prompt could get two ids when the screen poll and a
   hook read it at once, and an answer to the first was refused as closed. The
   read now decides with nothing awaited in between.
+- 2026-12-11 · Pairing and the local page (board card #2). Decided without
+  asking, as the safest option:
+  - The page is served only while `screen` or `pair --screen` runs, never by
+    the service: no port is open the rest of the time.
+  - Its token is after the `#` of the link, so it is in no request line, log
+    or referrer, and it goes in a header, so a website cannot use it through
+    the browser. The Host must be this computer's, against DNS rebinding.
+  - On Linux the connection's account is read from the kernel's socket table:
+    only this one, root, and who ran sudo. The link shows in `ps` when a
+    browser is opened with it, so the token alone is not enough between
+    accounts. Elsewhere only the token guards it.
+  - An agent's process runs as the same account and could run the CLI itself:
+    the page gives it nothing it did not have.
+  - stdio MCP commands and secrets are added in the terminal only; the page
+    lists and removes the commands, and shows secret names.
+  - Unpairing never waits on the cloud: a token it could not revoke is still
+    deleted here, and the operator is told to revoke it on the web.

@@ -46,6 +46,19 @@ export const editableSettings = z.object({
   limits: limits.partial().optional(),
 });
 
+/** One thing the node needs on its computer, as `devpit-node doctor` finds it. */
+export const nodeCheck = z.object({
+  /** `git`, `service`, `boot`, `memory`; others may come. */
+  id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+  ok: z.boolean(),
+  /** The node does not work without it; otherwise it only warns. */
+  required: z.boolean(),
+  detail: label(200).optional(),
+  /** What fixes it there, to show and copy: never run from the cloud. */
+  fix: label(300).optional(),
+});
+export type NodeCheck = z.infer<typeof nodeCheck>;
+
 export const nodeSettings = z.object({
   name: name(64),
   networkMode: z.enum(["relay", "direct"]),
@@ -62,6 +75,12 @@ export const nodeSettings = z.object({
   limits,
   /** Since 1.2: whether the web may type into live terminals; set on the node only. */
   terminalInput: z.boolean().optional(),
+  /** Since 1.2: the levels sessions run at by default and at most; set on the node only. */
+  permissions: z.object({ default: permissionLevel, ceiling: permissionLevel }).optional(),
+  /** Since 1.2: whether the Assistant may answer permission prompts; set on the node only. */
+  assistantAnswers: z.boolean().optional(),
+  /** Since 1.2: what the node checked of its computer beyond the CLIs, tmux and folders. */
+  checks: z.array(nodeCheck).max(16).optional(),
 });
 
 /** Cloud → node: a settings change made on the web. Applied when `version` is newer. */

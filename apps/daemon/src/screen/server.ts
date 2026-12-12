@@ -1,0 +1,207 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { DATA_PLACES } from "@devpit/protocol";
+import { readStatus } from "../commands/status.ts";
+import type { CommandContext } from "../context.ts";
+import { readLocalState } from "../local.ts";
+import { changeSetting, readSettings } from "../local-settings.ts";
+import { pairNode, unpairNode } from "../pairing.ts";
+import { VERSION } from "../version.ts";
+import pageText from "./page.html" with { type: "text" };
+import { peerUid } from "./peer.ts";
+
+const PAGE = pageText as unknown as string;
+/** Closed by itself when no page has asked for anything this long. */
+const IDLE_MS = 15 * 60_000;
+
+/** A request no page of this node makes. */
+class BadRequest extends Error {}
+
+/** A text field of a request's body. */
+function field(body: unknown, name: string): string | undefined {
+  const value: unknown = body && typeof body === "object" ? Reflect.get(body, name) : undefined;
+  if (value !== undefined && (typeof value !== "string" || value.length > 4096))
+    throw new BadRequest();
+  return value;
+}
+
+type Pairing = { code?: string; uri?: string; expiresAt?: number; error?: string };
+
+export type Screen = {
+  /** With the token after the `#`. */
+  url: string;
+  port: number;
+  /** Resolves when it stops, by `stop` or for lack of use. */
+  closed: Promise<void>;
+  /** Starts pairing, as the page's button does. */
+  pair(options?: { cloud?: string | undefined; name?: string | undefined }): void;
+  stop(): void;
+};
+
+export type ScreenOptions = {
+  port?: number;
+  idleMs?: number;
+  /** Accounts besides this one and root whose programs may connect. */
+  alsoUids?: number[];
+  peer?: typeof peerUid;
+  onCode?: (code: string, uri: string) => void;
+  onPaired?: (nodeId: string) => void;
+  onPairError?: (message: string) => void;
+};
+
+/**
+ * The node's own page, on 127.0.0.1 only. Every answer that says or changes
+ * anything needs the token of the link, new each time; a request must name
+ * this computer as its host, so a website cannot reach it under a name of its
+ * own; and on Linux the connection must come from this account, as the kernel
+ * says, so another one on the computer gains nothing from seeing the link.
+ */
+export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): Screen {
+  const token = randomBytes(32).toString("base64url");
+  const expected = Buffer.from(`Bearer ${token}`);
+  const peer = options.peer ?? peerUid;
+  const uids = new Set([process.getuid?.() ?? 0, 0, ...(options.alsoUids ?? [])]);
+  let state: Pairing | undefined;
+  let attempt: AbortController | undefined;
+  let lastSeen = Date.now();
+  let resolveClosed: () => void = () => {};
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+
+  const startPairing: Screen["pair"] = ({ cloud, name } = {}) => {
+    attempt?.abort();
+    const mine = new AbortController();
+    attempt = mine;
+    state = {};
+    const set = (next: Pairing | undefined) => {
+      if (attempt === mine) state = next;
+    };
+    pairNode(ctx, {
+      cloud,
+      name,
+      signal: mine.signal,
+      onCode: (code) => {
+        const uri = code.verificationUriComplete ?? code.verificationUri;
+        set({ code: code.userCode, uri, expiresAt: Date.now() + code.expiresIn * 1000 });
+        options.onCode?.(code.userCode, uri);
+      },
+    })
+      .then((result) => {
+        if (mine.signal.aborted) return;
+        set(result.ok ? undefined : { error: result.message });
+        if (result.ok) options.onPaired?.(result.credentials.nodeId);
+        else options.onPairError?.(result.message);
+      })
+      .catch((error: Error) => {
+        set({ error: error.message });
+        options.onPairError?.(error.message);
+      });
+  };
+
+  const actions: Record<string, (body: unknown) => Promise<unknown>> = {
+    "GET /api/state": async () => {
+      const local = await readLocalState(ctx);
+      const status = await readStatus(ctx);
+      return {
+        env: ctx.nodeEnv,
+        version: VERSION,
+        // A file the node refuses is still a pairing to undo.
+        paired: local.credentials !== undefined || local.credentialsError !== undefined,
+        nodeId: local.credentials?.nodeId,
+        cloud: local.credentials?.cloud ?? local.credentialsError,
+        running: status.report.running,
+        connected: status.report.connected,
+        ...(state ? { pairing: state } : {}),
+        settings: await readSettings(ctx),
+        places: DATA_PLACES,
+      };
+    },
+    "POST /api/settings": async (body) => {
+      const [key, value] = [field(body, "key"), field(body, "value")];
+      if (key === undefined || value === undefined) throw new BadRequest();
+      return changeSetting(ctx, key, value);
+    },
+    "POST /api/pair": async (body) => {
+      const cloud = field(body, "cloud");
+      // Where a production node pairs is never the page's to say.
+      startPairing(ctx.nodeEnv === "dev" && cloud ? { cloud } : {});
+      return { ok: true };
+    },
+    "POST /api/pair/cancel": async () => {
+      attempt?.abort();
+      state = undefined;
+      return { ok: true };
+    },
+    "POST /api/unpair": async () => {
+      attempt?.abort();
+      state = undefined;
+      const result = await unpairNode(ctx);
+      return result
+        ? { ok: true, revoked: result.revoked }
+        : { ok: false, reason: "This node is not paired." };
+    },
+  };
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port ?? 0,
+    maxRequestBodySize: 16 * 1024,
+    // Never an error page with the node's paths in it.
+    development: false,
+    error: () => new Response("error", { status: 500 }),
+    async fetch(req, srv) {
+      const url = new URL(req.url);
+      const nonce = randomBytes(16).toString("base64");
+      const headers: Record<string, string> = {
+        "cache-control": "no-store",
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        "cross-origin-resource-policy": "same-origin",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+      };
+      const refuse = (status: number) => new Response(null, { status, headers });
+      const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
+      if (host !== "127.0.0.1" && host !== "localhost") return refuse(403);
+      if (process.platform === "linux") {
+        const client = srv.requestIP(req);
+        const uid = client ? await peer(client.port, srv.port ?? 0) : undefined;
+        if (uid === undefined || !uids.has(uid)) return refuse(403);
+      }
+      if (req.method === "GET" && url.pathname === "/")
+        return new Response(PAGE.replaceAll("__NONCE__", nonce), {
+          headers: { ...headers, "content-type": "text/html; charset=utf-8" },
+        });
+      const given = Buffer.from(req.headers.get("authorization") ?? "");
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return refuse(401);
+      lastSeen = Date.now();
+      const route = `${req.method} ${url.pathname}`;
+      const action = Object.hasOwn(actions, route) ? actions[route] : undefined;
+      if (!action) return refuse(404);
+      try {
+        const body = req.method === "POST" ? await req.json() : undefined;
+        return Response.json(await action(body), { headers });
+      } catch (error) {
+        const bad = error instanceof BadRequest || error instanceof SyntaxError;
+        return Response.json(
+          { ok: false, reason: bad ? "Not a request this page makes." : (error as Error).message },
+          { status: bad ? 400 : 200, headers },
+        );
+      }
+    },
+  });
+  const idle = options.idleMs ?? IDLE_MS;
+  const timer = setInterval(
+    () => {
+      if (Date.now() - lastSeen > idle) stop();
+    },
+    Math.min(idle, 5000),
+  );
+  function stop() {
+    clearInterval(timer);
+    attempt?.abort();
+    server.stop(true);
+    resolveClosed();
+  }
+  const port = server.port ?? 0;
+  return { url: `http://127.0.0.1:${port}/#${token}`, port, closed, pair: startPairing, stop };
+}

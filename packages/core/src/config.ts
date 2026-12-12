@@ -1,6 +1,6 @@
 import { NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
-import { readJson } from "./files.ts";
+import { readJson, writePrivateFile } from "./files.ts";
 import type { NodeEnv } from "./paths.ts";
 
 /** Where each environment's cloud is when nothing names one: `dev` is a cloud run on this computer. */
@@ -13,6 +13,8 @@ export const nodeConfig = z.object({
   mcpPort: z.number().int().min(0).max(65535).optional(),
   anchored: z.string().optional(),
   claude: z.string().optional(),
+  /** The Claude Code profile agents run with (its CLAUDE_CONFIG_DIR): a folder's name, never read. */
+  claudeConfigDir: z.string().startsWith("/").max(4096).optional(),
 });
 export type NodeConfig = z.infer<typeof nodeConfig>;
 
@@ -22,6 +24,15 @@ export async function loadConfig(path: string): Promise<NodeConfig> {
   const parsed = nodeConfig.safeParse(data);
   if (!parsed.success) throw new Error(`Invalid config at ${path}`);
   return parsed.data;
+}
+
+/** Changes some of the config, keeping the rest; `undefined` removes one. */
+export async function changeConfig(
+  path: string,
+  change: { [K in keyof NodeConfig]?: NodeConfig[K] | undefined },
+): Promise<void> {
+  const next = nodeConfig.parse({ ...(await loadConfig(path)), ...change });
+  await writePrivateFile(path, `${JSON.stringify(next, null, 2)}\n`);
 }
 
 /** `implicit` marks the local default, used because nothing named a cloud. */

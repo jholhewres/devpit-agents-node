@@ -52,7 +52,7 @@ Node → cloud
 |---|---|
 | `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). |
 | `pong` | Keepalive answer. |
-| `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals (set on the node only). |
+| `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts, and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. |
 | `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns. |
 | `turn.event` / `turn.done` | Streamed events (`init`, `text_delta`, `text`, `tool_use`, `tool_result`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. |
 | `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. |
@@ -89,6 +89,24 @@ A device grant over HTTPS JSON, in the style of devpit.app's `device_grants`
    Device keys verify allow-lists and approvals once passkeys exist.
 
 No code is typed from the web into the node.
+
+Unpairing (`devpit-node unpair`, or the local page) calls `POST
+<cloud>/api/node/revoke` with the node's own Bearer token and an empty body:
+204 once revoked, 401 when the cloud already refused that token. The node then
+deletes its token and key whatever the answer was, and says so when the cloud
+may still take the token.
+
+## What stays where
+
+`DATA_PLACES` (`packages/protocol/src/placement.ts`) is the one list; the
+node's local page and the web both show it.
+
+| Place | What |
+|---|---|
+| Only on the computer | The CLI login (never read by the node), the node's private key and token, secret values, allowed MCP commands and origins, project files, full CLI transcripts, agents' memory, the node's other choices |
+| Set on the computer, shown on the web | Allowed folders, web typing, permission levels, the Assistant's consent, what was detected (`clis`, `tmux`, `checks`) |
+| Kept in the cloud | Agents, tasks and schedules; projects (name, folder path, learned profile); conversations; turn activity, with the text tools returned; sessions (folder, state, messages, the prompt waited on, the last lines of the screen at the end); approvals; MCP profiles with secrets by name; the node's name and limits; a hash of its token, its public key and the address it paired from |
+| Passes through, not kept | The live terminal, and a session's screen when asked for |
 
 ## Signatures
 

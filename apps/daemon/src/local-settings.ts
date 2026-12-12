@@ -1,0 +1,159 @@
+import { isAbsolute } from "node:path";
+import {
+  AllowList,
+  AssistantAnswers,
+  above,
+  changeConfig,
+  commandLine,
+  loadConfig,
+  McpCommands,
+  PermissionPolicy,
+  SecretStore,
+  SettingSources,
+  sourceChoice,
+  TerminalInputConsent,
+} from "@devpit/node-core";
+import { type PermissionLevel, permissionLevel } from "@devpit/protocol";
+import type { CommandContext } from "./context.ts";
+
+/**
+ * The settings only this computer changes (ADR-0003): `config` and the local
+ * screen read and set them here, and the node's own stores check each one.
+ */
+export type LocalSettings = {
+  folders: string[];
+  "permissions.default": PermissionLevel;
+  "permissions.ceiling": PermissionLevel;
+  "assistant-answers": boolean;
+  "terminal-input": boolean;
+  "setting-sources": "user" | "all";
+  /** Claude Code's config dir; null is its own default. */
+  "claude-profile": string | null;
+  "mcp.cli-servers": boolean;
+  "mcp.origins": string[];
+  /** Added with `devpit-node mcp allow`, where the whole command line is seen. */
+  "mcp.commands": string[];
+  /** Names only. */
+  secrets: string[];
+};
+
+export async function readSettings(ctx: CommandContext): Promise<LocalSettings> {
+  const { paths } = ctx;
+  const list = new AllowList(paths.allowlist, paths.home);
+  await list.load();
+  const levels = await new PermissionPolicy(paths.permissions).get();
+  const mcp = new McpCommands(paths.mcpCommands);
+  return {
+    folders: list.list(),
+    "permissions.default": levels.default,
+    "permissions.ceiling": levels.ceiling,
+    "assistant-answers": await new AssistantAnswers(paths.assistantAnswers).allowed(),
+    "terminal-input": await new TerminalInputConsent(paths.terminal).allowed(),
+    "setting-sources": await new SettingSources(paths.sources).get(),
+    "claude-profile": (await loadConfig(paths.config)).claudeConfigDir ?? null,
+    "mcp.cli-servers": await mcp.cliServersAllowed(),
+    "mcp.origins": await mcp.origins(),
+    "mcp.commands": (await mcp.list()).map(commandLine),
+    secrets: await new SecretStore(paths.secrets).names(),
+  };
+}
+
+export type Changed = { ok: true; note?: string } | { ok: false; reason: string };
+
+const no = (reason: string): Changed => ({ ok: false, reason });
+
+/** `allow` or `deny`, as the node's other commands say it. */
+async function consent(value: string, set: (allowed: boolean) => Promise<void>): Promise<Changed> {
+  if (value !== "allow" && value !== "deny") return no("The value is allow or deny.");
+  await set(value === "allow");
+  return { ok: true };
+}
+
+type Change = (ctx: CommandContext, value: string) => Promise<Changed>;
+
+const CHANGES: Record<string, Change> = {
+  "folders.add": async ({ paths }, value) => {
+    // The screen has no folder of its own to be relative to.
+    if (!isAbsolute(value)) return no("A folder is an absolute path.");
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    const added = await list.add(value);
+    return added.ok ? { ok: true } : no(added.reason);
+  },
+  "folders.remove": async ({ paths }, value) => {
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    return (await list.remove(value)) ? { ok: true } : no("That folder is not in the list.");
+  },
+  "permissions.default": async ({ paths }, value) => {
+    const level = permissionLevel.safeParse(value);
+    if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
+    const policy = new PermissionPolicy(paths.permissions);
+    const current = await policy.get();
+    if (above(level.data, current.ceiling)) return no("The default cannot go past the ceiling.");
+    await policy.set({ ...current, default: level.data });
+    return { ok: true };
+  },
+  "permissions.ceiling": async ({ paths }, value) => {
+    const level = permissionLevel.safeParse(value);
+    if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
+    const policy = new PermissionPolicy(paths.permissions);
+    const current = await policy.get();
+    // Lowering it takes the default down too: a revoke is never refused.
+    const lowers = above(current.default, level.data);
+    await policy.set({ default: lowers ? level.data : current.default, ceiling: level.data });
+    return {
+      ok: true,
+      ...(lowers ? { note: `The default is ${level.data} too, as it cannot go past it.` } : {}),
+    };
+  },
+  "assistant-answers": ({ paths }, value) =>
+    consent(value, (allowed) => new AssistantAnswers(paths.assistantAnswers).set(allowed)),
+  "terminal-input": ({ paths }, value) =>
+    consent(value, (allowed) => new TerminalInputConsent(paths.terminal).set(allowed)),
+  "setting-sources": async ({ paths }, value) => {
+    const choice = sourceChoice.safeParse(value);
+    if (!choice.success) return no("The value is user or all.");
+    await new SettingSources(paths.sources).set(choice.data);
+    return { ok: true };
+  },
+  "claude-profile": async ({ paths }, value) => {
+    if (value !== "default" && !isAbsolute(value))
+      return no("A profile is an absolute folder, or default.");
+    await changeConfig(paths.config, { claudeConfigDir: value === "default" ? undefined : value });
+    return {
+      ok: true,
+      note: "It applies when the node starts again. Agents begin new conversations in another profile.",
+    };
+  },
+  "mcp.cli-servers": ({ paths }, value) =>
+    consent(value, (allowed) => new McpCommands(paths.mcpCommands).setCliServers(allowed)),
+  "mcp.origins.add": async ({ paths }, value) =>
+    (await new McpCommands(paths.mcpCommands).allowOrigin(value))
+      ? { ok: true }
+      : no("Not an http(s) origin."),
+  "mcp.origins.remove": async ({ paths }, value) =>
+    (await new McpCommands(paths.mcpCommands).removeOrigin(value))
+      ? { ok: true }
+      : no("That origin is not in the list."),
+  "mcp.commands.remove": async ({ paths }, value) => {
+    const store = new McpCommands(paths.mcpCommands);
+    const found = (await store.list()).find((c) => commandLine(c) === value);
+    return found && (await store.remove(found))
+      ? { ok: true }
+      : no("That command is not in the list.");
+  },
+};
+
+export const SETTING_KEYS = Object.keys(CHANGES);
+
+/** Changes one setting; every refusal says why. */
+export async function changeSetting(
+  ctx: CommandContext,
+  key: string,
+  value: string,
+): Promise<Changed> {
+  const change = Object.hasOwn(CHANGES, key) ? CHANGES[key] : undefined;
+  if (!change) return no(`No such setting. They are: ${SETTING_KEYS.join(", ")}.`);
+  return change(ctx, value);
+}

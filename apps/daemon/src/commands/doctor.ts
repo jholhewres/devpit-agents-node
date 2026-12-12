@@ -1,14 +1,18 @@
 import { existsSync } from "node:fs";
 import { release } from "node:os";
 import { cloudEndpoint, detect, exec, isAlive, readRuntimeState } from "@devpit/node-core";
+import type { NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
+import { anchoredBin } from "../features.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
 import { VERSION } from "../version.ts";
 import { commandFor, serviceState } from "./service.ts";
 
-type Check = {
+export type Check = {
   name: string;
+  /** What the cloud knows it by, when it is told (`reportedChecks`). */
+  id?: string;
   ok: boolean;
   detail: string;
   /** Without it the node does not work; a check not required only warns. */
@@ -44,6 +48,7 @@ async function checkGit(ctx: CommandContext): Promise<Check> {
   const ok = shown?.code === 0;
   return {
     name: "git",
+    id: "git",
     ok,
     detail: ok ? (shown.stdout.split("\n")[0] ?? "").slice(0, 80) : "not found on PATH",
     required: true,
@@ -93,6 +98,7 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
     },
     {
       name: "start at boot",
+      id: "boot",
       ok: state.atBoot,
       detail: state.atBoot ? "yes" : "no: it stops when you log out",
       required: false,
@@ -102,6 +108,31 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
           : `${systemctl} enable ${state.unit}`,
     },
   ];
+}
+
+/** Agents' memory outlives the node only in Anchored, kept apart by git. */
+function checkMemory(ctx: CommandContext): Check {
+  const ok = anchoredBin(ctx) !== undefined;
+  return {
+    name: "memory",
+    id: "memory",
+    ok,
+    detail: ok ? "kept by Anchored" : "Anchored not found: agents forget when the node restarts",
+    required: false,
+    fix: "install Anchored and put `anchored` on the PATH",
+  };
+}
+
+/** What the web shows of this computer besides its CLIs, tmux and folders. */
+export async function reportedChecks(ctx: CommandContext): Promise<NodeCheck[]> {
+  const checks = [await checkGit(ctx), ...(await checkService(ctx)), checkMemory(ctx)];
+  return checks.map((c) => ({
+    id: c.id ?? c.name,
+    ok: c.ok,
+    required: c.required,
+    detail: c.detail.slice(0, 200),
+    ...(c.fix && !c.ok ? { fix: c.fix.slice(0, 300) } : {}),
+  }));
 }
 
 /** Whether the cloud answers over HTTP at all; any answer counts, and none carries a token. */
@@ -202,6 +233,7 @@ export const doctorCommand: Command = async (_args, ctx) => {
       fix: `${self} folders add PATH`,
     },
     ...service,
+    checkMemory(ctx),
   ];
   if (credentials) {
     const { http } = cloudEndpoint(credentials.cloud);

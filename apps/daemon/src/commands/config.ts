@@ -1,0 +1,40 @@
+import { resolve } from "node:path";
+import type { Command } from "../context.ts";
+import { changeSetting, readSettings, SETTING_KEYS } from "../local-settings.ts";
+
+const USAGE = `Usage: devpit-node config <show [--json] | set KEY VALUE>
+Keys: ${SETTING_KEYS.join(", ")}`;
+
+const shown = (value: unknown): string => {
+  if (Array.isArray(value)) return value.length ? value.join("\n  ") : "none";
+  if (typeof value === "boolean") return value ? "allow" : "deny";
+  return value === null ? "default" : String(value);
+};
+
+/** The settings only this computer changes, all in one place. */
+export const configCommand: Command = async (args, ctx) => {
+  const [action = "show", key, value, ...rest] = args;
+  if (action === "show" && (key === undefined || key === "--json") && value === undefined) {
+    const settings = await readSettings(ctx);
+    if (key === "--json") ctx.out(JSON.stringify(settings, null, 2));
+    else
+      for (const [name, set] of Object.entries(settings)) {
+        const many = Array.isArray(set) && set.length > 0;
+        ctx.out(many ? `${name}\n  ${shown(set)}` : `${name.padEnd(20)} ${shown(set)}`);
+      }
+    return 0;
+  }
+  if (action !== "set" || key === undefined || value === undefined || rest.length) {
+    ctx.err(USAGE);
+    return 2;
+  }
+  // In a shell a folder may be given relative to where it is run.
+  const path = key.startsWith("folders.") || (key === "claude-profile" && value !== "default");
+  const result = await changeSetting(ctx, key, path ? resolve(value) : value);
+  if (!result.ok) {
+    ctx.err(result.reason);
+    return 1;
+  }
+  ctx.out(`Set ${key}.${result.note ? ` ${result.note}` : ""}`);
+  return 0;
+};

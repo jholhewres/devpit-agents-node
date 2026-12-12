@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { isAlive, readRuntimeState } from "@devpit/node-core";
-import type { Command } from "../context.ts";
+import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
 
@@ -13,8 +13,8 @@ export type StatusReport = {
   sessions?: number;
 };
 
-export const statusCommand: Command = async (args, ctx) => {
-  const { values } = parseArgs({ args, options: { json: { type: "boolean", default: false } } });
+/** Whether this node is paired, running and connected, as its files and its socket say. */
+export async function readStatus(ctx: CommandContext) {
   const local = await readLocalState(ctx);
   const credentials = local.credentials;
   const state = await readRuntimeState(ctx.paths.state);
@@ -26,14 +26,21 @@ export const statusCommand: Command = async (args, ctx) => {
   const starting = answering === true && !stateLive;
   const running = (answering ?? true) && stateLive;
 
+  const report: StatusReport = {
+    paired: credentials !== undefined,
+    running,
+    connected: running && state?.connection === "online",
+    ...(running && state?.version ? { version: state.version } : {}),
+    ...(running && state ? { sessions: state.sessions } : {}),
+  };
+  return { report, local, state, starting, running };
+}
+
+export const statusCommand: Command = async (args, ctx) => {
+  const { values } = parseArgs({ args, options: { json: { type: "boolean", default: false } } });
+  const { report, local, state, starting, running } = await readStatus(ctx);
+  const credentials = local.credentials;
   if (values.json) {
-    const report: StatusReport = {
-      paired: credentials !== undefined,
-      running,
-      connected: running && state?.connection === "online",
-      ...(running && state?.version ? { version: state.version } : {}),
-      ...(running && state ? { sessions: state.sessions } : {}),
-    };
     ctx.out(JSON.stringify(report));
     return credentials ? 0 : 1;
   }
