@@ -24,6 +24,7 @@ export const DATA_PLACES = {
     "turn_activity",
     "session_state",
     "approvals",
+    "connections",
     "mcp_profiles",
     "node_name_limits",
     "node_token_hash",

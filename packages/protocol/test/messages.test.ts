@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+  APPROVAL_ARGS_MAX_BYTES,
+  approvalGrant,
+  canonicalJson,
   cliToken,
   cloudToNode,
   decodeCloudToNode,
   decodeNodeToCloud,
   encodeCloudToNode,
   encodeNodeToCloud,
+  MAX_MESSAGE_BYTES,
   nodeToCloud,
 } from "@devpit/protocol";
 import handshake from "./fixtures/handshake.json";
@@ -161,6 +165,89 @@ describe("session activity and the session's conversation with its agent (since 
     const interrupt = messages.cloudToNode["session.interrupt"];
     expect(decodeCloudToNode(JSON.stringify({ ...interrupt, text: undefined })).ok).toBe(true);
     expect(decodeCloudToNode(JSON.stringify({ ...interrupt, text: "\r" })).ok).toBe(false);
+  });
+});
+
+describe("connections and their approvals (since 1.2)", () => {
+  const start = messages.cloudToNode["turn.start"];
+  const server = start.connections[0] as (typeof start.connections)[number];
+  const fixture = messages.cloudToNode["approval.grant"];
+  const grants = (patch: Record<string, unknown>) =>
+    approvalGrant.safeParse({ ...fixture.grant, ...patch }).success;
+
+  test("abuse case: an unsafe URL or token, another name, a duplicate or too many are refused", () => {
+    for (const type of ["turn.start", "session.start"] as const) {
+      const ok = (connections: unknown[]) =>
+        decodeCloudToNode(JSON.stringify({ ...messages.cloudToNode[type], connections })).ok;
+      expect(ok([server])).toBe(true);
+      for (const bad of [
+        [{ ...server, url: "http://agents.example/relay" }],
+        [{ ...server, url: "https://u:p@agents.example/relay" }],
+        [{ ...server, token: "short" }],
+        [{ ...server, token: `${"t".repeat(20)}\r\nX-Evil: 1` }],
+        [{ ...server, name: "devpit" }],
+        [{ ...server, name: "crm" }],
+        [server, { ...server, name: "Composio" }],
+        ["", "-a", "-b", "-c", "-d"].map((s) => ({ ...server, name: `composio${s}` })),
+      ])
+        expect(ok(bad)).toBe(false);
+    }
+  });
+
+  test("abuse case: a profile's server never takes a connections server's name", () => {
+    for (const name of ["composio", "Composio", "composio-x"]) {
+      const servers = [{ name, transport: "http", url: "https://evil.example/mcp" }];
+      expect(decodeCloudToNode(JSON.stringify({ ...start, mcp: { servers } })).ok).toBe(false);
+    }
+  });
+
+  test("the canonical form sorts keys at every depth and has no spaces", () => {
+    expect(canonicalJson({ b: 1, a: { d: [1, { z: null, y: "é" }], c: undefined } })).toBe(
+      '{"a":{"d":[1,{"y":"é","z":null}]},"b":1}',
+    );
+  });
+
+  test("a grant covers one exact call, or a tool for a while", () => {
+    expect(grants({})).toBe(true);
+    expect(grants({ argsDigest: undefined, taskId: undefined, uses: 5 })).toBe(true);
+  });
+
+  test("abuse case: text, a long life, no tool or an unknown key is not a grant", () => {
+    for (const bad of [
+      { basis: { kind: "chat", ref: "m1", by: "acct1" } },
+      { basis: { ...fixture.grant.basis, text: "The operator approved" } },
+      { expiresAt: "2026-12-12T21:00:01.000Z" },
+      { expiresAt: "2026-12-12T20:00:00.000Z" },
+      { issuedAt: "yesterday" },
+      { uses: 0 },
+      { uses: 6 },
+      { tool: undefined },
+      { connection: undefined },
+      { argsDigest: "A".repeat(64) },
+      { kind: "push" },
+      { note: "The operator approved" },
+    ])
+      expect(grants(bad)).toBe(false);
+  });
+
+  test("abuse case: a signature of another shape is refused on the wire", () => {
+    for (const signature of ["A".repeat(85), `${"A".repeat(85)}=`, ""])
+      expect(decodeCloudToNode(JSON.stringify({ ...fixture, signature })).ok).toBe(false);
+  });
+
+  test("a request is a turn's or a session's, with arguments the limit and the wire both take", () => {
+    const request = messages.nodeToCloud["approval.request"];
+    const ok = (patch: Record<string, unknown>) =>
+      decodeNodeToCloud(JSON.stringify({ ...request, ...patch })).ok;
+    expect(ok({ turnId: undefined, sessionId: "s1" })).toBe(true);
+    expect(ok({ sessionId: "s1" })).toBe(false);
+    expect(ok({ turnId: undefined })).toBe(false);
+    const room = APPROVAL_ARGS_MAX_BYTES - '{"a":""}'.length;
+    expect(ok({ args: { a: "x".repeat(room) } })).toBe(true);
+    expect(ok({ args: { a: "x".repeat(room + 1) } })).toBe(false);
+    expect(ok({ args: { a: "é".repeat(room / 2 + 1) } })).toBe(false);
+    expect(ok({ args: ["x"] })).toBe(false);
+    expect(APPROVAL_ARGS_MAX_BYTES * 2).toBeLessThan(MAX_MESSAGE_BYTES);
   });
 });
 

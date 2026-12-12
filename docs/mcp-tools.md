@@ -130,5 +130,5 @@ Reports stay the separate, mandatory path up the chain (ADR-0005).
 - The process's identity (account, agent, session, task, category) comes from
   its token, never from tool arguments.
 - A process without a report at the end of its work gets an automatic one
-  (ADR-0005). Tools never block waiting for a human; approvals go through the
-  operator's device.
+  (ADR-0005). Tools never block waiting for a human: a call that needs the
+  operator's approval is refused at once, and the agent hears the decision later.

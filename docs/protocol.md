@@ -34,7 +34,7 @@ Cloud → node
 
 | Type | Purpose |
 |---|---|
-| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
+| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, since 1.2 `approvalKeys`) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
 | `settings.set` | A settings change made in the web (name, limits), with its version. Never the allow-list. |
 | `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
@@ -46,13 +46,15 @@ Cloud → node
 | `session.read` | Read the screen; answered with `session.screen`. |
 | `ask.answer` | Since 1.2: the agent's answer (`text`, `choice`, `from`) to the session's `ask` `questionId`: the result of the tool call the session holds, or, when it no longer waits, typed at its next idle prompt as the agent's. |
 | `session.interrupt` | Since 1.2: the agent stops what the session is doing (Esc), then `text`, if any, is typed at its idle prompt as the agent's. |
+| `approval.answer` | Since 1.2: the node's `approval.request` `requestId` has no approval yet: `asked` (the operator has the card) or `refused`, with a `message` the agent gets as it is. |
+| `approval.grant` | Since 1.2: an approval the cloud signed from the operator's click. See Connections. |
 | `terminal.open` / `terminal.input` / `terminal.resize` / `terminal.close` | Live pane stream for the web; input is raw bytes as base64. The node handles them in arrival order. One stream per session: opening one closes the session's other stream (`closed`). Input is refused (`terminal_input_off`) until the operator runs `devpit-node terminal input allow` on the node, and past a backlog (`input_backlog`); an open past the backlog gets `busy`, a resize is dropped. Since 1.2 `terminal.input` may say who typed (`by`); only the operator types in a live terminal, and input from any other sender is refused (`not_operator`). Sessions the node launches show no suggested prompt (`CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`), so an Enter at an empty prompt sends nothing. A stream ends with `error` when the node goes offline. |
 
 Node → cloud
 
 | Type | Purpose |
 |---|---|
-| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`). |
+| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`) and `connections` (below). |
 | `pong` | Keepalive answer. |
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts, and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. |
 | `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns; since 1.2 `sessionUse`, the memory and CPU of each session's processes. |
@@ -63,10 +65,54 @@ Node → cloud
 | `session.activity` | Since 1.2: what a session did, batched (1 to 50 events, `seq` rising per session): `turn.start` (who typed), `tool` (name, the command's first line or the file's path, ok or failed, exit code, duration, one line of output; reads folded into one event with a count), `turn.end` (status and the CLI's last message, one line), `error`, `dropped`. Secrets redacted on the node; never file content. Data. |
 | `session.ended` | Exit reason (`exited`, `stopped`, `lost`, and since 1.2 `idle`: the node closed it, idle past its limit) and code and the screen tail (feeds automatic reports). |
 | `terminal.output` / `terminal.closed` | Pane bytes for an open terminal, in order, the first chunk a snapshot (at most 16 KiB a chunk); the stream's end (`closed`, `session_ended`, or `error` when the pane could not be piped or passed 64 MiB of output: open a new stream). |
+| `approval.request` | Since 1.2: a call that writes to an outside service needs the operator's approval: whose it is, the tool, its arguments and their digest. |
 | `error` | A request the node refused or failed (`re`, `code`, `message`, `subject`). |
 
-Signed approvals (`approval.request` / `approval.signed`) and `turn.steer`
-come after the MVP.
+`turn.steer` comes after the MVP.
+
+## Connections (since 1.2)
+
+The outside services an agent may use (Gmail, GitHub...) are connected on the
+web. The cloud keeps the services' keys and serves their tools over MCP.
+
+- `turn.start` and `session.start` may carry `connections`, at most 4
+  (`name`, `url`, `token`), and only to a node that announces `connections`.
+  The token is good for that agent and that turn or session. A `url` must be on
+  the origin the node is paired with. Names start with `composio`, which no
+  profile server may take.
+- The node keeps `url` and `token` to itself. The CLI reaches each server at the
+  node, as it reaches the devpit MCP, with the process's own token; the node
+  forwards the request. So neither is in the CLI's config, a log, a prompt, a
+  command line or an event.
+- A tool is a read only when the server's list says `readOnlyHint` and its name
+  has no word of a write (`SEND`, `CREATE`, `DELETE`...). Any other call needs an
+  approval, in turns and sessions alike, whatever the agent's level.
+
+A write goes like this:
+
+1. The node looks for an approval it holds: same node, agent and tool; same
+   task, session and arguments (`argsDigest`) when the approval names them; not
+   expired and not used up. With one, it counts the use on disk, then forwards.
+2. With none it sends `approval.request` with the arguments (an object, at most
+   256 KiB as JSON; a larger call is refused on the node). The cloud computes
+   the digest itself and shows the operator what the arguments hold.
+3. The cloud answers at once: `approval.grant` when the operator pre-approved
+   that tool for that agent, else `approval.answer`. The node waits 10 seconds,
+   then tells the agent that the call did not run and why.
+4. After the operator's click the cloud sends `approval.grant` and tells the
+   agent to call again with the same arguments. Every approval still good and
+   not used up is sent again after `welcome`; the node knows those it has.
+
+An approval is signed with Ed25519 over the UTF-8 bytes of
+`canonicalJson(grant)` (keys sorted, no spaces; in `@devpit/protocol`), lives at
+most an hour and is good for 1 to 5 uses. `argsDigest` is the SHA-256, in hex,
+of `canonicalJson(args)`, `{}` when the call has none. `welcome.approvalKeys`
+lists the cloud's public keys. The node keeps to the ones it was first given
+(ADR-0003, amendment of 2026-12-12).
+
+The cloud's server checks every write again, and records each call (agent,
+service, tool, outcome), never its content. `turn.event` carries such a call
+with an empty `input` and an empty result.
 
 ## Pairing (ADR-0011)
 
@@ -89,7 +135,7 @@ A device grant over HTTPS JSON, in the style of devpit.app's `device_grants`
    verified on the node itself.
 4. The node stores the token and ids in `~/.devpit-node/credentials.json`
    (0600), next to its private key (0600).
-   Device keys verify allow-lists and approvals once passkeys exist.
+   Device keys verify allow-lists once passkeys exist.
 
 No code is typed from the web into the node.
 
@@ -108,17 +154,18 @@ node's local page and the web both show it.
 |---|---|
 | Only on the computer | The CLI login (never read by the node), the node's private key and token, secret values, allowed MCP commands and origins, project files, full CLI transcripts, agents' memory, the node's other choices |
 | Set on the computer, shown on the web | Allowed folders, web typing, permission levels, the Assistant's consent, what was detected (`clis`, `tmux`, `checks`) |
-| Kept in the cloud | Agents, tasks and schedules; projects (name, folder path, learned profile); conversations; turn activity, with the text tools returned; sessions (folder, state, messages, the prompt waited on, the last lines of the screen at the end); approvals; MCP profiles with secrets by name; the node's name and limits; a hash of its token, its public key and the address it paired from |
+| Kept in the cloud | Agents, tasks and schedules; projects (name, folder path, learned profile); conversations; turn activity, with the text tools returned; sessions (folder, state, messages, the prompt waited on, the last lines of the screen at the end); approvals; connected services, which agents may use them and what each call was, without its content; MCP profiles with secrets by name; the node's name and limits; a hash of its token, its public key and the address it paired from |
 | Passes through, not kept | The live terminal, and a session's screen when asked for |
 
 ## Signatures
 
-Allow-lists and approvals are WebAuthn assertions made by a device over a
+Approvals are signed by the cloud from the operator's click (Connections,
+above). Allow-lists are WebAuthn assertions made by a device over a
 canonical JSON of the payload plus a nonce. The node verifies them against the
 public keys of devices enrolled on the node through a flow it verifies itself
 (ADR-0003, amendment), never against keys from the pairing answer. Later
 device additions must be signed by an already enrolled device. In the MVP no
-device is enrolled, so signed allow-lists and approvals are refused.
+device is enrolled, so signed allow-lists are refused.
 
 ## MCP profiles
 

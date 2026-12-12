@@ -1,3 +1,4 @@
+export * from "./approvals.ts";
 export * from "./envelope.ts";
 export * from "./handshake.ts";
 export * from "./mcp.ts";

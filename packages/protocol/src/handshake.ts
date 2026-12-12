@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { approvalKey } from "./approvals.ts";
 import { entityId, label, message, protocolVersion } from "./envelope.ts";
 
 export const nodeOs = z.enum(["linux", "darwin"]);
@@ -23,6 +24,8 @@ export const welcome = message("welcome", {
   nodeId: entityId,
   accountId: entityId,
   heartbeatSec: z.number().int().min(5).max(300),
+  /** Since 1.2: the keys the cloud signs approvals with; the node keeps to the first it is given. */
+  approvalKeys: z.array(approvalKey).max(4).optional(),
 });
 
 export const refusedReason = z.enum(["invalid_token", "revoked", "outdated", "replaced"]);

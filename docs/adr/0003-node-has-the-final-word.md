@@ -90,3 +90,23 @@ operator, until approvals signed by an enrolled device exist. A `no` is taken
 whatever the action. The agent's level and the node's ceiling still hold, since an answer
 never changes them. The node logs every answer, applied or refused, with who gave it, on whose
 behalf, its basis and ref, the choice and the action.
+
+## Amendment (2026-12-12): approvals signed by the cloud
+Until devices are enrolled, the cloud signs an approval from the operator's
+click, with an Ed25519 key of its own. `welcome` names that key. The node keeps
+to the key it was given first after pairing, in a file of its own (0600), and
+refuses an approval signed with any other, also after a reconnect. When the
+cloud's key really changed, the operator says so on the node
+(`devpit-node approvals trust-key`). Pairing again starts over.
+
+This holds against someone who can send the node messages without the key, an
+altered or repeated approval, and text claiming the operator agreed. It does not
+hold against whoever has the cloud's key: that is what device keys are for.
+
+The first action held to it is a call that writes to an outside service through
+a connection (`docs/protocol.md`, Connections). The node forwards these calls
+itself, so a process cannot go around the check, and each approval covers one
+agent and one exact call, or a tool the operator pre-approved for that agent.
+The service's key is in the cloud and the cloud checks every write again, so a
+program on the node that gets hold of a process's connection token still cannot
+write unapproved.

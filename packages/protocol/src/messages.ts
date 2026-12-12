@@ -141,6 +141,13 @@ const serverName = z
   .regex(/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/)
   .refine((n) => !n.toLowerCase().startsWith(DEVPIT_MCP_NAME), { message: "reserved name" });
 
+/** What a connections server's name starts with: never a profile server's. */
+export const CONNECTIONS_NAME = "composio";
+const ofConnections = (name: string) => name.toLowerCase().startsWith(CONNECTIONS_NAME);
+const profileServerName = serverName.refine((n) => !ofConnections(n), {
+  message: "reserved name",
+});
+
 /** Variables that load code, redirect traffic or change what a program trusts: never set by a profile. */
 const UNSAFE_ENV = new RegExp(
   `^(?:${[
@@ -205,7 +212,7 @@ const UNSAFE_ENV = new RegExp(
  */
 export const mcpServer = z.discriminatedUnion("transport", [
   z.object({
-    name: serverName,
+    name: profileServerName,
     transport: z.literal("stdio"),
     command: z.string().min(1).max(1024),
     args: z.array(z.string().max(4096)).max(64).default([]),
@@ -222,7 +229,7 @@ export const mcpServer = z.discriminatedUnion("transport", [
     from: label(64).optional(),
   }),
   z.object({
-    name: serverName,
+    name: profileServerName,
     transport: z.literal("http"),
     url: webUrl,
     headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,128}$/), z.string().max(4096)).default({}),
@@ -284,6 +291,27 @@ export const agentScope = z.discriminatedUnion("kind", [
 export type AgentScope = z.infer<typeof agentScope>;
 
 /** Cloud → node: run one agent turn. */
+/**
+ * Since 1.2: the outside services the agent may use, as MCP servers of the
+ * cloud's, which holds the services' keys. `token` is for this agent and this
+ * turn or session alone, and stays in the node: the CLI reaches the server
+ * through the node, which forwards it. Sent only to a node that announces
+ * `connections`.
+ */
+export const connections = z
+  .array(
+    z.object({
+      name: serverName.refine(ofConnections, { message: "not a connections server" }),
+      url: webUrl,
+      token: z.string().regex(/^[A-Za-z0-9._~+/=-]{16,256}$/),
+    }),
+  )
+  .max(4)
+  .refine((all) => new Set(all.map((c) => c.name.toLowerCase())).size === all.length, {
+    message: "duplicate server name",
+  });
+export type ConnectionServer = z.infer<typeof connections>[number];
+
 export const turnStart = message("turn.start", {
   turnId: entityId,
   taskId: entityId.optional(),
@@ -312,6 +340,7 @@ export const turnStart = message("turn.start", {
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  connections: connections.optional(),
   workspace: workspaceRef.optional(),
   /**
    * Since 1.2: the turn is ended once its CLI has said nothing for this long
@@ -444,6 +473,7 @@ export const sessionStart = message("session.start", {
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  connections: connections.optional(),
   /** Since 1.2: the agent's level; without it, the node's default. Above the node's ceiling it is refused. */
   permission: permissionLevel.optional(),
   /** Since 1.2: the agent's scope (a learn session's is its target's folder); a folder outside it is refused. */

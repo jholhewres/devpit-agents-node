@@ -5,10 +5,18 @@
       "type": "hello",
       "id": "m1",
       "protocol": "1.0",
-      "node": { "version": "0.1.0", "os": "linux", "arch": "x64" },
+      "node": {
+        "version": "0.1.0",
+        "os": "linux",
+        "arch": "x64"
+      },
       "capabilities": ["claude", "tmux", "memory"]
     },
-    "pong": { "v": 1, "type": "pong", "re": "p1" }
+    "pong": {
+      "v": 1,
+      "type": "pong",
+      "re": "p1"
+    }
   },
   "cloudToNode": {
     "welcome": {
@@ -17,7 +25,13 @@
       "re": "m1",
       "nodeId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3A",
       "accountId": "01JF4Z8Q9R6S7T8V9W0X1Y2Z3B",
-      "heartbeatSec": 25
+      "heartbeatSec": 25,
+      "approvalKeys": [
+        {
+          "id": "k-1",
+          "publicKey": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      ]
     },
     "refused": {
       "v": 1,
@@ -26,6 +40,10 @@
       "reason": "outdated",
       "message": "Update devpit-node to 0.2 or newer."
     },
-    "ping": { "v": 1, "type": "ping", "id": "p1" }
+    "ping": {
+      "v": 1,
+      "type": "ping",
+      "id": "p1"
+    }
   }
 }

@@ -72,7 +72,14 @@
       },
       "limits": {
         "stalledMinutes": 10
-      }
+      },
+      "connections": [
+        {
+          "name": "composio",
+          "url": "https://agents.devpit.app/relay/connections/composio",
+          "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+        }
+      ]
     },
     "turn.cancel": {
       "v": 1,
@@ -115,7 +122,14 @@
       },
       "limits": {
         "idleMinutes": 30
-      }
+      },
+      "connections": [
+        {
+          "name": "composio",
+          "url": "https://agents.devpit.app/relay/connections/composio",
+          "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+        }
+      ]
     },
     "session.stop": {
       "v": 1,
@@ -209,6 +223,40 @@
         "id": "ag1",
         "name": "Builder"
       }
+    },
+    "approval.grant": {
+      "v": 1,
+      "type": "approval.grant",
+      "id": "m40",
+      "requestId": "rq1",
+      "grant": {
+        "id": "gr1",
+        "nodeId": "node1",
+        "agentId": "ag1",
+        "taskId": "task1",
+        "kind": "connection",
+        "connection": "gmail",
+        "tool": "GMAIL_SEND_EMAIL",
+        "argsDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "basis": {
+          "kind": "click",
+          "ref": "card1",
+          "by": "acct1"
+        },
+        "issuedAt": "2026-12-12T20:00:00.000Z",
+        "expiresAt": "2026-12-12T21:00:00.000Z",
+        "uses": 1
+      },
+      "keyId": "k-1",
+      "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "approval.answer": {
+      "v": 1,
+      "type": "approval.answer",
+      "id": "m41",
+      "requestId": "rq1",
+      "status": "refused",
+      "message": "Say which account: work or home."
     }
   },
   "nodeToCloud": {
@@ -403,6 +451,25 @@
           "summary": "Two tests fail on the new date parser; fixing next."
         }
       ]
+    },
+    "approval.request": {
+      "v": 1,
+      "type": "approval.request",
+      "requestId": "rq1",
+      "agentId": "ag1",
+      "turnId": "t1",
+      "taskId": "task1",
+      "action": {
+        "kind": "connection",
+        "server": "composio",
+        "tool": "GMAIL_SEND_EMAIL",
+        "argsDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "args": {
+        "to": "a@example.com",
+        "body": "Hi"
+      },
+      "at": "2026-12-12T20:00:30.000Z"
     }
   }
 }
