@@ -747,7 +747,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
 
     test("an edit carries its file and what it changes, and what yes_auto would turn on", async () => {
       sessionEnv.FAKE_PERMISSION = "edit";
-      sessionEnv.FAKE_CONTENT = "one\nDB_PASSWORD=h8Zk2pQ9\n";
+      sessionEnv.FAKE_CONTENT = "one\ntwo\n";
       cloud.send(start({ brief: "please-permission", permission: "ask" }));
       expect((await settled()).ask).toMatchObject({
         grants: "default",
@@ -755,11 +755,21 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         request: {
           tool: "Write",
           file: join(work, "a.txt"),
-          diff: "+one\n+DB_PASSWORD=[hidden]",
+          diff: "+one\n+two",
           folder: work,
           why: { level: "ask", rule: "edit" },
         },
       });
+    }, 40_000);
+
+    test("abuse case: an edit with a password goes to the cloud without any of its text", async () => {
+      sessionEnv.FAKE_PERMISSION = "edit";
+      sessionEnv.FAKE_CONTENT = "one\nDB_PASSWORD=h8Zk2pQ9\n";
+      cloud.send(start({ brief: "please-permission", permission: "ask" }));
+      const { request } = (await settled()).ask;
+      expect(request).toMatchObject({ tool: "Write", file: join(work, "a.txt"), cut: ["diff"] });
+      expect(request?.diff).toBeUndefined();
+      expect(JSON.stringify(cloud.messages("session.state"))).not.toContain("h8Zk2pQ9");
     }, 40_000);
 
     test("a prompt the node cannot tell the call of carries none, and keeps its own question", async () => {

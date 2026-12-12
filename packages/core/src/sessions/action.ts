@@ -89,7 +89,7 @@ export function tellCommand(
 ): { text: string } | { text?: undefined; why: string } {
   const long = { why: "it is too long" };
   if (command.length > COMMAND_MAX) return long;
-  if (mask(command, "command") === undefined) return { why: "it may hold a secret" };
+  if (mask(command, "whole") === undefined) return { why: "it may hold a secret" };
   const text = visible(command).toWellFormed();
   return text.length > COMMAND_MAX ? long : { text };
 }
@@ -185,9 +185,16 @@ export function classifyRequest(
     const kind = EDITS.has(tool) ? "edit" : "read";
     // A search reaches past its path through its pattern: never cleared here.
     const search = tool === "Glob" || tool === "Grep";
+    const told = mask(path, "whole") !== undefined;
     return {
-      action: { kind, inScope, summary: summaryOf(`${tool} ${path}`, mask) },
-      approvable: kind === "read" && inScope && !search,
+      action: {
+        kind,
+        inScope,
+        summary: told
+          ? summaryOf(`${tool} ${path}`, mask)
+          : `${tool} of a file shown only in the session: its name may hold a secret`,
+      },
+      approvable: kind === "read" && inScope && !search && told,
     };
   }
   return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };
