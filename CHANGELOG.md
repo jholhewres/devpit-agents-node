@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.1
+
+Security fixes, from an attack on the node.
+
+- Pairing again with `--force` revokes the token it replaces, and says when it
+  could not.
+- A credentials or secrets file that other accounts could read is closed to them
+  when the node reads it, and the log says so.
+- An approval kept on disk is checked against its signature again when the node
+  starts; the approval keys are changed by one program at a time.
+- A connection's tool that reads and also does something else, by its name
+  (`FIND_OR_BOOK_ROOM`), asks for your approval.
+- Pairing with another account, or again, starts the web's settings over: the
+  earlier one's limits no longer stay.
+- `update --from` takes no password in its address, and the update log is
+  readable by you alone. A release refused before its download is recorded too.
+- On a Mac, `screen --open` no longer shows the page's one-use link in the list
+  of running programs, where another account could take it.
+- A permission prompt shows every character that cannot be seen, and odd spaces,
+  as its code. An edit is drawn by what its tool does, and not at all when it
+  also says something else.
+- More passwords are hidden before they leave the computer: those with a shell's
+  sign in a settings file, those of more programs (`redis-cli`, `podman`,
+  `mariadb`, `zip`...), and a secret of yours that has several lines.
+- A long line in a prompt or on a session's screen no longer holds the node.
+- One agent can no longer fill the queue of the node's own tools.
+- Control characters in a log line are written as their code.
+- The Claude Code profile is refused when anything directly in it can be changed
+  by another account, such as the folder of its shell snapshots.
+
 ## 0.3.0
 
 - `devpit-node screen` (or `pair --screen`): a page on 127.0.0.1 to pair, change

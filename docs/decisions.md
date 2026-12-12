@@ -1411,3 +1411,37 @@ ADRs in `docs/adr/`. Newest last.
 - In a container with fewer processors than the computer, the load was held
   against the container's own (`availableParallelism` gives those), so agents'
   work waited on a busy computer. It is spread over all the computer has.
+- **Attack on pairing, approvals and updates, and on what is local (#16, 0.3.1).**
+  - `words`: zsh may be set to read `''` inside quotes as one quote and to expand
+    `=name` after a `=` or a `:`. Claude Code (2.1.340 to 2.1.346) turns both off
+    before each command, so neither could be used; they are asked about all the
+    same, since what the CLI does in its shell is not ours to count on.
+  - A held approval keeps its signature, checked when the file is read. How often
+    it was used is the node's own note: a program of the same account can still
+    put a used one back, and the cloud's record is what stops that. One kept by
+    an earlier version has no signature and is dropped: the write asks again.
+  - The approval keys are changed under a lock file, since the node (a welcome)
+    and the operator's command both do: comparing before the write left a gap.
+    One older than 10 seconds was left by a program that ended.
+  - The settings file names its pairing. Another one starts from version 0 with
+    no limits, and keeps the computer's name.
+  - A file with a secret that others can read is closed, not refused: the node
+    made it 0600, so it was a restored backup or a `chmod`, and refusing would
+    stop the node. The warning says to replace what it holds.
+  - The profile check looks at everything directly in the profile, not at a list:
+    the CLI sources the shell snapshots it writes there. Inside a folder it looks
+    only where the entries are scripts or text it follows.
+  - A read's name with AND, OR or THEN is a write. A name that hides a write in
+    another way still needs its server to call it a read, and the cloud checks too.
+  - macOS has no way here to tell whose connection the page has, so there the
+    one-use link goes to the browser in a 0600 file. Not tried on a Mac: no
+    release for it yet.
+  - An edit that has the fields of two tools is not drawn. Whether the CLI drops
+    the extra field was not checked; not drawing holds either way.
+  - In a file, what looks like a secret is hidden past a shell's sign too; a
+    piece that reads as a plain word is not. In commands, any word that looks
+    random was not made a reason to withhold: ids and hashes are too common.
+  - The node's own tools count among the 8 calls a process may have waiting:
+    they ask tmux in the queue the operator's screens are in.
+  - Still open: a release's checksums come from where the release does (signing
+    is N5.1); two nodes started at once over a dead node's socket.
