@@ -27,10 +27,10 @@ import {
   textOutcome,
   tmuxSocketFor,
 } from "@devpit/node-core";
+import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
 import { selfCommand } from "./install.ts";
-import { readSettings } from "./local-settings.ts";
 import { VERSION } from "./version.ts";
 
 /** A project or company named in a call, refused when outside the caller's scope. */
@@ -99,29 +99,14 @@ async function reportLocal(
       terminalInput: await input.allowed(),
     });
   const checks = async () => node.note({ checks: await reportedChecks(ctx) });
-  let known = await readSettings(ctx).catch(() => undefined);
-  /** What the operator allows, kept in this computer's log; folders are logged by the allow-list. */
-  const record = async () => {
-    const now = await readSettings(ctx);
-    for (const key of Object.keys(now) as (keyof typeof now)[]) {
-      if (key === "folders" || !known || Bun.deepEquals(known[key], now[key])) continue;
-      // A command's arguments are the operator's own words: only how many there are.
-      const said = (v: typeof now) =>
-        key === "mcp.commands" ? v[key].length : JSON.stringify(v[key]);
-      logger.warn("a choice of this node changed", {
-        choice: key,
-        from: said(known),
-        to: said(now),
-      });
-    }
-    known = now;
-  };
+  const log = new ChoiceLog(ctx, logger);
+  await log.look().catch(() => {});
   await choices();
   // Not waited for: systemd may take its time, and nothing here depends on it.
   void checks().catch(() => {});
   const timers = [
     setInterval(() => void choices().catch(() => {}), CHOICES_MS),
-    setInterval(() => void record().catch(() => {}), CHOICES_MS),
+    setInterval(() => void log.look().catch(() => {}), CHOICES_MS),
     setInterval(() => void checks().catch(() => {}), CHECKS_MS),
   ];
   return () => timers.forEach(clearInterval);

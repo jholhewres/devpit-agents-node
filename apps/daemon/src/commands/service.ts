@@ -3,9 +3,10 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { exec, NODE_ENVS, type NodeEnv, ownProfile } from "@devpit/node-core";
+import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { selfCommand } from "../install.ts";
+import { profileProblem } from "../local-settings.ts";
 
 /** `user`: the operator's own systemd, on a desktop. `system`: a dedicated account, on a server. */
 export type Scope = "user" | "system";
@@ -214,14 +215,10 @@ async function writeUnit(ctx: CommandContext, scope: Scope, unit: string): Promi
 }
 
 async function installUser(ctx: CommandContext): Promise<number> {
-  const profile = ctx.env.CLAUDE_CONFIG_DIR;
-  if (profile) {
-    try {
-      await ownProfile(profile);
-    } catch (error) {
-      ctx.err(`The Claude Code profile cannot be used: ${(error as Error).message}`);
-      return 1;
-    }
+  const problem = await profileProblem(ctx);
+  if (problem) {
+    ctx.err(`The Claude Code profile cannot be used: ${problem}`);
+    return 1;
   }
   const which = ctx.nodeEnv;
   let unit: string;

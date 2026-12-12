@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { httpOrigin } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
@@ -135,11 +136,13 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
       const changed = await changeSetting(ctx, key, value);
-      // Of an address only its origin is kept, so only that is told: the rest may hold a key.
-      if (changed.ok)
-        options.log?.(
-          `Changed from the page: ${key} ${key === "mcp.origins.add" ? new URL(value).origin : value}`,
-        );
+      // An MCP address or command line may hold a key: of one only its origin is told, of the other nothing.
+      const told = key.startsWith("mcp.origins.")
+        ? ` ${httpOrigin(value) ?? ""}`
+        : key.startsWith("mcp.commands.")
+          ? ""
+          : ` ${value}`;
+      if (changed.ok) options.log?.(`Changed from the page: ${key}${told}`);
       return changed;
     },
     "POST /api/pair": async (body) => {
@@ -160,7 +163,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       if (ended) options.log?.("Unpaired from the page.");
       return ended
         ? { ok: true, revoked: ended.revoked, running }
-        : { ok: false, reason: "This node is not paired." };
+        : {
+            ok: false,
+            reason: `This node is not paired.${running ? " A node still runs with the pairing it had: stop it." : ""}`,
+          };
     },
   };
 

@@ -6,13 +6,13 @@ import {
   isAlive,
   type Logger,
   loadCredentials,
-  ownProfile,
   readRuntimeState,
   streamLogger,
 } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { features } from "../features.ts";
 import { holdInstance } from "../instance.ts";
+import { profileProblem } from "../local-settings.ts";
 import { defaultName, nodeArch, nodeOs } from "../platform.ts";
 import { VERSION } from "../version.ts";
 import { commandFor, EXIT_CONFIG } from "./service.ts";
@@ -101,16 +101,12 @@ export const runCommand: Command = async (args, ctx) => {
     return values.service ? EXIT_CONFIG : 1;
   }
   // Checked at each start, wherever it was named: the CLI runs the hooks its settings name.
-  const profile = ctx.env.CLAUDE_CONFIG_DIR;
-  if (profile) {
-    try {
-      await ownProfile(profile);
-    } catch (error) {
-      ctx.err(
-        `The Claude Code profile cannot be used: ${(error as Error).message} Fix it, or choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
-      );
-      return values.service ? EXIT_CONFIG : 1;
-    }
+  const problem = await profileProblem(ctx);
+  if (problem) {
+    ctx.err(
+      `The Claude Code profile cannot be used: ${problem} Fix it, or choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
+    );
+    return values.service ? EXIT_CONFIG : 1;
   }
   const instance = await holdInstance(ctx.paths.home);
   if (instance === "held") {

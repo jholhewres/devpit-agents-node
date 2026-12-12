@@ -117,7 +117,8 @@ export async function unpairNode(
   stopMs = STOP_MS,
 ): Promise<{ ended?: Unpaired; sessions: number; running: boolean }> {
   const ended = await unpair({ paths: ctx.paths });
-  const running = ended !== undefined && (await stillRunning(ctx, stopMs));
-  // Without a pairing too: an unpair cut short may have left them.
+  // Both without a pairing too: an unpair cut short may have left a node still
+  // stopping, which could open one more session, and the sessions it had.
+  const running = await stillRunning(ctx, stopMs);
   return { ...(ended ? { ended } : {}), running, sessions: await endSessions(ctx) };
 }

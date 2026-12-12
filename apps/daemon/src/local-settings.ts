@@ -1,12 +1,15 @@
-import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import {
   AllowList,
   AssistantAnswers,
   above,
   changeConfig,
+  claudeConfigDir,
   commandLine,
   loadConfig,
   McpCommands,
+  ownEntry,
   ownProfile,
   PermissionPolicy,
   SecretStore,
@@ -38,25 +41,46 @@ export type LocalSettings = {
   secrets: string[];
 };
 
+const mcp = ({ paths }: CommandContext) => new McpCommands(paths.mcpCommands);
+
+/** How each setting is read, on its own: one file the node refuses hides no other. */
+export const READERS: {
+  [K in keyof LocalSettings]: (ctx: CommandContext) => Promise<LocalSettings[K]>;
+} = {
+  folders: async ({ paths }) => {
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    return list.list();
+  },
+  "permissions.default": async ({ paths }) =>
+    (await new PermissionPolicy(paths.permissions).get()).default,
+  "permissions.ceiling": async ({ paths }) =>
+    (await new PermissionPolicy(paths.permissions).get()).ceiling,
+  "assistant-answers": ({ paths }) => new AssistantAnswers(paths.assistantAnswers).allowed(),
+  "terminal-input": ({ paths }) => new TerminalInputConsent(paths.terminal).allowed(),
+  "setting-sources": ({ paths }) => new SettingSources(paths.sources).get(),
+  "claude-profile": async ({ paths }) => (await loadConfig(paths.config)).claudeConfigDir ?? null,
+  "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
+  "mcp.origins": (ctx) => mcp(ctx).origins(),
+  "mcp.commands": async (ctx) => (await mcp(ctx).list()).map(commandLine),
+  secrets: ({ paths }) => new SecretStore(paths.secrets).names(),
+};
+
 export async function readSettings(ctx: CommandContext): Promise<LocalSettings> {
-  const { paths } = ctx;
-  const list = new AllowList(paths.allowlist, paths.home);
-  await list.load();
-  const levels = await new PermissionPolicy(paths.permissions).get();
-  const mcp = new McpCommands(paths.mcpCommands);
-  return {
-    folders: list.list(),
-    "permissions.default": levels.default,
-    "permissions.ceiling": levels.ceiling,
-    "assistant-answers": await new AssistantAnswers(paths.assistantAnswers).allowed(),
-    "terminal-input": await new TerminalInputConsent(paths.terminal).allowed(),
-    "setting-sources": await new SettingSources(paths.sources).get(),
-    "claude-profile": (await loadConfig(paths.config)).claudeConfigDir ?? null,
-    "mcp.cli-servers": await mcp.cliServersAllowed(),
-    "mcp.origins": await mcp.origins(),
-    "mcp.commands": (await mcp.list()).map(commandLine),
-    secrets: await new SecretStore(paths.secrets).names(),
-  };
+  const read = Object.entries(READERS).map(async ([key, reader]) => [key, await reader(ctx)]);
+  return Object.fromEntries(await Promise.all(read)) as LocalSettings;
+}
+
+/** Why the Claude Code profile agents run with, named or the default, cannot be used; undefined when it can. */
+export async function profileProblem({ env }: CommandContext): Promise<string | undefined> {
+  try {
+    await ownProfile(claudeConfigDir(env));
+    // The default profile keeps this one beside its folder.
+    if (!env.CLAUDE_CONFIG_DIR) await ownEntry(join(env.HOME || homedir(), ".claude.json"));
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 export type Changed = { ok: true; note?: string } | { ok: false; reason: string };

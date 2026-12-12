@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { saveCredentials, saveNodeKey } from "@devpit/node-core";
+import { saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { until } from "../../../packages/core/test/fake-cloud.ts";
+import { ChoiceLog } from "../src/choices.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
+import { holdInstance } from "../src/instance.ts";
+import { unpairNode } from "../src/pairing.ts";
 import { uidInTable } from "../src/screen/peer.ts";
 import { type Screen, type ScreenOptions, startScreen } from "../src/screen/server.ts";
 
@@ -360,12 +363,22 @@ describe("the local screen", () => {
 
   test("changes from the page are told in the terminal, without an address's secret", async () => {
     const said: string[] = [];
-    const { set } = await open({ log: (l) => said.push(l) });
+    const { set, state } = await open({ log: (l) => said.push(l) });
     await set("permissions.ceiling", "auto");
     await set("mcp.origins.add", "https://mcp.example.com/?key=SECRET");
     await set("permissions.default", "full");
     expect(said).toContain("Changed from the page: permissions.ceiling auto");
     expect(said).toContain("Changed from the page: mcp.origins.add https://mcp.example.com");
+    // Taking one out tells no more than putting it in.
+    const command = ["npx", "srv", "--key", "SECRET"];
+    expect(cli(["--env", "dev", "mcp", "allow", "--", ...command]).code).toBe(0);
+    const [listed = ""] = (await state()).settings["mcp.commands"] as string[];
+    expect(await set("mcp.commands.remove", listed)).toEqual({ ok: true });
+    expect(await set("mcp.origins.remove", "https://mcp.example.com/?key=SECRET")).toEqual({
+      ok: true,
+    });
+    expect(said).toContain("Changed from the page: mcp.commands.remove");
+    expect(said).toContain("Changed from the page: mcp.origins.remove https://mcp.example.com");
     expect(said.join("\n")).not.toContain("SECRET");
     expect(said.join("\n")).not.toContain("permissions.default");
   });
@@ -429,6 +442,93 @@ describe("the local screen", () => {
         .stdout.toString()
         .trim() === `${userInfo().username}:`;
     expect(await choose()).toMatchObject({ ok: alone });
+    // An access list that lets someone else write shows the same mode.
+    if (Bun.which("setfacl")) {
+      const listed = Bun.spawnSync(["setfacl", "-m", "u:65534:rw", settings]);
+      // A file system without access lists has none to see.
+      if (listed.exitCode === 0) expect(await choose()).toMatchObject({ ok: false });
+    }
+  });
+
+  test("abuse case: what another account could still make, or any entry that names commands, is refused", async () => {
+    const { set } = await open();
+    const own = join(dir, "own");
+    const sticky = join(dir, "sticky");
+    const open777 = join(dir, "open");
+    await mkdir(own, { mode: 0o700 });
+    await mkdir(join(sticky, "dots"), { recursive: true });
+    await chmod(sticky, 0o1777);
+    await mkdir(join(open777, "dots"), { recursive: true, mode: 0o755 });
+    await chmod(open777, 0o777);
+    const refused = async (why: string) =>
+      expect(await set("claude-profile", own)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining(why),
+      });
+    const settings = join(own, "settings.json");
+    // As /tmp after a restart: the file it leads to is gone, and anyone can make it.
+    await symlink(join(sticky, "settings.json"), settings);
+    await refused("other accounts could make it");
+    await rm(settings);
+    // `..` after a link leaves the folder linked to, not the one the link is in.
+    await symlink(join(open777, "dots"), join(own, "dots"));
+    await symlink("dots/../settings.json", settings);
+    await refused(open777);
+    await rm(settings);
+    for (const name of [".claude.json", "plugins", "hooks", "skills"]) {
+      const entry = join(own, name);
+      if (name.endsWith(".json")) await writeFile(entry, "{}");
+      else await mkdir(entry);
+      await chmod(entry, 0o777);
+      await refused(entry);
+      await rm(entry, { recursive: true });
+    }
+    expect(await set("claude-profile", own)).toMatchObject({ ok: true });
+    expect(await set("claude-profile", "default")).toMatchObject({ ok: true });
+
+    // At start: a named profile that is not there yet, and the default one.
+    await paired();
+    const late = cli(["--env", "dev", "run"], { CLAUDE_CONFIG_DIR: join(sticky, "cc") });
+    expect(late.code).toBe(1);
+    expect(late.err).toContain("other accounts could make it");
+    for (const name of [".claude/settings.json", ".claude.json"]) {
+      const file = join(dir, name);
+      await mkdir(join(dir, ".claude"), { recursive: true, mode: 0o700 });
+      await writeFile(file, "{}");
+      await chmod(file, 0o666);
+      const byDefault = cli(["--env", "dev", "run"]);
+      expect(byDefault.code).toBe(1);
+      expect(byDefault.err).toContain(file);
+      await rm(file);
+    }
+  }, 20_000);
+
+  test("abuse case: a relative profile is the one named here, not one in a project's folder", async () => {
+    const env = { HOME: dir, DEVPIT_NODE_HOME: home, CLAUDE_CONFIG_DIR: ".claude" };
+    const ctx = await createContext(env, undefined, undefined, "dev");
+    expect(ctx.env.CLAUDE_CONFIG_DIR).toBe(join(process.cwd(), ".claude"));
+  });
+
+  test("a choice changed while the node was stopped is logged at its next start, and one it cannot read is told", async () => {
+    const { ctx, set } = await open();
+    const lines: string[] = [];
+    const logger = streamLogger((line) => lines.push(line));
+    await new ChoiceLog(ctx, logger).look();
+    expect(lines).toEqual([]);
+    expect(await set("assistant-answers", "allow")).toMatchObject({ ok: true });
+    await new ChoiceLog(ctx, logger).look();
+    expect(lines.join("\n")).toMatch(/choice="?assistant-answers"? .*true/);
+    // One file the node refuses hides no other choice.
+    lines.length = 0;
+    await set("mcp.cli-servers", "allow");
+    await chmod(ctx.paths.mcpCommands, 0o666);
+    await set("terminal-input", "allow");
+    const log = new ChoiceLog(ctx, logger);
+    await log.look();
+    await log.look();
+    const said = lines.join("\n");
+    expect(said.match(/cannot be read/g)?.length).toBe(3);
+    expect(said).toMatch(/choice="?terminal-input"? .*true/);
   });
 
   test("the account of a connection is read from its own live row only", () => {
@@ -487,7 +587,6 @@ describe("unpair", () => {
     await paired();
     revokeStatus = 429;
     const ctx = await context();
-    const { unpairNode } = await import("../src/pairing.ts");
     expect(await unpairNode(ctx)).toMatchObject({
       ended: { revoked: false, reason: "the cloud answered 429" },
     });
@@ -517,6 +616,19 @@ describe("unpair", () => {
     },
     20_000,
   );
+
+  test("abuse case: an unpair after one cut short waits for the node still stopping too", async () => {
+    const ctx = await context();
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    const running = await holdInstance(home);
+    if (typeof running === "string") throw new Error(running);
+    try {
+      expect(await unpairNode(ctx, 300)).toEqual({ running: true, sessions: 0 });
+    } finally {
+      await running.release();
+    }
+    expect(await unpairNode(ctx, 300)).toEqual({ running: false, sessions: 0 });
+  });
 
   test("abuse case: a node running in a terminal stops when unpaired, though the cloud kept its token", async () => {
     await paired();

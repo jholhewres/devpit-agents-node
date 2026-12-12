@@ -995,12 +995,17 @@ ADRs in `docs/adr/`. Newest last.
     terminal that serves it.
   - A node in a terminal also stops when its pairing is gone, and unpairing
     waits for the running node to stop before it ends the sessions.
-  - A Claude Code profile, with its settings files, must be this account's and
-    writable by it alone, links followed, when chosen, at `service install`
-    and at each start: its settings name commands to run. A group nobody else
-    is in counts as this account, since Debian and Ubuntu give each user one.
+  - The Claude Code profile agents run with, named or the default, must be
+    this account's and writable by it alone, links followed, when chosen, at
+    `service install` and at each start, since it names commands to run: the
+    folder, its settings, `.claude.json`, the plugin lists, and its `plugins`,
+    `hooks`, `skills`, `commands` and `agents` folders. What a plugin holds
+    inside is not looked into. A group nobody else is in counts as this
+    account, since Debian and Ubuntu give each user one, unless an access list
+    is set; only `/etc/passwd` and `/etc/group` say who is in it.
   - The node logs every choice changed on this computer, from the page or the
-    CLI; of an MCP address only the origin, and of MCP commands how many.
+    CLI, also while it was stopped (`choices.json` keeps the last ones seen);
+    one undone within 5 seconds is not seen. Of MCP commands only how many.
   - An agent's process runs as the same account and could run the CLI itself:
     the page gives it nothing it did not have.
   - stdio MCP commands and secrets are added in the terminal only; the page

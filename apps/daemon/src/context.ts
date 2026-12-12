@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   defaultHome,
   loadConfig,
@@ -61,7 +62,9 @@ export async function createContext(
   }
   const config = await loadConfig(paths.config);
   // The profile chosen on the node wins over the one its service or shell carries.
-  const profile = config.claudeConfigDir;
+  const chosen = config.claudeConfigDir ?? env.CLAUDE_CONFIG_DIR;
+  // Made absolute here: a CLI starts in a project's folder, where a relative name is another place.
+  const profile = chosen ? resolve(chosen) : undefined;
   return {
     env: profile ? { ...env, CLAUDE_CONFIG_DIR: profile } : env,
     nodeEnv: which,

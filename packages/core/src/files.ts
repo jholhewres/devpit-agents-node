@@ -11,7 +11,8 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { exec } from "./exec.ts";
 
 const MAX_LINKS = 40;
 
@@ -20,15 +21,20 @@ const MAX_LINKS = 40;
  * someone other than this account or root, or writable by group or others
  * (as OpenSSH's StrictModes). A sticky folder such as /tmp is fine.
  */
-function openFolder(info: Stats, uid: number, own?: number): boolean {
+async function openFolder(path: string, uid: number, own?: number): Promise<boolean> {
+  const info = await stat(path);
   if (info.uid !== uid && info.uid !== 0) return true;
   if (info.mode & 0o1000) return false;
-  return writableByOthers(info, own);
+  return writableByOthers(path, info, own);
 }
 
 /** Writable by someone else; `own` is a group this account is alone in. */
-function writableByOthers(info: Stats, own?: number): boolean {
-  return (info.mode & (own !== undefined && info.gid === own ? 0o002 : 0o022)) !== 0;
+async function writableByOthers(path: string, info: Stats, own?: number): Promise<boolean> {
+  if ((info.mode & 0o022) === 0) return false;
+  if (own === undefined || info.gid !== own || info.mode & 0o002) return true;
+  // With an access list these bits are its mask: who may write is in the list, which `ls` marks.
+  const listed = await exec(["ls", "-ld", "--", path], { timeoutMs: 5000 }).catch(() => undefined);
+  return listed?.code !== 0 || listed.stdout[10] === "+";
 }
 
 /** Whether another account could change a file: not ours or root's, or writable by group or others. */
@@ -57,7 +63,7 @@ async function resolveSafely(
       current = dirname(current);
       continue;
     }
-    if (openFolder(await stat(current), uid, own)) {
+    if (await openFolder(current, uid, own)) {
       throw new Error(
         `${current} can be changed by other accounts; refusing to keep private files under it.`,
       );
@@ -102,7 +108,7 @@ export async function privateDir(dir: string): Promise<string> {
   const uid = process.getuid();
   const { real, missing } = await resolveSafely(dir, uid);
   if (missing.length > 0) {
-    if (openFolder(await stat(real), uid)) {
+    if (await openFolder(real, uid)) {
       throw new Error(
         `${real} can be changed by other accounts; refusing to keep private files under it.`,
       );
@@ -137,11 +143,28 @@ async function privateGroup(uid: number): Promise<number | undefined> {
 }
 
 /**
+ * What a profile holds that names commands the CLI runs, or text it follows. A
+ * plugin's own files are not looked into: there may be thousands of them.
+ */
+const PROFILE_ENTRIES = [
+  "settings.json",
+  "settings.local.json",
+  ".claude.json",
+  "plugins",
+  "plugins/installed_plugins.json",
+  "plugins/known_marketplaces.json",
+  "hooks",
+  "skills",
+  "commands",
+  "agents",
+];
+
+/**
  * Refuses a Claude Code profile another account could change: the CLI runs the
- * commands its settings name. The folder must be this account's, and it, its
- * settings files and every folder on the way to them, links followed, writable
- * by this account alone. Answers whether it exists: the CLI makes a missing
- * one, where nobody else could. Nothing is changed.
+ * commands it names. The folder must be this account's, and it, the entries
+ * above and every folder on the way to them, links followed, writable by this
+ * account alone. Answers whether it exists: the CLI makes a missing one, where
+ * nobody else could. Nothing is changed.
  */
 export async function ownProfile(dir: string): Promise<boolean> {
   if (!process.getuid) return true;
@@ -149,41 +172,66 @@ export async function ownProfile(dir: string): Promise<boolean> {
   const own = await privateGroup(uid);
   const { real, missing } = await resolveSafely(dir, uid, own);
   if (missing.length > 0) {
-    if (openFolder(await stat(real), uid, own))
-      throw new Error(`${real} can be changed by other accounts.`);
+    await onlyOursToFill(real, dir, uid, own);
     return false;
   }
   const info = await stat(real);
   if (info.uid !== uid) throw new Error(`${dir} belongs to another account.`);
   // Not `openFolder`: in a sticky folder others can still add files.
-  if (writableByOthers(info, own))
+  if (await writableByOthers(real, info, own))
     throw new Error(`${dir} can be changed by other accounts (chmod go-w ${dir}).`);
-  for (const name of ["settings.json", "settings.local.json"])
-    await ownFile(join(real, name), uid, own);
+  for (const name of PROFILE_ENTRIES) await checkEntry(join(real, name), uid, own);
   return true;
 }
 
-/** Refuses a file another account could change, wherever its links lead; a missing one is fine. */
-async function ownFile(path: string, uid: number, own: number | undefined): Promise<void> {
+/** Refuses a file or folder another account could change, wherever its links lead; a missing one is fine. */
+export async function ownEntry(path: string): Promise<void> {
+  if (!process.getuid) return;
+  const uid = process.getuid();
+  await checkEntry(path, uid, await privateGroup(uid));
+}
+
+/** Something is missing in `folder`: refused when another account could make it, a sticky folder too. */
+async function onlyOursToFill(
+  folder: string,
+  path: string,
+  uid: number,
+  own: number | undefined,
+): Promise<void> {
+  const info = await stat(folder);
+  if ((info.uid !== uid && info.uid !== 0) || (await writableByOthers(folder, info, own)))
+    throw new Error(`${path} does not exist, and other accounts could make it in ${folder}.`);
+}
+
+async function checkEntry(path: string, uid: number, own: number | undefined): Promise<void> {
   let at = path;
   for (let links = 0; links <= MAX_LINKS; links++) {
-    const { real, missing } = await resolveSafely(dirname(at), uid, own);
-    if (missing.length > 0) return;
-    if (openFolder(await stat(real), uid, own))
+    // Not `dirname`: the part before the name is walked as written, `..` and links included.
+    const cut = at.replace(/\/+$/, "").lastIndexOf("/");
+    const name = at.slice(cut + 1).replace(/\/+$/, "");
+    const { real, missing } = await resolveSafely(at.slice(0, cut) || "/", uid, own);
+    if (missing.length > 0) return onlyOursToFill(real, path, uid, own);
+    // A name that only points at a folder already walked.
+    if (name === ".." || name === ".") throw new Error(`${path} leads to ${at}, not to a file.`);
+    if (await openFolder(real, uid, own))
       throw new Error(`${real}, which ${path} leads to, can be changed by other accounts.`);
-    at = join(real, basename(at));
+    at = join(real, name);
     let info: Stats;
     try {
       info = await lstat(at);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return onlyOursToFill(real, path, uid, own);
       throw error;
     }
     if (info.isSymbolicLink()) {
-      at = resolve(real, await readlink(at));
+      if (info.uid !== uid && info.uid !== 0)
+        throw new Error(`${at} is a link another account made.`);
+      const target = await readlink(at);
+      at = isAbsolute(target) ? target : `${real}/${target}`;
       continue;
     }
-    if ((info.uid !== uid && info.uid !== 0) || writableByOthers(info, own))
+    if ((info.uid !== uid && info.uid !== 0) || (await writableByOthers(at, info, own)))
       throw new Error(`${at} can be changed by other accounts (chmod go-w ${at}).`);
     return;
   }

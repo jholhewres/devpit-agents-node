@@ -1,4 +1,5 @@
 export * from "./allowlist.ts";
+export * from "./claude/conversations.ts";
 export * from "./claude/prompts.ts";
 export * from "./claude/stream.ts";
 export * from "./config.ts";
