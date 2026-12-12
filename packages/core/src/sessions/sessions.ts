@@ -74,6 +74,7 @@ import {
   paneRoot,
   RECORD,
   SESSION_DIR,
+  worksBehind,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn } from "./closed.ts";
 import { GUARDED, guard } from "./guard.ts";
@@ -87,7 +88,7 @@ import {
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
 import { type Pane, type Tmux, TmuxSilent } from "./tmux.ts";
-import { lastReplies } from "./transcript.ts";
+import { interruptedAt, lastReplies } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Whether a name in the sessions' folder may be a session's: programs can put others there. */
@@ -249,6 +250,10 @@ type Live = {
   root?: Root;
   /** When its screen was last read for a prompt, and until when it is read closely. */
   readAt?: number;
+  /** When it was last given a prompt: an interruption from before it is an older turn's. */
+  promptedAt?: number;
+  /** What tmux said it last wrote when it was last looked at for an interrupted turn. */
+  stillAt?: number;
   attendUntil?: number;
   /** What its processes had used at the last health report. */
   sample?: Sample | undefined;
@@ -1367,6 +1372,7 @@ export class Sessions {
   private type(s: Live, text: string, again = false): Promise<void> {
     const keep = () => (again ? s.untyped.unshift(text) : s.untyped.push(text));
     s.unsent = true;
+    s.promptedAt = Date.now();
     if (s.state !== "busy") this.state(s, "busy");
     else this.save(s);
     // One that failed does not keep the next ones from being typed.
@@ -1486,6 +1492,7 @@ export class Sessions {
         }
         return;
       case "UserPromptSubmit":
+        s.promptedAt = Date.now();
         s.background = 0;
         s.ask = undefined;
         s.requests.clear();
@@ -1525,20 +1532,41 @@ export class Sessions {
         return;
       }
       case "Stop": {
-        s.background = typeof body.background === "number" ? body.background : 0;
-        s.ask = undefined;
-        s.requests.clear();
-        // One that tmux did not take came before those that wait their turn.
-        const kept = s.untyped.shift();
-        const next = kept ?? s.queue.shift();
-        if (next !== undefined) {
-          await this.type(s, next, kept !== undefined);
-          return;
-        }
-        this.state(s, "idle");
+        await this.turnOver(s, typeof body.background === "number" ? body.background : 0);
         return;
       }
     }
+  }
+
+  /** Its turn ended: what waited is typed, one at a time, and with nothing left it is idle. */
+  private async turnOver(s: Live, background: number): Promise<void> {
+    s.background = background;
+    s.ask = undefined;
+    s.requests.clear();
+    // One that tmux did not take came before those that wait their turn.
+    const kept = s.untyped.shift();
+    const next = kept ?? s.queue.shift();
+    if (next !== undefined) return this.type(s, next, kept !== undefined);
+    this.state(s, "idle");
+  }
+
+  /**
+   * Ends the turn of a session whose person stopped it, as no hook does: its
+   * conversation ends in that, after the last prompt it was given.
+   */
+  private async endInterrupted(s: Live): Promise<void> {
+    if (!s.transcript) return;
+    const at = await interruptedAt(s.transcript).catch(() => undefined);
+    if (at === undefined || at <= (s.promptedAt ?? 0)) return;
+    const screen = await this.options.tmux.screen(s.name);
+    if (!screen.length) s.stillAt = undefined;
+    // Something may have come in while the node looked.
+    if ((s.state !== "busy" && s.state !== "waiting") || s.ask || s.unsent || s.ending) return;
+    if (at <= (s.promptedAt ?? 0) || !screen.length || menuOn(screen)) return;
+    this.log.info("the session's turn was interrupted; it is at its prompt", {
+      sessionId: s.start.sessionId,
+    });
+    await this.turnOver(s, worksBehind(screen) ? 1 : 0);
   }
 
   /**
@@ -2126,6 +2154,11 @@ export class Sessions {
     const still = now - wroteAt >= 3 * (this.options.pollMs ?? GLANCE_MS);
     if ((unread && (still || s.state === "waiting")) || now - readAt >= READ_ANYWAY_MS)
       await this.readAsk(s);
+    // One that works writes all the time. Looked at once for each time it goes still.
+    if (!still || s.ask || s.unsent || s.stillAt === wroteAt) return;
+    // Within the second it last wrote in, it may write again and tmux say the same time.
+    if (now >= wroteAt + 1000) s.stillAt = wroteAt;
+    await this.endInterrupted(s);
   }
 
   /** Types what was kept, one text at a time, once no prompt or menu shows. */

@@ -90,3 +90,32 @@ export async function lastReplies(path: string, limit: number, maxChars = 8000):
   }
   return out.reverse();
 }
+
+const INTERRUPTED = /^\[Request interrupted by user(?: for tool use)?\]\s*$/;
+
+/**
+ * When the person stopped the last turn of a Claude Code transcript, if nothing
+ * came after it: Esc, or a "No" to a permission prompt. The CLI fires no hook then.
+ */
+export async function interruptedAt(path: string): Promise<number | undefined> {
+  for await (const line of linesFromEnd(path)) {
+    if (!/"type":\s*"(?:user|assistant)"/.test(line)) continue;
+    let entry: Record<string, unknown> | null;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    // A subagent's, or the CLI's own note: what the conversation ends in is before it.
+    if (!entry || entry.isSidechain || entry.isMeta) continue;
+    if (entry.type !== "user" && entry.type !== "assistant") continue;
+    const content = (entry.message as { content?: unknown } | undefined)?.content;
+    const parts: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+    const [only] = parts as ({ type?: unknown; text?: unknown } | null)[];
+    if (entry.type !== "user" || parts.length !== 1 || only?.type !== "text") return undefined;
+    if (typeof only.text !== "string" || !INTERRUPTED.test(only.text)) return undefined;
+    const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+    return Number.isFinite(at) ? at : undefined;
+  }
+  return undefined;
+}

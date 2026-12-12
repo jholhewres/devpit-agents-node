@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lastReplies, linesFromEnd } from "@devpit/node-core";
+import { worksBehind } from "../src/sessions/close.ts";
+import { interruptedAt } from "../src/sessions/transcript.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -81,4 +83,56 @@ test("abuse case: a line too long is passed over, and one malformed hides no oth
   expect(await lastReplies(path, 5)).toEqual(["before", "after"]);
   clearInterval(beat);
   expect(late).toBeLessThan(100);
+});
+
+test("a conversation ends in an interruption only when nothing came after it", async () => {
+  const timestamp = "2026-12-12T21:22:50.100Z";
+  const at = Date.parse(timestamp);
+  const entry = (type: string, content: unknown, more = {}) =>
+    JSON.stringify({ type, message: { content }, timestamp, ...more });
+  const says = (text: string) => [{ type: "text", text }];
+  const stopped = entry("user", says("[Request interrupted by user]"));
+  const refused = entry("user", says("[Request interrupted by user for tool use]"));
+  const note = JSON.stringify({ type: "last-prompt", lastPrompt: "x" });
+  const of = async (...lines: string[]) => {
+    await writeFile(path, `${lines.join("\n")}\n`);
+    return interruptedAt(path);
+  };
+  const prompt = entry("user", "do it");
+  const result = entry("user", [{ type: "tool_result", content: "[Request interrupted by user]" }]);
+  expect(await of(prompt, stopped)).toBe(at);
+  expect(await of(prompt, refused, note, '{"type":"user","mess')).toBe(at);
+  expect(await of(stopped, entry("assistant", says("hi"), { isSidechain: true }))).toBe(at);
+  expect(await of(stopped, entry("user", "a note", { isMeta: true }))).toBe(at);
+  for (const after of [prompt, result, entry("assistant", says("[Request interrupted by user]"))])
+    expect(await of(stopped, after, note)).toBeUndefined();
+  // Said by a person, or with no time of its own: not the CLI's word.
+  expect(
+    await of(entry("user", says("[Request interrupted by user] what is this?"))),
+  ).toBeUndefined();
+  expect(
+    await of(entry("user", says("[Request interrupted by user]"), { timestamp: 0 })),
+  ).toBeUndefined();
+  expect(await of(note)).toBeUndefined();
+});
+
+test("what Claude Code says below its input tells whether something of its own still runs", () => {
+  const screen = (footer: string) => [
+    "\u2193 to manage",
+    "\u2500\u2500",
+    "\u276f ",
+    "\u2500\u2500",
+    footer,
+  ];
+  expect(
+    worksBehind(
+      screen("  manual mode on \u00b7 1 shell \u00b7 \u2190 1 agent \u00b7 \u2193 to manage"),
+    ),
+  ).toBe(true);
+  expect(worksBehind(screen("  manual mode on \u00b7 ? for shortcuts \u00b7 \u2190 1 agent"))).toBe(
+    false,
+  );
+  expect(
+    worksBehind(screen("  manual mode on \u00b7 /tasks to see subagents \u00b7 \u2190 1 agent")),
+  ).toBe(false);
 });

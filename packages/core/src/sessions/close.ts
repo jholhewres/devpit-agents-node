@@ -28,6 +28,12 @@ export function inputHolds(screen: string[], text: string): boolean {
   return line !== undefined && (INPUT.exec(line)?.[1] ?? "") === text;
 }
 
+/** Whether the CLI says, below its input, that something of its own still runs: a command or a subagent. */
+export function worksBehind(screen: string[]): boolean {
+  const below = screen.slice(screen.findLastIndex((l) => INPUT.test(l)) + 1);
+  return below.some((line) => /\u2193 to manage/.test(line));
+}
+
 /**
  * Types `/exit` into the CLI and sends it only when the input then holds
  * exactly that: with something the operator left half-written, the Enter would

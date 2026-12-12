@@ -506,6 +506,75 @@ describe.if(hasTmux)("a session in use is never closed for being idle or done", 
   }, 30_000);
 });
 
+describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => {
+  const send = (text: string) =>
+    cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
+  const shows = (text: string) =>
+    eventually(async () => (await tmux.screen("dp-s1")).join("\n").includes(text), 5000);
+  /** A turn that goes on until Esc. */
+  async function work(text = "please-work"): Promise<void> {
+    send(text);
+    await shows(`${text}>>`);
+    await until(() => lastState() === "busy", 5000);
+  }
+
+  test("the session is idle again, and closes for being idle", async () => {
+    await open({ limits: { idleMinutes: 5 } });
+    await work();
+    // Silent for long, as a turn with a command that says nothing: it works still.
+    await sleep(1500);
+    expect(lastState()).toBe("busy");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("idle");
+  }, 30_000);
+
+  test("a message that waited its turn goes in", async () => {
+    await open();
+    await work();
+    send("and then this");
+    await sleep(500);
+    expect((await tmux.screen("dp-s1")).join("\n")).not.toContain("and then this");
+    await tmux.keys("dp-s1", "Escape");
+    await shows("GOT<<and then this>>");
+    await until(() => lastState() === "idle", 5000);
+  }, 30_000);
+
+  test("the next turn is not taken for the one that was stopped", async () => {
+    await open();
+    await work();
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    // Its conversation still ends in the interruption.
+    await work("please-work again");
+    await sleep(1500);
+    expect(lastState()).toBe("busy");
+  }, 30_000);
+
+  test("with a command of its own still running it is idle, and is not closed", async () => {
+    await open({ limits: { idleMinutes: 5 } });
+    await work("please-work-behind");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    await sleep(2000);
+    expect(cloud.messages("session.ended")).toEqual([]);
+  }, 30_000);
+
+  test("one stopped under a node that did not know of it is idle under the next", async () => {
+    await open();
+    await work();
+    await sessions.detach();
+    await tmux.keys("dp-s1", "Escape");
+    await shows("Interrupted");
+    const before = states().length;
+    const again = newSessions();
+    await again.restore();
+    await until(() => states().length > before && lastState() === "idle", 10_000);
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    await again.detach();
+  }, 30_000);
+});
+
 describe.if(hasTmux)("opening a closed session again", () => {
   const argv = async () => (await Bun.file(join(root, "claude.argv")).text()).split("\n");
 

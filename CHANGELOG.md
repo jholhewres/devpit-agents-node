@@ -11,6 +11,10 @@
 - A file whose name says it holds a secret (`.env`, a key, credentials) asks at
   every level below `auto`, now in the session's own folder too. The Assistant
   cannot answer that one for you.
+- A session whose turn you stopped, with Esc or with a "No" to a prompt, is idle
+  again within seconds. It stayed busy for good: the messages that waited never
+  went in, and it was never closed for being idle. One already stuck corrects
+  itself once this version runs, and keeps its conversation.
 
 ## 0.3.1
 

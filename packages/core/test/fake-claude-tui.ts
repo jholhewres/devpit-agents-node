@@ -18,7 +18,9 @@ import { join } from "node:path";
  * `/exit` leaves ($FAKE_CLAUDE_LOG.left). It starts what FAKE_CHILDREN names
  * (comma separated): `child`, `deaf` (ignores SIGTERM) and `daemon` (a terminal
  * session of its own), with every pid in $FAKE_CLAUDE_LOG.pids. FAKE_DEAF=1
- * ignores SIGTERM and `/exit`. `please-work` never ends its turn, and
+ * ignores SIGTERM and `/exit`. `please-work` never ends its turn; Esc stops it as
+ * in Claude Code, which says so in its transcript and fires no hook
+ * (`please-work-behind` leaves a command of its own running). And
  * `please-background` ends it with a task still running; `please-wake` too, and
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
  * `please-race` works until that file is there, then ends its turn with such a
@@ -185,7 +187,7 @@ async function handle(text) {
   // process.exit drops writes still queued: a long answer would lose its end.
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
-  if (text.includes("please-work")) return;
+  if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }
   if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }
   if (text.includes("please-wake")) {
     await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] });
@@ -227,6 +229,15 @@ let buffer = "";
 let lines = Promise.resolve();
 const prompting = process.env.FAKE_PROMPT === "1";
 let input = "";
+let working = "";
+function interrupted() {
+  const entry = { type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] }, timestamp: new Date().toISOString() };
+  require("node:fs").appendFileSync(transcript, JSON.stringify(entry) + "\\n" + JSON.stringify({ type: "last-prompt" }) + "\\n");
+  process.stdout.write("\\r\\x1b[KInterrupted\\r\\n");
+  if (working === "behind") process.stdout.write("\\r\\n  1 shell \\u00b7 \\u2193 to manage\\x1b[1A");
+  working = "";
+  draw();
+}
 const draw = () => process.stdout.write("\\r\\x1b[K\\u276f " + input);
 function key(part) {
   if (part !== "\\r") {
@@ -251,6 +262,7 @@ process.stdin.on("data", (data) => {
   // A dialog reads its own keys.
   if (dialog) return;
   if (prompting) {
+    if (working && String(data) === "\\x1b") return interrupted();
     const typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
     for (const part of typed.split(/(\\r)/)) if (part) key(part);
     return;

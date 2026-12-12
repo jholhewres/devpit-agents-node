@@ -1498,3 +1498,21 @@ ADRs in `docs/adr/`. Newest last.
   - The 17 themselves still ask: 8 read a folder this computer does not allow, 6
     were scripts with loops and 3 were lines of several commands. What ends those prompts is the level: an agent
     that follows its computer is sent no level, and runs at the operator's default.
+
+- **2026-12-12 — A turn its person stopped ends by what the CLI wrote down.**
+  Claude Code fires no hook when a turn is interrupted (checked with 2.1.346: Esc
+  while it writes, Esc in a command, Esc or "No" at a prompt), so a session
+  stayed `busy` for good.
+  - The node ends the turn when three things agree: the screen has been still for
+    three seconds, its conversation ends in the CLI's own note of an interruption,
+    and that note is newer than the last prompt the session was given. A still
+    screen alone was not taken as proof, nor the words on the screen: any program
+    can print them.
+  - It goes the way of the `Stop` hook from there: what waited is typed, one at a
+    time, then it is idle. A command or a subagent still running behind, which the
+    CLI shows below its input, counts as background work, so the session is not
+    closed for being idle.
+  - Not covered: Esc before the answer begins. The CLI then puts the prompt back
+    in its input and writes down no interruption, so the session stays `busy`
+    until a next prompt is sent in its terminal. To call it idle would type what
+    waits after the text that was put back, and send both.
