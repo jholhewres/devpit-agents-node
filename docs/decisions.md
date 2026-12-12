@@ -1149,3 +1149,22 @@ ADRs in `docs/adr/`. Newest last.
     web's switch loads a server; it does not let an agent act with it unasked.
   - The names go to the cloud, also while turns may not load them, so the web can
     offer the choice. "What stays where" says so.
+- **NanoBots on the node (card #11).**
+  - The node reasons and nothing more: no clock, no collecting, no state on disk.
+    An end is kept in memory for 75 minutes, as long as the cloud waits for one,
+    in case the connection it went out on was already gone.
+  - Checked with Claude Code 2.1.346: with `--tools ""`, `--strict-mcp-config`
+    over an empty config, `--setting-sources ""`, `--disable-slash-commands` and
+    a system prompt of its own, the CLI starts with no tool, no server, no hook
+    and no CLAUDE.md. With the operator's settings loaded it had all of them. The
+    flags are not trusted alone: a run whose CLI reports a tool, a server or
+    another permission mode is stopped before its answer counts.
+  - Limit: an operator whose login lives in Claude Code's settings
+    (`apiKeyHelper`, variables under `env`) is not logged in for a NanoBot, since
+    those settings are not loaded. The run ends with `cli_error`.
+  - An item that tries to give orders meets three things: it is inside a block
+    marked as data whose end it cannot write, there is no tool to act with, and
+    only the fields asked for come back. What it can still do is lie in those
+    fields, so the outcome stays data for the cloud and the agents.
+  - Two at once and 20 waiting, behind the agents' turns: a simple limit until
+    the queue of card #10.

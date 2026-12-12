@@ -1,6 +1,7 @@
 export * from "./allowlist.ts";
 export * from "./approvals.ts";
 export * from "./claude/conversations.ts";
+export * from "./claude/nanobot.ts";
 export * from "./claude/prompts.ts";
 export * from "./claude/servers.ts";
 export * from "./claude/stream.ts";
@@ -22,6 +23,7 @@ export * from "./mcp/server.ts";
 export * from "./memory/anchored.ts";
 export * from "./memory/backend.ts";
 export * from "./memory/memory.ts";
+export * from "./nanobots.ts";
 export * from "./node.ts";
 export * from "./pairing.ts";
 export * from "./paths.ts";

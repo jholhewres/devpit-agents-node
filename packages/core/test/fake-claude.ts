@@ -23,6 +23,22 @@ prev=""; for a in "$@"; do
   prev="$a"
 done
 mode="\${FAKE_CLAUDE_MODE:-ok}"
+if [ -n "\${FAKE_NANOBOT_ANSWERS:-}" ]; then
+  # A NanoBot's run: answers the next line of that file, or sleeps when there is none.
+  n=$(($(cat "$log.runs" 2>/dev/null || echo 0) + 1)); echo "$n" > "$log.runs"
+  cat > "$log.stdin.$n"
+  prev=""; for a in "$@"; do
+    [ "$prev" = "--system-prompt-file" ] && cp "$a" "$log.prompt"
+    [ "$prev" = "--mcp-config" ] && cp "$a" "$log.mcp.json"
+    prev="$a"
+  done
+  pwd > "$log.cwd"; ls -A > "$log.files"
+  echo '{"type":"system","subtype":"init","session_id":"nb","permissionMode":"dontAsk","tools":['"\${FAKE_NANOBOT_TOOLS:-}"'],"mcp_servers":['"\${FAKE_NANOBOT_SERVERS:-}"']}'
+  answer=$(sed -n "\${n}p" "$FAKE_NANOBOT_ANSWERS")
+  if [ -z "$answer" ]; then sleep 30 & echo $! > "$log.child"; : > "$log.ready"; wait $!; exit 1; fi
+  printf '%s\n' "$answer"
+  exit 0
+fi
 if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
 if [ "$1" = "--settings" ] && [ "$3" = "mcp" ]; then echo 'No MCP servers configured.'; exit 0; fi

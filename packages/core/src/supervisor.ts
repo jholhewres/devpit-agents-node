@@ -13,7 +13,7 @@ import {
 } from "./processes.ts";
 
 /** What runs for long; each kind has a limit of its own. */
-export type WorkKind = "session" | "turn";
+export type WorkKind = "session" | "turn" | "extraction";
 
 const recorded = z.object({
   boot: z.string(),
@@ -102,6 +102,7 @@ export class Work {
  */
 export class Supervisor {
   private readonly works = new Set<Work>();
+  private readonly freed: (() => void)[] = [];
   private readonly log: Logger;
   private readonly boot = bootId();
   /** Writes of the record, one at a time; each writes what runs by then. */
@@ -117,9 +118,19 @@ export class Supervisor {
     return n;
   }
 
+  /** Whether as many of a kind run as may. */
+  full(kind: WorkKind): boolean {
+    return this.count(kind) >= this.options.limit(kind);
+  }
+
+  /** Calls back each time a place is free again. */
+  onFree(listener: () => void): void {
+    this.freed.push(listener);
+  }
+
   /** Takes a place for new work; undefined when as many of its kind run as may. */
   open(kind: WorkKind, id: string, agentId: string): Work | undefined {
-    if (this.count(kind) >= this.options.limit(kind)) return undefined;
+    if (this.full(kind)) return undefined;
     return this.adopt(kind, id, agentId);
   }
 
@@ -131,9 +142,10 @@ export class Supervisor {
   }
 
   forget(work: Work): void {
-    if (!this.works.delete(work) || work.kind === "session") return;
+    if (!this.works.delete(work)) return;
     // Left in the file, it would only be looked for in vain.
-    this.record().catch(() => {});
+    if (work.kind !== "session") this.record().catch(() => {});
+    for (const listener of this.freed) listener();
   }
 
   /** Writes down the groups that run. Sessions are not among them: tmux keeps those. */

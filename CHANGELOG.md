@@ -26,6 +26,9 @@
   approval, and the node checks the cloud's signature on it.
 - The web lists the MCP servers of your own Claude Code, by name only, and you
   choose which an agent does without: those are not started for it.
+- NanoBots' reasoning runs here: the cloud collects, and a Claude Code process
+  with no tool, no MCP server, none of your settings and an empty folder reads
+  what was collected and answers in the fields asked for. Not offered yet.
 - `devpit-node approvals`: the key your approvals are signed with, and
   `trust-key` to take a new one.
 - Looking after idle sessions costs one question to tmux every 5 seconds,

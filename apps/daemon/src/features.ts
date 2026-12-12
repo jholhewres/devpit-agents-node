@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,6 +19,8 @@ import {
   McpCommands,
   McpServer,
   Memory,
+  NANOBOTS_AT_ONCE,
+  Nanobots,
   outsideScope,
   PermissionPolicy,
   type ProcessIdentity,
@@ -194,12 +197,29 @@ export async function features(
   const supervisor = new Supervisor({
     path: ctx.paths.owned,
     limit: (kind) =>
-      kind === "session" ? node.settings.limits.maxSessions : node.settings.limits.maxTurns,
+      ({
+        session: node.settings.limits.maxSessions,
+        turn: node.settings.limits.maxTurns,
+        extraction: NANOBOTS_AT_ONCE,
+      })[kind],
     logger,
   });
   const turnsDir = join(ctx.paths.run, "agents");
-  // Nobody reads what the turns of a node that died still say.
-  await supervisor.reconcile(turnOf(turnsDir));
+  const nanobotsDir = join(ctx.paths.run, "nanobots");
+  // Nobody reads what the turns and NanoBots of a node that died still say.
+  const [ofTurn, ofNanobot] = [turnOf(turnsDir), turnOf(nanobotsDir)];
+  await supervisor.reconcile((args) => ofTurn(args) || ofNanobot(args));
+  await rm(nanobotsDir, { recursive: true, force: true });
+  // Not announced yet: the cloud sends none until it is.
+  const nanobots = new Nanobots({
+    node,
+    supervisor,
+    clock,
+    runDir: nanobotsDir,
+    claudeBin,
+    env: ctx.env,
+    logger,
+  });
   const turns = new Turns({
     node,
     mcp,
@@ -267,7 +287,7 @@ export async function features(
     stopServers();
     await terminals.closeAll();
     await sessions.detach();
-    await turns.stopAll();
+    await Promise.all([turns.stopAll(), nanobots.stopAll()]);
     clock.stop();
     mcp.stop();
     memory.close();
