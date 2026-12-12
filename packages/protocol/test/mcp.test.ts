@@ -201,6 +201,33 @@ describe("the Assistant's answers to permission prompts (since 1.2)", () => {
   });
 });
 
+describe("the session's conversation with its agent (since 1.2)", () => {
+  test("ask takes 2 to 6 options and wait; progress is one short text", () => {
+    const ask = TOOLS.ask.args;
+    expect(ask.safeParse({ question: "Which?", options: ["a", "b"], wait: true }).success).toBe(
+      true,
+    );
+    for (const options of [["a"], Array(7).fill("a"), ["a", ""], ["a", "b\nc"]])
+      expect(ask.safeParse({ question: "Which?", options }).success).toBe(false);
+    expect(TOOLS.progress.args.safeParse({ text: "tests pass; now the docs" }).success).toBe(true);
+    for (const text of ["", "x".repeat(2001), "a\u001b"])
+      expect(TOOLS.progress.args.safeParse({ text }).success).toBe(false);
+    expect(TOOLS.progress.categories).toEqual(["session"]);
+  });
+
+  test("session_message answers a question or interrupts; session_activity pages", () => {
+    const send = TOOLS.session_message.args;
+    expect(
+      send.safeParse({ sessionId: "s1", text: "go", questionId: "q1", interrupt: true }).success,
+    ).toBe(true);
+    expect(send.safeParse({ sessionId: "s1", text: "go", questionId: "../q" }).success).toBe(false);
+    const activity = TOOLS.session_activity.args;
+    expect(activity.safeParse({ sessionId: "s1", since: 10, limit: 200 }).success).toBe(true);
+    for (const bad of [{ limit: 0 }, { limit: 201 }, { since: -1 }])
+      expect(activity.safeParse({ sessionId: "s1", ...bad }).success).toBe(false);
+  });
+});
+
 describe("tool arg types", () => {
   test("ToolArgs keeps each tool's own fields", () => {
     const delegate: ToolArgs<"delegate"> = { agentId: "a1", request: "do it" };

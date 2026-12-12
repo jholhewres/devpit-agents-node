@@ -12,6 +12,8 @@ export const MAX_MESSAGE_BYTES = 1024 * 1024;
 /** Ids of messages, nodes, accounts, agents, tasks and sessions: safe in paths and tmux names. */
 export const entityId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const messageId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+/** A moment in UTC, as an ISO 8601 text. */
+export const instant = z.iso.datetime();
 /** A model or CLI session id passed to the CLI as one argument: never starts like a flag. */
 export const cliToken = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}$/);
 export const protocolVersion = z.string().regex(/^\d{1,3}\.\d{1,3}$/);

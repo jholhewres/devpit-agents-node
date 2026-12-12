@@ -341,8 +341,14 @@ export const TOOLS = {
     data: true,
   }),
   session_message: tool({
-    description: "Queue a message, typed at the session's next idle prompt.",
-    args: z.object({ sessionId: entityId, text: typedText(32_000) }),
+    description:
+      "Send a session a message: typed at its next idle prompt; with questionId, the answer to its ask (the result it waits on, if it still waits); with interrupt, it stops what it is doing first.",
+    args: z.object({
+      sessionId: entityId,
+      text: typedText(32_000),
+      questionId: entityId.optional(),
+      interrupt: z.boolean().optional(),
+    }),
     categories: ["technical"],
     local: false,
     data: false,
@@ -353,6 +359,18 @@ export const TOOLS = {
     categories: ["technical"],
     local: false,
     data: false,
+  }),
+  session_activity: tool({
+    description:
+      "What a session did: its turns, the commands and tools it ran with their result, errors and the end-of-turn summaries, as data.",
+    args: z.object({
+      sessionId: entityId,
+      since: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    }),
+    categories: ["assistant", "technical", "normal"],
+    local: false,
+    data: true,
   }),
   report_up: tool({
     description: "Report the task's result to whoever delegated it.",
@@ -385,11 +403,28 @@ export const TOOLS = {
     data: false,
   }),
   ask: tool({
-    description: "Ask the owning agent something without closing the task.",
-    args: z.object({ question: z.string().min(1).max(8000) }),
+    description:
+      "Ask the owning agent something without closing the task: a decision, with options when there are some. With wait, the answer comes back as this tool's result (up to 10 minutes); otherwise, or past that, it is typed at your next idle prompt.",
+    args: z.object({
+      question: z.string().min(1).max(8000),
+      options: z
+        .array(label(200).pipe(z.string().min(1)))
+        .min(2)
+        .max(6)
+        .optional(),
+      wait: z.boolean().optional(),
+    }),
     categories: ["session"],
     local: false,
     data: true,
+  }),
+  progress: tool({
+    description:
+      "Tell the owning agent where the work stands at a milestone (did X, now Y). It reaches the agent with its next wake; it does not wake it.",
+    args: z.object({ text: typedText(2000) }),
+    categories: ["session"],
+    local: false,
+    data: false,
   }),
   session_peers: tool({
     description: "The other sessions of this task, with their state.",
