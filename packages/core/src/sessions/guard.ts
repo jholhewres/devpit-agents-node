@@ -9,7 +9,10 @@ import { tryCanonical, within } from "../canonical.ts";
  */
 export const GUARDED: readonly PermissionLevel[] = ["read-only", "ask", "default"];
 
-export type GuardDecision = { decision: "ask" | "deny"; reason: string };
+/** Why a call is asked about, as a code: what the operator's screen says it with. */
+export type GuardRule = "command" | "edit" | "outside_folder" | "web" | "other_server" | "tool";
+
+export type GuardDecision = { decision: "ask" | "deny"; reason: string; rule?: GuardRule };
 
 /** What Claude Code's PreToolUse hook gets on stdin, as far as the guard reads it. */
 export type GuardInput = {
@@ -91,6 +94,7 @@ const SHELL = /[;&|`$<>(){}\\~\n\r*?[\]!#]/;
 
 const outside = (what: string): GuardDecision => ({
   decision: "ask",
+  rule: "outside_folder",
   reason: `devpit Agents: ${what} reaches outside the session's folder, so the agent's level asks.`,
 });
 
@@ -181,11 +185,13 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   if (tool.startsWith("mcp__"))
     return {
       decision: "ask",
+      rule: "other_server",
       reason: `devpit Agents: ${tool} is another MCP server's tool, so the agent's level asks.`,
     };
   if (WEB.has(tool))
     return {
       decision: "ask",
+      rule: "web",
       reason: `devpit Agents: ${tool} goes to the web, so the agent's level asks.`,
     };
   if (READS.has(tool)) {
@@ -201,7 +207,11 @@ export function guard(input: GuardInput): GuardDecision | undefined {
     if (level === "read-only")
       return { decision: "deny", reason: "devpit Agents: this agent's level is read-only." };
     if (level === "ask")
-      return { decision: "ask", reason: `devpit Agents: the agent's level asks before ${tool}.` };
+      return {
+        decision: "ask",
+        rule: "edit",
+        reason: `devpit Agents: the agent's level asks before ${tool}.`,
+      };
     const path = text("file_path") ?? text("notebook_path");
     return path !== undefined && inside(path, cwd, folder) ? undefined : outside(tool);
   }
@@ -209,13 +219,18 @@ export function guard(input: GuardInput): GuardDecision | undefined {
     const command = text("command") ?? "";
     return readsInside(command, cwd, folder)
       ? undefined
-      : { decision: "ask", reason: "devpit Agents: the agent's level asks before this command." };
+      : {
+          decision: "ask",
+          rule: "command",
+          reason: "devpit Agents: the agent's level asks before this command.",
+        };
   }
   if (QUIET.has(tool)) return undefined;
   // Any other tool may run a command (Monitor does, under the Bash allow rules;
   // a skill may too) or reach outside: a tool the node does not know is asked.
   return {
     decision: "ask",
+    rule: "tool",
     reason: `devpit Agents: ${summary(tool)} is a tool the agent's level asks before.`,
   };
 }

@@ -1,5 +1,6 @@
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import type { AskAction } from "@devpit/protocol";
+import { maskSecrets } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, readsInside, words } from "./guard.ts";
 
@@ -12,6 +13,8 @@ export type ToolRequest = {
   tool: string;
   input: Record<string, string>;
   cwd: string;
+  /** Every argument as it came, for the operator to read; nothing is decided by it. */
+  shown?: { input?: Record<string, unknown> | undefined; cut: boolean };
 };
 
 /** What a prompt would let happen, and whether an agent may approve it for the operator. */
@@ -20,6 +23,15 @@ export type AskReading = { action: AskAction; approvable: boolean };
 const BASH = "Bash";
 const EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 const READS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
+/** What a tool call is shown as: a command, a change to a file, a file read, or its arguments. */
+export const shape = (tool: string): "command" | "edit" | "read" | "other" =>
+  tool === BASH
+    ? "command"
+    : EDITS.has(tool)
+      ? "edit"
+      : tool === "Read" || tool === "NotebookRead"
+        ? "read"
+        : "other";
 
 /** The separator Claude Code draws around a command or a diff. */
 const SEPARATOR = /^╌{8,}$/;
@@ -32,23 +44,28 @@ const PRODUCTION_NAMES = /^(?:ssh|scp|sftp|rsync|mosh|telnet|ftp)$/;
 const DESTRUCTIVE_NAMES = /^(?:rm|rmdir|shred|truncate|dd|mkfs\S*|chown|sudo|su|doas|pkexec)$/;
 const DESTRUCTIVE_GIT =
   /^git (?:reset --hard|clean|checkout --|restore|branch -D|stash (?:drop|clear)|filter-branch|update-ref -d)/;
-/** Named anywhere in a command, the worst of these is what it is. */
+/** `git`, with the options it may take before its own command (`git -C x push`). */
+const GIT = "\\bgit(?:\\s+-{1,2}[A-Za-z][\\w-]*(?:[ =][^\\s;&|]+)?){0,6}\\s+";
+/** Named anywhere in a command, the first of these is what it is: the worst come first. */
 const ANYWHERE: [RegExp, AskAction["kind"]][] = [
-  [/\bgit\s+push\b/, "push"],
-  [/\bgh\s+pr\b/, "pr"],
+  [
+    new RegExp(
+      `\\b(?:rm|rmdir|shred|truncate|dd|mkfs\\S*|sudo|su|doas|pkexec)\\b|${GIT}(?:reset\\s+--hard|clean|branch\\s+-D|stash\\s+(?:drop|clear)|filter-branch)\\b|\\s-delete\\b`,
+    ),
+    "destructive",
+  ],
+  [/\b(?:ssh|scp|sftp|rsync)\b/, "production"],
   [
     /\b(?:kubectl|helm|terraform|vercel|netlify|wrangler|flyctl|deploy|publish)\b|\bdocker\s+push\b/,
     "deploy",
   ],
-  [/\b(?:ssh|scp|sftp|rsync)\b/, "production"],
-  [
-    /\b(?:rm|rmdir|shred|dd|mkfs\S*|sudo|su|doas|pkexec)\b|\bgit\s+(?:reset\s+--hard|clean)\b/,
-    "destructive",
-  ],
+  [new RegExp(`${GIT}push\\b`), "push"],
+  [/\bgh\s+pr\b/, "pr"],
+  [new RegExp(`${GIT}commit\\b`), "commit"],
 ];
-/** Text the wire carries as a label: no control, format or separator character, bounded. */
-function summaryOf(text: string): string {
-  return text
+/** Text the wire carries as a label: no secret, no control, format or separator character, bounded. */
+function summaryOf(text: string, mask = maskSecrets): string {
+  return mask(text)
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -105,7 +122,11 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
  * and commits run the session's own code and hooks, so they go to the
  * operator too, like every critical action.
  */
-export function classifyRequest(request: ToolRequest, folder: string): AskReading {
+export function classifyRequest(
+  request: ToolRequest,
+  folder: string,
+  mask = maskSecrets,
+): AskReading {
   const { tool, input, cwd } = request;
   if (tool === BASH) {
     const command = input.command ?? "";
@@ -114,7 +135,7 @@ export function classifyRequest(request: ToolRequest, folder: string): AskReadin
     const inScope = argsInside(command, cwd, folder);
     const program = words(command.trim())?.[0];
     return {
-      action: { kind, inScope, summary: summaryOf(command) },
+      action: { kind, inScope, summary: summaryOf(command, mask) },
       approvable: kind === "read" && inScope && program !== "git",
     };
   }
@@ -126,7 +147,7 @@ export function classifyRequest(request: ToolRequest, folder: string): AskReadin
     // A search reaches past its path through its pattern: never cleared here.
     const search = tool === "Glob" || tool === "Grep";
     return {
-      action: { kind, inScope, summary: summaryOf(`${tool} ${path}`) },
+      action: { kind, inScope, summary: summaryOf(`${tool} ${path}`, mask) },
       approvable: kind === "read" && inScope && !search,
     };
   }
@@ -195,7 +216,7 @@ function broken(drawn: string[], command: string[], cut: boolean): boolean {
  * not fit. What shows of it is this request's, and could be a like one's.
  */
 export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly" | undefined {
-  const [header = "", ...rest] = ask.body.filter(Boolean);
+  const header = ask.body.find(Boolean) ?? "";
   if (request.tool === BASH) {
     const command = request.input.command ?? "";
     const end = ask.cut ? ask.body.findIndex((l) => SEPARATOR.test(l)) : 0;
@@ -215,15 +236,75 @@ export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly
   }
   if (EDITS.has(request.tool)) {
     const path = request.input.file_path ?? request.input.notebook_path ?? "";
-    const shown = rest[0] ?? "";
-    return /^(?:Create|Edit|Overwrite|Write) file$/i.test(header) &&
-      path !== "" &&
-      shown !== "" &&
-      (isAbsolute(shown) ? shown : join(request.cwd, shown)) === path
+    // Taller than the screen, only its question names the file.
+    if (ask.cut) return path && named(ask.question) === basename(path) ? "partly" : undefined;
+    // Over the change, under what hooks said of it; broken by the screen when it is long.
+    const change = ask.body.findIndex((l) => SEPARATOR.test(l));
+    const over = ask.body.slice(0, Math.max(0, change)).filter(Boolean).slice(1);
+    const shows = [1, 2, 3, 4].some((count) => {
+      const shown = over.slice(-count).join("");
+      return shown !== "" && (isAbsolute(shown) ? shown : join(request.cwd, shown)) === path;
+    });
+    return /^(?:Create|Edit|Overwrite|Write) file\b/i.test(header) && path !== "" && shows
       ? "exact"
       : undefined;
   }
-  return undefined;
+  if (shape(request.tool) === "read") {
+    if (ask.cut) return undefined;
+    // Named whole, with the lines it wants after it, when it wants some.
+    const path = squashed(request.input.file_path ?? request.input.notebook_path ?? "");
+    const shown = /^Read file\b/.test(header) && squashed(between(ask.body)?.join("") ?? "");
+    const call = `${request.tool}(${path}`;
+    return path && shown && (shown === `${call})` || shown.startsWith(`${call}·lines`))
+      ? "exact"
+      : undefined;
+  }
+  return EDITS.has(request.tool) ? undefined : showsCall(ask, request);
+}
+
+/** The file an edit's question names: its last part alone. */
+const named = (question: string) =>
+  /^Do you want to (?:make this edit to|create|overwrite) (.+)\?$/.exec(question)?.[1];
+
+/** The server and the tool in the CLI's name for an MCP tool. */
+const MCP = /^mcp__(.+?)__(.+)$/;
+
+/**
+ * Whether a dialog shows another tool's call: the server of an MCP tool over
+ * the arguments, and every argument. With some that it does not show, or with
+ * nothing but the tool's name, it shows it `partly`.
+ */
+function showsCall(
+  { body, cut }: ParsedAsk,
+  { tool, shown }: ToolRequest,
+): "exact" | "partly" | undefined {
+  const server = MCP.exec(tool)?.[1];
+  const from = (title: string | undefined) =>
+    title?.split(" — ")[0]?.replace(/[^A-Za-z0-9_-]/g, "_") === server;
+  // Taller than the screen, what is under the arguments still says whose tool it is.
+  if (cut) {
+    const about = body.findLast((l) => /^About the .+ — .+:$/.test(l));
+    return server && about && from(about.slice("About the ".length)) ? "partly" : undefined;
+  }
+  const inner = between(body);
+  if (!inner || !/^Tool use\b/.test(body.find(Boolean) ?? "")) return undefined;
+  const drawn = squashed(inner.map((l) => l.replace(MARK, "")).join(""));
+  const args = Object.values(shown?.input ?? {}).map((value) =>
+    squashed(typeof value === "string" ? value : (JSON.stringify(value) ?? "")),
+  );
+  const all = args.length > 0 && !shown?.cut && args.every((arg) => drawn.includes(arg));
+  if (server) {
+    const title = body.slice(
+      0,
+      body.findIndex((l) => SEPARATOR.test(l)),
+    );
+    if (!title.some((l) => l.endsWith("(MCP)") && from(l))) return undefined;
+    return all ? "exact" : "partly";
+  }
+  if (all) return "exact";
+  return drawn === tool || args.some((arg) => arg.length > 3 && drawn.includes(arg))
+    ? "partly"
+    : undefined;
 }
 
 /** A dialog's text, whatever the width it is drawn at. */
@@ -251,8 +332,14 @@ export type OpenAsk = {
   reading: AskReading;
   /** The request the dialog shows; until one does, it reads as `other`. */
   request?: ToolRequest;
+  /** It shows only part of that request. */
+  partly?: boolean;
+  /** That request is one of several reads reported at once, so not the newest. */
+  batched?: boolean;
   seen: number;
 };
+/** What a dialog is read from. */
+type Taken = Required<Pick<OpenAsk, "request" | "reading" | "partly" | "batched">>;
 
 type Report = { request?: ToolRequest; at: number; seq: number };
 /** Reports kept of one turn; past it, no agent approves anything in that turn. */
@@ -265,13 +352,17 @@ const MAX_REPORTS = 200;
  * one that came after the previous dialog left the screen: an older request
  * can never lend its reading to a dialog that happens to show its text. A
  * command that shows only `partly` binds when no other request came since that
- * dialog, and is the operator's alone to approve.
+ * dialog, and is the operator's alone to approve. Files read at once are the
+ * exception: the CLI reports them all before the first dialog, which says the
+ * whole path of its own.
  */
 export class PermissionRequests {
   /** Of this turn, in the order they came; `request` is missing when the CLI's report could not be read. */
   private reports: Report[] = [];
   private lost = false;
   private taken = 0;
+  /** The reads of a batch whose dialog came, by their number. */
+  private readonly used = new Set<number>();
   private after = 0;
   /** The last report so far, by its number. */
   last = 0;
@@ -293,6 +384,7 @@ export class PermissionRequests {
   /** The turn is over: every request is resolved. */
   clear(at = Date.now()): void {
     this.reports = [];
+    this.used.clear();
     this.lost = false;
     this.closeBefore(at);
   }
@@ -310,8 +402,11 @@ export class PermissionRequests {
     if (newer.length && (now.cut || own === "partly")) return false;
     if (now.fingerprint === open.parsed.fingerprint) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
+    if (open.request?.tool === BASH) return own !== undefined;
     // An edit is told by what it changes, which only its drawing says, and not at every width alike.
-    if (open.request) return own !== undefined && !EDITS.has(open.request.tool);
+    if (open.request && EDITS.has(open.request.tool)) return false;
+    // Another call of the same tool may show all that this one does, and more.
+    if (open.request) return own !== undefined && flat(now) === flat(open.parsed);
     // Nor can it be told from a newer one's whose report says nothing the screen shows.
     if (newer.length) return false;
     return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
@@ -339,19 +434,39 @@ export class PermissionRequests {
   }
 
   /** The newest request and its reading, if it is new since the last dialog and this dialog shows it; taken once. */
-  take(ask: ParsedAsk, folder: string): { request: ToolRequest; reading: AskReading } | undefined {
+  take(ask: ParsedAsk, folder: string, mask = maskSecrets): Taken | undefined {
     const newest = this.reports.at(-1);
-    if (!newest?.request || newest.seq <= this.taken || newest.at <= this.after) return undefined;
-    const shown = renders(ask, newest.request);
-    if (!shown) return undefined;
+    const due = newest?.request && newest.seq > this.taken && newest.at > this.after;
+    const shown = due ? renders(ask, newest.request as ToolRequest) : undefined;
     const alone = this.reports.filter((report) => report.at > this.after).length === 1;
-    if (shown === "partly" && !alone) return undefined;
-    this.taken = newest.seq;
-    const reading = classifyRequest(newest.request, folder);
-    return {
-      request: newest.request,
-      reading: shown === "partly" ? { ...reading, approvable: false } : reading,
-    };
+    const report = shown === "exact" || (shown && alone) ? newest : this.batch(ask);
+    if (!report?.request) return undefined;
+    const batched = report !== newest;
+    if (!batched) this.taken = report.seq;
+    this.used.add(report.seq);
+    const { request } = report;
+    const reading = classifyRequest(request, folder, mask);
+    const partly = !batched && shown === "partly";
+    // An agent approves a command whose dialog shows all of it, and nothing else.
+    const approvable = reading.approvable && !partly && !batched && request.tool === BASH;
+    return { request, reading: { ...reading, approvable }, partly, batched };
+  }
+
+  /**
+   * Of the files the CLI last asked to read, all at once, the one a dialog
+   * names and none named before it. None when a path could draw lines of its own.
+   */
+  private batch(ask: ParsedAsk): Report | undefined {
+    const last = this.reports.findLastIndex(
+      ({ request }) => !request || shape(request.tool) !== "read",
+    );
+    const reads = this.reports.slice(last + 1);
+    const odd = ({ request }: Report) =>
+      /[\p{Cc}\p{Zl}\p{Zp}]/u.test(Object.values(request?.input ?? {}).join(""));
+    if (reads.some(odd)) return undefined;
+    return reads.find(
+      ({ request, seq }) => !this.used.has(seq) && request && renders(ask, request) === "exact",
+    );
   }
 }
 

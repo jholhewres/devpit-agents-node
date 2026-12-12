@@ -30,8 +30,10 @@ const QUESTION = /^\s*(Do you want to .{1,300}\?)\s*$/;
 const OPTION = /^\s*(\u276f)?\s*(\d)\.\s+(.+?)\s*$/;
 /** The rule the CLI draws above a dialog. */
 const BORDER = /^\s*\u2500{8,}\s*$/;
+/** The rest of an option that takes more than one line, under its text. */
+const OPTION_REST = /^\s{5,}(\S.*?)\s*$/;
 /** What it says under the options of one whose top does not fit. */
-const CUT = /^\s*\u2191 \d+ more lines?\s*$/;
+const CUT = /^\s*\u2191 \d+ more lines?(?: \u00b7 .{0,80})?\s*$/;
 
 /**
  * The dialog's body (the command or the edit it asks about), up to the rule above it; none
@@ -42,10 +44,13 @@ function bodyOf(lines: string[], question: number, cut: boolean): string[] {
   return cut || top >= 0 ? lines.slice(top + 1, question).map((l) => l.trim()) : [];
 }
 
-/** The mode a "Yes, and switch to … mode" option turns on, as a level. */
+/**
+ * The mode a "Yes, and switch to … mode" option turns on, as a level. None for
+ * one that also opens a folder for the session: it grants more than a level.
+ */
 function grantOf(text: string): PermissionLevel | undefined {
   const mode = /^Yes, and switch to (.+)$/i.exec(text)?.[1];
-  if (!mode) return undefined;
+  if (!mode || /;\s*yes\b/i.test(mode)) return undefined;
   if (/^accept edits\b/i.test(mode)) return "default";
   if (/^auto mode\b/i.test(mode)) return "auto";
   return undefined;
@@ -64,9 +69,15 @@ export function parseAsk(lines: string[]): ParsedAsk | undefined {
     if (!question) continue;
     const drawn: { index: number; text: string }[] = [];
     let selected: number | undefined;
+    let rows = 0;
     for (const line of lines.slice(i + 1)) {
       const option = OPTION.exec(line);
-      if (!option) break;
+      const last = drawn.at(-1);
+      const rest = last && !option ? OPTION_REST.exec(line)?.[1] : undefined;
+      if (!option && !rest) break;
+      rows++;
+      if (last && rest) last.text = `${last.text} ${rest}`;
+      if (!option) continue;
       const index = Number(option[2]);
       if (option[1]) selected = index;
       drawn.push({ index, text: option[3] ?? "" });
@@ -81,7 +92,7 @@ export function parseAsk(lines: string[]): ParsedAsk | undefined {
     if (no) options.push({ choice: "no", ...no });
     // Not a permission dialog the node knows unless it offers both Yes and No.
     if (!yes || !no) return undefined;
-    const cut = lines.slice(i + 1 + drawn.length).some((l) => CUT.test(l));
+    const cut = lines.slice(i + 1 + rows).some((l) => CUT.test(l));
     const body = bodyOf(lines, i, cut);
     return {
       // The body tells two prompts with the same question apart.

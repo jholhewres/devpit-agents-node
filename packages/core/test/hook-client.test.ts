@@ -41,7 +41,7 @@ const request = (input: Record<string, unknown>, extra: Record<string, unknown> 
   });
 
 describe("a session's PermissionRequest hook", () => {
-  test("sends the node the tool, its folder and only the input fields it classifies by", async () => {
+  test("sends the node the tool, its folder, the fields it classifies by, and all of it to be read", async () => {
     received = [];
     await postHook(
       env,
@@ -56,9 +56,26 @@ describe("a session's PermissionRequest hook", () => {
           tool_name: "Bash",
           cwd: "/w",
           tool_input: { command: "ls" },
+          shown: { command: "ls", description: "list", content: "secret" },
         },
       },
     ]);
+  });
+
+  test("a long text is sent in part, up to a whole word, and said to be; too many are not sent", async () => {
+    received = [];
+    const input = { file_path: "/w/a", content: `${"x ".repeat(31_990)}${"y".repeat(60)}` };
+    await postHook(env, "PermissionRequest", request(input, { tool_name: "Write" }));
+    await postHook(
+      env,
+      "PermissionRequest",
+      request({ file_path: "/w/a", edits: Array(9).fill({ new_string: "z ".repeat(30_000) }) }),
+    );
+    const [cut, none] = received.map((r) => r.body);
+    expect(cut?.shown_cut).toBe(true);
+    expect(cut?.shown).toEqual({ ...input, content: "x ".repeat(31_990) });
+    expect(none).toMatchObject({ tool_input: { file_path: "/w/a" }, shown_cut: true });
+    expect(none).not.toHaveProperty("shown");
   });
 
   test("abuse case: a field too long or not text sends no request at all, never a cut one", async () => {

@@ -677,6 +677,80 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       expect(new Set(ids).size).toBe(1);
     }, 20_000);
 
+    /** The last word on s1's prompt, once the node settled on one. */
+    const settled = async () => {
+      await asked();
+      await sleep(4000);
+      const last = cloud.messages("session.state").findLast((m) => m.sessionId === "s1");
+      if (!last?.ask) throw new Error("no prompt");
+      const { id: _, ...ask } = last.ask;
+      return {
+        state: last.state,
+        question: last.question?.split("\n").slice(2, -1).join(" "),
+        ask,
+      };
+    };
+
+    test("a prompt carries its call, whenever the CLI's notice comes: before its report, after it or with it", async () => {
+      const lines = Array.from({ length: 38 }, (_, i) => `echo line ${i}`);
+      const secret = "h8Zk2pQ9" + "vLx7";
+      const command = [...lines, `export API_TOKEN=${secret}`, "git push origin main"].join("\n");
+      sessionEnv.FAKE_COMMAND = command;
+      const told = [];
+      // After it, before it, and at once with it.
+      for (const late of [undefined, "1", "0"]) {
+        if (late) sessionEnv.FAKE_LATE_REQUEST = late;
+        cloud.send(start({ brief: "please-permission", permission: "ask" }));
+        told.push(await settled());
+        cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+        await cloud.waitFor("session.ended");
+        cloud.received.length = 0;
+      }
+      expect(told[0]?.question).toBe("Do you want to proceed?");
+      expect(told[0]).toMatchObject({
+        state: "waiting",
+        ask: {
+          action: { kind: "push", inScope: false },
+          request: {
+            tool: "Bash",
+            description: "Run step 1",
+            command: command.replace(secret, "[hidden]"),
+            partly: true,
+            folder: work,
+            why: { level: "ask", rule: "command" },
+          },
+        },
+      });
+      expect(told[1]).toEqual(told[0] as (typeof told)[0]);
+      expect(told[2]).toEqual(told[0] as (typeof told)[0]);
+      expect(JSON.stringify(told)).not.toContain(secret);
+    }, 60_000);
+
+    test("an edit carries its file and what it changes, and what yes_auto would turn on", async () => {
+      sessionEnv.FAKE_PERMISSION = "edit";
+      sessionEnv.FAKE_CONTENT = "one\nDB_PASSWORD=h8Zk2pQ9\n";
+      cloud.send(start({ brief: "please-permission", permission: "ask" }));
+      expect((await settled()).ask).toMatchObject({
+        grants: "default",
+        action: { kind: "edit", inScope: true },
+        request: {
+          tool: "Write",
+          file: join(work, "a.txt"),
+          diff: "+one\n+DB_PASSWORD=[hidden]",
+          folder: work,
+          why: { level: "ask", rule: "edit" },
+        },
+      });
+    }, 40_000);
+
+    test("a prompt the node cannot tell the call of carries none, and keeps its own question", async () => {
+      sessionEnv.FAKE_NO_REQUEST = "1";
+      cloud.send(start({ brief: "please-permission" }));
+      const { ask, question } = await settled();
+      expect(ask.request).toBeUndefined();
+      expect(question).toBe("Do you want to proceed?");
+    }, 40_000);
+
     test("with typing off, the operator's answer picks the option on screen; free typing stays refused", async () => {
       typing = false;
       cloud.send(start({ brief: "please-permission" }));

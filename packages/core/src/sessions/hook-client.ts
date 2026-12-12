@@ -6,6 +6,29 @@ const REQUEST_FIELDS = ["command", "file_path", "notebook_path", "path", "patter
 /** Past this, a field is not sent at all: a cut command would read as less than it is. */
 const REQUEST_FIELD_MAX = 32_000;
 
+/** Past these, a text of the call is shown in part, and a call with too many is not shown. */
+const SHOWN_TEXT_MAX = 64_000;
+const SHOWN_MAX = 400_000;
+
+/**
+ * Every argument of a call, for the operator to read and never to classify it
+ * by. A long text is cut after a whole word, so no secret is left in part.
+ */
+function shownOf(input: object): { shown?: unknown; shown_cut?: true } {
+  let cut = false;
+  const shown = JSON.stringify(input, (_, value) => {
+    if (typeof value !== "string" || value.length <= SHOWN_TEXT_MAX) return value;
+    cut = true;
+    const part = value.slice(0, SHOWN_TEXT_MAX);
+    const end = part.search(/\s\S*$/);
+    return end < 0 ? part : part.slice(0, end + 1);
+  });
+  return {
+    ...(shown.length <= SHOWN_MAX ? { shown: JSON.parse(shown) as unknown } : {}),
+    ...(cut || shown.length > SHOWN_MAX ? { shown_cut: true } : {}),
+  };
+}
+
 /** A PermissionRequest's tool, folder and input fields; nothing when any of them is unusable. */
 function requestOf(data: Record<string, unknown>): Record<string, unknown> {
   const input = data.tool_input;
@@ -22,6 +45,7 @@ function requestOf(data: Record<string, unknown>): Record<string, unknown> {
     tool_name: data.tool_name.slice(0, 128),
     cwd: data.cwd.slice(0, 4096),
     tool_input: fields,
+    ...shownOf(input),
   };
 }
 

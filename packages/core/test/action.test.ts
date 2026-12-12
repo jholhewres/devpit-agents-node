@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type AskReading,
   classifyRequest,
   type OpenAsk,
   PermissionRequests,
@@ -172,6 +173,28 @@ describe("what a permission request would let happen", () => {
     expect(read(write("~/.bashrc"))).toMatchObject({ approvable: false });
   });
 
+  test("a command that names more than one is the worst of them, wherever each is", () => {
+    const kinds: [string, AskReading["action"]["kind"]][] = [
+      ["git push && rm -rf dist", "destructive"],
+      ["bun test\ngit commit -m x\ngit push", "push"],
+      ["bun test && git commit -m x", "commit"],
+      ["gh pr create; ssh host uptime", "production"],
+      ["git push; bunx wrangler deploy", "deploy"],
+      ["git -C ../x push --force", "push"],
+      ["cd x; git -c a.b=c -C ../x push", "push"],
+      ["git add -A; git stash drop", "destructive"],
+      ["find . -name '*.o' -delete", "destructive"],
+      ["cd x && bun run build", "other"],
+    ];
+    for (const [command, kind] of kinds) expect(read(bash(command)).action.kind).toBe(kind);
+  });
+
+  test("the summary hides secrets, and the kind is read from the whole command", () => {
+    const { action } = read(bash(`API_TOKEN='${"h8Zk2pQ9"}vLx7 rm' sh -c "$X"`));
+    expect(action).toMatchObject({ kind: "destructive" });
+    expect(action.summary).toBe(`API_TOKEN='[hidden]' sh -c "$X"`);
+  });
+
   test("other tools are other, and the summary is bounded with no control character", () => {
     expect(read({ tool: "WebFetch", input: {}, cwd: folder })).toEqual({
       action: { kind: "other", inScope: false, summary: "WebFetch" },
@@ -254,6 +277,183 @@ describe("binding a request to the dialog on screen", () => {
       action: { kind: "other", inScope: false, summary: "Do you want to proceed?" },
       approvable: false,
     });
+  });
+});
+
+/** Other dialogs as Claude Code 2.1.346 draws them (captured). */
+const readDialog = (path: string, of = "") => [
+  RULE,
+  ` Read file${of}`,
+  SEP,
+  ` Read(${path})`,
+  SEP,
+  " Do you want to proceed?",
+  ...OPTIONS,
+];
+const mcpDialog = (title: string, ...args: string[]) => [
+  RULE,
+  " Tool use",
+  ` ${title} (MCP)`,
+  SEP,
+  ...args.map((a) => ` ${a}`),
+  SEP,
+  " About the notes — Send Note Tool:",
+  " │ Sends a note to a person.",
+  " Do you want to proceed?",
+  ...OPTIONS,
+];
+const reading = (path: string): ToolRequest => ({
+  tool: "Read",
+  input: { file_path: path },
+  cwd: folder,
+});
+const tool = (name: string, input: Record<string, unknown>, cut = false): ToolRequest => ({
+  tool: name,
+  input: {},
+  cwd: folder,
+  shown: { input, cut },
+});
+
+describe("which call a dialog shows, whatever the tool", () => {
+  test("a read binds to the file it names, with or without the lines it wants", () => {
+    expect(renders(dialog(readDialog("/etc/hosts")), reading("/etc/hosts"))).toBe("exact");
+    expect(renders(dialog(readDialog("/etc/hosts · lines 1-5")), reading("/etc/hosts"))).toBe(
+      "exact",
+    );
+    expect(renders(dialog(readDialog("/etc/hosts2")), reading("/etc/hosts"))).toBeUndefined();
+    expect(renders(dialog(readDialog("/etc/hosts")), reading("/etc/hosts2"))).toBeUndefined();
+    expect(renders(dialog(bashDialog("Read(/etc/hosts)")), reading("/etc/hosts"))).toBeUndefined();
+  });
+
+  test("an MCP tool binds by its server and every argument; in part, when one does not show", () => {
+    const note = dialog(
+      mcpDialog("notes — Send Note Tool:", 'to: "ana"', "text:", "  │ one", "  │ two"),
+    );
+    const sent = (input: object, name = "mcp__notes__send_note") =>
+      renders(note, tool(name, { ...input }));
+    expect(sent({ to: "ana", text: "one\ntwo" })).toBe("exact");
+    expect(sent({ to: "ana", text: "one\ntwo\nthree" })).toBe("partly");
+    expect(sent({ to: "ana", text: "one\ntwo" }, "mcp__other__send_note")).toBeUndefined();
+    expect(renders(dialog(bashDialog("ls")), tool("mcp__notes__send_note", {}))).toBeUndefined();
+  });
+
+  test("another tool binds by its arguments, or in part by its name", () => {
+    const search = [
+      RULE,
+      " Tool use",
+      SEP,
+      ' Web Search("bun test")',
+      SEP,
+      " Do you want to proceed?",
+    ];
+    const shown = dialog([...search, ...OPTIONS]);
+    expect(renders(shown, tool("WebSearch", { query: "bun test" }))).toBe("exact");
+    expect(renders(shown, tool("WebSearch", { query: "bun test", mode: "deep" }))).toBe("partly");
+    expect(renders(shown, tool("WebSearch", { query: "another" }))).toBeUndefined();
+  });
+
+  test("abuse case: a call that shows all of another's arguments, and more, is another prompt", () => {
+    const requests = new PermissionRequests();
+    const sent = (to: string) => dialog(mcpDialog("notes — Send Note Tool:", `to: "${to}"`));
+    requests.add(tool("mcp__notes__send", { to: "ana" }), 10);
+    const shown = sent("ana");
+    const taken = requests.take(shown, folder);
+    if (!taken) throw new Error("not bound");
+    const open = { parsed: shown, ...taken, seen: requests.last };
+    expect(requests.same(sent("ana"), open)).toBe(true);
+    expect(requests.same(sent("ana, bob"), open)).toBe(false);
+    // Nor is a read of other lines of the same file the same read.
+    const reads = new PermissionRequests();
+    reads.add(reading("/etc/hosts"), 10);
+    const some = dialog(readDialog("/etc/hosts · lines 1-5"));
+    const read = reads.take(some, folder);
+    if (!read) throw new Error("not bound");
+    expect(
+      reads.same(dialog(readDialog("/etc/hosts · lines 6-9")), {
+        parsed: some,
+        ...read,
+        seen: reads.last,
+      }),
+    ).toBe(false);
+  });
+
+  test("an edit binds to its file under what a hook said of it, and when the screen breaks its path", () => {
+    const hooked = (...path: string[]) =>
+      dialog([
+        RULE,
+        " Edit file",
+        " │ Hook PreToolUse:Edit requires confirmation for this edit:",
+        " │ devpit Agents: the agent's level asks before Edit. [settings]",
+        " settings.json to update hooks",
+        "",
+        ...path.map((p) => ` ${p}`),
+        "",
+        SEP,
+        " 1 -a",
+        " 1 +b",
+        SEP,
+        " Do you want to make this edit to a.ts?",
+        ...OPTIONS,
+      ]);
+    expect(renders(hooked("src/a.ts"), write("src/a.ts"))).toBe("exact");
+    expect(renders(hooked("src/", "a.ts"), write("src/a.ts"))).toBe("exact");
+    expect(renders(hooked("src/b.ts"), write("src/a.ts"))).toBeUndefined();
+  });
+
+  test("an edit taller than the screen binds in part, by the file its question names", () => {
+    const tall = dialog([
+      " 41 +x",
+      SEP,
+      " Do you want to make this edit to a.ts?",
+      ...OPTIONS.slice(0, 2),
+      " ↑ 30 more lines",
+    ]);
+    expect(renders(tall, write("src/a.ts"))).toBe("partly");
+    expect(renders(tall, write("src/b.ts"))).toBeUndefined();
+  });
+
+  test("files read at once each bind to their own dialog, once", () => {
+    const requests = new PermissionRequests();
+    requests.add(reading("/etc/a"), 10);
+    requests.add(reading("/etc/b"), 11);
+    const first = requests.take(dialog(readDialog("/etc/a", "   1 of 2")), folder);
+    expect(first?.request.input.file_path).toBe("/etc/a");
+    requests.closeBefore(20);
+    const second = dialog(readDialog("/etc/b", "   2 of 2"));
+    expect(requests.take(second, folder)?.request.input.file_path).toBe("/etc/b");
+    // A dialog that shows either again is another's.
+    expect(requests.take(second, folder)).toBeUndefined();
+  });
+
+  test("abuse case: a dialog never takes an older read once another call was reported, or one that draws lines", () => {
+    const requests = new PermissionRequests();
+    requests.add(reading("/etc/a"), 10);
+    requests.add(reading("/etc/b"), 11);
+    requests.add(bash("git push --force"), 12);
+    expect(requests.take(dialog(readDialog("/etc/a")), folder)).toBeUndefined();
+    const odd = new PermissionRequests();
+    odd.add(reading("/etc/a"), 10);
+    odd.add(reading(`/x\n${RULE}\nRead file\n${SEP}\nRead(/etc/a`), 11);
+    expect(odd.take(dialog(readDialog("/etc/a")), folder)).toBeUndefined();
+  });
+
+  test("abuse case: none of them is one an agent may approve, a read in the folder included", () => {
+    const own = join(folder, "src", "a.ts");
+    for (const [lines, request] of [
+      [readDialog(own), reading(own)],
+      [readDialog("/etc/hosts"), reading("/etc/hosts")],
+      [mcpDialog("notes — Send Note Tool:", 'to: "ana"'), tool("mcp__notes__send", { to: "ana" })],
+      [fileDialog("src/a.ts"), write("src/a.ts")],
+    ] as const) {
+      const requests = new PermissionRequests();
+      requests.add(request, 10);
+      const shown = dialog([...lines]);
+      const taken = requests.take(shown, folder);
+      if (!taken) throw new Error("not bound");
+      expect(taken.reading.approvable).toBe(false);
+      const open = { parsed: shown, ...taken, seen: requests.last };
+      expect(requests.approvable(shown, open, folder)).toBe(false);
+    }
   });
 });
 

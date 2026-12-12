@@ -1308,6 +1308,33 @@ ADRs in `docs/adr/`. Newest last.
     good. It is told as waiting, with the reason.
   - In a container the computer's load was held against the container's cores,
     so a busy host held back work on an idle node.
+- **What a permission prompt says (#13).** The operator approved prompts that
+  said only "Claude needs your permission". `session.state.ask.request` now
+  carries the call itself.
+  - It comes from the CLI's own report (its PermissionRequest hook), never from
+    the screen, which only says which report is the open prompt's. When that is
+    not certain there is no `request`: the cloud says it could not be read.
+  - The kind and the risk are read from the whole command before its secrets are
+    hidden, so hiding one never lowers them. A command that names several things
+    is the worst of them. The session's own description counts for nothing.
+  - More prompts bind now: files read at once, an edit under what a hook said of
+    it or taller than the screen, MCP tools and the CLI's other tools. None of
+    them is one an agent may approve: that stays the plain read-only command
+    whose dialog shows all of it.
+  - Secrets are hidden on the node (`mask.ts`): those it keeps, those in its
+    environment, those of the session, those with a known look, and the value of
+    any name that says so. A command in a secret's place (`TOKEN="$(…)"`) stays,
+    since it is what runs. It hides a word too many before one too few, and no
+    such rule knows every secret.
+  - A character that is invisible or turns the text around it is shown as its
+    code.
+  - The diff comes from the edit's own arguments. The file is not read, so it has
+    no line numbers.
+  - The branch is read from git's own files, inside the allowed folders only. No
+    program runs.
+  - The CLI's notice never replaces a question already told.
+  - "Yes, and switch to accept edits…; Yes, and always allow access to…" is not
+    offered: it grants more than the level it names.
 - **CI keeps no build.** Every push kept the four binaries, 28.5 GB in two days,
   until GitHub refused more and a release would have failed with them.
   - CI still builds the four targets, and drops them. Only a release keeps files.

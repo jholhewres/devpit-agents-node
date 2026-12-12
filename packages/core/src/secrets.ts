@@ -57,6 +57,11 @@ export class SecretStore {
     return Object.keys(await this.read()).sort();
   }
 
+  /** Every value, to hide them in text that leaves the computer. */
+  async values(): Promise<string[]> {
+    return Object.values(await this.read()).map((held) => held.value);
+  }
+
   async get(name: string): Promise<string | undefined> {
     if (!SECRET_NAME.test(name)) return undefined;
     const all = await this.read();

@@ -4,11 +4,13 @@ import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
+  type AskRequest,
   DEVPIT_MCP_NAME,
   type PermissionLevel,
   PROTOCOL_MAJOR,
   permissionLevel,
   type SessionAnswer,
+  type SessionAsk,
   type SessionEnded,
   type SessionSend,
   type SessionStart,
@@ -25,6 +27,7 @@ import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
+import { maskSecrets, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
@@ -52,9 +55,16 @@ import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
-import { type OpenAsk, PermissionRequests, type ToolRequest, unboundReading } from "./action.ts";
+import {
+  type OpenAsk,
+  PermissionRequests,
+  shape,
+  type ToolRequest,
+  unboundReading,
+} from "./action.ts";
 import { type AskOption, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
+import { callOf, checkoutOf } from "./call.ts";
 import { SessionChannel } from "./channel.ts";
 import {
   type Closed,
@@ -66,7 +76,7 @@ import {
   SESSION_DIR,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn } from "./closed.ts";
-import { GUARDED } from "./guard.ts";
+import { GUARDED, guard } from "./guard.ts";
 import {
   above,
   CLI_MODE,
@@ -128,6 +138,12 @@ const RESUME_WHOLE = {
   CLAUDE_CODE_RESUME_TOKEN_THRESHOLD: "1000000000",
 } as const;
 
+/** The level an open prompt's `yes_auto` puts its session at, when it has one. */
+function grantsOf(options: AskOption[]): { grants?: NonNullable<SessionAsk["grants"]> } {
+  const grants = options.find((o) => o.choice === "yes_auto")?.grants;
+  return grants === "default" || grants === "auto" ? { grants } : {};
+}
+
 /** A PermissionRequest hook's body as the hook client sent it, if whole. */
 function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
   const { tool_name: tool, cwd, tool_input: input } = body;
@@ -136,8 +152,20 @@ function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
   const fields = Object.entries(input).filter(
     (e): e is [string, string] => typeof e[1] === "string",
   );
-  return { tool, cwd, input: Object.fromEntries(fields) };
+  const { shown } = body;
+  const whole = shown && typeof shown === "object" && !Array.isArray(shown);
+  return {
+    tool,
+    cwd,
+    input: Object.fromEntries(fields),
+    shown: {
+      input: whole ? (shown as Record<string, unknown>) : undefined,
+      cut: body.shown_cut === true,
+    },
+  };
 }
+/** What Claude Code notifies of a prompt it already drew: less than its question says. */
+const NOTICE = /^Claude (?:Code )?needs your (?:permission|approval|attention)\b/i;
 const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
@@ -232,7 +260,7 @@ type Live = {
   /** States reported since this node tracked it. */
   reported?: number;
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
-  ask?: OpenAsk & { id: string; options: AskOption[] };
+  ask?: OpenAsk & { id: string; options: AskOption[]; call?: AskRequest | undefined };
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
   /** When the open dialog was last seen on screen. */
@@ -333,6 +361,9 @@ export class Sessions {
   private readonly held = new Map<string, string>();
   /** Sessions being closed, which takes the CLI some seconds. */
   private readonly closing = new Set<Promise<void>>();
+  /** The secrets a session's text may hold: the node's own, as last read, and its environment's. */
+  private ownSecrets: string[] = [];
+  private readonly envSecrets: string[];
   private modes?: { bin: string; modes: Promise<string[]> };
   /** The ceiling last read, so a change made while the node runs is logged. */
   private ceilingSeen?: PermissionLevel;
@@ -343,6 +374,7 @@ export class Sessions {
     // Not a session id (those have no dot), so restore never takes it for one.
     this.channel = new SessionChannel(join(options.sessionsDir, ".node.sock"), options.mcp);
     this.log = options.logger ?? silentLogger;
+    this.envSecrets = secretsIn(options.env ?? process.env);
     const { node, mcp } = options;
     this.clock = options.clock ?? new Clock();
     this.supervisor =
@@ -508,7 +540,9 @@ export class Sessions {
               id: s.ask.id,
               kind: "permission" as const,
               options: s.ask.options.map((o) => o.choice),
+              ...grantsOf(s.ask.options),
               action: s.ask.reading.action,
+              ...(s.ask.call ? { request: s.ask.call } : {}),
             },
           }
         : {}),
@@ -1391,6 +1425,13 @@ export class Sessions {
         s.requests.add(request);
         // Its dialog shows next, or a rule answers it and none does.
         this.attend(s, 10_000);
+        await this.learnSecrets();
+        // The open dialog was read from an older one, and may be this one's.
+        if (s.ask?.batched && (!request || shape(request.tool) !== "read")) {
+          const { id, options, parsed, seen } = s.ask;
+          s.ask = { id, options, parsed, seen, reading: unboundReading(parsed) };
+          this.state(s, s.state, parsed.question);
+        }
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
         if (s.ask && !s.ask.request && this.bind(s, s.ask)) {
@@ -1404,8 +1445,11 @@ export class Sessions {
           typeof body.message === "string" ? body.message : "The session is waiting for input.";
         // Claude Code also notifies when it is merely idle; that is not a question.
         if (/waiting for your input/i.test(text) && s.state === "idle") return;
+        const known = s.state === "waiting" ? s.question : undefined;
         await this.readAsk(s, true);
-        this.state(s, "waiting", text);
+        // The prompt on screen, or what is already told, says more than that one waits.
+        const told = s.ask?.parsed.question ?? (NOTICE.test(text) ? known : undefined);
+        this.state(s, "waiting", told ?? text);
         return;
       }
       case "Stop": {
@@ -1428,6 +1472,7 @@ export class Sessions {
    * a new id; one gone clears it. Unless `quiet`, a change is reported at once.
    */
   private async readAsk(s: Live, quiet = false): Promise<void> {
+    await this.learnSecrets();
     // Nothing is awaited past here: the screen poll and a hook may read one dialog at once,
     // and it must keep the id the first of them gave it.
     const { ceiling } = await this.options.permissions.get();
@@ -1479,11 +1524,39 @@ export class Sessions {
    * Binds a dialog to the newest request it shows, and reads it from that
    * request; true once bound. A dialog no request matches stays `other`.
    */
-  private bind(s: Live, ask: OpenAsk, shown = ask.parsed): boolean {
-    const taken = s.requests.take(shown, folderOf(s));
+  private bind(s: Live, ask: NonNullable<Live["ask"]>, shown = ask.parsed): boolean {
+    const tokens = [s.token, ...(s.start.connections ?? []).map((c) => c.token)];
+    const secrets = [...this.ownSecrets, ...this.envSecrets, ...tokens];
+    const mask = (text: string) => maskSecrets(text, secrets);
+    const folder = folderOf(s);
+    const taken = s.requests.take(shown, folder, mask);
     if (!taken) return false;
-    Object.assign(ask, taken, { seen: s.requests.last });
+    const { request } = taken;
+    const allowed = (path: string) => this.options.node.allowList.check(path).ok;
+    // The guard's own reading, the one the CLI was answered with.
+    const asked = s.level
+      ? guard({
+          level: s.level,
+          folder,
+          tool: request.tool,
+          toolInput: request.input,
+          cwd: request.cwd,
+          connections: (s.start.connections ?? []).map((c) => c.name),
+        })
+      : undefined;
+    const call = callOf(request, {
+      partly: taken.partly,
+      ...(s.level ? { why: { level: s.level, rule: asked?.rule ?? "cli" } } : {}),
+      checkout: checkoutOf(request.cwd, allowed),
+      mask,
+    });
+    Object.assign(ask, taken, { call, seen: s.requests.last });
     return true;
+  }
+
+  /** The secrets this node holds, hidden wherever a prompt would show one. */
+  private async learnSecrets(): Promise<void> {
+    this.ownSecrets = await this.options.secrets.values().catch(() => this.ownSecrets);
   }
 
   /**

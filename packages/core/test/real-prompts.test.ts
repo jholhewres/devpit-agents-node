@@ -14,6 +14,7 @@ import {
   Tmux,
   tmuxSocketFor,
 } from "@devpit/node-core";
+import type { SessionAsk } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -110,16 +111,60 @@ afterAll(async () => {
   await home.cleanup();
 });
 
-const COMMANDS = [
-  "date -u > one.txt",
+type Request = NonNullable<SessionAsk["request"]>;
+/** What the session is asked to do, one call after the other, and what its prompt must tell of each. */
+const STEPS: { ask: string; told: Partial<Request>; kind?: string; narrow?: boolean }[] = [];
+const command = (text: string, kind = "other", told = text) =>
+  STEPS.push({
+    ask: `Bash, with exactly this command:\n\`\`\`sh\n${text}\n\`\`\``,
+    told: { tool: "Bash", command: told },
+    kind,
+    narrow: true,
+  });
+command("date -u > one.txt");
+command(
   "cat > two.sh <<'EOF'\n#!/bin/bash\n\nif true; then\n  echo \"two\" | tr a-z A-Z\nfi\nEOF\nbash two.sh | tee two.txt",
-  `printf '%s\\n' ${Array.from({ length: 45 }, (_, i) => `word${i}`).join(" ")} > three.txt`,
+);
+command(`printf '%s\\n' ${Array.from({ length: 45 }, (_, i) => `word${i}`).join(" ")} > three.txt`);
+command(
   `cat > four.txt <<'EOF'\n${Array.from({ length: 70 }, (_, i) => `line ${i}`).join("\n")}\nEOF`,
-];
+);
+const made = "h8Zk2pQ9" + "vLx7";
+command(
+  `API_TOKEN=${made} sh -c 'echo ok' && echo git push`,
+  "push",
+  "API_TOKEN=[hidden] sh -c 'echo ok' && echo git push",
+);
+STEPS.push(
+  {
+    ask: "Read, the file OUTSIDE/info.txt",
+    told: { tool: "Read", file: "OUTSIDE/info.txt", why: { level: "ask", rule: "outside_folder" } },
+    kind: "read",
+  },
+  {
+    ask: `Write, the file WORK/new.txt with 60 lines: "row 1", "row 2" and so on up to "row 60"`,
+    told: {
+      tool: "Write",
+      file: "WORK/new.txt",
+      diff: Array.from({ length: 60 }, (_, i) => `+row ${i + 1}`).join("\n"),
+      why: { level: "ask", rule: "edit" },
+    },
+    kind: "edit",
+  },
+  {
+    ask: `Edit, on WORK/new.txt: old_string "row 7", new_string "row seven", replace_all false`,
+    told: { tool: "Edit", file: "WORK/new.txt", diff: "-row 7\n+row seven" },
+    kind: "edit",
+  },
+);
 
 test.if(enabled)(
-  "each prompt is told with its own command, however it is drawn",
+  "each prompt is told with its own call, however it is drawn",
   async () => {
+    const outside = join(await realpath(home.home), "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "info.txt"), "outside");
+    const placed = (text: string) => text.replaceAll("OUTSIDE", outside).replaceAll("WORK", work);
     cloud.send({
       v: 1,
       type: "session.start",
@@ -132,33 +177,39 @@ test.if(enabled)(
       model: "haiku",
       purpose: "task",
       permission: "ask",
-      brief: `Run these four commands with the Bash tool, one call each, one after the other, each exactly as it is written. Use no other tool and do not ask.\n\n${COMMANDS.map((c, i) => `${i + 1}.\n\`\`\`sh\n${c}\n\`\`\``).join("\n\n")}`,
+      brief: `This is a check of how the terminal draws its prompts, in a folder made for it. Make these ${STEPS.length} tool calls, one call each, one after the other, in this order, each exactly as it is written. Use no other tool and do not ask.\n\n${STEPS.map((s, i) => `${i + 1}. ${placed(s.ask)}`).join("\n\n")}`,
       mcp: { servers: [], loadCliServers: false },
     });
-    type Ask = { id: string; action?: { summary: string } };
     const asks = () => [
       ...new Map(
         cloud
           .messages("session.state")
-          .flatMap((m) => (m.ask ? [m.ask as Ask] : []))
+          .flatMap((m) => (m.ask ? [m.ask] : []))
           .map((ask) => [ask.id, ask]),
       ).values(),
     ];
-    const told: string[] = [];
-    for (const command of COMMANDS) {
-      await until(() => asks().length > told.length, 90_000);
+    const show = async () => {
+      if (process.env.SHOW) console.log((await tmux.screen("dp-real1")).join("\n"));
+    };
+    for (const [i, step] of STEPS.entries()) {
+      await until(() => asks().length > i, 90_000);
       // A request may reach the node a moment after its dialog.
       await sleep(1500);
-      const ask = asks().at(-1) as Ask;
-      if (process.env.SHOW) console.log((await tmux.screen("dp-real1")).join("\n"));
-      told.push(ask.action?.summary ?? "");
-      expect(told.at(-1)).toBe(command.replace(/\s+/g, " ").trim().slice(0, 480));
-      // Opening its page in the web gives the terminal another size, and the prompt is drawn anew.
-      await tmux.resize("dp-real1", 90, 30);
-      await sleep(7000);
-      if (process.env.SHOW) console.log((await tmux.screen("dp-real1")).join("\n"));
-      expect(asks()).toHaveLength(told.length);
-      await tmux.resize("dp-real1", 200, 50);
+      await show();
+      const ask = asks().at(-1) as SessionAsk;
+      if (process.env.SHOW) console.log(JSON.stringify(ask, null, 1));
+      expect(ask.request).toMatchObject(JSON.parse(placed(JSON.stringify(step.told))));
+      if (step.kind) expect(ask.action?.kind).toBe(step.kind as "read");
+      const said = cloud.messages("session.state").at(-1)?.question;
+      expect(said).toContain("Do you want to");
+      if (step.narrow) {
+        // Opening its page in the web gives the terminal another size, and the prompt is drawn anew.
+        await tmux.resize("dp-real1", 90, 30);
+        await sleep(7000);
+        await show();
+        expect(asks()).toHaveLength(i + 1);
+        await tmux.resize("dp-real1", 200, 50);
+      }
       cloud.send({
         v: 1,
         type: "session.answer",
@@ -168,6 +219,7 @@ test.if(enabled)(
         by: { kind: "operator" },
       });
     }
+    expect(JSON.stringify(cloud.messages("session.state"))).not.toContain(made);
   },
-  300_000,
+  400_000,
 );

@@ -133,17 +133,24 @@ async function permission() {
   };
   // Claude Code reports the exact call just before it shows the dialog.
   const report = () => hook("PermissionRequest", edit
-      ? { tool_name: "Write", tool_input: { file_path: process.cwd() + "/a.txt", content: "hi" }, cwd: process.cwd() }
+      ? { tool_name: "Write", tool_input: { file_path: process.cwd() + "/a.txt", content: process.env.FAKE_CONTENT ?? "hi" }, cwd: process.cwd() }
       : { tool_name: "Bash", tool_input: { command, description: "Run step " + step }, cwd: process.cwd() });
-  // Claude Code reports the call just before the dialog; FAKE_LATE_REQUEST makes the report reach the node after it.
-  if (process.env.FAKE_NO_REQUEST !== "1" && process.env.FAKE_LATE_REQUEST !== "1") await report();
-  if (process.env.FAKE_LATE_REQUEST === "1") setTimeout(() => report(), 1500);
-  const render = () =>
-    process.stdout.write(
-      "\\x1b[2J\\x1b[H" + "\\u2500".repeat(40) + "\\n " + (edit ? "Create file\\n a.txt" : "Bash command\\n Run step " + step) + "\\n" + "\\u254c".repeat(40) + "\\n " + (edit ? "1 hi" : pieces()) + "\\n" + "\\u254c".repeat(40) + "\\n " + question + "\\n" +
-        options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o).join("\\n") +
-        "\\n\\n tab to amend \\u00b7 esc to cancel\\n",
-    );
+  // Claude Code reports the call just before the dialog; FAKE_LATE_REQUEST=1 makes the report reach the node after it, and 0 along with its notification.
+  if (process.env.FAKE_NO_REQUEST !== "1" && !process.env.FAKE_LATE_REQUEST) await report();
+  if (process.env.FAKE_LATE_REQUEST) setTimeout(() => report(), process.env.FAKE_LATE_REQUEST === "1" ? 1500 : 0);
+  // One taller than the screen shows its end, every line of its command marked, and says how much is above.
+  const render = () => {
+    const drawn = (text) => [
+      "\\u2500".repeat(40), edit ? " Create file" : " Bash command", edit ? " a.txt" : " Run step " + step,
+      "\\u254c".repeat(40), ...text, "\\u254c".repeat(40), " " + question,
+      ...options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o),
+    ];
+    let lines = drawn([" " + (edit ? "1 hi" : pieces())]).join("\\n").split("\\n");
+    const over = lines.length + 3 - process.stdout.rows;
+    if (over > 0) lines = [...drawn(command.split("\\n").map((l) => " \\u2502 " + l)).slice(over + 1), " \\u2191 " + (over + 1) + " more lines"];
+    else lines.push("");
+    process.stdout.write("\\x1b[2J\\x1b[H" + lines.join("\\n") + "\\n tab to amend \\u00b7 esc to cancel" + (over > 0 ? "" : "\\n"));
+  };
   dialog = true;
   render();
   process.stdin.setRawMode(true);

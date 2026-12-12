@@ -46,6 +46,37 @@ describe("permission dialogs on screen", () => {
     expect(ask?.options.some((o) => /always allow/.test(o.text))).toBe(false);
   });
 
+  test("an option that takes two lines is read whole, and one that also opens a folder is not offered", () => {
+    // Captured from Claude Code 2.1.346, at 136 columns.
+    const ask = parseAsk([
+      " Do you want to overwrite info.txt?",
+      " ❯ 1. Yes",
+      "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session; Yes, and always allow access",
+      "      to /srv/probe/other for this session (shift+tab)",
+      "   3. No",
+      "",
+      " tab to amend · esc to cancel",
+    ]);
+    expect(ask?.options.map((o) => [o.choice, o.index])).toEqual([
+      ["yes", 1],
+      ["no", 3],
+    ]);
+    const narrow = parseAsk([
+      " Do you want to create a.txt?",
+      " ❯ 1. Yes",
+      "   2. Yes, and switch to accept edits (auto-approve file edits and common",
+      "      file commands) for this session (shift+tab)",
+      "   3. No",
+      " ↑ 3 more lines · flagged by a hook",
+    ]);
+    expect(narrow?.options.map((o) => [o.choice, o.index, o.grants])).toEqual([
+      ["yes", 1, undefined],
+      ["yes_auto", 2, "default"],
+      ["no", 3, undefined],
+    ]);
+    expect(narrow?.cut).toBe(true);
+  });
+
   test("the selection and a different dialog are told apart", () => {
     const moved = BASH.map((l) => l.replace(" ❯ 1.", "   1.").replace("   4. No", " ❯ 4. No"));
     expect(parseAsk(moved)?.selected).toBe(4);
