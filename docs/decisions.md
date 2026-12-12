@@ -1088,11 +1088,14 @@ ADRs in `docs/adr/`. Newest last.
     did not run. The operator's click reaches the agent later, through the cloud.
   - The first key `welcome` names after pairing is kept; `devpit-node approvals`
     shows it, and `trust-key` takes a new one, named in full so that the operator
-    trusts the one they saw. Every change of the trusted keys is logged. An
+    trusts the one they saw. A key the cloud stops naming is out at once, since it
+    may be out because it leaked; until the operator trusts another, no write goes
+    out. The file says when the keys changed and what they were, for the log. An
     approval goes with the key that signed it. An unpair deletes both.
   - One turn or session may have ten different writes waiting on the operator.
     What an agent reads can steer it, and tiring the operator into a click is an
-    attack. Each counts for an hour at most, as the node is not told of a no.
+    attack. Each counts for an hour at most, as the node is not told of a no, and
+    one the cloud did not answer in time counts too.
   - At every permission level the node's check decides these calls alone: the
     CLI does not ask as well. The level is about this computer.
   - Limit accepted: a program of a session runs as the operator and can read

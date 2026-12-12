@@ -30,6 +30,51 @@ const READ_WORDS = new Set([
   "COMPARE",
   "DOWNLOAD",
 ]);
+/**
+ * Verbs that are nouns too: before the word of a read they say what is done
+ * (`RUN_QUERY`), after it what is read (`GET_WORKFLOW_RUN`).
+ */
+const ACT_WORDS = new Set([
+  "RUN",
+  "SET",
+  "RESET",
+  "CLEAR",
+  "EMPTY",
+  "PURGE",
+  "DROP",
+  "CLOSE",
+  "REOPEN",
+  "LOCK",
+  "UNLOCK",
+  "WRITE",
+  "SHARE",
+  "UNSHARE",
+  "PUBLISH",
+  "ASSIGN",
+  "UNASSIGN",
+  "REVOKE",
+  "GRANT",
+  "SUBSCRIBE",
+  "UNSUBSCRIBE",
+  "START",
+  "STOP",
+  "TRIGGER",
+  "DEPLOY",
+  "IMPORT",
+  "RESTORE",
+  "DISMISS",
+  "RESOLVE",
+  "BLOCK",
+  "UNBLOCK",
+  "STAR",
+  "UNSTAR",
+  "FOLLOW",
+  "UNFOLLOW",
+  "PIN",
+  "UNPIN",
+  "CALL",
+  "INVOKE",
+]);
 /** A tool whose name has one of these writes, whatever its server says of it. */
 const WRITE_WORDS = new Set([
   "SEND",
@@ -100,13 +145,17 @@ const callResult = z.object({
 export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
   const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
   const words = tool.name
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, a, b, c) =>
+      c ? `${c}_` : `${a}_${b}`,
+    )
     .toUpperCase()
     .split(/[^A-Z0-9]+/);
+  const verb = words.find((word) => READ_WORDS.has(word) || ACT_WORDS.has(word));
   return (
     readOnlyHint === true &&
     destructiveHint !== true &&
-    words.some((word) => READ_WORDS.has(word)) &&
+    verb !== undefined &&
+    READ_WORDS.has(verb) &&
     !words.some((word) => WRITE_WORDS.has(word))
   );
 }
@@ -130,8 +179,8 @@ class ServerError extends Error {
   }
 }
 
-/** The messages an answer holds: one JSON body, or the data of an event stream. */
-function messagesIn(type: string, body: string): unknown[] {
+/** The messages an answer holds, one JSON body or the data of an event stream, each text through `clean`. */
+function messagesIn(type: string, body: string, clean: (text: string) => string): unknown[] {
   const texts = type.includes("text/event-stream")
     ? body.split(/\r?\n\r?\n/).map((event) =>
         event
@@ -143,7 +192,9 @@ function messagesIn(type: string, body: string): unknown[] {
     : [body];
   return texts.flatMap((text) => {
     try {
-      return text ? [JSON.parse(text) as unknown] : [];
+      const read = (_: string, value: unknown) =>
+        typeof value === "string" ? clean(value) : value;
+      return text ? [JSON.parse(text, read) as unknown] : [];
     } catch {
       return [];
     }
@@ -211,10 +262,10 @@ class Line {
       throw error instanceof Unanswered ? error : new Unanswered("the answer was cut short");
     });
     // Whatever it quotes, the process is not told where the cloud's server is nor with which token.
-    const hidden = body
-      .replaceAll(this.server.token, "[hidden]")
-      .replaceAll(this.server.url, "[hidden]");
-    for (const message of messagesIn(type, hidden)) {
+    const { pathname } = new URL(this.server.url);
+    const secrets = [this.server.token, ...(pathname.length > 1 ? [pathname] : [])];
+    const clean = (text: string) => secrets.reduce((t, s) => t.replaceAll(s, "[hidden]"), text);
+    for (const message of messagesIn(type, body, clean)) {
       const answer = answerShape.safeParse(message);
       if (!answer.success || answer.data.id !== id) continue;
       if (answer.data.result) return answer.data.result;

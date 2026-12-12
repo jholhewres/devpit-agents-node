@@ -35,7 +35,7 @@ export const approvalsCommand: Command = async (args, ctx) => {
     );
     return 0;
   }
-  ctx.out(`Trusted: ${names(keys.keys)}`);
+  ctx.out(`Trusted: ${names(keys.keys) || "none"}`);
   const refused = (keys.offered ?? []).filter(
     (k) => !keys.keys.some((t) => t.id === k.id && t.publicKey === k.publicKey),
   );

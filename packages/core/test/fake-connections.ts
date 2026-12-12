@@ -67,6 +67,8 @@ export class FakeConnections {
   /** Sessions the server still knows; emptied, it answers 404 as one that forgot them. */
   readonly sessions = new Set<string>();
   events = false;
+  /** Writes `/` as `\\/`, as some encoders do. */
+  escapes = false;
   delayMs = 0;
   pageSize = 100;
   tools = SERVICE_TOOLS;
@@ -102,12 +104,14 @@ export class FakeConnections {
 
   private say(rpc: Rpc, result: object, headers: Record<string, string> = {}): Response {
     const failed = rpc.method !== "initialize" && this.error;
-    const body = JSON.stringify({
+    const plain = JSON.stringify({
       jsonrpc: "2.0",
       id: rpc.id,
       ...(failed ? { error: this.error } : { result }),
     });
-    if (!this.events) return Response.json(JSON.parse(body), { headers });
+    const body = this.escapes ? plain.replaceAll("/", "\\/") : plain;
+    if (!this.events)
+      return new Response(body, { headers: { "content-type": "application/json", ...headers } });
     const note = JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: {} });
     return new Response(`event: message\ndata: ${note}\n\nevent: message\ndata: ${body}\n\n`, {
       headers: { "content-type": "text/event-stream", ...headers },

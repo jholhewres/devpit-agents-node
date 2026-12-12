@@ -20,9 +20,12 @@ import type { DevpitNode } from "./node.ts";
 const keyFile = z.object({
   /** The pairing it belongs to: another one starts over. */
   nodeId: entityId,
-  keys: z.array(approvalKey).min(1).max(4),
+  /** None once the cloud names others only: the operator's word is then needed. */
+  keys: z.array(approvalKey).max(4),
   /** What the cloud names now, when that is not what is trusted. */
   offered: z.array(approvalKey).min(1).max(4).optional(),
+  /** When `keys` last changed and what they were, for the log. */
+  changed: z.object({ at: z.string(), before: z.array(approvalKey) }).optional(),
 });
 export type TrustedKeys = z.infer<typeof keyFile>;
 
@@ -41,27 +44,30 @@ export class ApprovalKeys {
     return data === undefined ? undefined : keyFile.parse(data);
   }
 
-  private async write(next: TrustedKeys): Promise<void> {
-    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
+  /** Keeps `next`, and what was trusted before when that changes. */
+  private async write(now: TrustedKeys | undefined, next: TrustedKeys): Promise<void> {
+    const before = now?.nodeId === next.nodeId ? now.keys : [];
+    const changed = Bun.deepEquals(before, next.keys)
+      ? now?.changed
+      : { at: new Date().toISOString(), before };
+    const file: TrustedKeys = { ...next, ...(changed ? { changed } : {}) };
+    await writePrivateFile(this.path, `${JSON.stringify(file, null, 2)}\n`);
   }
 
   /** Takes note of the keys a welcome names. `refused`: they are not the trusted ones. */
   async offer(nodeId: string, keys: ApprovalKey[]): Promise<"trusted" | "refused"> {
     const now = await this.get();
     if (now?.nodeId !== nodeId) {
-      await this.write({ nodeId, keys });
+      await this.write(now, { nodeId, keys });
       return "trusted";
     }
-    const known = keys.every((k) => now.keys.some((t) => same(k, t)));
-    if (known) {
-      // One the cloud no longer names is out of use: trusting less needs no word of the operator's.
-      const retired = now.keys.some((t) => !keys.some((k) => same(k, t)));
-      if (now.offered || retired) await this.write({ nodeId, keys });
-      return "trusted";
-    }
-    if (!Bun.deepEquals(now.offered, keys))
-      await this.write({ nodeId, keys: now.keys, offered: keys });
-    return "refused";
+    // One the cloud no longer names is out: trusting less needs no word of the operator's.
+    const kept = now.keys.filter((t) => keys.some((k) => same(k, t)));
+    const known = keys.every((k) => kept.some((t) => same(k, t)));
+    const offered = known ? undefined : keys;
+    if (kept.length < now.keys.length || !Bun.deepEquals(now.offered, offered))
+      await this.write(now, { nodeId, keys: kept, ...(offered ? { offered } : {}) });
+    return known ? "trusted" : "refused";
   }
 
   /**
@@ -78,7 +84,7 @@ export class ApprovalKeys {
       publicKeys.includes(k.publicKey) || now.keys.some((t) => same(k, t));
     const keys = offered.filter(trusted);
     const rest = keys.length < offered.length;
-    await this.write({ nodeId: now.nodeId, keys, ...(rest ? { offered } : {}) });
+    await this.write(now, { nodeId: now.nodeId, keys, ...(rest ? { offered } : {}) });
     return keys;
   }
 }
@@ -147,8 +153,8 @@ export class Approvals {
   private readonly log: Logger;
   private loaded: Held | undefined;
   private readonly waiting = new Map<string, (answer: Answer) => void>();
-  /** What each turn or session asked for and waits on, by call, until when it counts. */
-  private readonly asked = new Map<string, Map<string, number>>();
+  /** What each turn or session asked for, by call: until when it counts, and the questions sent. */
+  private readonly asked = new Map<string, Map<string, { until: number; ids: Set<string> }>>();
   /** The trusted keys as last logged: a change is on record however it came. */
   private logged: string | undefined;
   /** One at a time, in the order they came: a grant after the keys that check it. */
@@ -174,6 +180,8 @@ export class Approvals {
     });
     node.on("approval.grant", (m) => this.next(() => this.take(m)));
     node.on("approval.answer", (m) => {
+      // Also one that comes after its call stopped waiting.
+      if (m.status === "refused") this.unask(m.requestId);
       this.waiting.get(m.requestId)?.({
         kind: m.status,
         ...(m.message ? { message: m.message } : {}),
@@ -203,12 +211,16 @@ export class Approvals {
   /** The keys an approval may be signed with now. Throws when their file cannot be read. */
   private async trusted(): Promise<ApprovalKey[]> {
     const kept = await this.keys.get();
-    const keys = kept?.nodeId === this.options.nodeId ? kept.keys : [];
-    const now = keys.map((k) => `${k.id} ${k.publicKey}`).join(", ") || "none";
+    if (kept?.nodeId !== this.options.nodeId) return [];
+    const { keys, changed } = kept;
+    const names = (some: ApprovalKey[]) =>
+      some.map((k) => `${k.id} ${k.publicKey}`).join(", ") || "none";
+    const now = `${names(keys)} ${changed?.at}`;
     if (now !== this.logged) {
+      // Said by the file, so one made while the node was stopped is on record too.
       this.log.info("approval keys trusted", {
-        keys: now,
-        ...(this.logged ? { before: this.logged } : {}),
+        keys: names(keys),
+        ...(changed ? { since: changed.at, before: names(changed.before) } : {}),
       });
       this.logged = now;
     }
@@ -322,22 +334,30 @@ export class Approvals {
   }
 
   /**
-   * The writes this call's turn or session has waiting on the operator, with
-   * this one; undefined when that is one too many. What an agent reads can
-   * steer it, and a flood of questions is how a click is won by tiredness.
+   * Counts a question about this call; false when its turn or session has too
+   * many waiting on the operator. What an agent reads can steer it, and a flood
+   * of questions is how a click is won by tiredness. One the cloud did not
+   * answer in time counts too: the operator may well be looking at it.
    */
-  private asks(call: WantedCall, key: string): Map<string, number> | undefined {
+  private ask(call: WantedCall, key: string, requestId: string): boolean {
     const now = Date.now();
     for (const [who, calls] of this.asked) {
-      for (const [each, until] of calls) if (until <= now) calls.delete(each);
+      for (const [each, { until }] of calls) if (until <= now) calls.delete(each);
       if (!calls.size) this.asked.delete(who);
     }
     const who = call.sessionId ?? call.turnId ?? call.agentId;
-    const calls = this.asked.get(who) ?? new Map<string, number>();
-    if (!calls.has(key) && calls.size >= MAX_ASKED) return undefined;
-    calls.set(key, now + APPROVAL_MAX_MS);
+    const calls = this.asked.get(who) ?? new Map();
+    if (!calls.has(key) && calls.size >= MAX_ASKED) return false;
+    const ids = new Set(calls.get(key)?.ids).add(requestId);
+    calls.set(key, { until: now + APPROVAL_MAX_MS, ids });
     this.asked.set(who, calls);
-    return calls;
+    return true;
+  }
+
+  /** A question the operator has no card for. */
+  private unask(requestId: string): void {
+    for (const calls of this.asked.values())
+      for (const [key, { ids }] of calls) if (ids.delete(requestId) && !ids.size) calls.delete(key);
   }
 
   /** Whether this call may go out now; when not, what its agent reads instead of a result. */
@@ -359,8 +379,8 @@ export class Approvals {
       `${call.tool} needs the operator's approval and devpit Agents did not answer, so it did not run. Try again in a moment.`,
     );
     if (!node.connection.online) return unsure;
-    const asked = this.asks(call, key);
-    if (!asked) {
+    const requestId = `rq-${randomBytes(12).toString("hex")}`;
+    if (!this.ask(call, key, requestId)) {
       this.log.warn("too many writes wait for approval", {
         tool: call.tool,
         agentId: call.agentId,
@@ -371,8 +391,6 @@ export class Approvals {
         `${call.tool} did not run and the operator was not asked: ${MAX_ASKED} other calls of yours already wait for their answer. Wait for those first.`,
       );
     }
-    let waits = false;
-    const requestId = `rq-${randomBytes(12).toString("hex")}`;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const answer = await new Promise<Answer | undefined>((resolve) => {
@@ -397,6 +415,7 @@ export class Approvals {
       });
       if (!answer) return unsure;
       if (answer.kind === "granted") {
+        this.unask(requestId);
         const given = await this.next(() => this.claim(call, digest));
         return given
           ? { ok: true, grant: given }
@@ -404,14 +423,12 @@ export class Approvals {
       }
       if (answer.kind === "refused")
         return no(answer.message ?? `${call.tool} did not run: this agent may not use it.`);
-      waits = true;
       return no(
         `${call.tool} writes to an outside service, so it did not run. The operator was asked to approve it, with exactly these arguments, and their answer comes to you here. Go on with what does not depend on it, or end your turn; do not call it again before they answer.${answer.message ? ` ${answer.message}` : ""}`,
       );
     } finally {
       clearTimeout(timer);
       this.waiting.delete(requestId);
-      if (!waits) asked.delete(key);
     }
   }
 }
