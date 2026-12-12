@@ -22,18 +22,24 @@ export type ParsedAsk = {
   selected: number | undefined;
   /** The lines between the rule above the dialog and its question, trimmed. */
   body: string[];
+  /** The dialog is taller than the screen: `body` is what shows of it, without its top. */
+  cut: boolean;
 };
 
 const QUESTION = /^\s*(Do you want to .{1,300}\?)\s*$/;
 const OPTION = /^\s*(\u276f)?\s*(\d)\.\s+(.+?)\s*$/;
 /** The rule the CLI draws above a dialog. */
 const BORDER = /^\s*\u2500{8,}\s*$/;
+/** What it says under the options of one whose top does not fit. */
+const CUT = /^\s*\u2191 \d+ more lines?\s*$/;
 
-/** The dialog's body (the command or the edit it asks about), up to the rule above it; none without one. */
-function bodyOf(lines: string[], question: number): string[] {
-  for (let i = question - 1; i >= Math.max(0, question - 40); i--)
-    if (BORDER.test(lines[i] ?? "")) return lines.slice(i + 1, question).map((l) => l.trim());
-  return [];
+/**
+ * The dialog's body (the command or the edit it asks about), up to the rule above it; none
+ * without one, unless the CLI says that the top is out of view: then all of the screen is it.
+ */
+function bodyOf(lines: string[], question: number, cut: boolean): string[] {
+  const top = cut ? -1 : lines.slice(0, question).findLastIndex((l) => BORDER.test(l));
+  return cut || top >= 0 ? lines.slice(top + 1, question).map((l) => l.trim()) : [];
 }
 
 /** The mode a "Yes, and switch to … mode" option turns on, as a level. */
@@ -75,7 +81,8 @@ export function parseAsk(lines: string[]): ParsedAsk | undefined {
     if (no) options.push({ choice: "no", ...no });
     // Not a permission dialog the node knows unless it offers both Yes and No.
     if (!yes || !no) return undefined;
-    const body = bodyOf(lines, i);
+    const cut = lines.slice(i + 1 + drawn.length).some((l) => CUT.test(l));
+    const body = bodyOf(lines, i, cut);
     return {
       // The body tells two prompts with the same question apart.
       fingerprint: [...body, question, ...drawn.map((o) => `${o.index}.${o.text}`)].join("\n"),
@@ -83,6 +90,7 @@ export function parseAsk(lines: string[]): ParsedAsk | undefined {
       options,
       selected,
       body,
+      cut,
     };
   }
   return undefined;

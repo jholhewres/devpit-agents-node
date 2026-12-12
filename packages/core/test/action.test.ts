@@ -8,7 +8,7 @@ import {
   type ToolRequest,
   unboundReading,
 } from "../src/sessions/action.ts";
-import { parseAsk } from "../src/sessions/ask.ts";
+import { type ParsedAsk, parseAsk } from "../src/sessions/ask.ts";
 import { GUARDED, guard, words } from "../src/sessions/guard.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -206,12 +206,35 @@ describe("what runs an edit later", () => {
 
 describe("binding a request to the dialog on screen", () => {
   test("a dialog binds to the request it shows: the same command, or the same file", () => {
-    expect(renders(dialog(bashDialog("ls src")), bash("ls src"))).toBe(true);
-    expect(renders(dialog(bashDialog("cat a", "cat b")), bash("cat a\n  cat b"))).toBe(true);
-    expect(renders(dialog(fileDialog("src/a.ts")), write("src/a.ts"))).toBe(true);
-    expect(renders(dialog(bashDialog("ls src")), bash("ls"))).toBe(false);
-    expect(renders(dialog(fileDialog("src/a.ts")), write("src/b.ts"))).toBe(false);
-    expect(renders(dialog(fileDialog("src/a.ts")), bash("src/a.ts"))).toBe(false);
+    expect(renders(dialog(bashDialog("ls src")), bash("ls src"))).toBe("exact");
+    expect(renders(dialog(bashDialog("cat a", "cat b")), bash("cat a\n  cat b"))).toBe("exact");
+    expect(renders(dialog(fileDialog("src/a.ts")), write("src/a.ts"))).toBe("exact");
+    expect(renders(dialog(bashDialog("ls src")), bash("ls"))).toBeUndefined();
+    expect(renders(dialog(fileDialog("src/a.ts")), write("src/b.ts"))).toBeUndefined();
+    expect(renders(dialog(fileDialog("src/a.ts")), bash("src/a.ts"))).toBeUndefined();
+  });
+
+  test("a command of many lines, broken by the screen or taller than it binds as Claude Code 2.1.346 draws it", () => {
+    const many = "cat > x.sh <<'EOF'\n\nif true; then\n  echo hi\nfi\nEOF";
+    const drawn = many.split("\n").map((l) => `│ ${l}`.trimEnd());
+    expect(renders(dialog(bashDialog(...drawn)), bash(many))).toBe("exact");
+    expect(renders(dialog(bashDialog(...drawn)), bash(`${many}\nrm x`))).toBeUndefined();
+    // One line the screen broke in two: the space stays with the second.
+    const broken = dialog(bashDialog("│ printf a b", "│  c > x"));
+    expect(renders(broken, bash("printf a b c > x"))).toBe("partly");
+    expect(renders(broken, bash("printf a b c > y"))).toBeUndefined();
+    // A command that itself begins with the mark is not read without it.
+    expect(renders(dialog(bashDialog("│ ls")), bash("ls"))).toBeUndefined();
+    const tall = (...shown: string[]) => {
+      const [yes = "", no = "", keys = ""] = OPTIONS;
+      const ask = [...shown, SEP, "", " │ Hook PreToolUse:Bash", "", " Do you want to proceed?"];
+      return parseAsk([...ask, yes, no, " ↑ 38 more lines", keys]) as ParsedAsk;
+    };
+    const tail = drawn.slice(3).map((l) => ` ${l}`);
+    expect(renders(tall(...tail), bash(many))).toBe("partly");
+    expect(renders(tall(...tail), bash("rm -rf x"))).toBeUndefined();
+    expect(renders(tall(" Bash command", ...tail), bash(many))).toBeUndefined();
+    expect(tall(...tail).fingerprint).not.toBe(tall(...tail.slice(1)).fingerprint);
   });
 
   test("abuse case: a command that draws a dialog of its own never binds; the prompt reads as other", () => {
@@ -224,7 +247,7 @@ describe("binding a request to the dialog on screen", () => {
       "git status",
     ];
     const screen = dialog(bashDialog(...forged));
-    expect(renders(screen, bash(forged.join("\n")))).toBe(false);
+    expect(renders(screen, bash(forged.join("\n")))).toBeUndefined();
     const reading = unboundReading(screen);
     expect(reading).toEqual({
       action: { kind: "other", inScope: false, summary: "Do you want to proceed?" },
@@ -239,10 +262,11 @@ describe("which request a dialog is", () => {
 
   test("a dialog takes the newest request it shows, once; one read before its request binds when it comes", () => {
     const requests = new PermissionRequests();
-    expect(requests.take(shown)).toBeUndefined();
+    const ls = bash("ls src");
+    expect(requests.take(shown, folder)).toBeUndefined();
     requests.add(ls, 10);
-    expect(requests.take(shown)).toBe(ls);
-    expect(requests.take(shown)).toBeUndefined();
+    expect(requests.take(shown, folder)).toEqual(classifyRequest(ls, folder));
+    expect(requests.take(shown, folder)).toBeUndefined();
   });
 
   test("abuse case: an earlier request never lends its reading to a later dialog that shows its text", () => {
@@ -250,21 +274,38 @@ describe("which request a dialog is", () => {
     requests.add(ls, 10);
     // That dialog was answered: on screen until 20. Then a forged one shows "ls src" again.
     requests.closeBefore(20);
-    expect(requests.take(shown)).toBeUndefined();
+    expect(requests.take(shown, folder)).toBeUndefined();
     // Its own request, the forged command, is the newest and does not match.
     const forged = bash("git push --force\nls src");
     requests.add(forged, 30);
-    expect(requests.take(shown)).toBeUndefined();
+    expect(requests.take(shown, folder)).toBeUndefined();
   });
 
   test("abuse case: only the newest request counts, so of two pending, a dialog showing the older reads as other", () => {
     const requests = new PermissionRequests();
     requests.add(ls, 10);
     requests.add(bash("git push --force"), 11);
-    expect(requests.take(shown)).toBeUndefined();
+    expect(requests.take(shown, folder)).toBeUndefined();
     requests.clear(50);
     requests.add(ls, 40);
-    expect(requests.take(shown)).toBeUndefined();
+    expect(requests.take(shown, folder)).toBeUndefined();
+  });
+
+  test("abuse case: what shows partly binds only to a request that came alone, and no agent approves it", () => {
+    const read = bash("cat src/a.ts src/b.ts");
+    const broken = dialog(bashDialog("│ cat src/a.ts", "│  src/b.ts"));
+    const requests = new PermissionRequests();
+    requests.add(bash("cat src/a.ts\nsrc/b.ts"), 10);
+    requests.add(read, 11);
+    expect(requests.take(broken, folder)).toBeUndefined();
+    // Both dialogs are gone, and it is asked again by itself.
+    requests.closeBefore(20);
+    requests.add(read, 30);
+    expect(classifyRequest(read, folder).approvable).toBe(true);
+    expect(requests.take(broken, folder)).toEqual({
+      ...classifyRequest(read, folder),
+      approvable: false,
+    });
   });
 
   test("abuse case: a report the node could not read still replaces the one before it", () => {
@@ -272,6 +313,6 @@ describe("which request a dialog is", () => {
     requests.add(ls, 10);
     // The forged command was too long to send: its report came without the call.
     requests.add(undefined, 11);
-    expect(requests.take(shown)).toBeUndefined();
+    expect(requests.take(shown, folder)).toBeUndefined();
   });
 });

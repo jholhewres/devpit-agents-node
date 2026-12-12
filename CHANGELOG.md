@@ -29,6 +29,8 @@
 - NanoBots' reasoning runs here: the cloud collects, and a Claude Code process
   with no tool, no MCP server, none of your settings and an empty folder reads
   what was collected and answers in the fields asked for. Not offered yet.
+- A permission prompt for a command of several lines, or a long one, reaches the
+  web with that command. It only asked "Do you want to proceed?".
 - `devpit-node approvals`: the key your approvals are signed with, and
   `trust-key` to take a new one.
 - Looking after idle sessions costs one question to tmux every 5 seconds,

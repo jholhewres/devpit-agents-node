@@ -141,6 +141,11 @@ function between(body: string[]): string[] | undefined {
   return body.slice(from + 1, to);
 }
 
+/** What Claude Code 2.1.346 draws before each line of a command that takes more than one. */
+const MARK = /^│(?: |$)/;
+const unmarked = (shown: string[]) => shown.map((l) => l.replace(MARK, ""));
+const squashed = (text: string) => text.replace(/\s+/g, "");
+
 const lines = (text: string) =>
   text
     .split("\n")
@@ -153,24 +158,39 @@ const lines = (text: string) =>
  * lines between the separators under a "Bash command" header; for a file, its
  * path under the file header. Anything else does not bind, so the prompt reads
  * as `other` and goes to the operator.
+ *
+ * `partly`: a long command, whose lines the screen broke, or whose top does
+ * not fit. What shows of it is this request's, and could be a like one's.
  */
-export function renders(ask: ParsedAsk, request: ToolRequest): boolean {
+export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly" | undefined {
   const [header = "", ...rest] = ask.body.filter(Boolean);
   if (request.tool === BASH) {
+    const command = lines(request.input.command ?? "");
+    if (ask.cut) {
+      const end = ask.body.findIndex((l) => SEPARATOR.test(l));
+      const shown = ask.body.slice(0, Math.max(0, end));
+      const tail = squashed(unmarked(shown).join(""));
+      const marked = shown.length > 1 && shown.every((l) => MARK.test(l));
+      return marked && tail && squashed(command).endsWith(tail) ? "partly" : undefined;
+    }
     const shown = /^Bash command$/i.test(header) ? between(ask.body) : undefined;
-    return shown !== undefined && lines(shown.join("\n")) === lines(request.input.command ?? "");
+    if (!shown || !command) return undefined;
+    const marked = shown.length > 1 && shown.every((l) => MARK.test(l));
+    const drawn = (marked ? unmarked(shown) : shown).join("\n");
+    if (lines(drawn) === command) return "exact";
+    return marked && squashed(drawn) === squashed(command) ? "partly" : undefined;
   }
   if (EDITS.has(request.tool)) {
     const path = request.input.file_path ?? request.input.notebook_path ?? "";
     const shown = rest[0] ?? "";
-    return (
-      /^(?:Create|Edit|Overwrite|Write) file$/i.test(header) &&
+    return /^(?:Create|Edit|Overwrite|Write) file$/i.test(header) &&
       path !== "" &&
       shown !== "" &&
       (isAbsolute(shown) ? shown : join(request.cwd, shown)) === path
-    );
+      ? "exact"
+      : undefined;
   }
-  return false;
+  return undefined;
 }
 
 /** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
@@ -186,16 +206,24 @@ export function unboundReading(ask: ParsedAsk): AskReading {
  * be. Claude Code reports a request just before it shows its dialog, one at a
  * time, so a dialog is read from the newest request only, once, and only from
  * one that came after the previous dialog left the screen: an older request
- * can never lend its reading to a dialog that happens to show its text.
+ * can never lend its reading to a dialog that happens to show its text. A
+ * command that shows only `partly` binds when no other request came since that
+ * dialog, and is the operator's alone to approve.
  */
 export class PermissionRequests {
   /** Only the newest counts; `request` is missing when the CLI's report could not be read. */
-  private newest?: { request?: ToolRequest; at: number; taken: boolean };
+  private newest?: { request?: ToolRequest; at: number; taken: boolean; before?: number };
   private after = 0;
 
   /** A report; one that could not be read still replaces the one before, and binds nothing. */
   add(request: ToolRequest | undefined, at = Date.now()): void {
-    this.newest = { ...(request ? { request } : {}), at, taken: false };
+    const before = this.newest?.at;
+    this.newest = {
+      ...(request ? { request } : {}),
+      at,
+      taken: false,
+      ...(before === undefined ? {} : { before }),
+    };
   }
 
   /** A dialog was on screen until `at`: no request from before then is a later dialog's. */
@@ -209,12 +237,16 @@ export class PermissionRequests {
     this.closeBefore(at);
   }
 
-  /** The newest request, if it is new since the last dialog and this dialog shows it; taken once. */
-  take(ask: ParsedAsk): ToolRequest | undefined {
+  /** The newest request's reading, if it is new since the last dialog and this dialog shows it; taken once. */
+  take(ask: ParsedAsk, folder: string): AskReading | undefined {
     const newest = this.newest;
     if (!newest?.request || newest.taken || newest.at <= this.after) return undefined;
-    if (!renders(ask, newest.request)) return undefined;
+    const shown = renders(ask, newest.request);
+    if (!shown) return undefined;
+    const alone = newest.before === undefined || newest.before <= this.after;
+    if (shown === "partly" && !alone) return undefined;
     newest.taken = true;
-    return newest.request;
+    const reading = classifyRequest(newest.request, folder);
+    return shown === "partly" ? { ...reading, approvable: false } : reading;
   }
 }

@@ -49,13 +49,7 @@ import { inScope, outsideScope } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
-import {
-  type AskReading,
-  classifyRequest,
-  PermissionRequests,
-  type ToolRequest,
-  unboundReading,
-} from "./action.ts";
+import { type AskReading, PermissionRequests, type ToolRequest, unboundReading } from "./action.ts";
 import { type AskOption, type ParsedAsk, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { SessionChannel } from "./channel.ts";
@@ -1357,9 +1351,10 @@ export class Sessions {
    * request; true once bound. A dialog no request matches stays `other`.
    */
   private bind(s: Live, ask: NonNullable<Live["ask"]>): boolean {
-    const request = s.requests.take(ask.parsed);
-    if (!request) return false;
-    ask.reading = classifyRequest(request, tryCanonical(s.start.folder) ?? s.start.folder);
+    const folder = tryCanonical(s.start.folder) ?? s.start.folder;
+    const reading = s.requests.take(ask.parsed, folder);
+    if (!reading) return false;
+    ask.reading = reading;
     ask.bound = true;
     return true;
   }

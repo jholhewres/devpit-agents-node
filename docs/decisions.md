@@ -777,6 +777,14 @@ ADRs in `docs/adr/`. Newest last.
   Left for later, as found by the same review: at `default`, an edit to
   `.git/config` or `.git/hooks` passes the level guard unasked. That holds
   for the operator's own approvals as much as for the agent's.
+- 2026-12-12 · A permission prompt for a command of more than one line reached
+  the web without its command. Claude Code 2.1.346 draws `│ ` before each line of
+  one, breaks long lines at the pane's width, and shows only the end of one that
+  is taller than the pane. The node now reads all three. A command that shows
+  whole binds as before. One broken or cut binds only when its report is the only
+  one since the last prompt, since two commands may then look the same on screen,
+  and no agent may approve it. Two prompts that were both cut were also taken
+  for one and the same; what shows of them now tells them apart.
 - 2026-12-11 · Suggested prompts are off in every session the node launches
   (security; found in Academia: "push the branch feat/site-ajustes" sat as
   grey text in an idle session, one Enter from running). The switch, per
