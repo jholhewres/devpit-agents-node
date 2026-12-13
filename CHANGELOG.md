@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.7
 
 - The node installs with one command:
   `curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh`
