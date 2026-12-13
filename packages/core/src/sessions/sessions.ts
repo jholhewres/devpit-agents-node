@@ -120,6 +120,8 @@ const FOLDERS = "folders.json";
 const RESTORE_MS = 10_000;
 /** How often a screen that matters is read; the sweep of all sessions comes every fifth time. */
 const GLANCE_MS = 1000;
+/** A prompt is on the screen this long before a tap or a key from the web can be meant for it. */
+const UNREAD_MS = 700;
 /** A prompt that waits is read this closely at first, then only when its screen changes. */
 const WAITING_MS = MINUTE_MS;
 /** A working session is read this often even if its screen never stands still. */
@@ -247,6 +249,11 @@ type Live = {
   /** When the operator last did anything in its live terminal, and last sent what may act on a prompt. */
   typedAt?: number;
   keyAt?: number;
+  /** When the CLI last reported a call it asks about: its prompt comes up with it. */
+  promptAt?: number;
+  /** The node is moving the selection of a prompt that was answered; then, when it was done. */
+  answering?: boolean;
+  answeredAt?: number;
   /** Past its idle limit but in use: when to look again. */
   lookAgainAt?: number;
   /** Its place among what the node runs; none while it waits for one. */
@@ -263,6 +270,8 @@ type Live = {
   submitted?: boolean;
   /** When the web last pressed what may stop a turn: Esc, Ctrl-C, or anything at a prompt. */
   pressedAt?: number;
+  /** When a prompt was last answered No from the web, and by whom. */
+  refused?: { at: number; by: "operator" | "agent" };
   /** Why its last turn stopped before its end, until the next one starts. */
   interrupted?: Interrupted | undefined;
   /** When the CLI took a stopped prompt back into its input, where the next one would go. */
@@ -381,6 +390,10 @@ function stoppedBy(s: Live, at: number, local: number): Interrupted {
   // The CLI writes the moment down as it stops; tmux tells its own to the second.
   const near = (key = 0) => key > at - 3000 && key < at + 1000;
   const when = { at: new Date(at).toISOString() };
+  if (s.refused && near(s.refused.at))
+    return s.refused.by === "agent"
+      ? { ...when, by: "agent", code: "refused" }
+      : { ...when, by: "operator", via: "web", code: "refused" };
   if (near(s.pressedAt)) return { ...when, by: "operator", via: "web", code: "key" };
   if (near(local)) return { ...when, by: "operator", via: "computer", code: "key" };
   return { ...when, by: "unknown", code: "unknown" };
@@ -1566,6 +1579,7 @@ export class Sessions {
         // An unreadable report still counts as the newest: the one before it binds nothing now.
         const request = requestOf(body);
         s.requests.add(request);
+        s.promptAt = Date.now();
         // Its dialog shows next, or a rule answers it and none does.
         this.attend(s, 10_000);
         await this.learnSecrets();
@@ -1858,6 +1872,7 @@ export class Sessions {
     const at = Date.now();
     // Until Enter goes out, what is on screen is this prompt.
     s.answered = { ask, at: Number.POSITIVE_INFINITY };
+    s.answering = true;
     // Another may follow it at once, or it may not have been taken.
     this.attend(s, 10_000);
     s.requests.closeBefore(at);
@@ -1878,6 +1893,8 @@ export class Sessions {
       );
       return false;
     });
+    s.answering = false;
+    s.answeredAt = Date.now();
     if (!taken) {
       // Still on screen, it is read again as a new prompt.
       s.answered = undefined;
@@ -1892,6 +1909,7 @@ export class Sessions {
       action: ask.reading.action.kind,
       inScope: ask.reading.action.inScope,
     });
+    if (m.choice === "no") s.refused = { at: s.answeredAt, by: agent ? "agent" : "operator" };
     this.state(s, "busy", "prompt_answered");
     if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");
   }
@@ -2121,6 +2139,19 @@ export class Sessions {
     s.keyAt = s.typedAt;
     // At a prompt anything may be its No.
     if (kind === "stop" || s.ask) s.pressedAt = s.typedAt;
+  }
+
+  /**
+   * Whether a session's screen is changing from one permission prompt to
+   * another: an answer is going in, or went in, or one came up, less time ago
+   * than it takes a person to read it.
+   */
+  promptMoves(sessionId: string): boolean {
+    const s = this.live.get(sessionId);
+    if (!s) return false;
+    return (
+      s.answering === true || Date.now() - Math.max(s.answeredAt ?? 0, s.promptAt ?? 0) < UNREAD_MS
+    );
   }
 
   /**

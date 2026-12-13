@@ -819,6 +819,76 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "2", 10_000);
     }, 40_000);
 
+    describe("touched from the web's live terminal", () => {
+      const ESC = "\u001b";
+      const tap = [`${ESC}[<0;8;28M`, `${ESC}[<0;8;28m`];
+      const touch = (...inputs: string[]) => {
+        for (const text of inputs)
+          cloud.send({
+            v: 1,
+            type: "terminal.input",
+            streamId: "touch",
+            data: Buffer.from(text).toString("base64"),
+          });
+      };
+      const opened = async () => {
+        cloud.send(start({ brief: "please-permission" }));
+        const ask = await asked();
+        cloud.send({ v: 1, type: "terminal.open", streamId: "touch", sessionId: "s1" });
+        await cloud.waitFor("terminal.output", (m) => m.streamId === "touch");
+        return ask;
+      };
+      const dropped = () => cloud.messages("error").filter((m) => m.code === "prompt_moving");
+      const typed = () =>
+        Bun.file(join(root, "claude.typed"))
+          .text()
+          .catch(() => "");
+
+      test("what comes while an answer goes in chooses nothing, and the answer is the one given", async () => {
+        const ask = await opened();
+        await sleep(800);
+        // A key just before has the answer wait a moment.
+        sessions.typed("s1");
+        cloud.send(answer(ask.id, "no"));
+        await sleep(300);
+        touch(...tap, "\r", "1", `${ESC}[<65;8;9M`);
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+        // Looking around goes through.
+        expect(await typed()).toBe(`${ESC}[<65;8;9M`);
+        // Told once, not for each.
+        expect(dropped()).toHaveLength(1);
+      }, 40_000);
+
+      test("what comes as a prompt opens chooses nothing in it; once it can be read, it does", async () => {
+        await opened();
+        await sleep(800);
+        const { token } = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+        await fetch(`http://localhost/hooks/s1/PermissionRequest`, {
+          unix: sessions.channel.path,
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" }, cwd: work }),
+        });
+        touch("\r", ...tap);
+        await until(() => dropped().length === 1, 5000);
+        await sleep(900);
+        expect(await chose().catch(() => "none")).toBe("none");
+        touch("\r");
+        await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
+        expect(await typed()).toBe("");
+      }, 40_000);
+
+      test("Esc always goes through: stopping is never held back", async () => {
+        const ask = await opened();
+        sessions.typed("s1");
+        cloud.send(answer(ask.id, "no"));
+        touch(ESC);
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+        expect(await typed()).toBe(ESC);
+        expect(dropped()).toEqual([]);
+      }, 40_000);
+    });
+
     /** What the node keeps of s1: its record, and what its guard goes by. */
     const kept = async () => {
       const dir = join(root, "node", "sessions", "s1");

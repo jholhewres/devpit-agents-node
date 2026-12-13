@@ -1645,3 +1645,15 @@ ADRs in `docs/adr/`. Newest last.
     proof, and holds nothing that was typed.
   - After each `welcome` every open session's state is sent again: the cloud may
     have missed some while the node was away, or have started anew.
+
+- **2026-12-12 — A tap or a key from the web is dropped while a prompt changes.**
+  A tap on the live terminal meant for one prompt could land in the next: the node
+  had just answered one, or the CLI drew another in its place, and the same spot
+  chose an option nobody read.
+  - While the node moves a prompt's selection, and for 700 ms after it answers one
+    or after the CLI reports a call it will ask about, a tap or a key from the web
+    is not typed. The web gets `prompt_moving`, once a second at most, to look and
+    try again. Esc and Ctrl-C always go through: stopping is never held back. The
+    wheel, a drag, the focus and the terminal's own answers go through too.
+  - A No to a prompt stops the turn with no hook. It is told as what stopped it,
+    `code: refused`, by the operator from the web or by an agent.

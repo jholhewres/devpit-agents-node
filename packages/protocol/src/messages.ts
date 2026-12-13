@@ -771,7 +771,11 @@ export const sessionInterrupted = z.object({
   by: z.enum(["operator", "agent", "cli", "unknown"]),
   /** Where the operator's key came from: the web, or a terminal on the computer itself. */
   via: z.enum(["web", "computer"]).optional(),
-  /** What stopped it, as a code. Known today: `key` and `unknown`. More may come. */
+  /**
+   * What stopped it, as a code. Known today: `key` (a key or a tap in the
+   * session's terminal), `refused` (a No to its permission prompt, given from
+   * the web or by an agent) and `unknown`. More may come.
+   */
   code: name(40),
 });
 

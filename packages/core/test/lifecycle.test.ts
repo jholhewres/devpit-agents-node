@@ -624,6 +624,24 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     expect(why()).toBe("unknown unknown");
   }, 30_000);
 
+  test("a No to its prompt stops it, and says who gave it", async () => {
+    env.FAKE_NO_STOPS = "1";
+    await open();
+    send("please-permission");
+    const asked = await cloud.waitFor("session.state", (m) => m.ask !== undefined, 10_000);
+    cloud.send({
+      v: 1,
+      type: "session.answer",
+      id: "a1",
+      sessionId: "s1",
+      askId: asked.ask?.id ?? "",
+      choice: "no",
+      by: { kind: "operator", id: "o1" },
+    });
+    await until(() => lastState() === "idle", 10_000);
+    expect(why()).toBe("operator web refused");
+  }, 40_000);
+
   test("stopped before its answer began it is idle, and the next message does not go in with it", async () => {
     await open();
     send("please-think");

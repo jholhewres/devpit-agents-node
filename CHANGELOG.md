@@ -23,6 +23,12 @@
   tell: you from the web, you at the computer, or nobody it knows of. After each
   reconnection it is told again how every open session stands.
 - `devpit-node status` counts the sessions in each state as they are now.
+- A tap or a key from the web's live terminal is not typed while a permission
+  prompt is being answered or has just opened, where it could choose in a prompt
+  nobody read. The web says so, to look and try again. Esc and Ctrl-C always go
+  through.
+- A No to a prompt is told as what stopped the turn, with who gave it: you, or an
+  agent.
 
 ## 0.3.2
 

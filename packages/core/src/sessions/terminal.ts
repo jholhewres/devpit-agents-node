@@ -20,6 +20,8 @@ const SNAPSHOT_LINES = 200;
 /** Output is told by the system as it comes; this finds what an event did not. */
 const POLL_MS = 1000;
 const BEHIND_MS = 100;
+/** Input dropped for a prompt that moved is told once in this long: a tap alone is two messages. */
+const DROPPED_MS = 1000;
 /** Terminal messages waiting their turn; past it, input is refused. */
 const MAX_QUEUED = 256;
 
@@ -44,6 +46,8 @@ type Stream = {
   typed: number;
   /** The first refused keystroke is logged; the rest would only repeat it. */
   refusedLogged: boolean;
+  /** When it was last told that input was dropped for a prompt that moved. */
+  droppedAt?: number;
 };
 
 export type TerminalsOptions = {
@@ -205,6 +209,33 @@ export class Terminals {
       return;
     }
     const kind = typedKind(bytes);
+    // Meant for what was on the screen a moment ago, it would choose in the prompt there now.
+    if (
+      (kind === "tap" || kind === "keys") &&
+      this.options.sessions.promptMoves(stream.sessionId)
+    ) {
+      const now = Date.now();
+      if (now - (stream.droppedAt ?? 0) < DROPPED_MS) return;
+      stream.droppedAt = now;
+      this.log.info(
+        "terminal input dropped: a permission prompt was just answered, or just opened",
+        {
+          streamId,
+          sessionId: stream.sessionId,
+          kind,
+        },
+      );
+      node.sendError(
+        {
+          code: "prompt_moving",
+          message:
+            "Not typed: a permission prompt was just answered, or just opened. Look at the screen and try again.",
+        },
+        re,
+        streamId,
+      );
+      return;
+    }
     if (!stream.typed)
       this.log.info("the web is typing in a live terminal", {
         streamId,
