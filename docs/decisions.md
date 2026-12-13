@@ -1625,3 +1625,23 @@ ADRs in `docs/adr/`. Newest last.
     it counts for nothing. Nor does a mode no session is switched to
     (`bypassPermissions`, `plan`, an unknown one), nor any mode when the file holds
     no ceiling. An agent at `read-only` stays there.
+
+- **2026-12-12 — A turn no hook ended is idle too, and the node says who stopped it.**
+  Two cases left out of "A turn its person stopped ends by what the CLI wrote
+  down", above.
+  - Stopped before its answer began, the CLI takes the prompt back into its input
+    and writes nothing down. The node takes that turn as over when the screen
+    stands still, the CLI's input box holds text with no "esc to interrupt" below
+    it, and a key that stops came after the prompt: Esc or Ctrl-C from the web, or
+    a key at the computer as tmux tells it. Before it types the next message it
+    empties that input with Ctrl-C, unless somebody typed in the terminal since:
+    then the text is theirs, and stays.
+  - A screen still for ten glances, at an empty input with nothing running below
+    it, is idle whatever stopped it. One that holds a message the CLI never took
+    says so (`waiting`), and the message is not typed again.
+  - `interrupted {by, via, code}` goes with `idle` until the next turn: the
+    operator from the web or at the computer, with `code: key`, or `unknown`. It is
+    the node's reading by time (a key within three seconds before the stop), not a
+    proof, and holds nothing that was typed.
+  - After each `welcome` every open session's state is sent again: the cloud may
+    have missed some while the node was away, or have started anew.

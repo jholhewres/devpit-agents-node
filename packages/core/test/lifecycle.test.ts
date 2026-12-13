@@ -124,7 +124,7 @@ beforeEach(async () => {
       // A limit of 5 minutes passes in one second.
       minuteMs: 200,
       closeMs: 1000,
-      logger: streamLogger((line) => logged.push(line)),
+      logger: streamLogger((line) => logged.push(line), "debug"),
     });
   sessions = newSessions();
   await node.start();
@@ -559,6 +559,133 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     await sleep(2000);
     expect(cloud.messages("session.ended")).toEqual([]);
   }, 30_000);
+
+  const why = () => {
+    const { by, via, code } = states().at(-1)?.interrupted ?? {};
+    return [by, via, code].filter(Boolean).join(" ");
+  };
+
+  test("it says who stopped it, as far as the node can tell, until the next turn", async () => {
+    await open();
+    expect(states().at(-1)).not.toHaveProperty("interrupted");
+    await work();
+    const before = Date.now();
+    sessions.typed("s1", "stop");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    expect(why()).toBe("operator web key");
+    const at = Date.parse(states().at(-1)?.interrupted?.at ?? "");
+    expect(Math.abs(at - before)).toBeLessThan(2000);
+    // Nobody the node knows of.
+    await sleep(1000);
+    await work("please-work again");
+    expect(states().at(-1)).not.toHaveProperty("interrupted");
+    await sleep(3000);
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    expect(why()).toBe("unknown unknown");
+    send("hello");
+    await shows("GOT<<hello>>");
+    await until(() => lastState() === "idle", 5000);
+    expect(states().at(-1)).not.toHaveProperty("interrupted");
+  }, 40_000);
+
+  test("the log says what happened and why, and nothing that was typed or shown", async () => {
+    await open();
+    send("please-work on the sekrit plan");
+    await shows("sekrit plan>>");
+    await until(() => lastState() === "busy", 5000);
+    sessions.typed("s1", "stop");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    const all = logged.join("\n");
+    for (const line of [
+      'from="idle" to="busy" why="message_typed"',
+      'from="busy" to="idle" why="interrupted"',
+      'debug the node pressed a key sessionId="s1" keys="Enter"',
+      'debug the CLI reported sessionId="s1" event="Stop"',
+    ])
+      expect(all).toContain(line);
+    expect(all).not.toContain("sekrit");
+    // What `devpit-node status` reads is as it stands now.
+    await eventually(async () => {
+      const { runtime } = await Bun.file(join(root, "node", "state.json")).json();
+      return !runtime || runtime.sessionsByState.idle === 1;
+    }, 5000);
+  }, 30_000);
+
+  test("looking around in the terminal is not what stopped it", async () => {
+    await open();
+    await work();
+    sessions.typed("s1", "view");
+    sessions.typed("s1", "keys");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    expect(why()).toBe("unknown unknown");
+  }, 30_000);
+
+  test("stopped before its answer began it is idle, and the next message does not go in with it", async () => {
+    await open();
+    send("please-think");
+    await shows("esc to interrupt");
+    await sleep(1500);
+    expect(lastState()).toBe("busy");
+    sessions.typed("s1", "stop");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    expect(why()).toBe("operator web key");
+    expect((await tmux.screen("dp-s1")).join("\n")).toContain("❯ please-think");
+    send("and then this");
+    await shows("GOT<<and then this>>");
+  }, 30_000);
+
+  test("a stopped prompt its person went on with is left as it is", async () => {
+    await open();
+    send("please-think");
+    await shows("esc to interrupt");
+    sessions.typed("s1", "stop");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    await sleep(20);
+    sessions.typed("s1", "keys");
+    send("and then this");
+    // Both went in as one: the fake thinks again, as the first has it do.
+    await shows("esc to interrupt");
+    expect(logged.join("\n")).not.toContain("emptied the input");
+  }, 30_000);
+
+  test("one that sits at its prompt is idle though no hook said so; one that works is not", async () => {
+    await open();
+    send("please-rest");
+    await until(() => states().length > 1 && lastState() === "idle", 10_000);
+    expect(states().at(-1)).not.toHaveProperty("interrupted");
+    send("please-think");
+    await shows("esc to interrupt");
+    await sleep(2500);
+    expect(lastState()).toBe("busy");
+  }, 30_000);
+
+  test("a message that did not go in is said to wait at the prompt", async () => {
+    await open();
+    send("please-lose");
+    await until(() => lastState() === "waiting", 10_000);
+    expect(states().at(-1)?.question).toContain("did not go in");
+    expect((await tmux.screen("dp-s1")).join("\n")).toContain("❯ please-lose");
+  }, 30_000);
+
+  test("after each welcome every open session says how it stands", async () => {
+    await open();
+    await work();
+    sessions.typed("s1", "stop");
+    await tmux.keys("dp-s1", "Escape");
+    await until(() => lastState() === "idle", 5000);
+    const before = states().length;
+    cloud.dropAll();
+    await until(() => states().length > before, 15_000);
+    await sleep(300);
+    expect(states()).toHaveLength(before + 1);
+    expect([lastState(), why()]).toEqual(["idle", "operator web key"]);
+  }, 40_000);
 
   test("one stopped under a node that did not know of it is idle under the next", async () => {
     await open();

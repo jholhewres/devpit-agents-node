@@ -182,6 +182,7 @@ async function permission() {
   }
   process.stdout.write("\\x1b[2J\\x1b[H");
   console.log("CHOSE<<" + chose + ">>");
+  return options[chose - 1];
 }
 let paste = null;
 async function handle(text) {
@@ -191,6 +192,8 @@ async function handle(text) {
   if (switched) { mode = switched; await hook("UserPromptSubmit"); }
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
+  if (text.includes("please-think")) { working = "alone"; boxed = true; return; }
+  if (text.includes("please-rest")) { boxed = true; return; }
   if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }
   if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }
   if (text.includes("please-wake")) {
@@ -212,7 +215,13 @@ async function handle(text) {
     await hook("Stop");
     return;
   }
-  if (text.includes("please-permission")) { await permission(); await hook("Stop"); return; }
+  if (text.includes("please-permission")) {
+    const chose = await permission();
+    // Claude Code ends the turn at a No, with no hook.
+    if (process.env.FAKE_NO_STOPS === "1" && chose === "No") interrupted();
+    else await hook("Stop");
+    return;
+  }
   await hook("Stop");
 }
 async function onLine(line) {
@@ -242,8 +251,31 @@ function interrupted() {
   working = "";
   draw();
 }
-const draw = () => process.stdout.write("\\r\\x1b[K\\u276f " + input);
+/** The input in its box, as Claude Code draws it, with how to stop what runs below it. */
+let boxed = false;
+const rule = "\\u2500".repeat(40);
+const draw = () =>
+  process.stdout.write(
+    boxed
+      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + input, rule, "  manual mode on" + (working ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
+      : "\\r\\x1b[K\\u276f " + input,
+  );
+let sent = "";
+/** Stopped before its answer began: the prompt is back in the input, and nothing is written down. */
+function takenBack() {
+  working = "";
+  input = sent;
+  draw();
+}
 function key(part) {
+  if (part === "\\x03") {
+    input = "";
+    return draw();
+  }
+  if (part === "\\r" && input.includes("please-lose") && !boxed) {
+    boxed = true;
+    return draw();
+  }
   if (part !== "\\r") {
     input += part;
     return draw();
@@ -256,7 +288,9 @@ function key(part) {
     process.exit(0);
   }
   if (!text.trim() || text === "/exit") return draw();
-  process.stdout.write("\\r\\n");
+  process.stdout.write(boxed ? "\\x1b[2J\\x1b[H" : "\\r\\n");
+  boxed = false;
+  sent = text;
   lines = lines.then(() => handle(text)).then(() => {
     process.stdin.setRawMode(true);
     draw();
@@ -266,7 +300,7 @@ process.stdin.on("data", (data) => {
   // A dialog reads its own keys.
   if (dialog) return;
   if (prompting) {
-    if (working && String(data) === "\\x1b") return interrupted();
+    if (working && String(data) === "\\x1b") return boxed ? takenBack() : interrupted();
     const typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
     for (const part of typed.split(/(\\r)/)) if (part) key(part);
     return;

@@ -5,6 +5,7 @@ import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
 import { watchChanges } from "../watch.ts";
+import { typedKind } from "./keys.ts";
 import type { Sessions } from "./sessions.ts";
 import type { Tmux } from "./tmux.ts";
 
@@ -203,12 +204,25 @@ export class Terminals {
       );
       return;
     }
+    const kind = typedKind(bytes);
     if (!stream.typed)
       this.log.info("the web is typing in a live terminal", {
         streamId,
         sessionId: stream.sessionId,
       });
-    this.options.sessions.typed(stream.sessionId);
+    this.options.sessions.typed(stream.sessionId, kind);
+    this.log.debug("the web sent input to a live terminal", {
+      streamId,
+      sessionId: stream.sessionId,
+      kind,
+      bytes: bytes.length,
+    });
+    // Never which keys: only that one of the two that stop a turn came from the web.
+    if (kind === "stop")
+      this.log.info(`the web pressed ${bytes[0] === 3 ? "Ctrl-C" : "Esc"} in a live terminal`, {
+        streamId,
+        sessionId: stream.sessionId,
+      });
     try {
       await tmux.bytes(stream.name, bytes);
       stream.typed += bytes.length;

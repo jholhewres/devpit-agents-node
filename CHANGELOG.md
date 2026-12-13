@@ -15,6 +15,14 @@
   in its terminal, is asked about at that mode from then on, never past this
   computer's ceiling, and the web shows its new level. Before, the node went on
   asking at the level it started at. A subagent's own mode counts for nothing.
+- A session whose turn you stopped before Claude Code began its answer is idle
+  again, and the next message goes in alone, not added to the one that was put
+  back in its input. One that sits at its prompt with nothing running is idle
+  too, though Claude Code did not say so.
+- The web is told who stopped a session's last turn, as far as the node can
+  tell: you from the web, you at the computer, or nobody it knows of. After each
+  reconnection it is told again how every open session stands.
+- `devpit-node status` counts the sessions in each state as they are now.
 
 ## 0.3.2
 

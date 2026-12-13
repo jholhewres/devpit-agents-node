@@ -28,6 +28,22 @@ export function inputHolds(screen: string[], text: string): boolean {
   return line !== undefined && (INPUT.exec(line)?.[1] ?? "") === text;
 }
 
+/** A side of the box the CLI draws its input in. */
+const RULE = /^[\s╭╰]*─{8,}/u;
+
+/**
+ * What the CLI's input holds while it works on nothing: its box is on the
+ * screen, with no word below it of how to stop what runs. Undefined otherwise.
+ */
+export function inputAtRest(screen: string[]): string | undefined {
+  const at = screen.findLastIndex((l, i) => INPUT.test(l) && RULE.test(screen[i - 1] ?? ""));
+  const below = screen.slice(at + 1);
+  const end = below.findIndex((l) => RULE.test(l));
+  if (at < 0 || end < 0 || below.slice(end).some((l) => /esc to interrupt/i.test(l)))
+    return undefined;
+  return INPUT.exec(screen[at] ?? "")?.[1] ?? "";
+}
+
 /** Whether the CLI says, below its input, that something of its own still runs: a command or a subagent. */
 export function worksBehind(screen: string[]): boolean {
   const below = screen.slice(screen.findLastIndex((l) => INPUT.test(l)) + 1);

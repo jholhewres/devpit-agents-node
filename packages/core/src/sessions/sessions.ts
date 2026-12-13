@@ -16,6 +16,7 @@ import {
   type SessionStart,
   type SessionStateKind,
   type SessionStop,
+  sessionInterrupted,
   sessionStart as sessionStartSchema,
 } from "@devpit/protocol";
 import { z } from "zod";
@@ -70,6 +71,7 @@ import {
   type Closed,
   type CloseOptions,
   closeSurely,
+  inputAtRest,
   keepRoot,
   paneRoot,
   RECORD,
@@ -78,6 +80,7 @@ import {
 } from "./close.ts";
 import { type ClosedSessions, conversationIn } from "./closed.ts";
 import { GUARDED, guard } from "./guard.ts";
+import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import {
   above,
@@ -185,6 +188,7 @@ const savedState = z.object({
   briefed: z.boolean().optional(),
   unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
+  interrupted: sessionInterrupted.optional(),
 });
 /** The session's state as the hook it last fired says, for one the node did not see. */
 const HOOK_STATE: Record<string, SessionStateKind> = {
@@ -194,6 +198,7 @@ const HOOK_STATE: Record<string, SessionStateKind> = {
 };
 
 type EndReason = SessionEnded["reason"];
+type Interrupted = z.infer<typeof sessionInterrupted>;
 type Ending = {
   exitCode?: number | undefined;
   /** The node no longer allows it, so nothing it started stays. */
@@ -239,8 +244,9 @@ type Live = {
   since: number;
   /** Tasks and timers the CLI runs in the background, as its last turn ended. */
   background: number;
-  /** When the operator last typed in its live terminal. */
+  /** When the operator last did anything in its live terminal, and last sent what may act on a prompt. */
   typedAt?: number;
+  keyAt?: number;
   /** Past its idle limit but in use: when to look again. */
   lookAgainAt?: number;
   /** Its place among what the node runs; none while it waits for one. */
@@ -253,8 +259,16 @@ type Live = {
   readAt?: number;
   /** When it was last given a prompt: an interruption from before it is an older turn's. */
   promptedAt?: number;
-  /** What tmux said it last wrote when it was last looked at for an interrupted turn. */
-  stillAt?: number;
+  /** Whether the CLI said it took the last one typed; not known of one typed under another node. */
+  submitted?: boolean;
+  /** When the web last pressed what may stop a turn: Esc, Ctrl-C, or anything at a prompt. */
+  pressedAt?: number;
+  /** Why its last turn stopped before its end, until the next one starts. */
+  interrupted?: Interrupted | undefined;
+  /** When the CLI took a stopped prompt back into its input, where the next one would go. */
+  takenBack?: number | undefined;
+  /** The stillness of its screen that was last looked at for a turn that is over. */
+  stillAt?: string | undefined;
   attendUntil?: number;
   /** What its processes had used at the last health report. */
   sample?: Sample | undefined;
@@ -357,6 +371,21 @@ function shellQuote(arg: string): string {
 const halfTyped = (what: string) =>
   `${what} while a message was typed into this session. It may be at its prompt, not sent: look at its terminal.`;
 
+const NOT_SENT =
+  "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
+const INPUT_HELD =
+  "The message that was stopped is still in the session's input, so the next one waits. Send or clear it in its terminal.";
+
+/** Who stopped a turn at `at`, as far as the node can tell; `local` is the last key at the computer. */
+function stoppedBy(s: Live, at: number, local: number): Interrupted {
+  // The CLI writes the moment down as it stops; tmux tells its own to the second.
+  const near = (key = 0) => key > at - 3000 && key < at + 1000;
+  const when = { at: new Date(at).toISOString() };
+  if (near(s.pressedAt)) return { ...when, by: "operator", via: "web", code: "key" };
+  if (near(local)) return { ...when, by: "operator", via: "computer", code: "key" };
+  return { ...when, by: "unknown", code: "unknown" };
+}
+
 /** The profile goes with project memory: only to a session the node bound to its project. */
 function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean {
   return identity.projectId !== undefined && identity.projectId === start.project?.id;
@@ -409,6 +438,11 @@ export class Sessions {
     this.unwatchFolders = node.onAllowListChange(() => {
       this.endDisallowed().catch(() => {});
     });
+    // The cloud may have missed some while the node was away, or have started anew.
+    node.onWelcome(() => {
+      if (this.detached) return;
+      for (const s of this.live.values()) if (!s.ending && (s.reported || s.queued)) this.report(s);
+    });
     node.on("session.start", (m) => this.start(m));
     node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
     node.on("session.send", (m) => this.send(m));
@@ -451,6 +485,7 @@ export class Sessions {
       });
     });
     node.count("sessions", () => this.supervisor.count("session"));
+    node.countStates(() => this.byState());
     node.measure(() => this.use());
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
     mcp.guard("project_profile_save", (_args, identity) => {
@@ -507,13 +542,13 @@ export class Sessions {
     return s;
   }
 
-  private state(
-    s: Live,
-    state: SessionStateKind,
-    question?: string,
-    error?: { code: string; message: string },
-  ): void {
+  /** `why` is for the log alone: a code, never what is on the screen. */
+  private state(s: Live, state: SessionStateKind, why: string, question?: string): void {
+    const { sessionId } = s.start;
+    const change = { sessionId, from: s.state, to: state, why };
+    this.log[s.state === state ? "debug" : "info"]("session state", change);
     if (s.state !== state) s.since = Date.now();
+    if (state === "busy") s.interrupted = undefined;
     // Started: the folder trust menu it was watched for shows no more.
     if (s.state === "starting" && state !== "starting") s.attendUntil = 0;
     s.state = state;
@@ -521,7 +556,17 @@ export class Sessions {
     s.question = question;
     s.reported = (s.reported ?? 0) + 1;
     this.save(s);
-    this.report(s, error);
+    this.report(s);
+    this.options.node.recount();
+  }
+
+  /** Presses keys in a session's pane: the node's own, so the log may say which. */
+  private press(s: Live, ...keys: string[]): Promise<void> {
+    this.log.debug("the node pressed a key", {
+      sessionId: s.start.sessionId,
+      keys: keys.join(" "),
+    });
+    return this.options.tmux.keys(s.name, ...keys);
   }
 
   /** Kept for a node restart: an idle session fires no hook to say so again. */
@@ -532,6 +577,7 @@ export class Sessions {
       ...(s.unsent ? { unsent: true } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
+      ...(s.interrupted ? { interrupted: s.interrupted } : {}),
     });
     s.saving = s.saving
       .then(() =>
@@ -546,7 +592,7 @@ export class Sessions {
   }
 
   /** Sends a session's state as it stands. */
-  private report(s: Live, error?: { code: string; message: string }): void {
+  private report(s: Live): void {
     const { question } = s;
     this.options.node.send({
       v: PROTOCOL_MAJOR,
@@ -556,8 +602,8 @@ export class Sessions {
       ...(question
         ? { question: markData(stripControl(question).slice(0, 3000), "devpit:screen") }
         : {}),
-      ...(error ? { error } : {}),
       ...(s.level ? { permission: s.level } : {}),
+      ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
       ...(s.ask
         ? {
@@ -776,6 +822,7 @@ export class Sessions {
         // The idle clock starts again: what the operator typed before is not known.
         since: Date.now(),
         background: last.background,
+        interrupted: last.interrupted,
         briefed: last.briefed,
         queue: [],
         requests: new PermissionRequests(),
@@ -809,7 +856,7 @@ export class Sessions {
       await this.tellGuard(live);
       if (late) live.background = late.background;
       // A hook that came in meanwhile is newer than anything on disk.
-      if (!live.reported) this.state(live, now.state, now.question);
+      if (!live.reported) this.state(live, now.state, "taken_back", now.question);
       if (live.state === "starting") this.attend(live, MINUTE_MS);
       // Held behind a startup menu when the node stopped: the brief still waits to go.
       if (!live.briefed) this.clock.after(1000, () => this.briefWhenReady(live).catch(() => {}));
@@ -921,6 +968,7 @@ export class Sessions {
     question?: string;
     briefed: boolean;
     background: number;
+    interrupted?: Interrupted | undefined;
   }> {
     const dir = join(this.options.sessionsDir, id);
     const saved = savedState.safeParse(
@@ -937,9 +985,8 @@ export class Sessions {
       return { state: "busy", briefed, background };
     if (saved.data.state === "starting")
       return { state: briefed ? "busy" : "starting", briefed, background };
-    return saved.data.question
-      ? { state: saved.data.state, question: saved.data.question, briefed, background }
-      : { state: saved.data.state, briefed, background };
+    const { state, question, interrupted } = saved.data;
+    return { state, briefed, background, interrupted, ...(question ? { question } : {}) };
   }
 
   /** The state the last hook no node took says, once: the file is removed. */
@@ -1300,7 +1347,7 @@ export class Sessions {
       await this.know(live, (await this.options.tmux.panesOf(name))?.[0]);
       if (await abandoned(true)) return;
       live.ready = true;
-      this.state(live, "starting");
+      this.state(live, "starting", "opened");
       // Until its first hook, the folder trust menu may show.
       this.attend(live, MINUTE_MS);
       this.log.info("session started", {
@@ -1346,7 +1393,12 @@ export class Sessions {
         s.menuSince ??= Date.now();
         // The cloud shows why the session does not start: the operator answers in the terminal.
         if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
-          this.state(s, "waiting", "Claude Code shows a menu in the session's terminal.");
+          this.state(
+            s,
+            "waiting",
+            "startup_menu",
+            "Claude Code shows a menu in the session's terminal.",
+          );
       }
       // One the operator leaves open is looked at less and less closely.
       const open = Date.now() - (s.menuSince ?? Date.now());
@@ -1365,7 +1417,7 @@ export class Sessions {
     // Opened again: it had its brief in this very conversation.
     const next = s.queue.shift();
     if (next !== undefined) await this.type(s, next);
-    else this.state(s, "idle");
+    else this.state(s, "idle", "conversation_open");
   }
 
   /**
@@ -1377,7 +1429,8 @@ export class Sessions {
     const keep = () => (again ? s.untyped.unshift(text) : s.untyped.push(text));
     s.unsent = true;
     s.promptedAt = Date.now();
-    if (s.state !== "busy") this.state(s, "busy");
+    s.submitted = false;
+    if (s.state !== "busy") this.state(s, "busy", "message_typed");
     else this.save(s);
     // One that failed does not keep the next ones from being typed.
     s.typing = s.typing
@@ -1402,6 +1455,16 @@ export class Sessions {
           this.sayHeld(s);
           return;
         }
+        if (!(await this.clearTakenBack(s))) {
+          s.unsent = false;
+          s.queue.unshift(text);
+          this.state(s, "waiting", "input_not_empty", INPUT_HELD);
+          return;
+        }
+        this.log.debug("the node types a message", {
+          sessionId: s.start.sessionId,
+          length: text.length,
+        });
         await this.options.tmux.paste(s.name, withoutMentions(text));
         await Bun.sleep(150);
         const after = await this.options.tmux.screen(s.name);
@@ -1411,10 +1474,10 @@ export class Sessions {
             sessionId: s.start.sessionId,
           });
           s.unsent = s.untyped.length > 0;
-          this.state(s, "waiting", halfTyped("A prompt came up"));
+          this.state(s, "waiting", "prompt_over_message", halfTyped("A prompt came up"));
           return;
         }
-        await this.options.tmux.keys(s.name, "Enter");
+        await this.press(s, "Enter");
         s.heldSaid = false;
         s.unsent = s.untyped.length > 0;
         this.save(s);
@@ -1427,7 +1490,7 @@ export class Sessions {
       if (s.ending || !silent) return this.save(s);
       if (error.untouched) keep();
       // tmux may still type it, so it is not typed twice: the operator sees how it stands.
-      else this.state(s, "waiting", halfTyped("tmux stopped answering"));
+      else this.state(s, "waiting", "tmux_silent", halfTyped("tmux stopped answering"));
     });
   }
 
@@ -1473,6 +1536,12 @@ export class Sessions {
   ): Promise<void> {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
+    this.log.debug("the CLI reported", {
+      sessionId: s.start.sessionId,
+      event,
+      mode: typeof body.permission_mode === "string" ? body.permission_mode : undefined,
+      background: typeof body.background === "number" ? body.background : undefined,
+    });
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
     if (transcript && transcript !== s.transcript && (await this.takeTranscript(s, transcript)))
       await this.record(s);
@@ -1486,10 +1555,12 @@ export class Sessions {
         return;
       case "UserPromptSubmit":
         s.promptedAt = Date.now();
+        s.submitted = true;
+        s.takenBack = undefined;
         s.background = 0;
         s.ask = undefined;
         s.requests.clear();
-        if (s.state !== "busy") this.state(s, "busy");
+        if (s.state !== "busy") this.state(s, "busy", "prompt_submitted");
         return;
       case "PermissionRequest": {
         // An unreadable report still counts as the newest: the one before it binds nothing now.
@@ -1502,13 +1573,13 @@ export class Sessions {
         if (s.ask?.batched && (!request || shape(request.tool) !== "read")) {
           const { id, options, parsed, seen } = s.ask;
           s.ask = { id, options, parsed, seen, reading: unboundReading(parsed) };
-          this.state(s, s.state, parsed.question);
+          this.state(s, s.state, "prompt_read", parsed.question);
         }
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
         if (s.ask && !s.ask.request && this.bind(s, s.ask)) {
           s.askSeenAt = Date.now();
-          this.state(s, s.state, s.ask.parsed.question);
+          this.state(s, s.state, "prompt_read", s.ask.parsed.question);
         }
         return;
       }
@@ -1521,45 +1592,109 @@ export class Sessions {
         await this.readAsk(s, true);
         // The prompt on screen, or what is already told, says more than that one waits.
         const told = s.ask?.parsed.question ?? (NOTICE.test(text) ? known : undefined);
-        this.state(s, "waiting", told ?? text);
+        this.state(s, "waiting", "cli_notice", told ?? text);
         return;
       }
       case "Stop": {
-        await this.turnOver(s, typeof body.background === "number" ? body.background : 0);
+        s.interrupted = undefined;
+        await this.turnOver(
+          s,
+          typeof body.background === "number" ? body.background : 0,
+          "turn_end",
+        );
         return;
       }
     }
   }
 
   /** Its turn ended: what waited is typed, one at a time, and with nothing left it is idle. */
-  private async turnOver(s: Live, background: number): Promise<void> {
+  private async turnOver(s: Live, background: number, why: string): Promise<void> {
     s.background = background;
     s.ask = undefined;
     s.requests.clear();
     // One that tmux did not take came before those that wait their turn.
     const kept = s.untyped.shift();
     const next = kept ?? s.queue.shift();
-    if (next !== undefined) return this.type(s, next, kept !== undefined);
-    this.state(s, "idle");
+    if (next !== undefined) {
+      s.interrupted = undefined;
+      return this.type(s, next, kept !== undefined);
+    }
+    this.state(s, "idle", why);
   }
 
   /**
-   * Ends the turn of a session whose person stopped it, as no hook does: its
-   * conversation ends in that, after the last prompt it was given.
+   * Ends a turn whose end no hook told. Its person stopped it, and the
+   * conversation ends in that. Or they did before the answer began: the CLI
+   * then takes the prompt back into its input and writes nothing down. Or, with
+   * `long`, it has sat at its prompt for a while, whatever the reason.
    */
-  private async endInterrupted(s: Live): Promise<void> {
-    if (!s.transcript) return;
-    const at = await interruptedAt(s.transcript).catch(() => undefined);
-    if (at === undefined || at <= (s.promptedAt ?? 0)) return;
+  private async endUntold(s: Live, wroteAt: number, long: boolean): Promise<void> {
+    const prompted = s.promptedAt ?? 0;
+    const noted = s.transcript
+      ? await interruptedAt(s.transcript).catch(() => undefined)
+      : undefined;
+    const local = await this.options.tmux.lastInput(s.name);
+    const pressed = Math.max(s.pressedAt ?? 0, local);
+    if (!(noted !== undefined && noted > prompted) && pressed <= prompted && !long) return;
     const screen = await this.options.tmux.screen(s.name);
     if (!screen.length) s.stillAt = undefined;
     // Something may have come in while the node looked.
     if ((s.state !== "busy" && s.state !== "waiting") || s.ask || s.unsent || s.ending) return;
-    if (at <= (s.promptedAt ?? 0) || !screen.length || menuOn(screen)) return;
-    this.log.info("the session's turn was interrupted; it is at its prompt", {
+    if (prompted !== (s.promptedAt ?? 0) || !screen.length || menuOn(screen)) return;
+    const input = inputAtRest(screen);
+    this.log.debug("the screen stands still", {
+      sessionId: s.start.sessionId,
+      still: Date.now() - wroteAt,
+      input: input === undefined ? "not at its prompt" : input ? "holds text" : "empty",
+      noted: noted !== undefined && noted > prompted,
+      pressed: pressed > prompted,
+    });
+    let at: number | undefined;
+    if (noted !== undefined && noted > prompted) at = noted;
+    else if (input && pressed > prompted) {
+      at = pressed;
+      s.takenBack = Date.now();
+    } else if (!long || input === undefined) return;
+    // What it waits on is the operator's, unless only messages wait and nothing is in their way.
+    else if (s.state !== "busy" && (input || !s.queue.length)) return;
+    else if (input && s.submitted === false)
+      return this.state(s, "waiting", "message_not_sent", NOT_SENT);
+    else if (input) at = wroteAt;
+    s.interrupted = at === undefined ? undefined : stoppedBy(s, at, local);
+    const { by, via, code } = s.interrupted ?? {};
+    this.log.info("a turn is over that no hook told the end of; the session is at its prompt", {
+      sessionId: s.start.sessionId,
+      by,
+      via,
+      code,
+    });
+    await this.turnOver(
+      s,
+      worksBehind(screen) ? 1 : 0,
+      at === undefined ? "at_rest" : "interrupted",
+    );
+  }
+
+  /**
+   * Empties the CLI's input of a stopped prompt it took back, which the next
+   * one would be added to. One somebody has since gone on with is theirs, and
+   * stays. False when it could not be emptied.
+   */
+  private async clearTakenBack(s: Live): Promise<boolean> {
+    const since = s.takenBack;
+    s.takenBack = undefined;
+    if (since === undefined || (s.keyAt ?? 0) > since) return true;
+    if ((await this.options.tmux.lastInput(s.name)) > since) return true;
+    if (!inputAtRest(await this.options.tmux.screen(s.name))) return true;
+    this.log.info("emptied the input of a prompt that was stopped, for the next one", {
       sessionId: s.start.sessionId,
     });
-    await this.turnOver(s, worksBehind(screen) ? 1 : 0);
+    await this.press(s, "C-c");
+    for (let tries = 0; tries < 10; tries++) {
+      await Bun.sleep(100);
+      if (inputAtRest(await this.options.tmux.screen(s.name)) === "") return true;
+    }
+    return false;
   }
 
   /**
@@ -1586,7 +1721,7 @@ export class Sessions {
       s.ask = undefined;
       s.requests.closeBefore(s.askSeenAt ?? Date.now());
       // Answered at the terminal: the CLI has moved on.
-      if (!quiet) this.state(s, s.state === "waiting" ? "busy" : s.state);
+      if (!quiet) this.state(s, s.state === "waiting" ? "busy" : s.state, "prompt_gone");
       return;
     }
     s.askMissed = 0;
@@ -1595,7 +1730,8 @@ export class Sessions {
       s.askSeenAt = now;
       if (s.ask.request) return;
       // At this size it may show what it could not before.
-      if (this.bind(s, s.ask, parsed) && !quiet) this.state(s, s.state, parsed.question);
+      if (this.bind(s, s.ask, parsed) && !quiet)
+        this.state(s, s.state, "prompt_read", parsed.question);
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -1612,7 +1748,7 @@ export class Sessions {
     };
     this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
-    if (!quiet) this.state(s, "waiting", parsed.question);
+    if (!quiet) this.state(s, "waiting", "prompt_read", parsed.question);
   }
 
   /**
@@ -1756,7 +1892,7 @@ export class Sessions {
       action: ask.reading.action.kind,
       inScope: ask.reading.action.inScope,
     });
-    this.state(s, "busy");
+    this.state(s, "busy", "prompt_answered");
     if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");
   }
 
@@ -1802,7 +1938,7 @@ export class Sessions {
       if (shown.fingerprint !== drawn) since = Date.now();
       drawn = shown.fingerprint;
       // Read after the screen, so the key that brought this drawing counts. tmux tells the second.
-      const key = Math.max(s.typedAt ?? 0, await this.options.tmux.lastInput(s.name)) + 1000;
+      const key = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name)) + 1000;
       const early = Math.max(since, key) + REPORT_MS - Date.now();
       if (early > 0) {
         await Bun.sleep(Math.min(early, 200));
@@ -1812,10 +1948,10 @@ export class Sessions {
       if (shown.selected === index) {
         // The moment it takes to close is not read as a new one.
         if (s.answered?.ask === ask) s.answered.at = Date.now();
-        await this.options.tmux.keys(s.name, "Enter");
+        await this.press(s, "Enter");
         return true;
       }
-      await this.options.tmux.keys(s.name, shown.selected < index ? "Down" : "Up");
+      await this.press(s, shown.selected < index ? "Down" : "Up");
       await Bun.sleep(60);
     }
     return false;
@@ -1976,10 +2112,15 @@ export class Sessions {
     await this.end(s, "stopped");
   }
 
-  /** The operator typed in the session's live terminal. */
-  typed(sessionId: string): void {
+  /** The operator typed in the session's live terminal, from the web. */
+  typed(sessionId: string, kind: Typed = "keys"): void {
     const s = this.live.get(sessionId);
-    if (s) s.typedAt = Date.now();
+    if (!s) return;
+    s.typedAt = Date.now();
+    if (kind === "view") return;
+    s.keyAt = s.typedAt;
+    // At a prompt anything may be its No.
+    if (kind === "stop" || s.ask) s.pressedAt = s.typedAt;
   }
 
   /**
@@ -2186,14 +2327,17 @@ export class Sessions {
     // A prompt no hook announced leaves a working session's screen still; one
     // answered at the terminal changes it. tmux knows the time to the second.
     const unread = wroteAt + 1000 > readAt;
-    const still = now - wroteAt >= 3 * (this.options.pollMs ?? GLANCE_MS);
+    const pollMs = this.options.pollMs ?? GLANCE_MS;
+    const still = now - wroteAt >= 3 * pollMs;
     if ((unread && (still || s.state === "waiting")) || now - readAt >= READ_ANYWAY_MS)
       await this.readAsk(s);
-    // One that works writes all the time. Looked at once for each time it goes still.
-    if (!still || s.ask || s.unsent || s.stillAt === wroteAt) return;
+    // One that works writes all the time. Looked at each time it goes still, and once more if it stays so.
+    const long = now - wroteAt >= Math.max(1000, 10 * pollMs);
+    const look = `${wroteAt}${long ? " long" : ""}`;
+    if (!still || s.ask || s.unsent || s.stillAt === look) return;
     // Within the second it last wrote in, it may write again and tmux say the same time.
-    if (now >= wroteAt + 1000) s.stillAt = wroteAt;
-    await this.endInterrupted(s);
+    if (now >= wroteAt + 1000) s.stillAt = look;
+    await this.endUntold(s, wroteAt, long);
   }
 
   /** Types what was kept, one text at a time, once no prompt or menu shows. */
@@ -2270,7 +2414,7 @@ export class Sessions {
         sessionId: s.start.sessionId,
         folder: s.start.folder,
       });
-    await this.options.tmux.keys(s.name, yes ? "Enter" : "Down");
+    await this.press(s, yes ? "Enter" : "Down");
   }
 
   /** Ends a session once; its CLI and all it started are gone when this settles. */

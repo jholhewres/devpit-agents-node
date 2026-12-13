@@ -226,7 +226,10 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(call.args).toEqual({ status: "done", summary: "Fixed the failing test" });
     await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle", 20_000);
     // Said as it is now, and not as it was when the node connected.
-    await eventually(async () => /Sessions: +1\nTurns: +0\n/.test(cli(["status"]).out), 10_000);
+    await eventually(
+      async () => /Sessions: +1(?: \(1 idle\))?\nTurns: +0\n/.test(cli(["status"]).out),
+      10_000,
+    );
     expect(tmux(["list-sessions", "-F", "#{session_name}"])).toContain("dp-s1");
     await eventually(
       async () =>

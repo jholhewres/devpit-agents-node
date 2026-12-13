@@ -455,9 +455,10 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await until(() => cloud.messages("session.state").some((m) => m.state === "busy"), 10_000);
     await eventually(async () => (await screen("dp-s1")).includes("GOT<<"), 10_000);
     const read = spyOn(tmux, "screen");
-    // 20 of the node's glances: it was read at each for the first minute.
+    // 20 of the node's glances: it was read at each for the first minute. Once more than
+    // for a prompt, to see whether it sits at its input with the turn over.
     await sleep(2000);
-    expect(read.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(5);
     read.mockRestore();
   }, 30_000);
 

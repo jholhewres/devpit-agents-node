@@ -67,7 +67,8 @@ export class DevpitNode {
   private stateWrite: Promise<void> = Promise.resolve();
   private lastState: ConnectionState = { kind: "idle" };
   /** The counts the state file has; none before its first write and after the stop. */
-  private written: { sessions: number; turns: number } | undefined;
+  private written: { sessions: number; turns: number; states: string } | undefined;
+  private states: (() => NodeRuntime["sessionsByState"]) | undefined;
   private disconnectListeners: (() => void)[] = [];
   private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
@@ -212,12 +213,20 @@ export class DevpitNode {
     this.counters[kind] = get;
   }
 
+  /** Lets the sessions say how many are in each state, for status as it is now. */
+  countStates(get: () => NodeRuntime["sessionsByState"]): void {
+    this.states = get;
+  }
+
   /** What runs may have changed: `devpit-node status` reads the counts from the state file. */
   recount(): void {
     const { written, counters } = this;
     if (!written) return;
-    if (written.sessions !== counters.sessions() || written.turns !== counters.turns())
-      this.persistState(this.lastState);
+    const same =
+      written.sessions === counters.sessions() &&
+      written.turns === counters.turns() &&
+      written.states === JSON.stringify(this.states?.());
+    if (!same) this.persistState(this.lastState);
   }
 
   /** False when the message was dropped (over the size limit). Throws when it fails its schema. */
@@ -389,7 +398,12 @@ export class DevpitNode {
   private persistState(state: ConnectionState): void {
     const now = new Date().toISOString();
     const counts = { sessions: this.counters.sessions(), turns: this.counters.turns() };
-    this.written = counts;
+    const states = this.states?.();
+    this.written = { ...counts, states: JSON.stringify(states) };
+    const runtime = this.lastRuntime && {
+      ...this.lastRuntime,
+      ...(states ? { sessionsByState: states } : {}),
+    };
     const value = {
       pid: process.pid,
       startedAt: new Date(this.startedAt).toISOString(),
@@ -401,7 +415,7 @@ export class DevpitNode {
         : { nodeId: this.options.credentials.nodeId }),
       ...(state.kind === "refused" ? { refusedReason: state.reason } : {}),
       ...counts,
-      ...(this.lastRuntime ? { runtime: this.lastRuntime } : {}),
+      ...(runtime ? { runtime } : {}),
     };
     this.stateWrite = this.stateWrite
       .then(() => writeRuntimeState(this.options.paths.state, value))
