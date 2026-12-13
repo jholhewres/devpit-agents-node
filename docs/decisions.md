@@ -1708,3 +1708,12 @@ ADRs in `docs/adr/`. Newest last.
     answer: its profile servers are not the node's, so no call can be held back.
   - Its partial is the last 4,000 characters of the text it wrote, made plain;
     it lives only in the run's memory until `nanobot.done`.
+
+- **2026-12-13 — A search's question waits for the CLI's own line of it too.**
+  The tokens a message used reach the node in the CLI's output; a search's
+  question comes through the run's hook. Nothing orders the two, and in CI the
+  question came in first: the tokens spent before it were not yet counted, and a
+  search past the run's tokens was made. The CLI writes a search's line before it
+  asks, so once the node has read that line it has read every message before it.
+  The question now waits for its own line, at most a second, as a page's call
+  does, and is judged then; with no such line it is judged as before.

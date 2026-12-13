@@ -531,8 +531,10 @@ export class Nanobots {
         if (item.kind === "event" && item.event.kind === "tool_use") {
           const { name, toolUseId } = item.event;
           if (shape.none) more(item.event.kind);
-          else if (name === CLI_SEARCH && tools?.web) searches.add(toolUseId);
-          else if (!shape.fits(name)) outside.add(toolUseId);
+          else if (name === CLI_SEARCH && tools?.web) {
+            searches.add(toolUseId);
+            tools.calling(name, item.event.input, toolUseId);
+          } else if (!shape.fits(name)) outside.add(toolUseId);
           else tools?.calling(name, item.event.input);
         }
         if (item.kind === "found" && searches.has(item.toolUseId))

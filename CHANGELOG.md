@@ -10,6 +10,8 @@
   private.
 - Such a run may say the job cannot be done, and why. Stopped, or at its limit
   of time or tokens, it hands over the end of what it had written.
+- A NanoBot's search no longer slips past its tokens when the search's question
+  reaches the node before the line that says what was spent.
 
 ## 0.3.4
 

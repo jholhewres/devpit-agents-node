@@ -11,9 +11,17 @@ export type Step =
   /**
    * A search of the CLI's own and the text it gives, where the line `Links: ` has
    * what was found. With `unasked` it does not ask the hook; with `untold` it says
-   * what it found in the text alone.
+   * what it found in the text alone. With `askedFirst` its question reaches the
+   * hook that many ms before its line, which then tells of `spend` tokens.
    */
-  | { search: string; query?: string; unasked?: true; untold?: true }
+  | {
+      search: string;
+      query?: string;
+      unasked?: true;
+      untold?: true;
+      askedFirst?: number;
+      spend?: number;
+    }
   /** A tool of one of its MCP servers (the run's own when left out), by the name there. */
   | { call: string; server?: string; args?: Record<string, unknown> }
   /** Text the model writes on its way. */
@@ -128,9 +136,16 @@ async function main(): Promise<void> {
       const id = `tu${++ids}`;
       if ("search" in step) {
         const { query = "x" } = step;
-        uses(id, "WebSearch", { query });
         const body = { tool_name: "WebSearch", tool_use_id: id, tool_input: { query } };
-        const asked = step.unasked || !hook ? {} : await post(hook, body);
+        // As the CLI does, its line first; unless it is to come in after the question.
+        const line = () => uses(id, "WebSearch", { query }, step.spend);
+        if (!step.askedFirst) line();
+        const asking = step.unasked || !hook ? Promise.resolve({} as Said) : post(hook, body);
+        if (step.askedFirst) {
+          await Bun.sleep(step.askedFirst);
+          line();
+        }
+        const asked = await asking;
         const refusal = asked.hookSpecificOutput?.permissionDecisionReason;
         const links = /^Links: (\[.*\])/.exec(step.search)?.[1];
         // As 2.1.346 does: the query again, and beside what was found the searching model's words.

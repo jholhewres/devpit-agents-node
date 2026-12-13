@@ -18,7 +18,10 @@ export const CLI_SEARCH = "WebSearch";
 /** What the cloud is told of a search and of a page opened, whatever the CLI calls them. */
 const SEARCHED = "web_search";
 const OPENED = "web_open";
-/** How long a page's call waits for the CLI's own line of it, when what it opens is not yet known. */
+/**
+ * How long a call waits for the CLI's own line of it: a page's, when what it
+ * opens is not yet known, and a search's, for what was spent before it.
+ */
 const TOLD_MS = 1000;
 
 /**
@@ -90,6 +93,8 @@ export class ToolRun {
   private readonly sites = new Set<string>();
   /** The pages the CLI's own lines say it opens; and the calls that wait for one. */
   private readonly told = new Set<string>();
+  /** The searches whose own line the CLI wrote and the node read, by their ids. */
+  private readonly lines = new Set<string>();
   private waiting: (() => void)[] = [];
   private pages = 0;
   private made = 0;
@@ -178,12 +183,16 @@ export class ToolRun {
   }
 
   /** Whether the CLI may make the search it asks about; a returned text is why not. */
-  maySearch(body: unknown): string | undefined {
+  async maySearch(body: unknown): Promise<string | undefined> {
     const { tool_name, tool_use_id } = Object(body) as Record<string, unknown>;
     if (!this.web || tool_name !== CLI_SEARCH || typeof tool_use_id !== "string") {
       this.refused("a search it may not make");
       return "Not one of this run's tools.";
     }
+    // Its question comes another way than its line and may come first: the tokens
+    // spent before it are counted once that line is read.
+    await this.toldOf(() => this.lines.has(tool_use_id));
+    this.lines.delete(tool_use_id);
     const refusal = this.take();
     if (!refusal) this.searches.add(tool_use_id);
     return refusal;
@@ -195,6 +204,7 @@ export class ToolRun {
    * node, or does not say what it found.
    */
   searched(id: string, ok: boolean, found?: string[]): boolean {
+    this.lines.delete(id);
     if (!this.searches.delete(id)) return !ok;
     this.count(SEARCHED, ok);
     for (const address of found ?? []) this.seen.add(address);
@@ -207,11 +217,16 @@ export class ToolRun {
   }
 
   /**
-   * The CLI says, in its own line, that it calls one of the run's tools. It
-   * writes that line before it calls, so what it wrote before, a search's
-   * result among it, has been taken in by now.
+   * The CLI says, in its own line, that it calls one of the run's tools or
+   * searches. It writes that line before it calls, so what it wrote before, a
+   * search's result and the tokens it spent among it, has been taken in by now.
    */
-  calling(name: string, input: unknown): void {
+  calling(name: string, input: unknown, id?: string): void {
+    if (name === CLI_SEARCH && id) {
+      this.lines.add(id);
+      this.wake();
+      return;
+    }
     const { url } = Object(input) as { url?: unknown };
     if (name !== `${toolPrefix(RUN_SERVER)}${OPENED}` || typeof url !== "string") return;
     this.told.add(url);
@@ -223,13 +238,13 @@ export class ToolRun {
   }
 
   /**
-   * Waits until the CLI's line for opening `url` has been read, a while at
-   * most. Its call comes another way and may come in first, before what a
-   * search found is known.
+   * Waits until the CLI's line of a call has been read, a while at most. The
+   * call comes another way and may come in first, before what the CLI wrote
+   * ahead of it is known.
    */
-  private async toldOf(url: string): Promise<void> {
+  private async toldOf(read: () => boolean): Promise<void> {
     const end = Date.now() + TOLD_MS;
-    while (!this.told.has(url) && !this.signal.aborted && Date.now() < end)
+    while (!read() && !this.signal.aborted && Date.now() < end)
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, end - Date.now());
         this.waiting.push(() => {
@@ -282,7 +297,7 @@ export class ToolRun {
     // As it was given, not as the model writes it: the slashes at its end could tell something too.
     let given = this.seen.get(url);
     if (!given && !this.named(url)) {
-      await this.toldOf(url);
+      await this.toldOf(() => this.told.has(url));
       given = this.seen.get(url);
     }
     if (!given && !this.named(url)) {
@@ -473,7 +488,7 @@ export class RunTools {
     // Its body may come long after its headers: the run may have ended.
     if (!this.runs.has(run.token)) return Response.json({ error: "unauthorized" }, { status: 401 });
     if (path === "search") {
-      const refusal = run.maySearch(body);
+      const refusal = await run.maySearch(body);
       return Response.json(
         refusal
           ? {

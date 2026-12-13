@@ -694,6 +694,17 @@ describe("the limits of a run", () => {
       reached: ["tokens"],
       calls: [{ tool: "web_search", ok: 1, failed: 0 }],
     });
+    // Its question may reach the node before the line of what it spent: it is judged with that line.
+    await steps([
+      { search: FOUND },
+      { search: FOUND, askedFirst: 300, spend: 5000 },
+      { answer: result() },
+    ]);
+    expect(await run({ runId: "late", limits: { tokens: 4000 } })).toMatchObject({
+      status: "ok",
+      reached: ["tokens"],
+      calls: [{ tool: "web_search", ok: 1, failed: 0 }],
+    });
     await steps([...searches(3), { answer: result() }]);
     const under = await run({ runId: "run2", limits: { calls: 4 } });
     expect(under).not.toHaveProperty("reached");
@@ -743,7 +754,8 @@ describe("the limits of a run", () => {
     });
     const opened = (url: string) => run.open({ url }, read).then((answer) => !answer.isError);
     // The CLI wrote what its search found, then its call; the call came in first.
-    expect(run.maySearch({ tool_name: "WebSearch", tool_use_id: "s1" })).toBeUndefined();
+    run.calling("WebSearch", { query: "rivers" }, "s1");
+    expect(await run.maySearch({ tool_name: "WebSearch", tool_use_id: "s1" })).toBeUndefined();
     const first = opened(NEWS);
     await Bun.sleep(50);
     run.searched("s1", true, [NEWS]);
@@ -761,6 +773,38 @@ describe("the limits of a run", () => {
     run.calling("mcp__run__web_search", { url: "https://e.example/" });
     run.calling("mcp__run__web_open", { url: "https://f.example/" });
     expect(await opened("https://e.example/")).toBe(false);
+  });
+
+  test("a search asked before its own line is read waits for it, and is judged with what was spent", async () => {
+    const run = new ToolRun({
+      web: true,
+      job: "",
+      limits: { calls: 10, seconds: 60, tokens: 4000 },
+      onStuck: () => {},
+      onRefused: () => {},
+    });
+    const search = (id: string) => run.maySearch({ tool_name: "WebSearch", tool_use_id: id });
+    run.spend("m1", 10);
+    run.calling("WebSearch", { query: "x" }, "s1");
+    expect(await search("s1")).toBeUndefined();
+    // The CLI wrote a message of 5000 tokens, then its next search; the question came in first.
+    const asked = search("s2");
+    await Bun.sleep(50);
+    run.spend("m2", 5000);
+    run.calling("WebSearch", { query: "x" }, "s2");
+    expect(await asked).toBeString();
+    expect([...run.reached]).toEqual(["tokens"]);
+    // With no line at all, it is judged after a while, as before.
+    const under = new ToolRun({
+      web: true,
+      job: "",
+      limits: { calls: 10, seconds: 60, tokens: 4000 },
+      onStuck: () => {},
+      onRefused: () => {},
+    });
+    const from = Date.now();
+    expect(await under.maySearch({ tool_name: "WebSearch", tool_use_id: "s9" })).toBeUndefined();
+    expect(Date.now() - from).toBeLessThan(3000);
   });
 
   test("stopped before its tools are open, none ever is", async () => {
