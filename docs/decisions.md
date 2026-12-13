@@ -1683,3 +1683,14 @@ ADRs in `docs/adr/`. Newest last.
     and not done, for that reason.
   - The site stays a /48, not the interface's own /64: the rest of an operator's
     site is as much theirs.
+
+- **2026-12-13 — A page's call waits for the CLI's own line of it.**
+  What a search found comes to the node in the CLI's output; the call that opens
+  a page comes through the run's MCP server. Nothing orders the two, and in CI the
+  call came in first: the address was not yet given, and the page was refused.
+  - The CLI writes a call's line before it makes the call, so once the node has
+    read that line it has read the search before it. A call for an address not
+    yet given waits for its own line, at most a second, and is judged then.
+  - Nothing more is opened than before: with no such line, or a line read and the
+    address still not given, it is refused as it was. With Claude Code the model
+    thinks between the two, so the wait is rarely met outside tests.

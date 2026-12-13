@@ -349,6 +349,7 @@ export class Nanobots {
           if (!tools) more(item.event.kind);
           else if (name === CLI_SEARCH && tools.web) searches.add(toolUseId);
           else if (!names.includes(name)) outside.add(toolUseId);
+          else tools.calling(name, item.event.input);
         }
         if (item.kind === "found" && searches.has(item.toolUseId))
           found.set(item.toolUseId, item.urls);

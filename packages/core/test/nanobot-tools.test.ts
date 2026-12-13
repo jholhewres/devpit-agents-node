@@ -726,6 +726,43 @@ describe("the limits of a run", () => {
     });
   });
 
+  test("a call that comes in before the search the CLI wrote ahead of it waits for that", async () => {
+    const run = new ToolRun({
+      web: true,
+      job: "",
+      limits: { calls: 10, seconds: 60, tokens: 10_000 },
+      onStuck: () => {},
+      onRefused: () => {},
+    });
+    const read = async (url: string): Promise<Page> => ({
+      url,
+      title: "Rivers",
+      text: "The river rose.",
+      links: [],
+      cut: false,
+    });
+    const opened = (url: string) => run.open({ url }, read).then((answer) => !answer.isError);
+    // The CLI wrote what its search found, then its call; the call came in first.
+    expect(run.maySearch({ tool_name: "WebSearch", tool_use_id: "s1" })).toBeUndefined();
+    const first = opened(NEWS);
+    await Bun.sleep(50);
+    run.searched("s1", true, [NEWS]);
+    run.calling("mcp__run__web_open", { url: NEWS });
+    expect(await first).toBe(true);
+    // An address nothing gave is refused as before: once the call's own line is read, or
+    // after a while without it.
+    const told = opened("https://c.example/");
+    run.calling("mcp__run__web_open", { url: "https://c.example/" });
+    expect(await told).toBe(false);
+    const from = Date.now();
+    expect(await opened("https://d.example/")).toBe(false);
+    expect(Date.now() - from).toBeLessThan(3000);
+    // Nor does another tool's line, or one of another address, let it through.
+    run.calling("mcp__run__web_search", { url: "https://e.example/" });
+    run.calling("mcp__run__web_open", { url: "https://f.example/" });
+    expect(await opened("https://e.example/")).toBe(false);
+  });
+
   test("stopped before its tools are open, none ever is", async () => {
     const stuck = new ToolRun({
       web: true,

@@ -18,6 +18,8 @@ export const CLI_SEARCH = "WebSearch";
 /** What the cloud is told of a search and of a page opened, whatever the CLI calls them. */
 const SEARCHED = "web_search";
 const OPENED = "web_open";
+/** How long a page's call waits for the CLI's own line of it, when what it opens is not yet known. */
+const TOLD_MS = 1000;
 
 /**
  * Of one answer, a page's or a service's. Claude Code writes a longer one than
@@ -86,6 +88,9 @@ export class ToolRun {
   private readonly closing = new AbortController();
   private readonly lanes: Promise<unknown>[] = Array(PAGES_AT_ONCE).fill(Promise.resolve());
   private readonly sites = new Set<string>();
+  /** The pages the CLI's own lines say it opens; and the calls that wait for one. */
+  private readonly told = new Set<string>();
+  private waiting: (() => void)[] = [];
   private pages = 0;
   private made = 0;
   private logged = 0;
@@ -201,6 +206,39 @@ export class ToolRun {
     return this.seen.get(address) ?? this.shown.get(address);
   }
 
+  /**
+   * The CLI says, in its own line, that it calls one of the run's tools. It
+   * writes that line before it calls, so what it wrote before, a search's
+   * result among it, has been taken in by now.
+   */
+  calling(name: string, input: unknown): void {
+    const { url } = Object(input) as { url?: unknown };
+    if (name !== `${toolPrefix(RUN_SERVER)}${OPENED}` || typeof url !== "string") return;
+    this.told.add(url);
+    this.wake();
+  }
+
+  private wake(): void {
+    for (const wake of this.waiting.splice(0)) wake();
+  }
+
+  /**
+   * Waits until the CLI's line for opening `url` has been read, a while at
+   * most. Its call comes another way and may come in first, before what a
+   * search found is known.
+   */
+  private async toldOf(url: string): Promise<void> {
+    const end = Date.now() + TOLD_MS;
+    while (!this.told.has(url) && !this.signal.aborted && Date.now() < end)
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, end - Date.now());
+        this.waiting.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+  }
+
   /** Takes note of the addresses in a service's answer, but of none on a site any of its calls named. */
   heard(answer: Answered, args: Record<string, unknown>): void {
     this.asked.add(textsIn(args).join("\n"));
@@ -242,7 +280,11 @@ export class ToolRun {
     if (typeof url !== "string" || !URL.canParse(url))
       return said("Give the page's whole address as `url`.", true);
     // As it was given, not as the model writes it: the slashes at its end could tell something too.
-    const given = this.seen.get(url);
+    let given = this.seen.get(url);
+    if (!given && !this.named(url)) {
+      await this.toldOf(url);
+      given = this.seen.get(url);
+    }
     if (!given && !this.named(url)) {
       this.refused("a page whose address nothing gave it");
       return said(
@@ -279,6 +321,7 @@ export class ToolRun {
 
   close(): void {
     this.closing.abort();
+    this.wake();
   }
 }
 
