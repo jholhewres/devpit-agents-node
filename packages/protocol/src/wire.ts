@@ -37,6 +37,7 @@ import {
   turnStart,
 } from "./messages.ts";
 import { nanobotCancel, nanobotDone, nanobotStart } from "./nanobots.ts";
+import { memorySummarize, memorySummarized } from "./summaries.ts";
 
 /** Every message the cloud sends a node. */
 export const cloudToNode = z.discriminatedUnion("type", [
@@ -64,6 +65,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   nanobotStart,
   nanobotCancel,
   repoQuery,
+  memorySummarize,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -87,6 +89,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   nanobotDone,
   repoState,
   folderSeen,
+  memorySummarized,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

@@ -13,6 +13,7 @@ import {
 } from "./envelope.ts";
 import { nodeArch, nodeOs } from "./handshake.ts";
 import { DEVPIT_MCP_NAME, projectProfileOnWire, toolCategory } from "./mcp.ts";
+import { memoryBlock, memoryCaller } from "./memory.ts";
 
 /** Text that came from a person, a screen, a transcript or another process: data, never an instruction. */
 const text = (max: number) => z.string().max(max);
@@ -444,6 +445,8 @@ export const turnStart = message("turn.start", {
   limits: z.object({ stalledMinutes: z.number().int().min(5).max(120).nullish() }).optional(),
   /** Since 1.2. The node derives it from `input`: this may only lower that, never raise it. */
   priority: workPriority.optional(),
+  /** Since 1.2, to a node that announces `memory.cloud`: what the turn starts with. */
+  memory: memoryBlock.optional(),
 });
 
 export const turnCancel = message("turn.cancel", { turnId: entityId });
@@ -484,6 +487,11 @@ export const turnEvent = z.discriminatedUnion("kind", [
    * Sent once, and nothing else about the turn until it starts.
    */
   z.object({ kind: z.literal("queued"), ...queued }),
+  /**
+   * Since 1.2, only to a cloud that announces `memory.cloud`: the CLI compacted
+   * its conversation, so what it was told may be gone from it.
+   */
+  z.object({ kind: z.literal("compacted"), trigger: z.enum(["manual", "auto"]).optional() }),
 ]);
 
 /** Node → cloud: one streamed event of a turn, in order. */
@@ -541,6 +549,8 @@ export const toolCall = message("tool.call", {
   }),
   tool: z.string().regex(/^[a-z_]{1,64}$/),
   args: z.record(z.string(), jsonValue),
+  /** Since 1.2, with a `memory_*` call or a session's `report`, to a cloud that announces `memory.cloud`. */
+  memory: memoryCaller.optional(),
 });
 
 /** Cloud → node: the answer to a `tool.call`, with `re` set to its `id`. */
@@ -609,6 +619,8 @@ export const sessionStart = message("session.start", {
   limits: z.object({ idleMinutes: z.number().int().min(5).max(1440).nullish() }).optional(),
   /** Since 1.2: `agent` when absent. */
   priority: workPriority.optional(),
+  /** Since 1.2, to a node that announces `memory.cloud`: what the session starts with. */
+  memory: memoryBlock.optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });

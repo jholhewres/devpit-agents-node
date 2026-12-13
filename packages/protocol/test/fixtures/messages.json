@@ -300,6 +300,25 @@
       "type": "repo.query",
       "queryId": "q9",
       "folder": "/home/op/work/app"
+    },
+    "memory.summarize": {
+      "v": 1,
+      "type": "memory.summarize",
+      "id": "ms1",
+      "summaryId": "sum_1",
+      "model": "claude-haiku-4-5",
+      "previous": "The operator wants the site deployed from main.",
+      "said": [
+        {
+          "by": "operator",
+          "text": "Deploy is always from the main branch."
+        },
+        {
+          "by": "agent",
+          "text": "Understood: main only."
+        }
+      ],
+      "lang": "pt-BR"
     }
   },
   "nodeToCloud": {
@@ -634,6 +653,19 @@
           "path": "op/app"
         }
       }
+    },
+    "memory.summarized": {
+      "v": 1,
+      "type": "memory.summarized",
+      "id": "ms2",
+      "summaryId": "sum_1",
+      "status": "ok",
+      "summary": "Deploys go from main.",
+      "usage": {
+        "inputTokens": 120,
+        "outputTokens": 12
+      },
+      "durationMs": 2100
     }
   }
 }
