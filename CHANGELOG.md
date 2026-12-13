@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
 
 - A NanoBot can search the web and open pages, and read from your connected
   services, when its run asks for it; without that it has no tool, as before. A
