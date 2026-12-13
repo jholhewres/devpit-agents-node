@@ -41,7 +41,9 @@ describe("catalog", () => {
 
   for (const category of toolCategory.options) {
     test(`${category} tools match docs/mcp-tools.md`, () => {
-      const listed = [...every, ...(sections.get(category)?.tools ?? [])].sort();
+      // A NanoBot's own process has no tool at all, not even the ones every other has.
+      const base = category === "nanobot" ? [] : every;
+      const listed = [...base, ...(sections.get(category)?.tools ?? [])].sort();
       expect<string[]>(toolsFor(category).sort()).toEqual(listed);
     });
   }

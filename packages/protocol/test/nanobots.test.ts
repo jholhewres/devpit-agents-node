@@ -3,9 +3,13 @@ import {
   decodeCloudToNode,
   decodeNodeToCloud,
   isToolName,
+  mayCall,
   NANOBOT_ITEMS_BYTES,
   NANOBOT_LIMITS,
+  NANOBOT_PARTIAL_CHARS,
   NANOBOT_TOOLS,
+  TOOLS,
+  toolsFor,
 } from "@devpit/protocol";
 import messages from "./fixtures/messages.json";
 
@@ -101,7 +105,81 @@ describe("NanoBots (since 1.2)", () => {
       NANOBOT_TOOLS.nanobot_propose.args.safeParse({ name: "n", instruction: "i", reads }).success;
     const read = { connectionId: "c1", tool: "GMAIL_FETCH" };
     expect(propose([read])).toBe(true);
-    expect(propose([])).toBe(false);
+    // Since 1.2 a NanoBot may read nothing before it runs.
+    expect(propose([])).toBe(true);
+    expect(
+      NANOBOT_TOOLS.nanobot_propose.args.safeParse({ name: "n", instruction: "i" }).success,
+    ).toBe(true);
+    expect(propose(Array(5).fill(read))).toBe(true);
+    expect(propose(Array(6).fill(read))).toBe(false);
     expect(propose([{ ...read, args: { q: "x".repeat(8000) } }])).toBe(false);
+  });
+
+  const agent = {
+    id: "a1",
+    type: "normal",
+    name: "Pesquisador",
+    prompt: "You research.",
+    mcp: { servers: [], loadCliServers: false },
+  };
+
+  test("an agent's run carries its agent, its MCP and only the chosen connections", () => {
+    const connections = [{ name: "composio", url: services.url, token: services.token }];
+    expect(cloud({ agent })).toMatchObject({ ok: true, message: { agent } });
+    expect(cloud({ items: [], agent: { ...agent, connections } })).toMatchObject({ ok: true });
+    expect(
+      cloud({ agent: { ...agent, scope: { kind: "folders", folders: ["/srv/x"] } } }),
+    ).toMatchObject({ ok: true });
+    for (const wrong of [
+      { ...agent, type: "session" },
+      { ...agent, name: "" },
+      { ...agent, prompt: "x".repeat(32_001) },
+      { ...agent, connections: Array(5).fill(connections[0]) },
+      { ...agent, mcp: { servers: [{ name: "devpit", transport: "http", url: services.url }] } },
+    ])
+      expect(cloud({ agent: wrong })).toMatchObject({ ok: false });
+    // Items with it are refused by the node, which says why: a message that cannot be read is never answered.
+    expect(cloud({ agent, items: ["x"] })).toMatchObject({ ok: true });
+  });
+
+  test("an agent's run may end unable, or stopped with the end of what it wrote", () => {
+    expect(node({ outcome: { kind: "unable", reason: "The site needs a login." } })).toMatchObject({
+      ok: true,
+    });
+    expect(node({ outcome: { kind: "unable" } })).toMatchObject({ ok: false });
+    const partial = "x".repeat(NANOBOT_PARTIAL_CHARS);
+    expect(node({ status: "cancelled", outcome: undefined, partial })).toMatchObject({
+      ok: true,
+      message: { partial },
+    });
+    expect(node({ status: "cancelled", partial: `${partial}x` })).toMatchObject({ ok: false });
+  });
+
+  test("a NanoBot's own process sees no tool at all, memory included", () => {
+    expect(toolsFor("nanobot")).toEqual([]);
+    for (const name of Object.keys(TOOLS)) expect(mayCall("nanobot", name)).toBe(false);
+  });
+
+  test("the NanoBot tools take what each needs and nothing else", () => {
+    const { nanobot_run, nanobot_stop, nanobot_runs, nanobot_edit, nanobot_archive } =
+      NANOBOT_TOOLS;
+    expect(nanobot_run.args.safeParse({ nanobotId: "n1" }).success).toBe(true);
+    expect(
+      nanobot_run.args.safeParse({ nanobotId: "n1", at: "2026-12-14T09:00:00-03:00" }).success,
+    ).toBe(true);
+    expect(nanobot_run.args.safeParse({ nanobotId: "n1", at: "tomorrow" }).success).toBe(false);
+    expect(nanobot_stop.args.safeParse({ runId: "r1" }).success).toBe(true);
+    expect(nanobot_runs.args.safeParse({ nanobotId: "n1" }).success).toBe(true);
+    expect(nanobot_archive.args.safeParse({ nanobotId: "n1" }).success).toBe(true);
+    expect(nanobot_edit.args.safeParse({ nanobotId: "n1", enabled: false }).success).toBe(true);
+    expect(nanobot_edit.args.safeParse({ nanobotId: "n1", rhythm: null }).success).toBe(true);
+    expect(
+      nanobot_edit.args.safeParse({ nanobotId: "n1", connectionIds: ["a", "b", "c", "d", "e"] })
+        .success,
+    ).toBe(false);
+    const propose = NANOBOT_TOOLS.nanobot_propose.args;
+    expect(propose.safeParse({ name: "n", instruction: "i", connectionIds: ["c1"] }).success).toBe(
+      true,
+    );
   });
 });

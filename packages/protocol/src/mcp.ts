@@ -82,8 +82,11 @@ export const projectProfileOnWire = projectProfile.refine(
   { message: `a project profile on the wire is at most ${PROFILE_WIRE_CHARS} characters of JSON` },
 );
 
-/** The set of devpit Agents MCP tools a process sees, by its role (ADR-0006). */
-export const toolCategory = z.enum(["assistant", "technical", "normal", "session"]);
+/**
+ * The set of devpit Agents MCP tools a process sees, by its role (ADR-0006).
+ * Since 1.2 `nanobot`: a NanoBot's run as its agent, which sees none.
+ */
+export const toolCategory = z.enum(["assistant", "technical", "normal", "session", "nanobot"]);
 export type ToolCategory = z.infer<typeof toolCategory>;
 
 /** Where a memory belongs (ADR-0008, plus `company`). */
@@ -131,6 +134,19 @@ export const nanobotField = z.object({ name: nanobotFieldName, about: label(200)
 /** The agents' NanoBot tools, all answered by the cloud: part of `TOOLS`. */
 const categories = ["assistant", "technical", "normal"] as const;
 const words = z.array(z.string().min(1).max(80)).max(20).optional();
+/** One reading tool of a connection, with what it is asked. */
+const nanobotRead = z
+  .object({
+    connectionId: entityId,
+    tool: z.string().min(1).max(128),
+    args: z
+      .record(z.string().max(128), jsonValue)
+      .refine((args) => JSON.stringify(args).length <= 8000, {
+        message: "args are too large",
+      })
+      .optional(),
+  })
+  .strict();
 export const NANOBOT_TOOLS = {
   nanobot_list: {
     categories,
@@ -144,8 +160,12 @@ export const NANOBOT_TOOLS = {
     categories,
     local: false,
     data: false,
-    description: "Run a NanoBot now. Its result or its question reaches you when it is done.",
-    args: z.object({ nanobotId: entityId }).strict(),
+    description:
+      "Run a NanoBot now, or once at the time `at` names, apart from its rhythm. Its result or its question reaches you when it is done.",
+    /** `at` since 1.2. */
+    args: z
+      .object({ nanobotId: entityId, at: z.iso.datetime({ offset: true }).optional() })
+      .strict(),
   },
   nanobot_answer: {
     categories,
@@ -161,35 +181,74 @@ export const NANOBOT_TOOLS = {
     description: "What a NanoBot's run brought.",
     args: z.object({ runId: entityId }).strict(),
   },
+  /** Since 1.2. */
+  nanobot_runs: {
+    categories,
+    local: false,
+    data: true,
+    description:
+      "A NanoBot's latest runs: how each went, when, why it failed, and its result or partial result.",
+    args: z.object({ nanobotId: entityId }).strict(),
+  },
+  /** Since 1.2. */
+  nanobot_stop: {
+    categories,
+    local: false,
+    data: true,
+    description:
+      "Stop a NanoBot's run that is on its way, and get what it had done so far (its partial result).",
+    args: z.object({ runId: entityId }).strict(),
+  },
+  /** Since 1.2. */
+  nanobot_edit: {
+    categories,
+    local: false,
+    data: false,
+    description:
+      "Change a NanoBot of yours: its name, job, fields, words, rhythm, time zone, or switch it off and on. New reads or connections make it a draft again, for the operator to confirm. Only the Assistant changes which agents it answers to.",
+    args: z
+      .object({
+        nanobotId: entityId,
+        name: z.string().min(1).max(60).optional(),
+        instruction: z.string().min(1).max(4000).optional(),
+        agentIds: z.array(entityId).min(1).max(8).optional(),
+        reads: z.array(nanobotRead).max(5).optional(),
+        connectionIds: z.array(entityId).max(4).optional(),
+        keepWords: words,
+        skipWords: words,
+        fields: z.array(nanobotField).max(12).optional(),
+        askHours: z.number().int().min(1).max(168).optional(),
+        rhythm: z.record(z.string(), jsonValue).nullish(),
+        timezone: z.string().min(1).max(64).optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict(),
+  },
+  /** Since 1.2. */
+  nanobot_archive: {
+    categories,
+    local: false,
+    data: false,
+    description:
+      "Delete a NanoBot of yours: it stops for good and its history stays. One you share with other agents goes on for them without you.",
+    args: z.object({ nanobotId: entityId }).strict(),
+  },
   nanobot_propose: {
     categories,
     local: false,
     data: false,
     description:
-      "Propose a NanoBot: a small robot with one job that reads outside services on its own and brings you only the result or a question. Use a connectionId and a reading tool from nanobot_list. In args, {{since}} (ISO), {{since_unix}} (seconds) or {{since_date}} (a day) become the moment of its last reading. It is a draft: nothing runs until the operator confirms it in the web.",
+      "Propose a NanoBot: a small robot with one job that runs on its own and brings you only the result. It may read outside services before it runs (reads: a connectionId and a reading tool from nanobot_list; in args, {{since}} (ISO), {{since_unix}} (seconds) or {{since_date}} (a day) become the moment of its last reading), or read nothing and do the job as you would, with your tools and only the connections in connectionIds. It is a draft: nothing runs until the operator confirms it in the web.",
     args: z
       .object({
         name: z.string().min(1).max(60),
         instruction: z.string().min(1).max(4000),
         /** The caller when absent; only the Assistant may name others. */
         agentIds: z.array(entityId).min(1).max(8).optional(),
-        reads: z
-          .array(
-            z
-              .object({
-                connectionId: entityId,
-                tool: z.string().min(1).max(128),
-                args: z
-                  .record(z.string().max(128), jsonValue)
-                  .refine((args) => JSON.stringify(args).length <= 8000, {
-                    message: "args are too large",
-                  })
-                  .optional(),
-              })
-              .strict(),
-          )
-          .min(1)
-          .max(5),
+        /** Since 1.2 it may be empty or absent: the NanoBot reads nothing before it runs. */
+        reads: z.array(nanobotRead).max(5).optional(),
+        /** Since 1.2: the connections its run may use, and no other. */
+        connectionIds: z.array(entityId).max(4).optional(),
         keepWords: words,
         skipWords: words,
         fields: z.array(nanobotField).max(12).optional(),

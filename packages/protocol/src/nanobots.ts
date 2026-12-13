@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { cliToken, entityId, jsonValue, label, message } from "./envelope.ts";
 import { nanobotField as field, nanobotFieldName as fieldName } from "./mcp.ts";
-import { connectionServer, errorInfo } from "./messages.ts";
+import {
+  agentScope,
+  agentType,
+  connectionServer,
+  connections,
+  errorInfo,
+  mcpProfile,
+  workspaceRef,
+} from "./messages.ts";
 
 /**
  * Since 1.2, for a node that announces `nanobots`. The cloud
@@ -49,6 +57,30 @@ export const NANOBOT_LIMITS: z.infer<typeof nanobotLimits> = {
   tokens: 200_000,
 };
 
+/** Of what a run wrote, the most `nanobot.done` brings back as `partial`. */
+export const NANOBOT_PARTIAL_CHARS = 4000;
+
+/**
+ * Since 1.2, only to a node that announces `nanobots.agent`: the run is its
+ * agent's, in a conversation of its own that nothing keeps. It has that agent's
+ * prompt, MCP servers and scope, the devpit MCP with the category `nanobot` (no
+ * tool), and the connections chosen for it. It brings no `items`, `answers` or
+ * `tools.services` (the node refuses one that does, `agent_with_items`): it never
+ * asks, and says `unable` when it cannot do the job.
+ */
+export const nanobotAgent = z.object({
+  id: entityId,
+  type: agentType,
+  name: label(128).pipe(z.string().min(1)),
+  /** The agent's role prompt, put before the job. */
+  prompt: text(32_000),
+  scope: agentScope.optional(),
+  mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  /** The relay's servers for the chosen connections alone, each with a token for this run. */
+  connections: connections.optional(),
+  workspace: workspaceRef.optional(),
+});
+
 /**
  * Cloud → node: one run. Sent again with the same `runId` and as many `answers`
  * it is the same work: the node goes on with it, or sends its `nanobot.done` again.
@@ -69,8 +101,10 @@ export const nanobotStart = message("nanobot.start", {
   /** Questions this run asked before, answered. Every start carries all of them. */
   answers: z.array(z.object({ question: text(2000), answer: text(4000) })).max(10),
   tools: nanobotTools.optional(),
-  /** Those of a run with `tools`; one left out is the node's own (`NANOBOT_LIMITS`). */
+  /** Those of a run with `tools` or `agent`; one left out is the node's own (`NANOBOT_LIMITS`). */
   limits: nanobotLimits.partial().optional(),
+  /** Since 1.2, to a node that announces `nanobots.agent`: the run is this agent's. */
+  agent: nanobotAgent.optional(),
 });
 
 /** Cloud → node: the run is no longer wanted. */
@@ -87,6 +121,8 @@ export const nanobotOutcome = z.discriminatedUnion("kind", [
     question: text(2000),
     options: z.array(label(120)).max(6).optional(),
   }),
+  /** Since 1.2, only from an agent's run: it found it cannot do the job, and why. */
+  z.object({ kind: z.literal("unable"), reason: text(2000) }),
 ]);
 
 /** Node → cloud: how a run ended. `limit` is no end: the node has no room, so send it again later. */
@@ -104,7 +140,12 @@ export const nanobotDone = message("nanobot.done", {
     })
     .optional(),
   durationMs: z.number().int().min(0),
-  /** The limits a run with `tools` came to: its result may not be all there is. */
+  /**
+   * Since 1.2, from an agent's run that was cancelled or came to a limit: the
+   * end of what it wrote so far, plain text. Data.
+   */
+  partial: text(NANOBOT_PARTIAL_CHARS).optional(),
+  /** The limits a run with `tools` or `agent` came to: its result may not be all there is. */
   reached: z
     .array(z.enum(["calls", "seconds", "tokens"]))
     .max(3)
@@ -130,3 +171,4 @@ export type NanobotDone = z.infer<typeof nanobotDone>;
 export type NanobotOutcome = z.infer<typeof nanobotOutcome>;
 export type NanobotTools = z.infer<typeof nanobotTools>;
 export type NanobotLimits = z.infer<typeof nanobotLimits>;
+export type NanobotAgent = z.infer<typeof nanobotAgent>;
