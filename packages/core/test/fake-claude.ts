@@ -3,7 +3,8 @@ import { fakeBin } from "./fake-bin.ts";
 /**
  * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
  * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, tool (one call that takes a second), garbage, fail, nomcp, burst,
- * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool) or early (exits before reading its input).
+ * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool),
+ * compact (compacts its conversation, then reads mail for a second) or early (exits before reading its input).
  * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
  * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
  */
@@ -66,6 +67,11 @@ case "$mode" in
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__devpit__agents_list","input":{}}]}}'
     sleep 1
     echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"[]"}],"is_error":false}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
+  compact)
+    echo '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":150000}}'
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__composio__GMAIL_FETCH","input":{}}]}}'
+    sleep 1
     echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
   mail)
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__composio__GMAIL_FETCH","input":{"query":"private question"}}]}}'

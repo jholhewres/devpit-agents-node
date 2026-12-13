@@ -413,10 +413,11 @@ export class Memory {
     );
   }
 
-  /** A session's finished report becomes a summary in its project's memory. */
-  rememberReports(mcp: McpServer): void {
+  /** A session's finished report becomes a summary in its project's memory, while `when` holds. */
+  rememberReports(mcp: McpServer, when: () => boolean = () => true): void {
     mcp.observe(({ identity, tool, args }) => {
       if (
+        !when() ||
         tool !== "report" ||
         args.status !== "done" ||
         identity.category !== "session" ||

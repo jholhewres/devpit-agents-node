@@ -7,6 +7,7 @@ import {
   claudeTurnArgs,
   DevpitNode,
   forwardThrough,
+  type Marker,
   McpCommands,
   McpServer,
   nodePaths,
@@ -36,13 +37,20 @@ let configDir: string | undefined;
 let session = "cli-sess-1";
 let timeoutMs: number | undefined;
 let memoryText: string | undefined;
+let capabilities: string[];
+let marker: Marker | undefined;
 let hiddenServers: string[] | undefined;
 let minuteMs: number | undefined;
 
 beforeEach(async () => {
   home = await tempHome();
   bin = await fakeClaude(join(home.home, "bin"));
-  cloud = new FakeCloud({ capabilities: ["queue"] });
+  capabilities = ["queue"];
+  cloud = new FakeCloud({
+    get capabilities() {
+      return capabilities;
+    },
+  });
   const paths = nodePaths(join(home.home, "node"));
   const credentials: Credentials = {
     nodeId: "n1",
@@ -88,6 +96,11 @@ beforeEach(async () => {
       known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
     },
     memory: async () => memoryText,
+    cloudMemory: {
+      marking: (m) => {
+        marker = m;
+      },
+    },
     get timeoutMs() {
       return timeoutMs;
     },
@@ -138,6 +151,7 @@ function start(
       text: overrides.text ?? "hi; $(touch /tmp/pwned) `id`",
     },
     mcp: { servers: [], loadCliServers: false },
+    ...(overrides.memory ? { memory: overrides.memory } : {}),
   };
 }
 
@@ -931,5 +945,99 @@ describe("a turn the cloud sends again", () => {
     const broken = new RanTurns(ranFile());
     expect(await broken.load()).toBe(false);
     expect(broken.get("last")).toBeUndefined();
+  });
+});
+
+describe("a turn whose memory the cloud keeps (since 1.2)", () => {
+  const block = {
+    always: "- Answer in Portuguese, in few words.",
+    fresh: "What you remember that may help:\n- [m1] Deploy branch: from main",
+    whole:
+      "This conversation starts over.\n\nWhat you remember that may help:\n- [m0] Gate: opens at six\n- [m1] Deploy branch: from main",
+  };
+  const told = () => Bun.file(join(home.home, "claude.stdin")).text();
+
+  test("the standing words go with its instructions, what it was not told yet with its input as data", async () => {
+    memoryText = "kept on the node";
+    cloud.send(start({ memory: block }));
+    await cloud.waitFor("turn.done");
+    const prompt = await Bun.file(join(home.home, "claude.prompt")).text();
+    expect(prompt).toContain(
+      "keep in mind, from your memory:\n- Answer in Portuguese, in few words.",
+    );
+    const input = await told();
+    expect(input).toContain('source=\\"devpit:memory\\"');
+    expect(input).toContain("[m1] Deploy branch");
+    // The conversation goes on: what it was told before is not said again, nor the node's own.
+    expect(input).not.toContain("starts over");
+    expect(input).not.toContain("kept on the node");
+  });
+
+  test("a conversation begun again is told all of it", async () => {
+    missing = "prev-sess";
+    cloud.send(start({ memory: block }));
+    expect((await cloud.waitFor("turn.done")).restarted?.reason).toBe("not_found");
+    const input = await told();
+    expect(input).toContain("This conversation starts over.");
+    expect(input).toContain("[m0] Gate");
+  });
+
+  test("a compaction is told only to a cloud that keeps the memory", async () => {
+    mode = "compact";
+    cloud.send(start());
+    await cloud.waitFor("turn.done");
+    expect(cloud.messages("turn.event").map((e) => e.event.kind)).not.toContain("compacted");
+    capabilities = ["queue", "memory.cloud"];
+    cloud.dropAll();
+    await until(() => node.cloudCan("memory.cloud"), 10_000);
+    cloud.send(start({ turnId: "turn2" }));
+    const compacted = await cloud.waitFor("turn.event", (e) => e.event.kind === "compacted");
+    expect(compacted).toMatchObject({
+      turnId: "turn2",
+      event: { kind: "compacted", trigger: "auto" },
+    });
+  });
+
+  test("whether its conversation read from outside is the node's word, from what its CLI called", async () => {
+    const identity = (turnId: string): ProcessIdentity => ({
+      category: "assistant",
+      accountId: "acc1",
+      agentId: "ag1",
+      turnId,
+    });
+    const fresh = {
+      id: "ag1",
+      type: "assistant" as const,
+      name: "Main",
+      prompt: "",
+      cli: "claude" as const,
+    };
+    mode = "tool";
+    cloud.send(start({ agent: fresh }));
+    await until(() => cloud.messages("turn.event").some((e) => e.event.kind === "tool_use"));
+    // A new conversation that called only devpit's own tools read nothing from outside.
+    expect(await marker?.(identity("turn1"))).toEqual({ outside: false });
+    expect(await marker?.(identity("someone-else"))).toBeUndefined();
+    await cloud.waitFor("turn.done");
+    mode = "compact";
+    cloud.send(start({ turnId: "turn2", agent: fresh }));
+    await until(() =>
+      cloud.messages("turn.event").some((e) => e.turnId === "turn2" && e.event.kind === "tool_use"),
+    );
+    expect(await marker?.(identity("turn2"))).toEqual({});
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
+    // One it resumes and whose file it cannot read may have read anything; a NanoBot's input did.
+    mode = "tool";
+    cloud.send(start({ turnId: "turn3" }));
+    await until(() =>
+      cloud.messages("turn.event").some((e) => e.turnId === "turn3" && e.event.kind === "tool_use"),
+    );
+    expect(await marker?.(identity("turn3"))).toEqual({});
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn3");
+    cloud.send(start({ turnId: "turn4", agent: fresh, source: "nanobot" }));
+    await until(() =>
+      cloud.messages("turn.event").some((e) => e.turnId === "turn4" && e.event.kind === "tool_use"),
+    );
+    expect(await marker?.(identity("turn4"))).toEqual({});
   });
 });

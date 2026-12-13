@@ -40,6 +40,7 @@ import {
   type ProcessIdentity,
   textOutcome,
 } from "../mcp/server.ts";
+import { type CloudMemory, Readings } from "../memory/cloud.ts";
 import type { DevpitNode, SessionUse } from "../node.ts";
 import {
   lookProcesses,
@@ -324,6 +325,8 @@ type Live = {
 export type SessionsOptions = {
   node: DevpitNode;
   mcp: McpServer;
+  /** The memory the cloud keeps, told what a session's conversation read. */
+  cloudMemory?: Pick<CloudMemory, "marking">;
   tmux: Tmux;
   secrets: SecretStore;
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
@@ -407,6 +410,7 @@ function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean
 /** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
 export class Sessions {
   private live = new Map<string, Live>();
+  private readonly readings = new Readings();
   private readonly log: Logger;
   private readonly clock: Clock;
   private readonly supervisor: Supervisor;
@@ -443,6 +447,16 @@ export class Sessions {
     this.log = options.logger ?? silentLogger;
     this.envSecrets = secretsIn(options.env ?? process.env);
     const { node, mcp } = options;
+    // What a session's conversation read, as its file tells: never what the model says of it.
+    options.cloudMemory?.marking(async (identity) => {
+      const s = identity.sessionId ? this.live.get(identity.sessionId) : undefined;
+      if (identity.category !== "session" || !s) return undefined;
+      const outside = s.transcript ? await this.readings.outside(s.transcript) : undefined;
+      return {
+        ...(outside === false ? { outside } : {}),
+        project: identity.projectId !== undefined,
+      };
+    });
     this.clock = options.clock ?? new Clock();
     this.supervisor =
       options.supervisor ?? new Supervisor({ limit: () => node.settings.limits.maxSessions });

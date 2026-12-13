@@ -3,6 +3,8 @@ import { join, sep } from "node:path";
 import {
   cliToken,
   type ErrorInfo,
+  MEMORY_CLOUD,
+  type MemoryCaller,
   type NodeToCloud,
   PROTOCOL_MAJOR,
   type TurnDone,
@@ -22,6 +24,7 @@ import { McpConfigError } from "./mcp/config.ts";
 import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
+import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
 import { lower } from "./queue.ts";
@@ -108,6 +111,8 @@ export type TurnsOptions = {
   sources?: { get(): Promise<SourceChoice> };
   /** Memory text for the turn's input, fenced there as data (ADR-0008); absent when memory is off. */
   memory?: (identity: ProcessIdentity, query: string) => Promise<string | undefined>;
+  /** The memory the cloud keeps, told what a turn's conversation read. */
+  cloudMemory?: Pick<CloudMemory, "marking">;
   logger?: Logger;
   /** What the node runs and how much of it; its own when not given. */
   supervisor?: Supervisor;
@@ -165,7 +170,21 @@ type Running = {
   openTools: Set<string>;
   /** The connection it started on dropped: the cloud has failed it, so nothing more is sent. */
   lost?: boolean;
+  /**
+   * Whether its CLI conversation read the web, a service or a NanoBot's result,
+   * from its start: undefined while that is not known.
+   */
+  outside?: boolean;
 };
+
+/** The file Claude Code keeps conversation `id` in, under `configDir`; undefined when there is none. */
+async function conversationFile(configDir: string, id: string): Promise<string | undefined> {
+  if (!ID.test(id)) return undefined;
+  const projects = join(configDir, "projects");
+  for await (const found of new Bun.Glob(`*/${id}.jsonl`).scan({ cwd: projects, onlyFiles: true }))
+    return join(projects, found);
+  return undefined;
+}
 
 /**
  * Takes out of a turn's events what a connection's tools were given and gave
@@ -240,6 +259,20 @@ type TurnRestart = NonNullable<TurnDone["restarted"]>;
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
   private running = new Map<string, Running>();
+  private readonly readings = new Readings();
+
+  /** What the node knows of a turn's process for the memory: whether its conversation read from outside. */
+  private marksOf(identity: ProcessIdentity): MemoryCaller | undefined {
+    const running = identity.turnId ? this.running.get(identity.turnId) : undefined;
+    if (!running || identity.category === "session") return undefined;
+    return running.outside === false ? { outside: false } : {};
+  }
+
+  /** Whether conversation `id` read from outside, as its file tells; undefined when it cannot. */
+  private async outsideOf(configDir: string, id: string): Promise<boolean | undefined> {
+    const file = await conversationFile(configDir, id).catch(() => undefined);
+    return file ? this.readings.outside(file) : undefined;
+  }
   private readonly log: Logger;
   private readonly clock: Clock;
   private readonly supervisor: Supervisor;
@@ -258,6 +291,7 @@ export class Turns {
     // A turn belongs to the connection it started on: when that drops, the cloud
     // fails it as node_lost, so its CLI is stopped and nothing more is sent about it.
     options.node.onDisconnect(() => this.loseAll());
+    options.cloudMemory?.marking(async (identity) => this.marksOf(identity));
   }
 
   /** Those that run; what waits to is the supervisor's to count. */
@@ -385,6 +419,8 @@ export class Turns {
     const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
     const sendEvent = (full: TurnEvent) => {
       if (running.lost) return;
+      // Only a cloud that keeps the memory knows the event, and tells the conversation again.
+      if (full.kind === "compacted" && !this.options.node.cloudCan(MEMORY_CLOUD)) return;
       const event = quietly(full);
       this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
     };
@@ -459,9 +495,11 @@ export class Turns {
         ...(agent.scope ? { scope: agent.scope } : {}),
         ...(message.workspace ? { workspaceId: message.workspace.id } : {}),
       };
-      const memory = await this.options
-        .memory?.(identity, message.input.text)
-        .catch(() => undefined);
+      // What the cloud keeps comes with the turn; a node that keeps its own reads it here.
+      const block = message.memory;
+      const memory = block
+        ? undefined
+        : await this.options.memory?.(identity, message.input.text).catch(() => undefined);
       prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
@@ -538,30 +576,40 @@ export class Turns {
         quietFor = this.clock.after(limitMs, look);
       }
 
-      const user = {
-        type: "user",
-        // The project's profile and memory others wrote reach the turn as data in its input,
-        // never in the system prompt.
-        message: {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: withoutMentions(
-                [
-                  turnInput(message.input),
-                  // Project knowledge, read like project memory: by technical turns of the project only.
-                  message.projectProfile && message.project && message.agent.type === "technical"
-                    ? profileBlock(message.projectProfile)
-                    : "",
-                  memory ? markData(memory, "devpit:memory") : "",
-                ]
-                  .filter(Boolean)
-                  .join("\n\n"),
-              ),
-            },
-          ],
-        },
+      /**
+       * What the CLI is told. The project's profile and memory others wrote reach
+       * the turn as data in its input, never in the system prompt: what the
+       * conversation was not told yet, or all of it to one that begins again.
+       */
+      const userOf = (resumeId: string | undefined) => {
+        const told = block
+          ? !resumeId && agent.cliSessionId
+            ? (block.whole ?? block.fresh)
+            : block.fresh
+          : memory;
+        return {
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: withoutMentions(
+                  [
+                    turnInput(message.input),
+                    // Project knowledge, read like project memory: by technical turns of the project only.
+                    message.projectProfile && message.project && message.agent.type === "technical"
+                      ? profileBlock(message.projectProfile)
+                      : "",
+                    told ? markData(told, "devpit:memory") : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n"),
+                ),
+              },
+            ],
+          },
+        };
       };
       // Text deltas arrive many per second: join them and send at most one per
       // DELTA_FLUSH_MS, so a long answer cannot flood the cloud's queue.
@@ -593,6 +641,13 @@ export class Turns {
           ...(agent.model ? { model: agent.model } : {}),
           ...(resumeId ? { resume: resumeId } : {}),
         });
+        // A conversation that begins here read nothing yet; one resumed, what its file says.
+        running.outside =
+          message.input.source === "nanobot"
+            ? true
+            : resumeId
+              ? await this.outsideOf(configDir, resumeId)
+              : false;
         const proc = await work.spawn(cmd, { cwd: dir, env });
         running.heardAt = Date.now();
         running.openTools.clear();
@@ -602,7 +657,7 @@ export class Turns {
         if (halted()) this.end(running);
         else {
           given = true;
-          proc.stdin.write(`${JSON.stringify(user)}\n`);
+          proc.stdin.write(`${JSON.stringify(userOf(resumeId))}\n`);
         }
         await proc.stdin.end();
         let result: StreamResult | undefined;
@@ -617,8 +672,10 @@ export class Turns {
           running.heardAt = Date.now();
           for (const item of parseStreamLine(line)) {
             if (item.kind === "event") streamed = true;
-            if (item.kind === "event" && item.event.kind === "tool_use")
+            if (item.kind === "event" && item.event.kind === "tool_use") {
               running.openTools.add(item.event.toolUseId);
+              if (readsOutside(item.event.name, item.event.input)) running.outside = true;
+            }
             if (item.kind === "event" && item.event.kind === "tool_result")
               running.openTools.delete(item.event.toolUseId);
             if (item.kind === "event" && item.event.kind === "text_delta") {

@@ -4,7 +4,7 @@ import { errorOutcome, type Forward } from "./server.ts";
 
 /** Forwards a tool call to the cloud as `tool.call` and waits for its `tool.result`. */
 export function forwardThrough(connection: Connection): Forward {
-  return async ({ identity, tool, args }, timeoutMs) => {
+  return async ({ identity, tool, args, id, memory }, timeoutMs) => {
     // Not queued while offline: one process could otherwise crowd out the node's own messages.
     if (!connection.online) {
       return errorOutcome(
@@ -22,7 +22,15 @@ export function forwardThrough(connection: Connection): Forward {
     let answer: Awaited<ReturnType<Connection["request"]>>;
     try {
       answer = await connection.request(
-        { v: PROTOCOL_MAJOR, type: "tool.call", process: caller, tool, args },
+        {
+          v: PROTOCOL_MAJOR,
+          type: "tool.call",
+          ...(id ? { id } : {}),
+          process: caller,
+          tool,
+          args,
+          ...(memory ? { memory } : {}),
+        },
         timeoutMs,
       );
     } catch (error) {

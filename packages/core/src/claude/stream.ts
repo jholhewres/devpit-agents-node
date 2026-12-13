@@ -150,6 +150,20 @@ export function parseStreamLine(line: string): StreamItem[] {
     return items;
   }
 
+  // The CLI compacted its conversation: what it was told before may be gone from it.
+  if (type === "system" && value.subtype === "compact_boundary") {
+    const trigger = str(obj(value.compact_metadata)?.trigger);
+    return [
+      {
+        kind: "event",
+        event: {
+          kind: "compacted",
+          ...(trigger === "manual" || trigger === "auto" ? { trigger } : {}),
+        },
+      },
+    ];
+  }
+
   if (type === "stream_event") {
     const event = obj(value.event);
     const delta = obj(event?.delta);

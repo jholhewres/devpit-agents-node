@@ -29,6 +29,11 @@ export function turnSystemPrompt(start: TurnStart): string {
     );
   const connections = connectionsPrompt(start.connections);
   if (connections) parts.push(connections);
+  // The operator's own standing words, kept by the cloud: theirs, as they said them.
+  if (start.memory?.always)
+    parts.push(
+      `What the operator asked you to keep in mind, from your memory:\n${start.memory.always}`,
+    );
   return parts.join("\n\n");
 }
 

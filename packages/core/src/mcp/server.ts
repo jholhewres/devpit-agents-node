@@ -1,10 +1,14 @@
 import { randomBytes } from "node:crypto";
 import {
   type AgentScope,
+  type CloudMemoryTool,
   type ConnectionServer,
+  cloudMemoryArgs,
   DEVPIT_MCP_NAME,
   type ErrorInfo,
+  isCloudMemoryTool,
   isToolName,
+  type MemoryCaller,
   mayCall,
   TOOLS,
   type ToolCategory,
@@ -46,9 +50,27 @@ export type LocalTool = (
   identity: ProcessIdentity,
 ) => Promise<ToolOutcome>;
 export type Forward = (
-  call: { identity: ProcessIdentity; tool: ToolName; args: Record<string, unknown> },
+  call: {
+    identity: ProcessIdentity;
+    tool: ToolName;
+    args: Record<string, unknown>;
+    /** The message's id, when the call may be sent again as the same one. */
+    id?: string;
+    /** What only the node knows of the caller, for a cloud that keeps the memory. */
+    memory?: MemoryCaller;
+  },
   timeoutMs: number,
 ) => Promise<ToolOutcome>;
+
+/** The memory the cloud keeps (since 1.2): while `on`, the `memory_*` tools are its. */
+export type CloudMemoryBridge = {
+  readonly on: boolean;
+  call(
+    call: { identity: ProcessIdentity; tool: CloudMemoryTool; args: Record<string, unknown> },
+    timeoutMs: number,
+  ): Promise<ToolOutcome>;
+  marks(identity: ProcessIdentity): Promise<MemoryCaller | undefined>;
+};
 
 /** A Claude Code hook a session's process reported to the node. */
 export type HookEvent =
@@ -166,6 +188,7 @@ export class McpServer {
   private hookHandler: HookHandler | undefined;
   private runHandler: ((req: Request, path: string) => Promise<Response>) | undefined;
   private observers: CallObserver[] = [];
+  private cloudMemory: CloudMemoryBridge | undefined;
   private readonly log: Logger;
 
   /** Where this server and the processes it serves record what they refuse. */
@@ -206,12 +229,28 @@ export class McpServer {
     this.guards.set(name, check);
   }
 
-  /** The JSON schema of a tool's arguments, built once per server. */
+  /** Has the `memory_*` tools answered by the cloud while it keeps the memory. */
+  rememberInCloud(bridge: CloudMemoryBridge): void {
+    this.cloudMemory = bridge;
+  }
+
+  /** Whether the cloud answers this tool now: a `memory_*` one while it keeps the memory. */
+  private inCloud(name: ToolName): name is CloudMemoryTool {
+    return isCloudMemoryTool(name) && this.cloudMemory?.on === true;
+  }
+
+  /** A tool's arguments as whoever answers it now takes them. */
+  private argsOf(name: ToolName): z.ZodType {
+    return this.inCloud(name) ? cloudMemoryArgs[name] : TOOLS[name].args;
+  }
+
+  /** The JSON schema of a tool's arguments, built once per server and per who answers it. */
   private inputSchema(name: ToolName): unknown {
-    let schema = this.schemas.get(name);
+    const key = (this.inCloud(name) ? `cloud:${name}` : name) as ToolName;
+    let schema = this.schemas.get(key);
     if (!schema) {
-      schema = z.toJSONSchema(TOOLS[name].args, { io: "input", unrepresentable: "any" });
-      this.schemas.set(name, schema);
+      schema = z.toJSONSchema(this.argsOf(name), { io: "input", unrepresentable: "any" });
+      this.schemas.set(key, schema);
     }
     return schema;
   }
@@ -579,7 +618,7 @@ export class McpServer {
         }
         const outcome = await this.call(name, params.arguments, identity, token);
         if (outcome.ok) {
-          const parsed = TOOLS[name].args.safeParse(params.arguments ?? {});
+          const parsed = this.argsOf(name).safeParse(params.arguments ?? {});
           const args = (parsed.success ? parsed.data : {}) as Record<string, unknown>;
           for (const observer of this.observers) {
             try {
@@ -616,7 +655,7 @@ export class McpServer {
     identity: ProcessIdentity,
     token: string,
   ): Promise<ToolOutcome> {
-    const parsed = TOOLS[name].args.safeParse(raw ?? {});
+    const parsed = this.argsOf(name).safeParse(raw ?? {});
     if (!parsed.success) {
       const where = parsed.error.issues
         .map((i) => `${i.path.join(".") || "(arguments)"}: ${i.message}`)
@@ -645,7 +684,8 @@ export class McpServer {
         });
         return errorOutcome(reason, code);
       }
-      const local = TOOLS[name].local;
+      const cloud = this.inCloud(name) ? this.cloudMemory : undefined;
+      const local = TOOLS[name].local && !cloud;
       const handler = this.local.get(name);
       if (local && !handler)
         return errorOutcome(`${name} is not available on this node.`, "unavailable");
@@ -656,10 +696,18 @@ export class McpServer {
         return errorOutcome(busy, "busy");
       }
       try {
+        const timeoutMs = this.options.timeoutMs ?? 60_000;
+        if (cloud && isCloudMemoryTool(name))
+          return await cloud.call({ identity, tool: name, args }, timeoutMs);
         if (local && handler) return await handler(args, identity);
+        // A finished report is kept in its project's memory by a cloud that keeps it.
+        const memory =
+          name === "report" && this.cloudMemory?.on
+            ? await this.cloudMemory.marks(identity)
+            : undefined;
         return await this.options.forward(
-          { identity, tool: name, args },
-          this.options.timeoutMs ?? 60_000,
+          { identity, tool: name, args, ...(memory ? { memory } : {}) },
+          timeoutMs,
         );
       } finally {
         this.leave(token);
