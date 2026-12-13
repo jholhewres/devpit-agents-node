@@ -453,7 +453,7 @@ describe("turns", () => {
     const mcp = { servers: [], loadCliServers: true, cliServersOff: ["my server"] };
     cloud.send({ ...start(), mcp });
     const done = await cloud.waitFor("turn.done");
-    expect(done).toMatchObject({ status: "error", error: { code: "cli_error" } });
+    expect(done).toMatchObject({ status: "error", error: { code: "cli_extra_mcp" } });
     expect(done.error?.message).toContain("does without");
   });
 
@@ -741,6 +741,7 @@ describe("turns", () => {
     cloud.send(start());
     const done = await cloud.waitFor("turn.done", () => true, 10_000);
     expect(done.status).toBe("error");
+    expect(done.error?.code).toBe("cli_no_devpit_mcp");
     expect(done.error?.message).toContain("devpit Agents MCP");
   });
 });

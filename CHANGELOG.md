@@ -10,6 +10,9 @@
   saved or looked up. The memory an older node kept stays on disk, untouched, in
   `~/.devpit-node/memory`; `devpit-node doctor` no longer has a memory check,
   and the `anchored` setting in `config.json` is ignored.
+- A turn the node stops because its CLI started with its own tools, with an MCP
+  server the agent does without, or without the devpit Agents MCP now says so
+  with a code of its own, so the web says why in your language.
 
 ## 0.3.5
 

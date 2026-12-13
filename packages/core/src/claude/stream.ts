@@ -26,6 +26,8 @@ export type StreamResult = {
   /** Input read for the first time and put in the CLI's cache; not in `usage`. */
   cachedTokens?: number;
   errorMessage?: string;
+  /** Why the node stopped the CLI, when it did: the cloud says it in the operator's language. */
+  errorCode?: "cli_not_isolated" | "cli_extra_mcp" | "cli_no_devpit_mcp";
   /** The CLI found no conversation with the id it was asked to resume. */
   conversationMissing?: boolean;
 };

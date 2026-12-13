@@ -695,6 +695,7 @@ export class Turns {
                 });
                 stopped = result = {
                   ok: false,
+                  errorCode: "cli_not_isolated",
                   errorMessage:
                     "The CLI started with built-in tools or another permission mode, so the node stopped it.",
                 };
@@ -715,6 +716,7 @@ export class Turns {
                 });
                 stopped = result = {
                   ok: false,
+                  errorCode: "cli_extra_mcp",
                   errorMessage:
                     "The CLI started an MCP server this agent does without, so the node stopped it. Try again.",
                 };
@@ -729,6 +731,7 @@ export class Turns {
                 });
                 stopped = result = {
                   ok: false,
+                  errorCode: "cli_no_devpit_mcp",
                   errorMessage: "The CLI could not connect to the devpit Agents MCP.",
                 };
                 this.stop(running);
@@ -793,7 +796,8 @@ export class Turns {
             ...(result ?? {}),
             restarted,
             error: {
-              code: "cli_error",
+              // One the node stopped says why by its own code; any other failure is the CLI's.
+              code: result?.errorCode ?? "cli_error",
               message: result?.errorMessage ?? `The CLI exited with code ${code}.`,
             },
           });

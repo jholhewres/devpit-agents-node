@@ -92,4 +92,5 @@ test("devflow h2: a CLI whose init reports built-in tools is stopped", async () 
     throw new Error("devflow-hole h2: turn ran although its CLI reported built-in tools");
   }
   expect(done.status).toBe("error");
+  expect(done.error?.code).toBe("cli_not_isolated");
 });
