@@ -1559,6 +1559,44 @@ ADRs in `docs/adr/`. Newest last.
     server says otherwise, which would leave out nearly all.
   - What a tool returns is cut at 40,000 characters: the CLI writes a longer one than
     50,000 to the operator's disk, where the run cannot read it and nobody erases it.
+  - Results carry no link syntax at all (third security reading, 2 high and 5
+    medium, all in reading Markdown by hand: each reading found one more way to
+    write a link). A text is made plain by what it is, not by looking for bad
+    addresses: every character that begins a link, an image, HTML or a reference
+    is replaced, and nothing is decoded. A word that reads as an address goes,
+    and so does a name of three labels or more: its first labels could carry the
+    model's words to whoever answers for the rest, by a click, a preview or a
+    look-up of the name. A name of two labels (`Node.js`) and a mail address
+    stay; a reader may make a link of them, which needs a click, and the name
+    is one the model could not choose freely without owning it. A mail address
+    goes when what is before its `@` is a long name: a reader that does not
+    know the mail's site links that part as a site. What a cut to the wire's
+    length leaves is cleaned again, as a cut may end a word where it reads as
+    an address. Cleaning twice
+    gives what cleaning once does, which a test of 40,000 random texts holds.
+    150,000 random texts (mail addresses with made-up sites among them), each
+    rendered by GFM (marked, micromark), by
+    markdown-it with its linkify and by linkifyjs, made no image, no HTML and
+    no link but a mail one or one to a name of two labels. A name's letters
+    are what those readers take for one: `+` and emoji are, to linkify.
+  - An address is only in a field named `link`, written as the run was given it.
+    The model's spelling never goes out: a fragment or slashes it adds are
+    where what it knows could leave. This holds for every run, not only on the
+    web: a run with services or with none holds the most private items. A
+    service's answer gives the addresses in it, except on a site any call of the
+    run named (as a URL reads a name: a number, a hex or fullwidth spelling is
+    the same site; and wherever in a word, as `subject:https://…` names one)
+    and at a bare IP address, as an answer may repeat a call. A
+    run whose call is longer than 16 KiB is given no address by any answer.
+    A `link` has `( ) [ ] ! ' *` and the backtick escaped, so written into
+    Markdown by a viewer or an agent it cannot end early and become an image.
+  - A redirect goes to an address that was given only when it is that address
+    as it was given, but for its fragment: an open redirect on a named site
+    cannot add slashes to it.
+  - Left as low (fourth security reading and its re-check): a file name in the instruction
+    (`CHANGELOG.md`) is taken for a site the operator named, and some inputs
+    that may name a place (`address`, `target`, `location`, `callback`) do not keep a
+    service's tool out, as many reading tools take them for other things.
   - An address the run did not see is taken out instead of asked for again: the
     model would have to search once more to find out.
   - An unusable answer is asked for again in the same conversation when the run

@@ -139,6 +139,22 @@ announced `nanobots` to.
   operator's. The items of a `result` hold exactly the `fields` asked for, every
   value a text, "" when unknown. An answer of another shape is asked for once
   more, then is the error `bad_outcome`.
+- What a model writes comes out as plain text: the summary (its line breaks
+  kept), each field, a question and its options. None of `[ ] < > & \` is in it
+  (they become `( ) ‹ › +` and a blank), nor a word that reads as an address
+  (`//`, `:/`, `www.`, a site with anything after a `/`, `?`, `#` or `:`, a
+  name of three labels or more), and a scheme with no blank after it gets one
+  (`mailto: x`). A name of two labels stays (`Node.js`, `example.com`), and so
+  does a mail address, unless what is before its `@` is a name of three labels
+  or more. A text is cut to 2,000 characters (an option to 120) after that, and
+  what the cut leaves is cleaned again.
+- An address is only in a field named `link`: one the run was given, by its
+  order's instruction, items or answers, a search, a page, or a service's answer
+  (not one on a site any of the run's calls named, wherever in a word it is,
+  nor at a bare IP address, as an answer may repeat a call). The node writes it as it was given, as a URL
+  writes it (http or https) with `( ) [ ] ! ' *` and the backtick escaped, never
+  as the model spelled it; any other is "". Show the other fields as text, and
+  put `link` only in a link's target (an href).
 - `ask` ends the run on the node. The cloud sends the same `runId` again with the
   same items and one more of `answers`, every one so far in each.
 - The same `runId` with as many `answers` is the same work. While it runs the
@@ -179,10 +195,6 @@ its own, announced by a node where it works.
   `service_unreachable`: the server did not answer. `mcp_not_allowed`: it is not
   at the cloud this node is paired with.
 - `no_tools`: none of the tools named is there and reads, or the CLI did not take them.
-- An address in what a run with `web` gives is one that a search or a page gave
-  it; any other is taken out, so a link may be "". So are `javascript:`, `data:`
-  and the like. Whoever shows a result still makes a link only of what starts
-  with `http://` or `https://`: the fields are text that a model wrote.
 - `limits` are `calls` (20), `seconds` (600) and `tokens` (200,000): what the
   model reads for the first time and what it writes, not what it reads again. At
   one no call is made any more and the run is told to answer with what it has;

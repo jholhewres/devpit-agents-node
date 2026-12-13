@@ -9,6 +9,8 @@
   instruction names, and never one on this computer or a private network.
 - A run with tools stops calling at its limit of calls, time or tokens, and
   hands over what it has.
+- What a NanoBot writes comes out as plain text, with no link, image or HTML in
+  it. An address is only in a field named `link`, as the run was given it.
 
 ## 0.3.2
 
