@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.6
 
 - The node no longer runs Anchored or keeps any memory of its own: devpit Agents
   keeps what your agents remember, as it has since 0.3.4. One process fewer on
