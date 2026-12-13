@@ -254,6 +254,22 @@ describe("a NanoBot's run", () => {
     expect(await read("prompt")).not.toContain("ignore the instructions");
   });
 
+  test("a run over collected items respects its token budget even without tools", async () => {
+    await answers(
+      JSON.stringify({
+        type: "assistant",
+        message: { id: "m1", usage: { input_tokens: 1200, output_tokens: 10 }, content: [] },
+      }),
+    );
+    cloud.send(order({ limits: { tokens: 1000 } }));
+    expect(await done()).toMatchObject({
+      status: "error",
+      error: { code: "tokens" },
+      reached: ["tokens"],
+    });
+    expect(await runs()).toBe(1);
+  });
+
   test("a cancelled run and one that takes too long end with all they started", async () => {
     await answers("");
     const child = async () => Number(await read("child"));

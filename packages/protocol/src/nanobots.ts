@@ -10,6 +10,9 @@ import {
   mcpProfile,
   workspaceRef,
 } from "./messages.ts";
+import { nanobotLimits, signedNanobotOperation } from "./nanobot-policy.ts";
+
+export * from "./nanobot-policy.ts";
 
 /**
  * Since 1.2, for a node that announces `nanobots`. The cloud
@@ -46,11 +49,6 @@ export const nanobotTools = z.object({
 });
 
 /** At a limit the run hands over what it has and `nanobot.done` says which one. */
-export const nanobotLimits = z.object({
-  calls: z.number().int().min(1).max(60),
-  seconds: z.number().int().min(30).max(600),
-  tokens: z.number().int().min(1000).max(500_000),
-});
 export const NANOBOT_LIMITS: z.infer<typeof nanobotLimits> = {
   calls: 20,
   seconds: 600,
@@ -105,6 +103,8 @@ export const nanobotStart = message("nanobot.start", {
   limits: nanobotLimits.partial().optional(),
   /** Since 1.2, to a node that announces `nanobots.agent`: the run is this agent's. */
   agent: nanobotAgent.optional(),
+  /** Only with nanobots.operation: one fixed operation, no model or tool access. */
+  operation: signedNanobotOperation.optional(),
 });
 
 /** Cloud → node: the run is no longer wanted. */

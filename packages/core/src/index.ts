@@ -28,6 +28,7 @@ export * from "./mcp/server.ts";
 export * from "./memory/cloud.ts";
 export * from "./memory/summarize.ts";
 export * from "./meter.ts";
+export * from "./nanobot-operations.ts";
 export * from "./nanobots.ts";
 export * from "./node.ts";
 export * from "./pairing.ts";

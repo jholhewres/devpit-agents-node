@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { groupOf, rootOf, tmuxSocketFor } from "@devpit/node-core";
@@ -142,16 +142,29 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
   });
 
   test("run connects with the token in the upgrade header and sends settings and health", async () => {
+    const folder = join(dir, "node", "nanobot-operations", "check");
+    const script = "#!/bin/sh\necho operation-private-text\n";
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    await writeFile(join(folder, "demo"), script, { mode: 0o700 });
     startNode();
     const hello = await cloud.waitFor("hello", () => true, 20_000);
     expect(cloud.authorizations).toContain(`Bearer ${TOKEN}`);
     expect(JSON.stringify(hello)).not.toContain(TOKEN);
     expect(hello.capabilities).toContain("turn.once");
     expect(hello.capabilities).toContain("nanobots.services");
+    expect(hello.capabilities).toContain("nanobots.operation");
     // This one does not say whom it is logged in to, so whether it searches is not known.
     expect(hello.capabilities).not.toContain("nanobots.web");
     const settings = await cloud.waitFor("settings.state", () => true, 10_000);
     expect(settings.settings.name).toBe("e2e-box");
+    expect(settings.settings.nanobotOperations).toEqual([
+      {
+        action: "check",
+        target: "demo",
+        revision: new Bun.CryptoHasher("sha256").update(script).digest("hex"),
+      },
+    ]);
+    expect(JSON.stringify(cloud.raw)).not.toContain("operation-private-text");
     expect(settings.settings.allowList.folders).toEqual([work]);
     expect(settings.settings.clis.find((c) => c.name === "claude")?.loggedIn).toBe(true);
     expect(JSON.stringify(cloud.raw)).not.toContain("never-read@example.com");

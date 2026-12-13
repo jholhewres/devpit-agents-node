@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdir, writeFile } from "node:fs/promises";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { chmod, link, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ApprovalKeys,
+  Approvals,
   Clock,
   CloudMemory,
   ConnectionRelay,
   DevpitNode,
   McpCommands,
   McpServer,
+  NanobotOperations,
   Nanobots,
   nodePaths,
+  PermissionPolicy,
   processes,
   RunTools,
   readOutcome,
@@ -19,13 +24,15 @@ import {
   turnOf,
 } from "@devpit/node-core";
 import {
+  canonicalJson,
   NANOBOT_PARTIAL_CHARS,
   type NanobotAgent,
   type NanobotDone,
+  type NanobotOperationGrant,
   type NanobotStart,
 } from "@devpit/protocol";
 import { fakeBin } from "./fake-bin.ts";
-import { FakeCloud, sleep, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { FakeConnections } from "./fake-connections.ts";
 import type { Step } from "./fake-nanobot-cli.ts";
 import { tempHome } from "./helpers.ts";
@@ -436,6 +443,182 @@ describe("a NanoBot's run as its agent", () => {
 function nanobotsOptions(): ConstructorParameters<typeof Nanobots>[0] {
   return (nanobots as unknown as { options: ConstructorParameters<typeof Nanobots>[0] }).options;
 }
+
+describe("a NanoBot's fixed operation", () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const key = { id: "k1", publicKey: String(publicKey.export({ format: "jwk" }).x) };
+  let paths: ReturnType<typeof nodePaths>;
+  let operations: NanobotOperations;
+  let file: string;
+  let marker: string;
+  let revision: string;
+
+  async function install(timeoutMs?: number) {
+    await nanobots.stopAll();
+    const approvals = new Approvals({
+      node,
+      nodeId: "n1",
+      path: paths.approvals,
+      keysPath: paths.approvalKeys,
+    });
+    await approvals.keys.offer("n1", [key]);
+    operations = new NanobotOperations(paths, approvals);
+    nanobots = new Nanobots({ ...nanobotsOptions(), operations, timeoutMs });
+  }
+
+  async function register(body: string) {
+    const text = `#!/bin/sh\n${body}\n`;
+    await writeFile(file, text, { mode: 0o700 });
+    revision = new Bun.CryptoHasher("sha256").update(text).digest("hex");
+  }
+
+  function approved(over: Partial<NanobotOperationGrant> = {}): NanobotStart {
+    const grant: NanobotOperationGrant = {
+      kind: "nanobot.operation",
+      nodeId: "n1",
+      nanobotId: "bot1",
+      runId: "fixed",
+      agentId: "ag1",
+      action: "check",
+      target: "test",
+      revision,
+      seconds: 30,
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      ...over,
+    };
+    const signature = sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString(
+      "base64url",
+    );
+    return order({
+      agent: undefined,
+      fields: [],
+      limits: { seconds: 30 },
+      runId: grant.runId,
+      operation: { grant, signature, keyId: key.id },
+    });
+  }
+
+  beforeEach(async () => {
+    paths = nodePaths(join(home.home, "node"));
+    const folder = join(paths.home, "nanobot-operations", "check");
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    file = join(folder, "test");
+    marker = join(home.home, "ran");
+    await register(`echo local-output; echo local-error >&2
+      test "$#" = 0 && test "$0" != "${file}" && test -z "$FAKE_STEPS" && ! read -r input || exit 1
+      echo ran >> "${marker}"`);
+    await new PermissionPolicy(paths.permissions).set({ default: "ask", ceiling: "full" });
+    await install();
+  });
+
+  test("only the approved bytes run, with no CLI, input or output; a restart cannot replay them", async () => {
+    const request = approved();
+    const result = await run(request);
+    expect(result).toMatchObject({ status: "ok", outcome: { kind: "result", items: [] } });
+    expect(await run(request)).toEqual(result);
+    await install();
+    expect(await run(approved())).toMatchObject({
+      status: "error",
+      error: { code: "approval_invalid" },
+    });
+    expect(await Bun.file(marker).text()).toBe("ran\n");
+    expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+    expect([...cloud.raw, ...logged].join(" ")).not.toMatch(/local-output|local-error/);
+    expect(await readdir(runDir)).toEqual([]);
+  });
+
+  test("only private executable files under private directories are listed; a changed revision is refused", async () => {
+    const folder = join(paths.home, "nanobot-operations", "check");
+    await symlink(file, join(folder, "alias"));
+    await symlink(folder, join(folder, "..", "alias"));
+    await writeFile(join(folder, "unsafe"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(join(folder, "not-executable"), "data", { mode: 0o600 });
+    await writeFile(join(folder, "Bad.name"), "#!/bin/sh\n", { mode: 0o700 });
+    expect(await operations.list()).toEqual([{ action: "check", target: "test", revision }]);
+    await chmod(folder, 0o777);
+    expect(await operations.list()).toEqual([]);
+    await chmod(folder, 0o700);
+    const request = approved();
+    await register(`echo changed >> "${marker}"`);
+    expect(await run(request)).toMatchObject({
+      status: "error",
+      error: { code: "operation_refused" },
+    });
+    await link(file, join(folder, "other"));
+    expect(await operations.list()).toEqual([]);
+    expect(await Bun.file(marker).exists()).toBe(false);
+  });
+
+  test("a grant must match the order, trusted signer, clock, ceiling and exclusive operation mode", async () => {
+    const request = approved();
+    const signed = request.operation as NonNullable<NanobotStart["operation"]>;
+    for (const change of [
+      { agent: agent() },
+      { fields: order().fields },
+      { answers: [{ question: "q", answer: "a" }] },
+      { items: ["private"] },
+      { tools: { web: true as const } },
+      { runId: "another" },
+      { limits: { seconds: 31 } },
+      { limits: undefined },
+    ]) {
+      expect(await run({ ...request, ...change })).toMatchObject({
+        error: { code: "operation_invalid" },
+      });
+    }
+    for (const bad of [
+      approved({ nanobotId: "another" }),
+      approved({ nodeId: "another" }),
+      approved({ issuedAt: new Date(Date.now() + 30_000).toISOString() }),
+      approved({
+        issuedAt: new Date(Date.now() - 60_000).toISOString(),
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+      }),
+      { ...request, operation: { ...signed, keyId: "unknown" } },
+      { ...request, operation: { ...signed, grant: { ...signed.grant, agentId: "other" } } },
+    ])
+      expect(await run(bad)).toHaveProperty("status", "error");
+    await new PermissionPolicy(paths.permissions).set({ default: "ask", ceiling: "auto" });
+    expect(await run(request)).toMatchObject({ error: { code: "permission_mode_refused" } });
+    expect(await Bun.file(marker).exists()).toBe(false);
+    expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+  });
+
+  test("an unreadable replay record or a withdrawn approval key stops the operation", async () => {
+    await writeFile(paths.approvals, "incomplete", { mode: 0o600 });
+    expect(await run(approved())).toHaveProperty("status", "error");
+    await new ApprovalKeys(paths.approvalKeys).offer("n1", []);
+    expect(await run(approved({ runId: "untrusted" }))).toMatchObject({
+      error: { code: "approval_invalid" },
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+  });
+
+  test("a failure ends the run without retry, output or partial result", async () => {
+    await register(`echo ran >> "${marker}"; echo private-failure >&2; exit 1`);
+    const failed = await run(approved());
+    expect(failed).toMatchObject({ status: "error", error: { code: "operation_failed" } });
+    expect(failed.partial).toBeUndefined();
+    expect([...cloud.raw, ...logged].join(" ")).not.toContain("private-failure");
+    expect(await Bun.file(marker).text()).toBe("ran\n");
+  });
+
+  test("cancellation and timeout end the supervised process", async () => {
+    await register(`echo $$ > "${marker}"; exec /bin/sleep 30`);
+    const running = run(approved());
+    await eventually(() => Bun.file(marker).exists());
+    cloud.send({ v: 1, type: "nanobot.cancel", runId: "fixed" });
+    expect(await running).toHaveProperty("status", "cancelled");
+    expect(processes().has(Number(await Bun.file(marker).text()))).toBe(false);
+    await install(500);
+    expect(await run(approved({ runId: "slow" }))).toMatchObject({
+      error: { code: "timeout" },
+      reached: ["seconds"],
+    });
+    expect(processes().has(Number(await Bun.file(marker).text()))).toBe(false);
+  });
+});
 
 describe("what a run as its agent answers", () => {
   test("abuse case: only a run as its agent may say it is unable, and it must say why", () => {

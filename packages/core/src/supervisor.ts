@@ -82,8 +82,27 @@ export class Work {
       stdout: "pipe",
       stderr: "pipe",
     });
+    await this.track(proc.pid);
+    return proc;
+  }
+
+  /** A fixed local operation gets no arguments, inherited environment or I/O channels. */
+  async runOperation(executable: string, cwd: string): Promise<boolean> {
+    const proc = Bun.spawn([executable], {
+      cwd,
+      env: { PATH: "/usr/bin:/bin" },
+      detached: true,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    await this.track(proc.pid);
+    return (await proc.exited) === 0;
+  }
+
+  private async track(pid: number): Promise<void> {
     // One that ended already left no group to look after.
-    this.root = rootOf(proc.pid);
+    this.root = rootOf(pid);
     this.ending = undefined;
     try {
       await this.supervisor.record();
@@ -91,7 +110,6 @@ export class Work {
       await this.stop();
       throw new Error(`could not write down what runs: ${(error as Error).message}`);
     }
-    return proc;
   }
 
   /** Ends its group, once however often it is asked: SIGTERM is out when this returns. */

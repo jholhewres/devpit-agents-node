@@ -19,6 +19,7 @@ import {
   McpCommands,
   McpServer,
   Meter,
+  NanobotOperations,
   Nanobots,
   outsideScope,
   PermissionPolicy,
@@ -111,6 +112,7 @@ async function reportLocal(
   ctx: CommandContext,
   clock: Clock,
   logger: Logger,
+  operations: NanobotOperations,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
@@ -124,10 +126,11 @@ async function reportLocal(
       terminalInput: await input.allowed(),
     });
   };
+  const catalog = async () => node.note({ nanobotOperations: await operations.list() });
   const checks = async () => node.note({ checks: await reportedChecks(ctx) });
   const log = new ChoiceLog(ctx, logger);
   await log.look().catch(() => {});
-  await choices();
+  await Promise.all([choices(), catalog()]);
   // Not waited for: systemd may take its time, and nothing here depends on it.
   void checks().catch(() => {});
   const look = () => {
@@ -141,6 +144,7 @@ async function reportLocal(
       only: (file) => file.endsWith(".json") && !own.has(file),
     }),
     clock.every(CHOICES_MS, look).cancel,
+    clock.every(CHOICES_MS, () => void catalog().catch(() => {})).cancel,
     clock.every(CHECKS_MS, () => void checks().catch(() => {})).cancel,
   ];
   return () => {
@@ -271,12 +275,14 @@ export async function features(
     logger,
   });
   node.announce(MEMORY_SUMMARIZE);
+  const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
     supervisor,
     clock,
     runDir: nanobotsDir,
     claudeBin,
+    operations,
     tools: new RunTools({
       mcp,
       cloud: cloudEndpoint(credentials.cloud).http,
@@ -297,6 +303,7 @@ export async function features(
     logger,
   });
   node.announce("nanobots.services");
+  node.announce("nanobots.operation");
   node.announce("nanobots.agent", () => nanobots.runsAgents);
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
@@ -377,7 +384,7 @@ export async function features(
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
-  const stopReporting = await reportLocal(node, ctx, clock, logger);
+  const stopReporting = await reportLocal(node, ctx, clock, logger, operations);
   node.announce("cli_servers");
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   const terminals = new Terminals({

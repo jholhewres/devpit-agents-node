@@ -11,6 +11,8 @@ import {
   CONNECTIONS_NAME,
   canonicalJson,
   entityId,
+  type NanobotOperationGrant,
+  type NanobotStart,
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import { z } from "zod";
@@ -103,7 +105,11 @@ export class ApprovalKeys {
 }
 
 /** Whether `signature` over the grant is that public key's. */
-function signedBy(publicKey: string, grant: ApprovalGrant, signature: string): boolean {
+function signedBy(
+  publicKey: string,
+  grant: ApprovalGrant | NanobotOperationGrant,
+  signature: string,
+): boolean {
   try {
     return verify(
       null,
@@ -266,6 +272,30 @@ export class Approvals {
   private async save(next: Held): Promise<void> {
     await writePrivateFile(this.options.path, `${JSON.stringify(next)}\n`);
     this.loaded = next;
+  }
+
+  /** Consume a signed run once, on disk, in the same lane as the welcome that pins its key. */
+  claimOperation(operation: NonNullable<NanobotStart["operation"]>): Promise<boolean> {
+    return this.next(async () => {
+      const { grant, keyId, signature } = operation;
+      const key = (await this.trusted()).find((k) => k.id === keyId);
+      if (
+        !key ||
+        grant.nodeId !== this.options.nodeId ||
+        !signedBy(key.publicKey, grant, signature)
+      )
+        return false;
+      const now = Date.now();
+      const issued = Date.parse(grant.issuedAt);
+      const expires = Date.parse(grant.expiresAt);
+      if (!(issued <= now && now < expires && expires - issued <= 300_000)) return false;
+      // ":" cannot occur in a connection grant id. Keep runs beyond the reconnect window too.
+      const id = `nanobot:${grant.runId}`;
+      const { held, spent } = await this.read();
+      if (Object.hasOwn(spent, id) || Object.keys(spent).length >= MAX_SPENT) return false;
+      await this.save({ held, spent: { ...spent, [id]: now + 75 * 60_000 } });
+      return true;
+    });
   }
 
   /** Why an approval signed with `key` is not one, or undefined when it is. */

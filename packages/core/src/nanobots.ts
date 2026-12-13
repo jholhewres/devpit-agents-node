@@ -10,6 +10,7 @@ import {
   type NanobotStart,
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
+import { digestOf } from "./approvals.ts";
 import {
   agentRunArgs,
   agentRunPrompt,
@@ -28,6 +29,7 @@ import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
 import { prepareMcp } from "./mcp/launch.ts";
 import type { McpServer } from "./mcp/server.ts";
+import type { NanobotOperations } from "./nanobot-operations.ts";
 import type { DevpitNode } from "./node.ts";
 import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
@@ -65,6 +67,8 @@ export type NanobotsOptions = {
   tools?: RunTools;
   /** Without it, a run as its agent is refused (`no_agent_runs`). */
   agents?: AgentRunDeps;
+  /** Only the node's own registered executables, with a signed one-run approval. */
+  operations?: NanobotOperations;
   env?: Record<string, string | undefined>;
   logger?: Logger;
   /** How long a run may take (tests). */
@@ -95,7 +99,10 @@ type Run = {
 };
 
 /** The same order sent again is the same work; with one more answer it goes further. */
-const keyOf = (order: NanobotStart) => `${order.runId} ${order.answers.length}`;
+const keyOf = (order: NanobotStart) =>
+  order.operation
+    ? `${order.runId} operation ${digestOf(order.operation)}`
+    : `${order.runId} ${order.answers.length}`;
 
 /** The addresses an order gives its run: in its instruction, its items and its answers. */
 function givenBy(order: NanobotStart): Given {
@@ -141,6 +148,23 @@ export class Nanobots {
   }
 
   private async start(order: NanobotStart): Promise<void> {
+    const asked = Date.now();
+    if (order.operation) {
+      const { grant } = order.operation;
+      if (
+        !this.options.operations ||
+        grant.nodeId !== this.options.agents?.nodeId ||
+        grant.nanobotId !== order.nanobot.id ||
+        grant.runId !== order.runId ||
+        grant.seconds !== order.limits?.seconds ||
+        order.agent ||
+        order.tools ||
+        order.fields.length ||
+        order.items.length ||
+        order.answers.length
+      )
+        return this.done(order, asked, fails("operation_invalid", "Invalid operation order."));
+    }
     const key = keyOf(order);
     const before = this.ended.get(key);
     if (before) {
@@ -148,7 +172,6 @@ export class Nanobots {
       return;
     }
     if (this.closed || this.runs.has(key)) return;
-    const asked = Date.now();
     const { web, services } = order.tools ?? {};
     // A page may carry instructions: what reads it has nothing to give away.
     if (web && (services || order.items.length || order.answers.length))
@@ -165,12 +188,13 @@ export class Nanobots {
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
-    const run: Run = { key, order, ...(order.agent ? { spent: new Map<string, number>() } : {}) };
+    const run: Run = { key, order };
+    if (order.agent || (!web && !services && order.limits?.tokens)) run.spent = new Map();
     this.runs.set(key, run);
     const work = await this.options.supervisor.place({
       kind: "extraction",
       id: key,
-      agentId: order.nanobot.id,
+      agentId: order.operation?.grant.agentId ?? order.nanobot.id,
       priority: "background",
       size: JSON.stringify(order).length,
       // The cloud hears how it ends: that it waits changes nothing for it.
@@ -194,7 +218,7 @@ export class Nanobots {
     this.log.info("nanobot started", { runId: order.runId, nanobotId: order.nanobot.id });
     const { web = false, services } = order.tools ?? {};
     const limits = { ...NANOBOT_LIMITS, ...order.limits };
-    run.given = givenBy(order);
+    if (!order.operation) run.given = givenBy(order);
     if (web || services)
       run.tools = new ToolRun({
         web,
@@ -205,22 +229,39 @@ export class Nanobots {
         onRefused: (why, fields) =>
           this.log.warn("refused a nanobot's call", { runId: order.runId, why, ...fields }),
       });
-    const bounded = run.tools !== undefined || order.agent !== undefined;
+    const bounded = run.tools || order.agent || order.operation || order.limits?.seconds;
     const { clock, timeoutMs = bounded ? limits.seconds * 1000 : RUN_MS } = this.options;
     const tooLong = clock.after(timeoutMs, () => this.stop(run, "timeout"));
-    const answerNow = clock.after(timeoutMs - Math.min(ANSWER_MS, timeoutMs / 3), () =>
-      run.tools?.over("seconds"),
-    );
+    const answerNow =
+      run.tools &&
+      clock.after(timeoutMs - Math.min(ANSWER_MS, timeoutMs / 3), () => run.tools?.over("seconds"));
     let dir: string | undefined;
     let ended: Ended;
     try {
       await mkdir(this.options.runDir, { recursive: true, mode: 0o700 });
       dir = await mkdtemp(join(this.options.runDir, "run-"));
-      ended = order.agent
-        ? await this.reasonAsAgent(run, work, dir, order.agent)
-        : await this.reason(run, work, dir);
+      if (order.operation) {
+        const ok = await this.options.operations?.run(
+          order.operation,
+          work,
+          dir,
+          () => !!run.stopped,
+        );
+        if (run.stopped) ended = stoppedAs(run.stopped);
+        else if (!ok) ended = fails("operation_failed", "The operation failed.");
+        else
+          ended = {
+            status: "ok",
+            outcome: { kind: "result", summary: "Operation completed.", items: [] },
+          };
+      } else {
+        ended = order.agent
+          ? await this.reasonAsAgent(run, work, dir, order.agent)
+          : await this.reason(run, work, dir);
+      }
     } catch (error) {
       if (error instanceof RunRefused) ended = fails(error.code, error.message);
+      else if (order.operation) ended = fails("operation_failed", "The operation failed.");
       else {
         this.log.error("nanobot failed", { runId: order.runId, error: (error as Error).message });
         ended = fails("node_error", "The node could not run the NanoBot.");
@@ -228,14 +269,14 @@ export class Nanobots {
       if (run.stopped) ended = stoppedAs(run.stopped);
     }
     tooLong.cancel();
-    answerNow.cancel();
+    answerNow?.cancel();
     if (run.tools) {
       const { reached, calls } = run.tools;
       if (run.stopped === "timeout") reached.add("seconds");
       if (run.stopped === "tokens") reached.add("tokens");
       ended = { ...ended, calls, ...(reached.size ? { reached: [...reached] } : {}) };
       run.tools.close();
-    } else if (order.agent && (run.stopped === "timeout" || run.stopped === "tokens")) {
+    } else if ((bounded || run.spent) && (run.stopped === "timeout" || run.stopped === "tokens")) {
       ended = { ...ended, reached: [run.stopped === "timeout" ? "seconds" : "tokens"] };
     }
     // What a run as its agent had written, when it did not finish: plain text, its end.
@@ -561,7 +602,7 @@ export class Nanobots {
     return result;
   }
 
-  /** Counts what a run as its agent took; at its tokens it is stopped, with what it wrote. */
+  /** Stop at the token budget, counting each streamed model message only once. */
   private spend(run: Run, message: string, tokens: number): void {
     const spent = run.spent;
     if (!spent) return;
@@ -625,7 +666,12 @@ export class Nanobots {
       ...(error ? { error: error.code } : {}),
     });
     // With no room, or not wanted any more, the same order later is new work.
-    if (error?.code !== "limit" && error?.code !== DISK_FULL.code && status !== "cancelled")
+    if (
+      error?.code !== "limit" &&
+      error?.code !== DISK_FULL.code &&
+      error?.code !== "operation_invalid" &&
+      status !== "cancelled"
+    )
       this.keep(keyOf(order), message);
     this.options.node.send(message);
   }

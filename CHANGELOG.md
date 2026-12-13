@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.8
+
+- NanoBots stay isolated by default. Configure their model, limits, web search
+  and access to the host agent's MCP servers on the web or through the Assistant.
+- With a Full access ceiling, a node can run one operator-approved local
+  executable per run, without a model, remote arguments or automatic retries.
+  Only install programs you trust: they run with the node user's permissions.
+  Place them in `~/.devpit-node/nanobot-operations/<action>/<target>` with
+  private directories and files (0700 or 0500). Changing the executable
+  requires a new review.
+
 ## 0.3.7
 
 - The node installs with one command:

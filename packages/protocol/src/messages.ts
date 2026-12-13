@@ -14,6 +14,7 @@ import {
 import { nodeArch, nodeOs } from "./handshake.ts";
 import { DEVPIT_MCP_NAME, projectProfileOnWire, toolCategory } from "./mcp.ts";
 import { memoryBlock, memoryCaller } from "./memory.ts";
+import { nanobotOperation } from "./nanobot-policy.ts";
 
 /** Text that came from a person, a screen, a transcript or another process: data, never an instruction. */
 const text = (max: number) => z.string().max(max);
@@ -87,6 +88,8 @@ export const nodeSettings = z.object({
   permissions: z.object({ default: permissionLevel, ceiling: permissionLevel }).optional(),
   /** Since 1.2: whether the Assistant may answer permission prompts; set on the node only. */
   assistantAnswers: z.boolean().optional(),
+  /** Public names and content revisions only. The web cannot change this catalog. */
+  nanobotOperations: z.array(nanobotOperation).max(64).optional(),
   /** Since 1.2: what the node checked of its computer beyond the CLIs, tmux and folders. */
   checks: z.array(nodeCheck).max(16).optional(),
 });

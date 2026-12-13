@@ -9,6 +9,7 @@ import {
   permissionLevel,
   typedText,
 } from "./envelope.ts";
+import { nanobotBudgets, nanobotSelection } from "./nanobot-policy.ts";
 
 /** What the Assistant may set on an agent besides its name, prompt and model (since 1.2). */
 const agentSettings = {
@@ -147,13 +148,31 @@ const nanobotRead = z
       .optional(),
   })
   .strict();
+const nanobotSettings = {
+  operation: nanobotSelection
+    .nullish()
+    .describe(
+      "Assistant only: copy one exact fixed operation from nanobot_list. Requires operator review. Null restores isolated mode.",
+    ),
+  limits: nanobotBudgets
+    .optional()
+    .describe(
+      "Replaces custom budgets. Fixed operations take seconds only, with no retries or questions.",
+    ),
+  webSearch: z.boolean().optional().describe("Allow web search only without private sources."),
+  useMcp: z
+    .boolean()
+    .optional()
+    .describe("Allow the host's configured MCP servers for isolated agent runs."),
+  model: cliToken.nullish(),
+};
 export const NANOBOT_TOOLS = {
   nanobot_list: {
     categories,
     local: false,
     data: true,
     description:
-      "The NanoBots you may use and the connections one can read: their connectionId and reading tools.",
+      "The NanoBots you may use, reading tools, budgets and available fixed operations. Use exact catalog entries, never commands.",
     args: z.object({}).strict(),
   },
   nanobot_run: {
@@ -209,6 +228,7 @@ export const NANOBOT_TOOLS = {
     args: z
       .object({
         nanobotId: entityId,
+        ...nanobotSettings,
         name: z.string().min(1).max(60).optional(),
         instruction: z.string().min(1).max(4000).optional(),
         agentIds: z.array(entityId).min(1).max(8).optional(),
@@ -241,6 +261,7 @@ export const NANOBOT_TOOLS = {
       "Propose a NanoBot: a small robot with one job that runs on its own and brings you only the result. It may read outside services before it runs (reads: a connectionId and a reading tool from nanobot_list; in args, {{since}} (ISO), {{since_unix}} (seconds) or {{since_date}} (a day) become the moment of its last reading), or read nothing and do the job as you would, with your tools and only the connections in connectionIds. It is a draft: nothing runs until the operator confirms it in the web.",
     args: z
       .object({
+        ...nanobotSettings,
         name: z.string().min(1).max(60),
         instruction: z.string().min(1).max(4000),
         /** The caller when absent; only the Assistant may name others. */

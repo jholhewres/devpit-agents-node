@@ -19,6 +19,40 @@ const cloud = (more: object) => decodeCloudToNode(JSON.stringify({ ...start, ...
 const node = (more: object) => decodeNodeToCloud(JSON.stringify({ ...done, ...more }));
 
 describe("NanoBots (since 1.2)", () => {
+  test("fixed operations select a catalog entry but cannot supply arguments or approval", () => {
+    const operation = {
+      nodeId: "studio",
+      action: "refresh",
+      target: "index",
+      revision: "b".repeat(64),
+    };
+    const edit = (more: object) =>
+      NANOBOT_TOOLS.nanobot_edit.args.safeParse({ nanobotId: "bot", operation, ...more }).success;
+    expect(edit({ limits: { seconds: 120 } })).toBe(true);
+    expect(edit({ operation: { ...operation, args: ["other"] } })).toBe(false);
+    expect(edit({ operation: { ...operation, target: "../other" } })).toBe(false);
+    expect(edit({ approveOperation: true })).toBe(false);
+    expect(edit({ limits: { maxAttempts: 4 } })).toBe(false);
+    const grant = {
+      ...operation,
+      kind: "nanobot.operation",
+      nanobotId: "bot",
+      runId: "run",
+      agentId: "host",
+      seconds: 120,
+      issuedAt: "2026-12-13T00:00:00Z",
+      expiresAt: "2026-12-13T00:05:00Z",
+    };
+    const signed = { grant, keyId: "test", signature: "a".repeat(86) };
+    expect(cloud({ operation: signed })).toMatchObject({
+      ok: true,
+      message: { operation: signed },
+    });
+    expect(
+      cloud({ operation: { ...signed, grant: { ...grant, expiresAt: "2026-12-13T00:06:00Z" } } }),
+    ).toMatchObject({ ok: false });
+  });
+
   test("a run carries at most 50 items and 256 KB of them, counted in bytes", () => {
     expect(cloud({})).toMatchObject({ ok: true });
     expect(cloud({ items: Array(51).fill("x") })).toMatchObject({ ok: false });
