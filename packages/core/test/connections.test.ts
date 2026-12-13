@@ -290,12 +290,25 @@ describe("a connection's tools", () => {
       ["TOOL_FETCH", { properties: { to: { $ref: "https://a.example/schema" } } }],
       ["TOOL_FETCH", { properties: { to: { type: "string", format: "uri" } } }],
       ["TOOL_FETCH", { properties: { id: { enum: Array(6000).fill(1) } } }],
+      // A plural keeps its acronym; a name joined to another is that name too.
+      ["TOOL_FETCH", takes("URLs")],
+      ["TOOL_FETCH", takes("imageURLs")],
+      ["TOOL_FETCH", takes("URIs")],
+      ["TOOL_FETCH", takes("imageurl")],
+      ["TOOL_FETCH", takes("urlsearch")],
+      ["FETCH_URLs", takes("id")],
+      // Named only as needed, or by a pattern.
+      ["TOOL_FETCH", { type: "object", required: ["url"] }],
+      ["DNS_GET", takes("hostname")],
+      ["CERT_GET", takes("ip")],
+      ["TOOL_FETCH", { type: "object", patternProperties: { "^url$": { type: "string" } } }],
     ] as const)
       expect(`${name} ${goesAnywhere({ name, inputSchema: schema })}`).toBe(`${name} true`);
     for (const [name, schema] of [
       ["GMAIL_FETCH_EMAILS", takes("query", "max_results")],
       ["GITHUB_LIST_ISSUES", takes("owner", "repo", "curl")],
       ["GMAIL_FETCH", takes("page", "page_token", "address", "site_id")],
+      ["GMAIL_FETCH", takes("messageIDs", "securityLevel", "labelIds")],
       ["NOTES_GET", undefined],
       ["NOTES_GET", { properties: null }],
     ] as const)

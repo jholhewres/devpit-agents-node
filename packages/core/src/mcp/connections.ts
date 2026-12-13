@@ -143,9 +143,10 @@ const callResult = z.object({
   isError: z.boolean().optional(),
 });
 
-/** The words of a name, however it joins them. */
+/** The words of a name, however it joins them; `URLs` and `imageURLs` keep their `s`. */
 const wordsOf = (name: string) =>
   name
+    .replace(/([A-Z]{2,})s(?![a-z])/g, "$1S")
     .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, a, b, c) =>
       c ? `${c}_` : `${a}_${b}`,
     )
@@ -159,32 +160,48 @@ const WEB_WORDS = new Set(
   ),
 );
 const PLACE_WORDS = new Set(
-  [...WEB_WORDS].concat("LINK LINKS HREF SRC DOMAIN DOMAINS ENDPOINT HOST FEED".split(" ")),
+  [...WEB_WORDS].concat(
+    "LINK LINKS HREF SRC DOMAIN DOMAINS ENDPOINT HOST HOSTS IP IPS FEED".split(" "),
+  ),
 );
 const PLACE_FORMATS =
   /^(?:ur[il]|iri|uri-reference|iri-reference|uri-template|(?:idn-)?hostname)$/i;
 /** Of a schema, what is read: one that has more is taken for one that has a place in it. */
 const MAX_SCHEMA = 5000;
+/** A word that is an address or a host with more to it, run together (`IMAGEURL`, `HOSTNAME`); not `CURL`. */
+const PLACE_JOINED = /^(?:(?:UR[IL]|HOST)S?[A-Z]|[A-Z]{2,}(?:UR[IL]|HOST)S?$)/;
+
+/** Whether an input's name says it takes a place to go to. */
+const isPlace = (name: string) =>
+  /^(?:site|server)$/i.test(name) ||
+  wordsOf(name).some((word) => PLACE_WORDS.has(word) || PLACE_JOINED.test(word));
 
 /**
  * Whether a tool may go to an address its caller gives: what the caller knows
  * could leave with it, though the tool only reads.
  */
 export function goesAnywhere(tool: { name: string; inputSchema: unknown }): boolean {
-  if (wordsOf(tool.name).some((word) => WEB_WORDS.has(word))) return true;
+  if (wordsOf(tool.name).some((word) => WEB_WORDS.has(word) || PLACE_JOINED.test(word)))
+    return true;
   // All of it, whatever an input is nested in.
   const parts = [tool.inputSchema];
   for (let i = 0; i < parts.length; i++) {
     if (parts.length > MAX_SCHEMA) return true;
     const part = parts[i];
     if (typeof part !== "object" || part === null) continue;
-    const { properties, format, $ref } = part as Record<string, unknown>;
+    const { properties, patternProperties, required, format, $ref } = part as Record<
+      string,
+      unknown
+    >;
     if (typeof format === "string" && PLACE_FORMATS.test(format)) return true;
     // Kept somewhere else: what it takes is not known.
     if (typeof $ref === "string" && !$ref.startsWith("#")) return true;
-    const names = typeof properties === "object" ? Object.keys(Object(properties)) : [];
-    if (names.some((name) => wordsOf(name).some((word) => PLACE_WORDS.has(word)))) return true;
-    if (names.some((name) => /^(?:site|server)$/i.test(name))) return true;
+    // Its inputs by name, by a pattern of names, or only named as needed.
+    const names = [properties, patternProperties].flatMap((each) =>
+      typeof each === "object" && each !== null ? Object.keys(each) : [],
+    );
+    if (Array.isArray(required)) for (const name of required) names.push(String(name));
+    if (names.some(isPlace)) return true;
     for (const inner of Object.values(part)) parts.push(inner);
   }
   return false;
