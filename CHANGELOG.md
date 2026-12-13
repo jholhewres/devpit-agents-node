@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
 
 - A NanoBot can run as the agent it belongs to: with that agent's prompt and MCP
   servers and only the connected services you chose for it, in a conversation of
