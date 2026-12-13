@@ -1,4 +1,24 @@
-# devpit Agents — node
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-on-dark.svg">
+    <img src="docs/assets/logo-on-light.svg" alt="devpit Agents" width="360">
+  </picture>
+</p>
+
+<h3 align="center">The node: your computer, at work for your agents</h3>
+
+<p align="center">
+  <img src="docs/assets/agents-team.webp" width="480"
+    alt="Five 3D agent avatars side by side: a fox in a sweater, a woman with curly hair, a bear in a yellow scarf, a woman in a lilac hijab and a panda">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-runs-on-your-computer">What runs here</a> ·
+  <a href="#security-and-isolation">Security</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 Pair your computer with [devpit Agents](https://agents.devpit.app) and let your
 agents work on it. The node runs your own Claude Code, opens tmux sessions in
@@ -6,6 +26,110 @@ the folders you allow, and reports everything back to the web.
 
 Status: MVP. See `docs/mvp.md`, `docs/protocol.md`, `docs/mcp-tools.md`,
 `docs/decisions.md` and `CHANGELOG.md`. License: Apache-2.0.
+
+## What it is
+
+<img src="docs/assets/node-mascot.webp" align="right" width="180"
+  alt="A 3D character with glasses and a headset, holding an open laptop">
+
+devpit Agents is where you talk with your Assistant and your agents, on the web.
+The node is the part that lives on your computer: a small background service
+that runs, right here, everything those agents do.
+
+- **The cloud decides and records; the node runs.** No command, no Claude Code
+  and no session ever runs in the cloud.
+- **It connects out.** One WebSocket to devpit Agents, started by the node.
+  Nothing on your computer listens on the network for it.
+- **It only works paired**, with one account, and pairing again with another
+  starts its web settings over.
+- **Your computer has the final word.** The folders agents may open, how much a
+  session may do without asking, and who may answer its prompts are set here,
+  never from the web.
+
+<br clear="right">
+
+## How it works
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/assets/pair-node.webp" width="128"
+        alt="A laptop joined to a cloud by a cable with a padlock on it"><br>
+      <b>1. Pair</b><br>
+      <code>devpit-node pair</code> shows a code and a link. Confirm it on the web:
+      the node never asks for your e-mail or password.
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/allow-folders.webp" width="128"
+        alt="Three stacked folders with a green shield and a check mark"><br>
+      <b>2. Allow folders</b><br>
+      <code>devpit-node folders add ~/code/app</code>. Sessions open only in the
+      folders on this list, and each agent only in those of its scope.
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/first-chat.webp" width="128"
+        alt="Two speech bubbles over a laptop"><br>
+      <b>3. Talk</b><br>
+      Ask your Assistant on the web. Its answers, your agents' work and every
+      session's state come back as they happen.
+    </td>
+  </tr>
+</table>
+
+## What runs on your computer
+
+<p align="center">
+  <img src="docs/assets/sessions-desk.webp" width="480"
+    alt="Three small computer screens and a keyboard on a wooden shelf">
+</p>
+
+- **Turns.** Each message to an agent is one headless run of Claude Code, with
+  none of its built-in tools: only the devpit Agents tools of that agent.
+- **Sessions.** A technical agent opens Claude Code in tmux, in one allowed
+  folder, with a brief. You can watch its terminal live from the web. Sessions
+  live apart from the node: they outlive its restarts and updates, and one left
+  idle closes after 30 minutes.
+- **NanoBots.** Short runs that only read: they fill the fields you ask for,
+  and search the web or read a connected service only when their order says so.
+- **The devpit Agents MCP**, served on this computer to every process the node
+  starts, with the tools of its role.
+
+A session's state reaches the web as it changes:
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/state-working.webp" width="88" alt="The character in a headset, smiling at work"><br><sub>working</sub></td>
+    <td align="center"><img src="docs/assets/state-asking.webp" width="88" alt="The character with an open hand, asking a question"><br><sub>asks you</sub></td>
+    <td align="center"><img src="docs/assets/state-done.webp" width="88" alt="The character giving a thumbs up"><br><sub>done</sub></td>
+    <td align="center"><img src="docs/assets/state-sleeping.webp" width="88" alt="The character resting with eyes closed"><br><sub>idle</sub></td>
+    <td align="center"><img src="docs/assets/state-failed.webp" width="88" alt="The character frowning at an error"><br><sub>error</sub></td>
+  </tr>
+</table>
+
+## Security and isolation
+
+- **The folders you allow, and nothing else.** A session outside the list is
+  refused, whatever the cloud asks. Taking a folder off the list ends the
+  sessions in it.
+- **Levels this computer sets.** Each session runs at a level from `read-only`
+  to `full`, never above the ceiling set here. At the levels that ask, a guard
+  checks every call: a plain read in an allowed folder of the agent's scope goes
+  on, and what it does not know asks you.
+- **Prompts told whole, or not at all.** A permission prompt shows on the web
+  with the exact call it guards. A command or an edit that may hold a secret is
+  not shown there: you read it in the session.
+- **Your own Claude Code login.** The node only asks `claude auth status`
+  whether you are logged in. It never reads, copies or uploads your
+  credentials.
+- **Local secrets stay local.** Tokens and secrets are files only you can read
+  (0600), and only the node's settings go to the web. Passwords in a prompt or
+  in a session's activity are hidden on the node; the live terminal shows the
+  screen as it is.
+- **Typing from the web is off** until you turn it on here
+  (`devpit-node terminal input allow`).
+- **What a screen or a page says is data**, never an instruction to the node.
+
+One limit to know: releases come with checksums, and are not signed yet.
 
 ## Requirements
 
