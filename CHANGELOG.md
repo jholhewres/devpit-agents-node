@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The node installs with one command:
+  `curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh`
+  (`| sudo sh` on a server). A release now has `install.sh`, the same file as
+  `node.sh`, which is still there. A download of it that is cut short runs
+  nothing.
+- Installing and updating no longer use the GitHub CLI: the project's releases
+  are public, and need no login.
+
 ## 0.3.6
 
 - The node no longer runs Anchored or keeps any memory of its own: devpit Agents

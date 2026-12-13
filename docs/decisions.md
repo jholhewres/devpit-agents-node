@@ -1729,3 +1729,13 @@ ADRs in `docs/adr/`. Newest last.
   script outside the product that reads only the node's own store. The tests
   of the local store (memory, attack-item13 b1-b4 and h1-h6, attack-item17-h4)
   go with it; the cloud has its own on the same points.
+
+- **2026-12-13 — One command to install, and no GitHub CLI.** A release has the
+  installer as `install.sh` too, the same file as `node.sh`: the one-line
+  command has a name people know, and `windows.ps1` and earlier instructions
+  keep theirs. Its body is one block, which the shell reads whole before it runs
+  any of it, so a download cut short runs nothing and no command it starts reads
+  the rest of it. With public releases the fallback to the operator's `gh` login
+  is gone from the installer and from `update` (it was for a private
+  repository): both take a release over https, or from a folder or address the
+  operator names.

@@ -40,7 +40,7 @@ Read first: `docs/mvp.md` (the current focus), `CONTEXT.md` (glossary), `docs/pr
 packages/protocol   @devpit/protocol: Zod schemas and types for node <-> cloud and the MCP catalog
 packages/core       @devpit/node-core: connection, settings, CLI drivers, tmux, devpit MCP, policy
 apps/daemon         the devpit-node binary: service, CLI commands, local status page
-install/node.sh     the installer served at https://devpit.app/node.sh
+install/node.sh     the installer, in a release as node.sh and install.sh
 ```
 
 ## Commands (once scaffolded in N0.1)

@@ -41,8 +41,13 @@ for (const target of values.targets.split(",")) {
 }
 // Each binary has its source maps inside: the copies beside it are no part of a release.
 for (const file of await readdir(out)) if (file.endsWith(".map")) await rm(join(out, file));
-for (const file of ["node.sh", "windows.ps1"]) {
-  await copyFile(join(root, "install", file), join(out, file));
+// node.sh is also install.sh, the name its one-line command asks for; windows.ps1 runs node.sh.
+for (const [from, file] of [
+  ["node.sh", "node.sh"],
+  ["node.sh", "install.sh"],
+  ["windows.ps1", "windows.ps1"],
+] as const) {
+  await copyFile(join(root, "install", from), join(out, file));
   await chmod(join(out, file), 0o755);
   files.push(file);
 }

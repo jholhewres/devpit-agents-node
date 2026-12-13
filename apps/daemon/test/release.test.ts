@@ -8,7 +8,7 @@ import {
   compareVersions,
   fetchHttps,
   latestRelease,
-  releaseSources,
+  releaseSource,
   stage,
 } from "../src/release.ts";
 
@@ -51,7 +51,7 @@ describe("release", () => {
 
   test("a release is staged whole, beside what is in use", async () => {
     const layout = layoutAt(join(dir, "root"));
-    const found = await latestRelease(releaseSources(await release("1.2.3"), {}), dir);
+    const found = await latestRelease(releaseSource(await release("1.2.3")), dir);
     expect(found.version).toBe("1.2.3");
     await stage(layout, found, "node");
     expect(await readdir(layout.root)).toEqual(["versions"]);
@@ -67,14 +67,14 @@ describe("release", () => {
       [changed, "does not match its checksum"],
       [lying, "does not run here as 1.2.5"],
     ] as const) {
-      const found = await latestRelease(releaseSources(from, {}), dir);
+      const found = await latestRelease(releaseSource(from), dir);
       await expect(stage(layout, found, "node")).rejects.toThrow(why);
       expect(await readdir(layout.versions)).toEqual([]);
       expect(await readdir(layout.root)).toEqual(["versions"]);
     }
     const path = await release("1.2.6");
     await writeFile(join(path, "VERSION"), "../../etc\n");
-    await expect(latestRelease(releaseSources(path, {}), dir)).rejects.toThrow("No release found");
+    await expect(latestRelease(releaseSource(path), dir)).rejects.toThrow("No release found");
   });
 
   test("abuse case: no hop of a download leaves https, even when the last one is back on it", async () => {
@@ -99,8 +99,14 @@ describe("release", () => {
     await expect(fetchHttps("https://loop.example/", web)).rejects.toThrow("too many");
   });
 
+  test("with no source named, it is the project's latest release", () => {
+    expect(releaseSource().name).toBe(
+      "https://github.com/jholhewres/devpit-agents-node/releases/latest/download",
+    );
+  });
+
   test("abuse case: a release never comes over plain http or another scheme", () => {
     for (const url of ["http://example.com/r", "ftp://example.com/r", "file:///tmp/r"])
-      expect(() => releaseSources(url, {})).toThrow("https");
+      expect(() => releaseSource(url)).toThrow("https");
   });
 });

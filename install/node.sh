@@ -1,8 +1,13 @@
 #!/bin/sh
 # Installs the devpit Agents node on Linux, or on Windows inside WSL2.
+# A release has it under two names, node.sh and install.sh.
 #
-#   sh node.sh                  your own account: ~/.local, a systemd user service
-#   sudo sh node.sh             a server: /opt, a system service under its own account
+#   curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
+#
+#   | sh         your own account: ~/.local, a systemd user service
+#   | sudo sh    a server: /opt, a system service under its own account
+#
+# Options, after `sh node.sh` or `| sh -s --`:
 #
 #   --env prod|dev    which devpit Agents the service is for (default prod)
 #   --from DIR|URL    a release's files, in place of the latest release
@@ -12,8 +17,9 @@
 # and `devpit-node update` replaces it later. Run it again to repair an install.
 set -eu
 
-REPO="jholhewres/devpit-agents-node"
-LATEST="https://github.com/$REPO/releases/latest/download"
+# One block: piped from curl, it is read whole before any of it runs.
+{
+LATEST="https://github.com/jholhewres/devpit-agents-node/releases/latest/download"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'devpit-node install: %s\n' "$*" >&2; exit 1; }
@@ -28,7 +34,7 @@ while [ $# -gt 0 ]; do
     --from) [ $# -ge 2 ] || die "--from needs a folder or a URL"; from=$2; shift 2 ;;
     --system) [ "$(id -u)" = 0 ] || die "--system needs root: run it with sudo"; shift ;;
     --no-service) service=; shift ;;
-    -h | --help) sed -n '2,14s/^# \{0,1\}//p' "$0" 2>/dev/null || say "sh node.sh [--env prod|dev] [--from DIR|URL] [--no-service]"; exit 0 ;;
+    -h | --help) sed -n '2,18s/^# \{0,1\}//p' "$0" 2>/dev/null || say "sh node.sh [--env prod|dev] [--from DIR|URL] [--no-service]"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -94,15 +100,13 @@ from_web() { # base, file
   has curl || die "curl is needed to download"
   curl -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/$2" "$1/$2"
 }
-from_gh() { gh release download --repo "$REPO" --pattern "$1" --output "$scratch/$1" --clobber; }
 
 get() { # file
   case "$from" in
     https://*) from_web "${from%/}" "$1" ;;
     *://*) die "a release comes over https or from a folder" ;;
     ?*) cp "$from/$1" "$scratch/$1" ;;
-    # The GitHub CLI's own login reaches the repository while it is private.
-    *) from_web "$LATEST" "$1" 2>/dev/null || { has gh && from_gh "$1"; } ;;
+    *) from_web "$LATEST" "$1" ;;
   esac || die "could not get $1 from ${from:-$LATEST}"
 }
 
@@ -155,3 +159,4 @@ say "Next:"
 say "  $node pair                 shows a code; approve it from any device"
 say "  $node folders add PATH     the folders agents may open"
 say "  $node doctor               checks everything, with how to fix it"
+}

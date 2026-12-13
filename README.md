@@ -204,22 +204,14 @@ One limit to know: releases come with checksums, and are not signed yet.
 
 ## Install
 
-A release has the binaries, their checksums (`SHA256SUMS`), `node.sh` and
-`windows.ps1`. While the repository is private, get its files with the GitHub
-CLI, logged in with access to it:
-
-```
-gh release download --repo jholhewres/devpit-agents-node --dir devpit-node-release
-cd devpit-node-release
-```
-
-`--from .` installs from that folder. Without it, `node.sh` fetches the latest
-release itself.
+One command, on Linux and inside WSL2. It takes the build for your computer from
+the latest release and installs it only when it matches the release's checksum.
+Run it again to repair an install.
 
 ### Linux desktop
 
 ```
-sh node.sh --from .
+curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
 devpit-node pair                    # shows a code and a link; approve it on the web
 devpit-node folders add ~/code/app  # the only folders sessions may open
 devpit-node doctor
@@ -233,7 +225,7 @@ enable-linger` line to run.
 ### Linux server, without a desktop
 
 ```
-sudo sh node.sh --from .
+curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sudo sh
 sudo -iu devpit-node bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
 sudo -iu devpit-node claude auth login
 sudo -iu devpit-node devpit-node pair
@@ -263,10 +255,13 @@ files of the WSL distribution; a Windows folder is `/mnt/c/...` there.
    ```
 
 2. Open Ubuntu once, to create your account in it.
-3. In a normal PowerShell, in the release's folder:
+3. In a normal PowerShell:
 
    ```
-   powershell -ExecutionPolicy Bypass -File windows.ps1 -From .
+   mkdir devpit-node-release; cd devpit-node-release
+   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/windows.ps1 -OutFile windows.ps1 -UseBasicParsing
+   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/node.sh -OutFile node.sh -UseBasicParsing
+   powershell -ExecutionPolicy Bypass -File windows.ps1
    ```
 
    It turns systemd on in the distribution, installs tmux, git, the node and
@@ -286,10 +281,27 @@ files of the WSL distribution; a Windows folder is `/mnt/c/...` there.
 The node starts when you log on to Windows, not before. The script was checked
 for syntax only, never run on a real Windows yet. To do it by hand: add
 `[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
-`sh node.sh` inside WSL, and have Task Scheduler run
+the Linux command inside WSL, and have Task Scheduler run
 `wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
 `windows.ps1 -Uninstall` removes the service and the task. A native Windows
 node, with no WSL, is not planned for now (`docs/roadmap.md`).
+
+### By hand
+
+To read the installer first, or to install with no network, download a
+[release](https://github.com/jholhewres/devpit-agents-node/releases/latest)'s
+`node.sh`, `SHA256SUMS`, `VERSION` and the binary for your computer
+(`devpit-node-linux-x64` or `devpit-node-linux-arm64`) into one folder, and
+there:
+
+```
+sha256sum --ignore-missing -c SHA256SUMS
+sh node.sh --from .              # sudo, on a server
+```
+
+Without `--from`, `node.sh` downloads the latest release, as `install.sh` does:
+they are the same file. `sh node.sh --help` has the other options; after a pipe
+they go in `| sh -s -- --env dev`.
 
 ## Service
 

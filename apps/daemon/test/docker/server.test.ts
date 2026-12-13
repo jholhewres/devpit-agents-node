@@ -135,7 +135,11 @@ afterAll(async () => {
 
 describe.if(enabled)("a clean Ubuntu server", () => {
   test("the installer brings what is missing and the service waits, under its own account", async () => {
-    const r = await sh("cd / && sh /releases/first/node.sh --from /releases/first");
+    // As its one-line command runs it; a release before 0.3.7 has node.sh alone.
+    const installer = from
+      ? "sh /releases/first/node.sh"
+      : "cat /releases/first/install.sh | sh -s --";
+    const r = await sh(`cd / && ${installer} --from /releases/first`);
     expect(r.out + r.err).toContain("running as devpit-node");
     expect(r.code).toBe(0);
     expect((await sh("command -v tmux git")).code).toBe(0);
