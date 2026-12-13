@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { groupOf, rootOf, tmuxSocketFor } from "@devpit/node-core";
-import type { TurnStart } from "@devpit/protocol";
+import { MEMORY_CLOUD, type TurnStart } from "@devpit/protocol";
 import { eventually, FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
 
@@ -69,11 +70,24 @@ beforeAll(async () => {
   work = join(dir, "work", "app");
   await mkdir(work, { recursive: true });
   await mkdir(join(dir, "home"), { recursive: true });
-  cloud = new FakeCloud({ pairing: { token: TOKEN, nodeId: "n1", accountId: "acc1" } });
+  // An Anchored on the PATH and in its usual home, that writes down any run: the node starts neither.
+  for (const at of [bin, join(dir, "home", ".anchored", "bin")]) {
+    await mkdir(at, { recursive: true });
+    await Bun.write(
+      join(at, "anchored"),
+      `#!/bin/sh\necho "$0 $*" >> ${join(dir, "anchored-ran")}\n`,
+    );
+    chmodSync(join(at, "anchored"), 0o755);
+  }
+  // A cloud that keeps the agents' memory, as every cloud the node now pairs with.
+  cloud = new FakeCloud({
+    pairing: { token: TOKEN, nodeId: "n1", accountId: "acc1" },
+    capabilities: [MEMORY_CLOUD],
+  });
   env = {
     HOME: join(dir, "home"),
     DEVPIT_NODE_HOME: join(dir, "node"),
-    // The tmux the suite found, and no host tool such as Anchored: the same run on every machine.
+    // The tmux the suite found: the same run on every machine.
     PATH: `${bin}:${dirname(tmuxBin as string)}:/usr/bin:/bin`,
   };
 }, 120_000);
@@ -217,6 +231,8 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
       mcp: { servers: [], loadCliServers: false },
     });
     const call = await answerTool("report", "Report received.");
+    // The cloud keeps a finished report in the project's memory: the node says the session speaks for it.
+    expect(call.memory).toMatchObject({ project: true });
     expect(call.process).toMatchObject({
       category: "session",
       sessionId: "s1",
@@ -236,8 +252,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
         tmux(["capture-pane", "-p", "-t", "=dp-s1:"]).includes("REPORTED<<Report received.>>"),
       10_000,
     );
-    // The node saved the finished report in the project's memory: the session finds it there.
-    await eventually(async () => runLog.includes("saved a session report"), 10_000);
+    // What the session remembers, the cloud answers.
     cloud.send({
       v: 1,
       type: "session.send",
@@ -245,6 +260,11 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
       kind: "operator",
       text: "please-recall",
     });
+    const search = await answerTool(
+      "memory_search",
+      "Session report (task task1): Fixed the failing test",
+    );
+    expect(search.memory).toMatchObject({ project: true });
     await eventually(
       async () =>
         tmux(["capture-pane", "-p", "-J", "-S", "-40", "-t", "=dp-s1:"]).includes(
@@ -378,6 +398,12 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     await cloud.waitFor("session.ended", (m) => m.sessionId === "s3", 15_000);
     expect(rootOf(Number(session))).toBeUndefined();
   }, 60_000);
+
+  test("no process of the node ran Anchored, nor kept a memory of its own", async () => {
+    expect(existsSync(join(dir, "anchored-ran"))).toBe(false);
+    for (const kept of ["anchored-home", "index.json", "scopes"])
+      expect(existsSync(join(dir, "node", "memory", kept))).toBe(false);
+  });
 
   test("SIGTERM stops the node cleanly and status shows it stopped", async () => {
     run?.kill("SIGTERM");

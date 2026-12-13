@@ -558,7 +558,9 @@ describe("run", () => {
         terminalInput: false,
       });
       const ids = first.settings.checks?.map((c) => c.id) ?? [];
-      for (const id of ["git", "service", "memory"]) expect(ids).toContain(id);
+      for (const id of ["git", "service"]) expect(ids).toContain(id);
+      // The cloud keeps the agents' memory: nothing of it is the computer's to check.
+      expect(ids).not.toContain("memory");
       expect(cli(["permissions", "ceiling", "auto"]).code).toBe(0);
       expect(cli(["permissions", "assistant-answers", "allow"]).code).toBe(0);
       await cloud.waitFor(

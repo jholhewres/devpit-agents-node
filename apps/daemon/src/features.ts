@@ -1,8 +1,6 @@
 import { rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  AnchoredBackend,
   Approvals,
   AssistantAnswers,
   Ceilings,
@@ -16,12 +14,10 @@ import {
   type DevpitNode,
   forwardThrough,
   freeNow,
-  InMemoryBackend,
   inScope,
   type Logger,
   McpCommands,
   McpServer,
-  Memory,
   Meter,
   Nanobots,
   outsideScope,
@@ -99,14 +95,6 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
       : settings(args, identity),
   );
   mcp.guard("agent_update", settings);
-}
-
-export function anchoredBin(ctx: CommandContext): string | undefined {
-  if (ctx.config.anchored) return ctx.config.anchored;
-  const onPath = Bun.which("anchored", { PATH: ctx.env.PATH ?? "" });
-  if (onPath) return onPath;
-  const fallback = join(ctx.env.HOME || homedir(), ".anchored", "bin", "anchored");
-  return Bun.file(fallback).size > 0 ? fallback : undefined;
 }
 
 /**
@@ -216,27 +204,7 @@ export async function features(
   const clock = new Clock(undefined, (error) =>
     logger.error("a timer failed", { error: error.message }),
   );
-  const found = anchoredBin(ctx);
-  // Anchored keeps scopes apart by git root; without git it would pool them.
-  const git = Bun.which("git", { PATH: ctx.env.PATH ?? "" });
-  if (!found) logger.warn("Anchored not found: memory lasts only while the node runs");
-  else if (!git) logger.warn("git not found: memory lasts only while the node runs");
-  const bin = git ? found : undefined;
-  const memory = new Memory({
-    backend: bin
-      ? new AnchoredBackend(bin, join(ctx.paths.memory, "anchored-home"), logger, {
-          env: ctx.env,
-          personalHome: ctx.env.HOME || homedir(),
-          clock,
-        })
-      : new InMemoryBackend(),
-    dir: ctx.paths.memory,
-    logger,
-    env: ctx.env,
-    gitScopes: bin !== undefined,
-  });
-  memory.register(mcp);
-  // A cloud that keeps the memory (its ADR-0015) has it all: the node keeps none of its own then.
+  // The cloud keeps the agents' memory (its ADR-0015): the node keeps none of its own.
   const cloudMemory = new CloudMemory({
     on: () => node.cloudCan(MEMORY_CLOUD),
     online: () => node.connection.online,
@@ -254,7 +222,6 @@ export async function features(
         logger.warn("could not send the memories that waited", { error: error.message }),
       );
   });
-  memory.rememberReports(mcp, () => !cloudMemory.on);
   registerNodeTools(mcp, node);
   mcp.start();
 
@@ -351,9 +318,6 @@ export async function features(
     nodeId: credentials.nodeId,
     claudeBin,
     sources,
-    // The turn fences it as data in its input itself.
-    memory: async (identity, query) =>
-      cloudMemory.on ? undefined : memory.context(identity, query, undefined, false),
     cloudMemory,
     logger,
     env: ctx.env,
@@ -437,6 +401,5 @@ export async function features(
     await Promise.all([turns.stopAll(), nanobots.stopAll()]);
     clock.stop();
     mcp.stop();
-    memory.close();
   };
 }

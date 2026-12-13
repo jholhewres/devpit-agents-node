@@ -3,7 +3,6 @@ import { release } from "node:os";
 import { cloudEndpoint, detect, exec, isAlive, readRuntimeState } from "@devpit/node-core";
 import type { NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
-import { anchoredBin } from "../features.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { readLocalState } from "../local.ts";
 import { VERSION } from "../version.ts";
@@ -110,22 +109,9 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
   ];
 }
 
-/** Agents' memory outlives the node only in Anchored, kept apart by git. */
-function checkMemory(ctx: CommandContext): Check {
-  const ok = anchoredBin(ctx) !== undefined;
-  return {
-    name: "memory",
-    id: "memory",
-    ok,
-    detail: ok ? "kept by Anchored" : "Anchored not found: agents forget when the node restarts",
-    required: false,
-    fix: "install Anchored and put `anchored` on the PATH",
-  };
-}
-
 /** What the web shows of this computer besides its CLIs, tmux and folders. */
 export async function reportedChecks(ctx: CommandContext): Promise<NodeCheck[]> {
-  const checks = [await checkGit(ctx), ...(await checkService(ctx)), checkMemory(ctx)];
+  const checks = [await checkGit(ctx), ...(await checkService(ctx))];
   return checks.map((c) => ({
     id: c.id ?? c.name,
     ok: c.ok,
@@ -233,7 +219,6 @@ export const doctorCommand: Command = async (_args, ctx) => {
       fix: `${self} folders add PATH`,
     },
     ...service,
-    checkMemory(ctx),
   ];
   if (credentials) {
     const { http } = cloudEndpoint(credentials.cloud);
