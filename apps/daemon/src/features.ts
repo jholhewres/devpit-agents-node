@@ -9,6 +9,7 @@ import {
   CliServers,
   Clock,
   ClosedSessions,
+  CloudMemory,
   ConnectionRelay,
   childEnv,
   cloudEndpoint,
@@ -34,6 +35,7 @@ import {
   SecretStore,
   Sessions,
   SettingSources,
+  Summaries,
   Supervisor,
   scopedFolders,
   scopeWithin,
@@ -46,6 +48,7 @@ import {
   turnOf,
   watchChanges,
 } from "@devpit/node-core";
+import { MEMORY_CLOUD, MEMORY_SUMMARIZE } from "@devpit/protocol";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
@@ -233,7 +236,25 @@ export async function features(
     gitScopes: bin !== undefined,
   });
   memory.register(mcp);
-  memory.rememberReports(mcp);
+  // A cloud that keeps the memory (its ADR-0015) has it all: the node keeps none of its own then.
+  const cloudMemory = new CloudMemory({
+    on: () => node.cloudCan(MEMORY_CLOUD),
+    online: () => node.connection.online,
+    accountId: () => credentials.accountId,
+    forward: forwardThrough(node.connection),
+    path: join(ctx.paths.memory, "cloud-saves.json"),
+    logger,
+  });
+  node.announce(MEMORY_CLOUD);
+  mcp.rememberInCloud(cloudMemory);
+  node.onWelcome(() => {
+    cloudMemory
+      .flush()
+      .catch((error: Error) =>
+        logger.warn("could not send the memories that waited", { error: error.message }),
+      );
+  });
+  memory.rememberReports(mcp, () => !cloudMemory.on);
   registerNodeTools(mcp, node);
   mcp.start();
 
@@ -270,6 +291,19 @@ export async function features(
   node.onWelcome((welcome) => {
     outside = welcome.address;
   });
+  // An agent's conversation summed up for the cloud, by a small model as a NanoBot runs.
+  const summariesDir = join(ctx.paths.run, "summaries");
+  await rm(summariesDir, { recursive: true, force: true });
+  const summaries = new Summaries({
+    node,
+    supervisor,
+    clock,
+    runDir: summariesDir,
+    claudeBin,
+    env: ctx.env,
+    logger,
+  });
+  node.announce(MEMORY_SUMMARIZE);
   const nanobots = new Nanobots({
     node,
     supervisor,
@@ -308,7 +342,9 @@ export async function features(
     claudeBin,
     sources,
     // The turn fences it as data in its input itself.
-    memory: (identity, query) => memory.context(identity, query, undefined, false),
+    memory: async (identity, query) =>
+      cloudMemory.on ? undefined : memory.context(identity, query, undefined, false),
+    cloudMemory,
     logger,
     env: ctx.env,
   });
@@ -324,6 +360,7 @@ export async function features(
   const sessions = new Sessions({
     node,
     mcp,
+    cloudMemory,
     tmux,
     secrets,
     commands,
@@ -386,6 +423,7 @@ export async function features(
     stopServers();
     await terminals.closeAll();
     await sessions.detach();
+    summaries.close();
     await Promise.all([turns.stopAll(), nanobots.stopAll()]);
     clock.stop();
     mcp.stop();

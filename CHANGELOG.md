@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- With a cloud that keeps the agents' memory, the node keeps none of its own:
+  the `memory_*` tools go to the cloud, which also keeps a session's finished
+  report in its project's memory. A turn and a session start with what the cloud
+  remembers for them: your standing words with their instructions, the rest
+  with their input as data, never what the same conversation was already told.
+  With an older cloud the node keeps the memory itself, as before.
+- The node says whether the conversation that saves a memory read the web,
+  mail, another server or a NanoBot's result, from what its CLI called: such a
+  memory is no one's word but a page's. A save that may hold a key, a token or a
+  password is refused.
+- Offline, a save waits on the node (100 at most, for a day) and is sent once
+  the cloud is back; every other memory call says the cloud cannot be reached.
+- When Claude Code compacts an agent's conversation, the cloud is told, and the
+  next turn is told again what it remembers.
+- The cloud can have an agent's chat summed up on this computer, by a small
+  model with no tool and nothing of yours but what was said.
+
 ## 0.3.3
 
 - A NanoBot can search the web and open pages, and read from your connected
