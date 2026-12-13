@@ -16,7 +16,7 @@ The devpit Agents MCP is mandatory in every process the node starts, under the
 reserved name `devpit`, and cannot be switched off (ADR-0009). Other MCP
 servers come from profiles.
 
-## Every category — memory (ADR-0008)
+## Every category — memory (kept by the cloud)
 
 | Tool | What it does |
 |---|---|
@@ -27,7 +27,9 @@ servers come from profiles.
 | `memory_context` | The task's working set and the memories most relevant to it. (local) |
 
 Scopes: `operator`, `agent`, `company`, `project` (a folder) and `task`. The
-node maps each call to its Anchored instance and enforces the scope:
+cloud answers each call and enforces the scope; the node sends what only it
+knows of the caller (whether its conversation read from outside, whether a
+session speaks for its project) and refuses a save that may hold a secret:
 
 | Scope | Read by | Written by |
 |---|---|---|

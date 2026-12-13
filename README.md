@@ -201,8 +201,6 @@ One limit to know: releases come with checksums, and are not signed yet.
 - Claude Code, logged in with your own account (`claude auth login`). The node
   only asks `claude auth status` whether you are logged in; it never reads your
   credentials.
-- Optional: Anchored on the `PATH`, for memory with a cloud that does not keep
-  it (see [Memory](#memory)).
 
 ## Install
 
@@ -397,14 +395,12 @@ devpit-node terminal input         # shows the current setting
 
 ### Memory
 
-Where devpit Agents keeps the agents' memory, the node keeps none: the
-`memory_*` tools go to the cloud. A save that may hold a key, a token or a
-password is refused, and one made while the cloud cannot be reached waits on the
-node until it can.
-
-With an older cloud, agents keep memory through a local Anchored install found
-on `PATH` or in `~/.anchored/bin`, with `git` to keep each scope apart. Without
-them the node still runs, and memory lasts only while it does.
+devpit Agents keeps what your agents remember, so it follows them to any
+computer and survives a reinstall. The node keeps none of it: it sends the
+`memory_*` calls on, with whether the conversation read the web or another
+server, and refuses a save that may hold a key or a password before it leaves.
+Offline, a save waits on the node for up to a day; a search says it cannot run.
+Nothing else is needed on this computer for it.
 
 ## Develop
 
@@ -417,7 +413,6 @@ bun run release             # a release's files, in dist/release
 DEVPIT_TEST_DOCKER=1 bun test apps/daemon/test/docker    # a clean Ubuntu server
 DEVPIT_TEST_LOAD=ci bun test apps/daemon/test/load       # the node under load, in a container
 DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-claude.test.ts
-DEVPIT_TEST_ANCHORED=1 bun test packages/core/test/memory.test.ts
 ```
 
 Building needs [Bun](https://bun.sh) 1.4 or newer. A release is a `v*` tag:

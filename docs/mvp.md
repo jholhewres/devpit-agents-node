@@ -27,14 +27,14 @@ one Linux computer, with Claude Code. Everything else waits.
 8. **devpit Agents MCP** mandatory in every process, tools by category
    (ADR-0006, ADR-0009). **MCP profiles** at account and agent level, secrets
    by name resolved on the node.
-9. **Memory** on Anchored, local to the node (ADR-0008): `memory_*` tools,
-   operator/agent/project/task scopes, context assembled per turn.
+9. **Memory** (ADR-0008, superseded): `memory_*` tools, operator/agent/project/
+   task scopes, context per turn. Since 0.3.4 the cloud keeps it all.
 10. **Deploy** of agents.devpit.app for the operator only, after his ok.
 
 ## Out (after the MVP)
 
-Codex; passkeys and signed approvals; memory sync to the cloud (Anchored
-remote); optional features and the devflow feature; more than one account
+Codex; passkeys and signed approvals; memory in the cloud (done in 0.3.4, in
+place of a sync); optional features and the devflow feature; more than one account
 being exposed; Tailscale direct mode; signed binaries and auto-update; macOS
 and WSL packaging; billing; mobile and desktop apps; channels other than the
 web chat.

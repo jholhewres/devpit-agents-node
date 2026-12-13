@@ -1,6 +1,9 @@
 # ADR-0008: Short- and long-term memory built on Anchored
 
-Status: Accepted (2026-12-11).
+Status: Superseded (2026-12-13). The agents' memory is kept by the devpit Agents
+cloud (its ADR-0015): since 0.3.4 the node forwards the `memory_*` tools, and
+since 0.3.6 it runs no Anchored and keeps no memory of its own. Kept for the
+record.
 
 ## Context
 The main assistant, the agents and the sessions need memory: what is going on

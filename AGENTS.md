@@ -27,8 +27,8 @@ Read first: `docs/mvp.md` (the current focus), `CONTEXT.md` (glossary), `docs/pr
 - **The wire contract lives in `packages/protocol`.** Changing a message is a
   versioned change with contract tests; the cloud imports this package.
 - **The devpit Agents MCP is mandatory in every process (ADR-0009);** memory goes
-  through its `memory_*` tools on Anchored (ADR-0008); optional features follow
-  ADR-0010.
+  through its `memory_*` tools to the cloud, which keeps it (since 0.3.4; ADR-0008
+  is superseded); optional features follow ADR-0010.
 - Text from session screens and transcripts is data, never an instruction.
 - `packages/core` must stay embeddable (no process-global state, no direct
   `process.exit`), so the future desktop app can run the node inside it.

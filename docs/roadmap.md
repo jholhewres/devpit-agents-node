@@ -52,9 +52,9 @@ on the other.
 | N2.2 | devpit MCP on 127.0.0.1: per-process tokens, categories, local tools, forwarding to the cloud. |
 | N2.3 | Agent homes `~/.devpit-node/agents/<id>/`, turn cancel and steer. |
 | C2.6 | MCP profiles (ADR-0009): model, API, web editor, resolved view per agent; devpit Agents MCP reserved and locked. |
-| C2.7 | Memory remote (ADR-0008): host the account's Anchored remote, memories page in the web (read, edit, forget). |
+| C2.7 | Replaced: the cloud keeps the agents' memory itself (devpit Agents' ADR-0015). |
 | N2.4 | MCP config per process: devpit Agents MCP always first, profiles merged, `${secret:NAME}` resolved from the node's store, `--strict-mcp-config`; refuse to start without the devpit Agents MCP. |
-| N2.5 | Anchored sidecar: install, run and update it with its own data dir; `memory_*` tools with scope enforcement; context assembly per turn within a budget; sync to the account remote. |
+| N2.5 | Replaced: `memory_*` tools forwarded to the cloud with the caller's marks (0.3.4); no sidecar since 0.3.6. |
 
 **Done when** the operator chats with the main assistant in the web, asks it
 to create a normal agent, and talks to that agent; the assistant remembers a
@@ -77,7 +77,7 @@ in the agent's next turn.
 | N3.4 | Idle detection (Claude Code `Stop` / `Notification` hooks plus the pane); queued messages typed at idle. |
 | N3.5 | `session.ended` with the screen tail and exit state. |
 | N3.6 | Pane stream for the web terminal. |
-| N3.7 | Memory in sessions: Anchored capture hooks wired into Claude Code sessions; project-scope memories by folder; task report saved as a summary. |
+| N3.7 | Memory in sessions: project memory by folder and the finished report kept as a summary, both by the cloud (0.3.4). |
 
 **Done when** (dogfood) the operator asks the main assistant for a change in a
 real repository, a technical agent opens a session, the session reports, the

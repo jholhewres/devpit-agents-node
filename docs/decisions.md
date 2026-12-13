@@ -1717,3 +1717,15 @@ ADRs in `docs/adr/`. Newest last.
   asks, so once the node has read that line it has read every message before it.
   The question now waits for its own line, at most a second, as a page's call
   does, and is judged then; with no such line it is judged as before.
+
+- **2026-12-13 — Anchored leaves the node (node card #14).** The cloud keeps the
+  agents' memory (devpit Agents' ADR-0015, node 0.3.4), so the node drops its
+  own store, the Anchored sidecar it started, the scope folders, the index, the
+  doctor's memory check and the `anchored` config key. A cloud from before 1.2
+  gets "does not keep the agents' memory yet" for every `memory_*` call, with
+  nothing sent or kept: a node keeps no memory anywhere but the cloud. The old
+  store is left on disk, untouched: this PC's memories were copied, counted and
+  imported into the cloud beforehand (dev 94, production 8), by a one-off
+  script outside the product that reads only the node's own store. The tests
+  of the local store (memory, attack-item13 b1-b4 and h1-h6, attack-item17-h4)
+  go with it; the cloud has its own on the same points.

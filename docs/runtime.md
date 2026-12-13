@@ -94,9 +94,7 @@ through `exec`, which has a timeout and an output limit (built). Reading
 repositories, the only thing that could start many, runs at most 8 at once
 (built). tmux has a lane of its own, below.
 
-Anchored is no record either. The node starts it, it ends after 10 idle minutes
-(built) and, as it reads its questions from the node, it ends by itself 0.1 s
-after a node that dies (measured).
+The node starts no memory process: the cloud keeps the agents' memory (0.3.4).
 
 ### Who may be ended, and how
 

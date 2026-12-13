@@ -27,7 +27,7 @@ docs; the ones under "Avoid" mean the same thing and must not be used.
 | **Channel** | Where a request came from and where its answer must go: an agent's chat in the web first; Telegram or WhatsApp later. |
 | **Tool category** | The set of devpit MCP tools a process sees, by role: `assistant`, `technical`, `normal`, `session`. |
 | **devpit Agents MCP** | The MCP server the node serves on localhost to the agents and sessions it starts, exposing the tools of their category. Mandatory in every process. |
-| **Memory** | What agents remember, built on Anchored: short term (conversation, task working set) and long term (categorised memories). |
+| **Memory** | What agents remember, kept by the cloud: the node forwards the `memory_*` tools with what it knows of the caller, and keeps none of its own. |
 | **Memory scope** | Where a memory belongs: `operator`, `agent`, `company`, `project` (a folder) or `task`. |
 | **Project** | A codebase the operator works on, in a folder on a node; learned once into a profile and project memories. |
 | **Company** | A group of projects (the operator's employer or a client), with its own memories shared by its projects. |
