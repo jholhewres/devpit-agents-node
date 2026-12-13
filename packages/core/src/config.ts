@@ -11,7 +11,6 @@ export const nodeConfig = z.object({
   cloud: z.string().optional(),
   name: z.string().min(1).max(64).optional(),
   mcpPort: z.number().int().min(0).max(65535).optional(),
-  anchored: z.string().optional(),
   claude: z.string().optional(),
   /** The Claude Code profile agents run with (its CLAUDE_CONFIG_DIR): a folder's name, never read. */
   claudeConfigDir: z.string().startsWith("/").max(4096).optional(),

@@ -1,18 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import {
   briefText,
-  InMemoryBackend,
   learnBrief,
-  McpServer,
-  Memory,
   type ProcessIdentity,
   stripControl,
   turnInput,
   typedText,
 } from "@devpit/node-core";
 import type { SessionStart } from "@devpit/protocol";
-import { tempHome } from "./helpers.ts";
 
 const base: SessionStart = {
   v: 1,
@@ -115,114 +110,6 @@ describe("peer messages", () => {
     });
     expect(report).toContain("A report from agent (a3)");
     expect(report).toContain('<data source="devpit:report"');
-  });
-
-  test("a blocked report, or a done report outside a project, saves no project memory", async () => {
-    const home = await tempHome();
-    const memory = new Memory({ backend: new InMemoryBackend(), dir: join(home.home, "memory") });
-    const mcp = new McpServer({
-      forward: async () => ({ ok: true, content: [{ type: "text", text: "reported" }] }),
-      version: "0",
-    });
-    memory.rememberReports(mcp);
-    mcp.start();
-    try {
-      const inProject: ProcessIdentity = {
-        category: "session",
-        accountId: "acc1",
-        agentId: "t1",
-        sessionId: "s1",
-        taskId: "task9",
-        projectId: "p1",
-      };
-      const { projectId: _, ...outside } = { ...inProject, sessionId: "s3" };
-      const report = (identity: ProcessIdentity, status: string) =>
-        mcp.handle(
-          new Request("http://localhost/mcp", {
-            method: "POST",
-            headers: {
-              host: "localhost",
-              "content-type": "application/json",
-              authorization: `Bearer ${mcp.grant(identity)}`,
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              method: "tools/call",
-              params: { name: "report", arguments: { status, summary: `${status} login work` } },
-            }),
-          }),
-          "unix",
-        );
-      await report(inProject, "blocked");
-      await report(outside, "done");
-      await Bun.sleep(200);
-      const hits = await memory.search(
-        { ...inProject, sessionId: "s2", taskId: "other" },
-        "login work",
-        { scopes: ["project"] },
-      );
-      expect(hits).toEqual([]);
-    } finally {
-      mcp.stop();
-      await home.cleanup();
-    }
-  });
-
-  test("report(done) from a session saves a summary memory in its project scope", async () => {
-    const home = await tempHome();
-    const memory = new Memory({ backend: new InMemoryBackend(), dir: join(home.home, "memory") });
-    const mcp = new McpServer({
-      forward: async () => ({ ok: true, content: [{ type: "text", text: "reported" }] }),
-      version: "0",
-    });
-    memory.rememberReports(mcp);
-    mcp.start();
-    try {
-      const session: ProcessIdentity = {
-        category: "session",
-        accountId: "acc1",
-        agentId: "t1",
-        sessionId: "s1",
-        taskId: "task9",
-        projectId: "p1",
-      };
-      const token = mcp.grant(session);
-      // A session's requests come in on the node's private socket.
-      await mcp.handle(
-        new Request("http://localhost/mcp", {
-          method: "POST",
-          headers: {
-            host: "localhost",
-            "content-type": "application/json",
-            authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name: "report",
-              arguments: { status: "done", summary: "Fixed the flaky login test" },
-            },
-          }),
-        }),
-        "unix",
-      );
-      // The summary is saved after the report is answered: wait for it.
-      const search = () =>
-        memory.search({ ...session, sessionId: "s2", taskId: "other" }, "login test", {
-          scopes: ["project"],
-        });
-      for (let i = 0; i < 100 && !(await search()).length; i++) await Bun.sleep(20);
-      const hits = await search();
-      expect(hits.map((h) => [h.category, h.content])).toEqual([
-        ["summary", "Session report (task task9): Fixed the flaky login test"],
-      ]);
-    } finally {
-      mcp.stop();
-      await home.cleanup();
-    }
   });
 });
 

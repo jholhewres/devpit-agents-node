@@ -139,7 +139,7 @@ const waiting = z.object({
 type Waiting = z.infer<typeof waiting>;
 
 export type CloudMemoryOptions = {
-  /** Whether the cloud keeps the memory, as it last said. */
+  /** Whether the cloud keeps the memory, as it last said; one that does not keeps none anywhere. */
   on: () => boolean;
   /** Whether the cloud can be reached now. */
   online: () => boolean;
@@ -208,6 +208,12 @@ export class CloudMemory {
       return errorOutcome(
         "This may hold a secret (a key, a token or a password): a memory is no place for one. Keep the secret where it is and save only where it is kept.",
         "secret",
+      );
+    // A cloud that said it keeps no memory is one from before 1.2: the node keeps none either.
+    if (this.options.online() && !this.on)
+      return errorOutcome(
+        `This devpit Agents does not keep the agents' memory yet, so ${tool} cannot run: it needs an update. Nothing was saved or looked up.`,
+        "unavailable",
       );
     const memory = await this.marks(identity);
     const id = `m${crypto.randomUUID().replaceAll("-", "")}`;

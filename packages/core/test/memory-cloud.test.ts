@@ -168,6 +168,7 @@ describe("the memory a cloud keeps", () => {
     });
     memory.marking(async (identity) => marks.get(identity.turnId ?? identity.sessionId ?? ""));
     mcp.rememberInCloud(memory);
+    // A handler of the node's own is never reached: the cloud is the only keeper.
     mcp.register("memory_save", async () => textOutcome("kept on the node"));
     mcp.start();
   });
@@ -248,14 +249,26 @@ describe("the memory a cloud keeps", () => {
     const tools = await listed(assistant);
     const schema = tools.find((t) => t.name === "memory_save")?.inputSchema;
     expect(Object.keys(schema.properties)).toContain("quote");
-    // A cloud that does not keep it: the node's own, with its own arguments.
+  });
+
+  test("a cloud from before 1.2 keeps no memory, and nor does the node: it says so, nothing is sent", async () => {
     on = false;
-    expect(
-      (await call(assistant, "memory_save", { content: "x", category: "fact", scope: "agent" }))
-        .text,
-    ).toBe("kept on the node");
-    const own = (await listed(assistant)).find((t) => t.name === "memory_save")?.inputSchema;
-    expect(Object.keys(own.properties)).not.toContain("quote");
+    const before = cloud.messages("tool.call").length;
+    for (const [name, args] of [
+      ["memory_save", { content: "x", category: "fact", scope: "agent" }],
+      ["memory_search", { query: "x" }],
+      ["memory_forget", { id: "m1" }],
+    ] as const) {
+      const answer = await call(assistant, name, args);
+      expect(answer.isError).toBe(true);
+      expect(answer.text).toContain("does not keep the agents' memory yet");
+      expect(answer.text).not.toContain("kept on the node");
+    }
+    expect(cloud.messages("tool.call").length).toBe(before);
+    expect(await memory.waiting()).toBe(0);
+    // Its tools keep the cloud's arguments: there is no other keeper to take others.
+    const schema = (await listed(assistant)).find((t) => t.name === "memory_save")?.inputSchema;
+    expect(Object.keys(schema.properties)).toContain("quote");
   });
 
   test("a secret is refused on the node, and never sent", async () => {

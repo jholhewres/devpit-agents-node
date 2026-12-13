@@ -109,8 +109,6 @@ export type TurnsOptions = {
   claudeBin: () => string | undefined;
   /** Which of the CLI's own settings turns load; without it, only the operator's (`user`). */
   sources?: { get(): Promise<SourceChoice> };
-  /** Memory text for the turn's input, fenced there as data (ADR-0008); absent when memory is off. */
-  memory?: (identity: ProcessIdentity, query: string) => Promise<string | undefined>;
   /** The memory the cloud keeps, told what a turn's conversation read. */
   cloudMemory?: Pick<CloudMemory, "marking">;
   logger?: Logger;
@@ -495,11 +493,8 @@ export class Turns {
         ...(agent.scope ? { scope: agent.scope } : {}),
         ...(message.workspace ? { workspaceId: message.workspace.id } : {}),
       };
-      // What the cloud keeps comes with the turn; a node that keeps its own reads it here.
+      // What the cloud keeps comes with the turn: the node keeps no memory of its own.
       const block = message.memory;
-      const memory = block
-        ? undefined
-        : await this.options.memory?.(identity, message.input.text).catch(() => undefined);
       prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
@@ -586,7 +581,7 @@ export class Turns {
           ? !resumeId && agent.cliSessionId
             ? (block.whole ?? block.fresh)
             : block.fresh
-          : memory;
+          : undefined;
         return {
           type: "user",
           message: {

@@ -62,7 +62,7 @@ export type Forward = (
   timeoutMs: number,
 ) => Promise<ToolOutcome>;
 
-/** The memory the cloud keeps (since 1.2): while `on`, the `memory_*` tools are its. */
+/** The memory the cloud keeps (since 1.2): the `memory_*` tools are its; `on` while it says so. */
 export type CloudMemoryBridge = {
   readonly on: boolean;
   call(
@@ -229,14 +229,14 @@ export class McpServer {
     this.guards.set(name, check);
   }
 
-  /** Has the `memory_*` tools answered by the cloud while it keeps the memory. */
+  /** Has the `memory_*` tools answered by the cloud, the only keeper of the memory. */
   rememberInCloud(bridge: CloudMemoryBridge): void {
     this.cloudMemory = bridge;
   }
 
-  /** Whether the cloud answers this tool now: a `memory_*` one while it keeps the memory. */
+  /** Whether the cloud answers this tool: every `memory_*` one, once a bridge to it is set. */
   private inCloud(name: ToolName): name is CloudMemoryTool {
-    return isCloudMemoryTool(name) && this.cloudMemory?.on === true;
+    return isCloudMemoryTool(name) && this.cloudMemory !== undefined;
   }
 
   /** A tool's arguments as whoever answers it now takes them. */
