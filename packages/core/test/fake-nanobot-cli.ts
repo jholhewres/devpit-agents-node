@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 /**
  * Stands in for Claude Code in a NanoBot's run with tools. It connects to the
@@ -14,8 +14,10 @@ export type Step =
    * what it found in the text alone.
    */
   | { search: string; query?: string; unasked?: true; untold?: true }
-  /** A tool of the node's MCP server, by the name there. */
-  | { call: string; args?: Record<string, unknown> }
+  /** A tool of one of its MCP servers (the run's own when left out), by the name there. */
+  | { call: string; server?: string; args?: Record<string, unknown> }
+  /** Text the model writes on its way. */
+  | { say: string }
   /** A tool the CLI was not given, which it refuses unless `ran`. */
   | { tool: string; ran?: true }
   | { spend: number }
@@ -39,13 +41,23 @@ async function main(): Promise<void> {
   };
   const out = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`);
   writeFileSync(`${log}.argv`, args.join("\n"));
+  writeFileSync(`${log}.files`, readdirSync(process.cwd()).join("\n"));
+  writeFileSync(`${log}.child`, String(process.pid));
   writeFileSync(`${log}.mcp.json`, file("--mcp-config"));
   writeFileSync(`${log}.settings.json`, file("--settings"));
-  writeFileSync(`${log}.prompt`, file("--system-prompt-file"));
-  const [server] = Object.values(JSON.parse(file("--mcp-config")).mcpServers) as {
-    url: string;
-    headers: Record<string, string>;
-  }[];
+  writeFileSync(
+    `${log}.prompt`,
+    file(
+      args.includes("--system-prompt-file")
+        ? "--system-prompt-file"
+        : "--append-system-prompt-file",
+    ),
+  );
+  const config = JSON.parse(file("--mcp-config")).mcpServers as Record<
+    string,
+    { url: string; headers: Record<string, string> }
+  >;
+  const [first] = Object.keys(config);
   const hook = JSON.parse(file("--settings")).hooks?.PreToolUse?.[0]?.hooks?.[0];
   const post = async (to: { url: string; headers: Record<string, string> }, body: object) => {
     const headers = { ...to.headers, "content-type": "application/json" };
@@ -53,14 +65,26 @@ async function main(): Promise<void> {
     return (await res.json().catch(() => ({}))) as Said;
   };
   let ids = 0;
-  const rpc = (method: string, params: object): Promise<Said> =>
-    server ? post(server, { jsonrpc: "2.0", id: ++ids, method, params }) : Promise.resolve({});
-  await rpc("initialize", { protocolVersion: "2025-06-18" });
-  const listed = (await rpc("tools/list", {})).result?.tools ?? [];
-  writeFileSync(`${log}.listed`, JSON.stringify(listed));
+  const rpc = (name: string | undefined, method: string, params: object): Promise<Said> => {
+    const server = name ? config[name] : undefined;
+    return server
+      ? post(server, { jsonrpc: "2.0", id: ++ids, method, params })
+      : Promise.resolve({});
+  };
+  // As the CLI does: each server it is given is asked what tools it has.
+  const lists: Record<string, string[]> = {};
+  for (const name of Object.keys(config)) {
+    await rpc(name, "initialize", { protocolVersion: "2025-06-18" });
+    lists[name] = ((await rpc(name, "tools/list", {})).result?.tools ?? []).map((t) => t.name);
+  }
+  writeFileSync(
+    `${log}.listed`,
+    JSON.stringify((first ? lists[first] : [])?.map((name) => ({ name })) ?? []),
+  );
+  writeFileSync(`${log}.lists`, JSON.stringify(lists));
   const given = [
     ...(after("--tools") ?? "").split(",").filter(Boolean),
-    ...listed.map((tool) => `mcp__run__${tool.name}`),
+    ...Object.entries(lists).flatMap(([server, names]) => names.map((n) => `mcp__${server}__${n}`)),
   ];
   const turns = JSON.parse(readFileSync(process.env.FAKE_STEPS as string, "utf8")) as Step[][];
   const begin = (start: Extract<Step, { start: unknown }>["start"] = {}) =>
@@ -70,7 +94,10 @@ async function main(): Promise<void> {
       session_id: "nb",
       permissionMode: start.mode ?? "dontAsk",
       tools: start.tools ?? given,
-      mcp_servers: (start.servers ?? ["run"]).map((name) => ({ name, status: "connected" })),
+      mcp_servers: (start.servers ?? (first ? Object.keys(config) : ["run"])).map((name) => ({
+        name,
+        status: "connected",
+      })),
     });
   let messages = 0;
   const uses = (id: string, name: string, input: object, tokens = 10) =>
@@ -116,10 +143,20 @@ async function main(): Promise<void> {
             : undefined,
         );
       } else if ("call" in step) {
-        uses(id, `mcp__run__${step.call}`, step.args ?? {});
+        const server = step.server ?? "run";
+        uses(id, `mcp__${server}__${step.call}`, step.args ?? {});
         const params = { name: step.call, arguments: step.args ?? {} };
-        const { result, error } = await rpc("tools/call", params);
+        const { result, error } = await rpc(server, "tools/call", params);
         gives(id, result?.isError ?? true, result?.content ?? error?.message ?? "refused");
+      } else if ("say" in step) {
+        out({
+          type: "assistant",
+          message: {
+            id: `m${++messages}`,
+            usage: { input_tokens: 0, cache_creation_input_tokens: 10, output_tokens: 0 },
+            content: [{ type: "text", text: step.say }],
+          },
+        });
       } else if ("tool" in step) {
         uses(id, step.tool, {});
         gives(id, !step.ran, step.ran ? "it ran" : `No such tool available: ${step.tool}`);

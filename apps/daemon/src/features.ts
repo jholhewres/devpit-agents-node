@@ -317,10 +317,20 @@ export async function features(
       logger,
       outside: () => outside,
     }),
+    // A NanoBot's run as its agent has what that agent's turns have, in a conversation of its own.
+    agents: {
+      mcp,
+      secrets,
+      commands,
+      cliServers,
+      accountId: credentials.accountId,
+      nodeId: credentials.nodeId,
+    },
     env: ctx.env,
     logger,
   });
   node.announce("nanobots.services");
+  node.announce("nanobots.agent", () => nanobots.runsAgents);
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
   // The cloud lets a turn wait only for a node that can say whether it ran here.

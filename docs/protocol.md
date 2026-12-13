@@ -209,6 +209,33 @@ its own, announced by a node where it works.
   went in or out: `web_search` and `web_open` for the web, a service's tool by
   its own name.
 
+**A run as its agent** (`nanobots.agent`). An order with `agent` runs as that
+agent: its `prompt` after the CLI's own system prompt, then the job; its MCP
+profile's servers, the devpit Agents MCP and the `connections` the order names,
+and nothing else. The CLI's own servers of the operator are never loaded,
+whatever `loadCliServers` says. Its conversation is its own: no `--resume`,
+nothing kept after it (`--no-session-persistence`), none of the operator's
+settings, an empty folder. It does not take its agent's turn.
+
+- Its process is of the category `nanobot`, which has no tool of the devpit
+  Agents MCP at all: it saves no memory, messages nobody and starts no work. The
+  devpit MCP must still be connected (`no_tools`).
+- Of a connection it sees only the tools that read, and a write is refused,
+  never asked about. The cloud's relay refuses it too.
+- With nothing private (no `connections`, no profile servers) it may also have
+  `tools.web`; otherwise `web_with_private`. It never brings `items`,
+  `answers` or `tools.services`: `agent_with_items`.
+- It answers a `result`, or `unable` with a `reason` when the job cannot be
+  done; it cannot `ask`. An answer of another shape is asked for once more.
+- `limits` hold as for a run with tools, except that at `tokens` the run is
+  stopped at once (`tokens`), as at `seconds` (`timeout`): the servers it calls
+  are not the node's, so nothing else can hold it back.
+- Stopped by `nanobot.cancel`, a limit or `no_answer`, `nanobot.done` brings
+  `partial`: the end of what it wrote, at most 4,000 characters, as plain text
+  with nothing hidden in it. Show it as text.
+- `no_agent_runs`: this node does not run them; it then does not announce
+  `nanobots.agent`.
+
 ## Memory (since 1.2)
 
 With `memory.cloud` announced by both sides (in `hello` and in

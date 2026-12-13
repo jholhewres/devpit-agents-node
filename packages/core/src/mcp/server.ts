@@ -509,6 +509,7 @@ export class McpServer {
           ...(taskId ? { taskId } : {}),
           ...(sessionId ? { sessionId } : {}),
           ...(turnId ? { turnId } : {}),
+          ...(identity.category === "nanobot" ? { onlyReads: true } : {}),
         },
         method,
         params,

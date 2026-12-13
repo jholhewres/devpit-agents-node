@@ -198,6 +198,12 @@ export class CloudMemory {
     timeoutMs: number,
   ): Promise<ToolOutcome> {
     const { identity, tool, args } = call;
+    // A NanoBot's run reads outside content with nobody watching: it keeps no memory.
+    if (identity.category === "nanobot")
+      return errorOutcome(
+        "A NanoBot's run keeps no memory: put what matters in its answer.",
+        "not_allowed",
+      );
     if ((tool === "memory_save" || tool === "memory_update") && holdsSecret(args))
       return errorOutcome(
         "This may hold a secret (a key, a token or a password): a memory is no place for one. Keep the secret where it is and save only where it is kept.",

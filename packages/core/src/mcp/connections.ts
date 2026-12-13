@@ -222,7 +222,10 @@ export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
 }
 
 /** Who a process is, as far as its calls to a connection need. */
-export type ConnectionCaller = Omit<WantedCall, "server" | "tool" | "args">;
+export type ConnectionCaller = Omit<WantedCall, "server" | "tool" | "args"> & {
+  /** A NanoBot's run: it sees only the tools that read, and a write is refused, never asked. */
+  onlyReads?: boolean;
+};
 export type ConnectionAnswer =
   | { result: Record<string, unknown> }
   | { error: { code: number; message: string } };
@@ -526,10 +529,12 @@ export class ConnectionRelay {
     if (!line) return { error: { code: -32001, message: "No such connection." } };
     if (method === "tools/list") {
       try {
-        const tools = [...(await line.list()).values()].map((tool) => ({
-          ...tool,
-          annotations: { readOnlyHint: onlyReads(tool) },
-        }));
+        const tools = [...(await line.list()).values()]
+          .filter((tool) => !caller.onlyReads || onlyReads(tool))
+          .map((tool) => ({
+            ...tool,
+            annotations: { readOnlyHint: onlyReads(tool) },
+          }));
         return { result: { tools } };
       } catch (error) {
         const why =
@@ -569,7 +574,12 @@ export class ConnectionRelay {
       }
       let connection: string | undefined;
       if (!onlyReads(known)) {
-        const permit = await this.options.permit({ ...caller, server: name, tool, args });
+        if (caller.onlyReads) {
+          record("refused", { why: "a nanobot only reads" });
+          return said("Not done: a NanoBot only reads.");
+        }
+        const { onlyReads: _, ...asking } = caller;
+        const permit = await this.options.permit({ ...asking, server: name, tool, args });
         if (!permit.ok) {
           record("refused", { why: "no approval" });
           return said(permit.message);

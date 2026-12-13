@@ -1,0 +1,476 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  Clock,
+  CloudMemory,
+  ConnectionRelay,
+  DevpitNode,
+  McpCommands,
+  McpServer,
+  Nanobots,
+  nodePaths,
+  processes,
+  RunTools,
+  readOutcome,
+  SecretStore,
+  Supervisor,
+  streamLogger,
+  turnOf,
+} from "@devpit/node-core";
+import {
+  NANOBOT_PARTIAL_CHARS,
+  type NanobotAgent,
+  type NanobotDone,
+  type NanobotStart,
+} from "@devpit/protocol";
+import { fakeBin } from "./fake-bin.ts";
+import { FakeCloud, sleep, until } from "./fake-cloud.ts";
+import { FakeConnections } from "./fake-connections.ts";
+import type { Step } from "./fake-nanobot-cli.ts";
+import { tempHome } from "./helpers.ts";
+
+const CLOUD = "https://agents.example";
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let cloud: FakeCloud;
+let services: FakeConnections;
+let notes: ReturnType<typeof Bun.serve>;
+/** What the agent's own MCP server was called with. */
+let noted: string[];
+let node: DevpitNode;
+let mcp: McpServer;
+let nanobots: Nanobots;
+let logged: string[];
+/** What the node asked an approval for. */
+let asked: string[];
+let runDir: string;
+let make: (agents: boolean) => Nanobots;
+
+const agent = (over: Partial<NanobotAgent> = {}): NanobotAgent => ({
+  id: "ag1",
+  type: "normal",
+  name: "Scout",
+  prompt: "You are Scout, who keeps an eye on the river levels.",
+  mcp: { servers: [], loadCliServers: false },
+  ...over,
+});
+const order = (over: Partial<NanobotStart> = {}): NanobotStart => ({
+  v: 1,
+  type: "nanobot.start",
+  runId: "run1",
+  nanobot: { id: "bot1", name: "Rivers" },
+  model: "sonnet",
+  instruction: "Tell me which rivers are above their mark.",
+  fields: [{ name: "river", about: "Its name" }],
+  items: [],
+  answers: [],
+  agent: agent(),
+  ...over,
+});
+const RESULT = { kind: "result", summary: "One is high.", items: [{ river: "Tietê" }] };
+const composio = () => ({
+  name: "composio",
+  url: `${CLOUD}/mcp/connections/composio`,
+  token: services.token,
+});
+const notesServer = () => ({
+  name: "notes",
+  transport: "http" as const,
+  url: `http://127.0.0.1:${notes.port}/mcp`,
+  headers: {},
+});
+
+const steps = (...turns: Step[][]) => writeFile(join(home.home, "steps"), JSON.stringify(turns));
+const read = (name: string) => Bun.file(join(home.home, `claude.${name}`)).text();
+const run = async (over: Partial<NanobotStart> = {}): Promise<NanobotDone> => {
+  const n = cloud.messages("nanobot.done").length;
+  cloud.send(order(over));
+  await until(() => cloud.messages("nanobot.done").length > n, 10_000);
+  return cloud.messages("nanobot.done")[n] as NanobotDone;
+};
+const results = async () =>
+  (await read("results"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { isError: boolean; content: unknown });
+
+beforeEach(async () => {
+  home = await tempHome("dpn-nagent-");
+  logged = [];
+  asked = [];
+  noted = [];
+  services = new FakeConnections();
+  // The agent's own MCP server, over http on this computer.
+  notes = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (req) => {
+      const rpc = (await req.json()) as { id?: number; method: string; params?: { name?: string } };
+      const say = (result: object) => Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+      if (rpc.method === "initialize") return say({ protocolVersion: "2025-06-18" });
+      if (rpc.method === "tools/list")
+        return say({ tools: [{ name: "notes_find", inputSchema: { type: "object" } }] });
+      noted.push(String(rpc.params?.name));
+      return say({ content: [{ type: "text", text: "Tietê: 4.1 m, mark 3.5 m" }], isError: false });
+    },
+  });
+  const script = join(import.meta.dir, "fake-nanobot-cli.ts");
+  const bin = await fakeBin(
+    home.home,
+    "claude-fake",
+    `exec "${process.execPath}" "${script}" "$@"`,
+  );
+  cloud = new FakeCloud();
+  const paths = nodePaths(join(home.home, "node"));
+  node = new DevpitNode({
+    paths,
+    credentials: {
+      nodeId: "n1",
+      accountId: "acc1",
+      token: "t".repeat(43),
+      cloud: cloud.url,
+      pairedAt: "x",
+    },
+    url: cloud.url,
+    version: "0.1.0",
+    os: "linux",
+    arch: "x64",
+    defaultName: "studio",
+    detect: async () => ({ clis: [], tmux: { installed: true }, searchesWeb: true }),
+    backoff: { baseMs: 20, maxMs: 50 },
+  });
+  const logger = streamLogger((text) => logged.push(text), "debug");
+  const fetchFake = ((input: string, init: RequestInit) =>
+    services.answer(new Request(input, init))) as unknown as typeof fetch;
+  mcp = new McpServer({
+    version: "0.1.0",
+    logger,
+    forward: async () => ({ ok: true, content: [] }),
+    connections: new ConnectionRelay({
+      cloud: CLOUD,
+      version: "0.1.0",
+      permit: async (call) => {
+        asked.push(call.tool);
+        return { ok: false, message: "Not approved." };
+      },
+      fetch: fetchFake,
+      logger,
+    }),
+  });
+  mcp.start();
+  const commands = new McpCommands(paths.mcpCommands);
+  await commands.allowOrigin(`http://127.0.0.1:${notes.port}`);
+  runDir = join(paths.run, "nanobots");
+  make = (agents) =>
+    new Nanobots({
+      node,
+      supervisor: new Supervisor({ limit: () => 1, logger, graceMs: 500 }),
+      clock: new Clock(),
+      runDir,
+      claudeBin: () => bin,
+      tools: new RunTools({ mcp, cloud: CLOUD, version: "0.1.0", logger, fetch: fetchFake }),
+      ...(agents
+        ? {
+            agents: {
+              mcp,
+              secrets: new SecretStore(paths.secrets),
+              commands,
+              accountId: "acc1",
+              nodeId: "n1",
+            },
+          }
+        : {}),
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: home.home,
+        FAKE_CLAUDE_LOG: join(home.home, "claude"),
+        FAKE_STEPS: join(home.home, "steps"),
+      },
+      logger,
+    });
+  nanobots = make(true);
+  await node.start();
+  await until(() => node.connection.online);
+});
+afterEach(async () => {
+  await nanobots.stopAll();
+  await node.stop();
+  mcp.stop();
+  notes.stop(true);
+  cloud.stop();
+  await home.cleanup();
+});
+
+describe("a NanoBot's run as its agent", () => {
+  test("with no connection it works with its agent's tools and brings the result", async () => {
+    await steps([
+      { call: "notes_find", server: "notes", args: { q: "rivers" } },
+      { answer: RESULT },
+    ]);
+    const ended = await run({
+      agent: agent({ mcp: { servers: [notesServer()], loadCliServers: false } }),
+    });
+    expect(ended).toMatchObject({ runId: "run1", status: "ok", outcome: RESULT });
+    expect(noted).toEqual(["notes_find"]);
+    const [found] = await results();
+    expect(found).toMatchObject({ isError: false });
+    // The agent's prompt and the job, after the CLI's own: never in place of it.
+    const prompt = await read("prompt");
+    expect(prompt).toContain("You are Scout");
+    expect(prompt).toContain("Tell me which rivers are above their mark.");
+    expect(prompt).toContain('"kind":"unable"');
+    expect(prompt).not.toContain('"kind":"ask"');
+  });
+
+  test("its conversation is its own: nothing kept or resumed, no settings, an empty folder", async () => {
+    await steps([{ answer: RESULT }]);
+    await run();
+    const argv = (await read("argv")).split("\n");
+    const after = (flag: string) => argv[argv.indexOf(flag) + 1];
+    expect(after("--tools")).toBe("");
+    expect(after("--setting-sources")).toBe("");
+    expect(after("--permission-mode")).toBe("dontAsk");
+    expect(after("--allowedTools")).toBe("mcp__devpit");
+    expect(after("--model")).toBe("sonnet");
+    for (const flag of [
+      "--strict-mcp-config",
+      "--no-session-persistence",
+      "--disable-slash-commands",
+      "--append-system-prompt-file",
+    ])
+      expect(argv).toContain(flag);
+    expect(argv).not.toContain("--resume");
+    expect(argv).not.toContain("--system-prompt-file");
+    expect(Object.keys(JSON.parse(await read("mcp.json")).mcpServers)).toEqual(["devpit"]);
+    expect(await read("files")).toBe("");
+    // Known by its arguments, so the node after a crash ends what this one left.
+    expect(turnOf(runDir)(argv)).toBe(true);
+    expect(await readdir(runDir)).toEqual([]);
+  });
+
+  test("abuse case: it has no devpit tool, saves no memory and messages nobody", async () => {
+    await steps([
+      { call: "memory_save", server: "devpit", args: { text: "the operator likes rivers" } },
+      { call: "message_send", server: "devpit", args: { to: "assistant", text: "hi" } },
+      { answer: RESULT },
+    ]);
+    expect(await run()).toMatchObject({ status: "ok" });
+    expect(JSON.parse(await read("lists")).devpit).toEqual([]);
+    for (const each of await results()) expect(each.isError).toBe(true);
+  });
+
+  test("the CLI's own servers of the operator are never loaded, whatever its profile says", async () => {
+    await steps([{ answer: RESULT }]);
+    // The node does not allow them: a turn with this profile would be refused.
+    const ended = await run({ agent: agent({ mcp: { servers: [], loadCliServers: true } }) });
+    expect(ended).toMatchObject({ status: "ok" });
+    expect((await read("argv")).split("\n")).toContain("--strict-mcp-config");
+  });
+
+  test("with a chosen connection only it is there, and only its tools that read", async () => {
+    await steps([
+      { call: "GMAIL_FETCH", server: "composio" },
+      { call: "GMAIL_SEND", server: "composio", args: { to: "x@example.com" } },
+      { call: "GITHUB_CREATE_ISSUE", server: "composio" },
+      { answer: RESULT },
+    ]);
+    const ended = await run({ agent: agent({ connections: [composio()] }) });
+    expect(ended).toMatchObject({ status: "ok", outcome: RESULT });
+    expect(Object.keys(JSON.parse(await read("mcp.json")).mcpServers)).toEqual([
+      "devpit",
+      "composio",
+    ]);
+    expect(JSON.parse(await read("lists")).composio).toEqual(["GMAIL_FETCH"]);
+    // A write never reaches the service, nor is an approval asked for it.
+    expect(services.calls.map(({ tool }) => tool)).toEqual(["GMAIL_FETCH"]);
+    expect(asked).toEqual([]);
+    const [fetched, sent, issue] = await results();
+    expect(fetched?.isError).toBe(false);
+    expect(JSON.stringify(sent)).toContain("a NanoBot only reads");
+    expect(JSON.stringify(issue)).toContain("a NanoBot only reads");
+    // The connection's address and token stay in the node.
+    const config = await read("mcp.json");
+    expect(config).not.toContain(services.token);
+    expect(config).not.toContain(CLOUD);
+  });
+
+  test("when the job cannot be done it says why, and is not asked again", async () => {
+    await steps([{ answer: { kind: "unable", reason: "The river gauge is offline." } }]);
+    expect(await run()).toMatchObject({
+      status: "ok",
+      outcome: { kind: "unable", reason: "The river gauge is offline." },
+    });
+    expect((await read("said")).trim().split("\n")).toHaveLength(1);
+  });
+
+  test("abuse case: it cannot ask, and an answer it cannot give twice is an error", async () => {
+    await steps([{ answer: { kind: "ask", question: "Which river?" } }], [{ answer: "no" }]);
+    expect(await run()).toMatchObject({ status: "error", error: { code: "bad_outcome" } });
+  });
+
+  test("stopped, it brings what it had written, as plain text", async () => {
+    await steps([
+      { say: "Looked at Tietê: 4.1 m.\u202e\u200b\n\nNow the next one" },
+      { wait: 30_000 },
+    ]);
+    cloud.send(order());
+    // Once it has been told the job, it writes and then waits.
+    while (!(await Bun.file(join(home.home, "claude.said")).exists())) await sleep(20);
+    await sleep(300);
+    cloud.send({ v: 1, type: "nanobot.cancel", runId: "run1" });
+    await until(() => cloud.messages("nanobot.done").length > 0, 10_000);
+    const [ended] = cloud.messages("nanobot.done") as NanobotDone[];
+    expect(ended).toMatchObject({ status: "cancelled" });
+    expect(ended?.partial).toContain("Tietê: 4.1 m.");
+    expect(ended?.partial).toContain("Now the next one");
+    // Plain text: what would hide or turn what it says is gone.
+    expect(ended?.partial).not.toMatch(/[\u202e\u200b]/);
+    expect(await readdir(runDir)).toEqual([]);
+  });
+
+  test("at its tokens it is stopped, with what it wrote and the limit it reached", async () => {
+    await steps([
+      { say: "x".repeat(NANOBOT_PARTIAL_CHARS * 3) },
+      { spend: 5000 },
+      { wait: 30_000 },
+    ]);
+    const ended = await run({ limits: { tokens: 1000 } });
+    expect(ended).toMatchObject({
+      status: "error",
+      error: { code: "tokens" },
+      reached: ["tokens"],
+    });
+    expect(ended.partial?.length).toBe(NANOBOT_PARTIAL_CHARS);
+  });
+
+  test("past its seconds it is stopped, and all it started ends", async () => {
+    await steps([{ say: "Started." }, { wait: 30_000 }]);
+    const n = cloud.messages("nanobot.done").length;
+    const slow = new Nanobots({ ...nanobotsOptions(), timeoutMs: 600 });
+    await nanobots.stopAll();
+    nanobots = slow;
+    cloud.send(order());
+    await until(() => cloud.messages("nanobot.done").length > n, 10_000);
+    const ended = cloud.messages("nanobot.done")[n] as NanobotDone;
+    expect(ended).toMatchObject({
+      status: "error",
+      error: { code: "timeout" },
+      reached: ["seconds"],
+    });
+    expect(ended.partial).toBe("Started.");
+    const pid = Number(await read("child").catch(() => "0"));
+    if (pid) expect(processes().has(pid)).toBe(false);
+  });
+
+  test("with nothing private it may search the web; with a connection it may not", async () => {
+    await steps([{ answer: RESULT }]);
+    expect(await run({ tools: { web: true } })).toMatchObject({ status: "ok" });
+    const argv = (await read("argv")).split("\n");
+    const after = (flag: string) => argv[argv.indexOf(flag) + 1];
+    expect(after("--tools")).toBe("WebSearch");
+    expect(after("--allowedTools")).toBe("mcp__devpit,mcp__run,WebSearch");
+    expect(Object.keys(JSON.parse(await read("mcp.json")).mcpServers)).toEqual(["devpit", "run"]);
+    expect(
+      await run({
+        runId: "run2",
+        tools: { web: true },
+        agent: agent({ connections: [composio()] }),
+      }),
+    ).toMatchObject({ status: "error", error: { code: "web_with_private" } });
+    expect(
+      await run({
+        runId: "run3",
+        tools: { web: true },
+        agent: agent({ mcp: { servers: [notesServer()], loadCliServers: false } }),
+      }),
+    ).toMatchObject({ status: "error", error: { code: "web_with_private" } });
+  });
+
+  test("abuse case: what the cloud read, answers or services never go with an agent's run", async () => {
+    const services_ = {
+      name: "composio",
+      url: `${CLOUD}/mcp/connections`,
+      token: services.token,
+      tools: ["GMAIL_FETCH"],
+    };
+    const bad: Partial<NanobotStart>[] = [
+      { items: [{ subject: "x" }] },
+      { answers: [{ question: "q", answer: "a" }] },
+      { tools: { services: services_ } },
+    ];
+    for (const [n, over] of bad.entries()) {
+      expect(await run({ runId: `bad${n}`, ...over })).toMatchObject({
+        status: "error",
+        error: { code: "agent_with_items" },
+      });
+    }
+  });
+
+  test("a node that does not run them refuses, and does not say it does", async () => {
+    await nanobots.stopAll();
+    nanobots = make(false);
+    expect(nanobots.runsAgents).toBe(false);
+    expect(await run()).toMatchObject({ status: "error", error: { code: "no_agent_runs" } });
+  });
+
+  test("abuse case: a CLI that starts with a server or a built-in it was not given is stopped", async () => {
+    for (const [i, start] of [
+      { servers: ["devpit", "gmail"] },
+      { tools: ["Bash", "mcp__devpit"] },
+    ].entries()) {
+      await steps([{ start }, { answer: RESULT }]);
+      expect(await run({ runId: `iso${i}` })).toMatchObject({
+        status: "error",
+        error: { code: "not_isolated" },
+      });
+    }
+  });
+
+  test("abuse case: it is stopped when the devpit MCP is not connected", async () => {
+    await steps([{ start: { servers: [] } }, { answer: RESULT }]);
+    expect(await run()).toMatchObject({ status: "error", error: { code: "no_tools" } });
+  });
+});
+
+function nanobotsOptions(): ConstructorParameters<typeof Nanobots>[0] {
+  return (nanobots as unknown as { options: ConstructorParameters<typeof Nanobots>[0] }).options;
+}
+
+describe("what a run as its agent answers", () => {
+  test("abuse case: only a run as its agent may say it is unable, and it must say why", () => {
+    const unable = (reason: string) => JSON.stringify({ kind: "unable", reason });
+    expect(readOutcome(unable("No gauge."), [])).toHaveProperty("wrong");
+    expect(readOutcome(unable("No gauge."), [], { agent: true })).toEqual({
+      outcome: { kind: "unable", reason: "No gauge." },
+    });
+    expect(readOutcome(unable("  "), [], { agent: true })).toHaveProperty("wrong");
+  });
+});
+
+describe("a run as its agent and memory", () => {
+  test("abuse case: its process keeps no memory, even where the cloud keeps it", async () => {
+    const forwarded: unknown[] = [];
+    const memory = new CloudMemory({
+      on: () => true,
+      online: () => true,
+      accountId: () => "a1",
+      forward: async (call) => {
+        forwarded.push(call);
+        return { ok: true, data: false, content: [{ type: "text", text: "kept" }] };
+      },
+      path: join(home.home, "saves.json"),
+    });
+    const identity = {
+      category: "nanobot" as const,
+      accountId: "a1",
+      agentId: "ag1",
+      turnId: "run1",
+    };
+    for (const tool of ["memory_save", "memory_search", "memory_context"] as const) {
+      const answer = await memory.call({ identity, tool, args: { content: "x" } }, 500);
+      expect(answer).toMatchObject({ ok: false, error: { code: "not_allowed" } });
+    }
+    expect(forwarded).toEqual([]);
+  });
+});

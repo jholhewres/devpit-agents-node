@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A NanoBot can run as the agent it belongs to: with that agent's prompt and MCP
+  servers and only the connected services you chose for it, in a conversation of
+  its own that nothing keeps and that leaves the agent free for its own work. It
+  reads from those services and never writes, has none of the devpit tools
+  (memory, messages, tasks) and is given the web only when it holds nothing
+  private.
+- Such a run may say the job cannot be done, and why. Stopped, or at its limit
+  of time or tokens, it hands over the end of what it had written.
+
 ## 0.3.4
 
 - With a cloud that keeps the agents' memory, the node keeps none of its own:

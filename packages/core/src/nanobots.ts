@@ -1,29 +1,40 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  DEVPIT_MCP_NAME,
   NANOBOT_LIMITS,
+  NANOBOT_PARTIAL_CHARS,
+  type NanobotAgent,
   type NanobotDone,
   type NanobotOutcome,
   type NanobotStart,
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import {
+  agentRunArgs,
+  agentRunPrompt,
   nanobotAgain,
   nanobotArgs,
   nanobotInput,
   nanobotPrompt,
   readOutcome,
 } from "./claude/nanobot.ts";
+import type { CliServers } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import type { Clock } from "./clock.ts";
 import { writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
+import type { McpCommands } from "./mcp/commands.ts";
+import { McpConfigError } from "./mcp/config.ts";
+import { prepareMcp } from "./mcp/launch.ts";
+import type { McpServer } from "./mcp/server.ts";
 import type { DevpitNode } from "./node.ts";
 import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
+import type { SecretStore } from "./secrets.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { childEnv } from "./turns.ts";
-import { Given, textsIn } from "./web/links.ts";
+import { Given, plainText, textsIn } from "./web/links.ts";
 
 const MAX_WAITING = 20;
 const RUN_MS = 10 * 60_000;
@@ -32,6 +43,16 @@ const ANSWER_MS = 60_000;
 /** How long an end is kept to be told again: as long as the cloud waits for one. */
 const KEPT_MS = 75 * 60_000;
 const MAX_KEPT = 50;
+
+/** What a NanoBot's run as its agent needs of the node: what its agents' turns have. */
+export type AgentRunDeps = {
+  mcp: McpServer;
+  secrets: SecretStore;
+  accountId: string;
+  nodeId: string;
+  commands?: McpCommands;
+  cliServers?: Pick<CliServers, "known">;
+};
 
 export type NanobotsOptions = {
   node: DevpitNode;
@@ -42,15 +63,20 @@ export type NanobotsOptions = {
   claudeBin: () => string | undefined;
   /** The tools an order may bring; without it, such an order is refused. */
   tools?: RunTools;
+  /** Without it, a run as its agent is refused (`no_agent_runs`). */
+  agents?: AgentRunDeps;
   env?: Record<string, string | undefined>;
   logger?: Logger;
   /** How long a run may take (tests). */
   timeoutMs?: number;
 };
 
-type Ended = Pick<NanobotDone, "status" | "outcome" | "error" | "usage" | "reached" | "calls">;
+type Ended = Pick<
+  NanobotDone,
+  "status" | "outcome" | "error" | "usage" | "reached" | "calls" | "partial"
+>;
 /** Why the node stopped a run that the cloud still wanted. */
-type Stopped = "timeout" | "not_isolated" | "no_web" | "no_tools" | "no_answer";
+type Stopped = "timeout" | "tokens" | "not_isolated" | "no_web" | "no_tools" | "no_answer";
 type Run = {
   key: string;
   order: NanobotStart;
@@ -62,6 +88,10 @@ type Run = {
   tools?: ToolRun;
   /** The addresses it was given: only these may be in its outcome. */
   given?: Given;
+  /** A run as its agent: the end of what it wrote, for its partial result. */
+  wrote?: string;
+  /** A run as its agent: what each message of the model's took. */
+  spent?: Map<string, number>;
 };
 
 /** The same order sent again is the same work; with one more answer it goes further. */
@@ -100,6 +130,11 @@ export class Nanobots {
     options.node.on("nanobot.cancel", (m) => this.cancel(m.runId));
   }
 
+  /** Whether a NanoBot may run as its agent here. */
+  get runsAgents(): boolean {
+    return this.options.agents !== undefined;
+  }
+
   /** Whether runs may search the web, as far as is known. */
   get searchesWeb(): boolean {
     return !this.searchless && this.options.node.detection.searchesWeb === true;
@@ -122,10 +157,15 @@ export class Nanobots {
         asked,
         fails("web_with_private", "A run that searches the web is given nothing private."),
       );
+    const { agent } = order;
+    if (agent) {
+      const refused = agentRefusal(agent, order, this.options.agents !== undefined);
+      if (refused) return this.done(order, asked, refused);
+    }
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
-    const run: Run = { key, order };
+    const run: Run = { key, order, ...(order.agent ? { spent: new Map<string, number>() } : {}) };
     this.runs.set(key, run);
     const work = await this.options.supervisor.place({
       kind: "extraction",
@@ -165,7 +205,8 @@ export class Nanobots {
         onRefused: (why, fields) =>
           this.log.warn("refused a nanobot's call", { runId: order.runId, why, ...fields }),
       });
-    const { clock, timeoutMs = run.tools ? limits.seconds * 1000 : RUN_MS } = this.options;
+    const bounded = run.tools !== undefined || order.agent !== undefined;
+    const { clock, timeoutMs = bounded ? limits.seconds * 1000 : RUN_MS } = this.options;
     const tooLong = clock.after(timeoutMs, () => this.stop(run, "timeout"));
     const answerNow = clock.after(timeoutMs - Math.min(ANSWER_MS, timeoutMs / 3), () =>
       run.tools?.over("seconds"),
@@ -175,7 +216,9 @@ export class Nanobots {
     try {
       await mkdir(this.options.runDir, { recursive: true, mode: 0o700 });
       dir = await mkdtemp(join(this.options.runDir, "run-"));
-      ended = await this.reason(run, work, dir);
+      ended = order.agent
+        ? await this.reasonAsAgent(run, work, dir, order.agent)
+        : await this.reason(run, work, dir);
     } catch (error) {
       if (error instanceof RunRefused) ended = fails(error.code, error.message);
       else {
@@ -189,8 +232,16 @@ export class Nanobots {
     if (run.tools) {
       const { reached, calls } = run.tools;
       if (run.stopped === "timeout") reached.add("seconds");
+      if (run.stopped === "tokens") reached.add("tokens");
       ended = { ...ended, calls, ...(reached.size ? { reached: [...reached] } : {}) };
       run.tools.close();
+    } else if (order.agent && (run.stopped === "timeout" || run.stopped === "tokens")) {
+      ended = { ...ended, reached: [run.stopped === "timeout" ? "seconds" : "tokens"] };
+    }
+    // What a run as its agent had written, when it did not finish: plain text, its end.
+    if (order.agent && ended.status !== "ok" && PARTIAL_ENDS.has(run.stopped ?? "")) {
+      const partial = partialOf(run.wrote);
+      if (partial) ended = { ...ended, partial };
     }
     // Neither its CLI nor anything that one started runs on.
     await work.close();
@@ -264,7 +315,7 @@ export class Nanobots {
     };
     for (; attempt < 2 && !outcome && !run.stopped; attempt++) {
       const text = tools?.web ? "Do the job now." : nanobotInput(order, wrong);
-      const result = await this.ask(run, work, cmd, folder, text, judge);
+      const result = await this.ask(run, work, cmd, folder, text, judge, shapeOf(tools));
       if (result?.usage) usage = plus(usage, result.usage);
       // What the CLI says of it may quote what it was given.
       if (!run.stopped && !result?.ok)
@@ -274,6 +325,131 @@ export class Nanobots {
     if (run.stopped) return { ...stoppedAs(run.stopped), usage };
     if (outcome) return { status: "ok", outcome, usage };
     return { ...fails("bad_outcome", `The NanoBot's answer could not be used: ${wrong}.`), usage };
+  }
+
+  /**
+   * A run as its agent: the agent's prompt and MCP servers, the chosen
+   * connections and the web when the order brings them, in an empty folder and a
+   * conversation nothing keeps. Asked once more when its answer could not be used.
+   */
+  private async reasonAsAgent(
+    run: Run,
+    work: Work,
+    dir: string,
+    agent: NanobotAgent,
+  ): Promise<Ended> {
+    const { order } = run;
+    const deps = this.options.agents;
+    if (!deps) return fails("no_agent_runs", AGENT_RUNS_OFF);
+    const bin = this.options.claudeBin();
+    if (!bin) return fails("cli_missing", "Claude Code is not installed on this node.");
+    const { tools } = run;
+    if (tools) {
+      if (!this.options.tools)
+        throw new RunRefused("no_tools", "This node gives a NanoBot no tools.");
+      await this.options.tools.open(tools, order);
+    }
+    const folder = join(dir, "empty");
+    await mkdir(folder, { mode: 0o500 });
+    const told = tools && {
+      names: tools.names,
+      web: tools.web,
+      calls: order.limits?.calls ?? NANOBOT_LIMITS.calls,
+      today: new Date(this.options.clock.now()).toLocaleDateString("sv"),
+    };
+    let prepared: Awaited<ReturnType<typeof prepareMcp>>;
+    try {
+      prepared = await prepareMcp({
+        mcp: deps.mcp,
+        identity: {
+          category: "nanobot",
+          accountId: deps.accountId,
+          agentId: agent.id,
+          ...(agent.scope ? { scope: agent.scope } : {}),
+          ...(agent.workspace ? { workspaceId: agent.workspace.id } : {}),
+        },
+        // The CLI's own servers are the operator's, not the agent's: never in a NanoBot's run.
+        profile: { ...agent.mcp, loadCliServers: false },
+        secrets: deps.secrets,
+        nodeId: deps.nodeId,
+        dir,
+        root: this.options.runDir,
+        systemPrompt: agentRunPrompt({ ...order, agent }, told),
+        logger: this.log,
+        ...(agent.connections?.length ? { connections: agent.connections } : {}),
+        ...(deps.commands ? { commands: deps.commands } : {}),
+        ...(deps.cliServers ? { cliServers: deps.cliServers } : {}),
+      });
+    } catch (error) {
+      if (error instanceof McpConfigError) return fails(error.code, error.message);
+      throw error;
+    }
+    try {
+      const { configPath, promptPath } = prepared;
+      if (!promptPath) throw new Error("prepareMcp wrote no prompt file");
+      const given = tools && this.options.tools ? cliFiles(tools, this.options.tools) : undefined;
+      const settingsPath = join(dir, "settings.json");
+      if (given) {
+        // The run's own tools, beside the agent's servers in the config the node wrote.
+        const config = (await Bun.file(configPath).json()) as { mcpServers: object };
+        config.mcpServers = { ...config.mcpServers, ...given.servers };
+        await writePrivateFile(configPath, JSON.stringify(config));
+        await writePrivateFile(settingsPath, JSON.stringify(given.settings));
+      }
+      const servers = [...prepared.servers, ...(given ? [RUN_SERVER] : [])];
+      const builtIn = tools?.web ? [CLI_SEARCH] : [];
+      const cmd = agentRunArgs({
+        bin,
+        model: order.model,
+        configPath,
+        promptPath,
+        servers,
+        builtIn,
+        ...(given ? { settingsPath } : {}),
+      });
+      const reading = {
+        link: (address: string) => (tools ? tools.link(address) : run.given?.get(address)),
+        web: tools?.web ?? false,
+        agent: true,
+      };
+      let usage: StreamResult["usage"];
+      let outcome: NanobotOutcome | undefined;
+      let wrong: string | undefined;
+      let again = true;
+      const judge = (result: StreamResult): string | undefined => {
+        const read = readOutcome(result.result ?? "", order.fields, reading);
+        if ("outcome" in read) {
+          outcome = read.outcome;
+          return undefined;
+        }
+        wrong = read.wrong;
+        this.log.warn("a nanobot's answer could not be used", { runId: order.runId, wrong });
+        // What it found is in its conversation, which goes on: it is told once more.
+        if (!again) return undefined;
+        again = false;
+        return nanobotAgain(wrong);
+      };
+      const shape: Shape = {
+        names: tools?.names ?? [],
+        fits: (name) =>
+          builtIn.includes(name) || servers.some((server) => name.startsWith(`mcp__${server}__`)),
+        servers,
+        devpit: true,
+        open: true,
+      };
+      const result = await this.ask(run, work, cmd, folder, "Do the job now.", judge, shape);
+      if (result?.usage) usage = result.usage;
+      if (run.stopped) return { ...stoppedAs(run.stopped), usage };
+      if (!result?.ok) return { ...fails("cli_error", "Claude Code could not answer."), usage };
+      if (outcome) return { status: "ok", outcome, usage };
+      return {
+        ...fails("bad_outcome", `The NanoBot's answer could not be used: ${wrong}.`),
+        usage,
+      };
+    } finally {
+      // Its token and its config, which may hold resolved secrets, live only as long as the run.
+      await prepared.dispose().catch(() => {});
+    }
   }
 
   /**
@@ -287,6 +463,7 @@ export class Nanobots {
     cwd: string,
     text: string,
     judge: (result: StreamResult) => string | undefined,
+    shape: Shape,
   ): Promise<StreamResult | undefined> {
     const proc = await work.spawn(cmd, {
       cwd,
@@ -303,14 +480,13 @@ export class Nanobots {
     else say(text);
     const { tools } = run;
     // With tools it may be told once more, in the conversation that holds what it found.
-    if (run.stopped || !tools) await hangUp();
+    if (run.stopped || !shape.open) await hangUp();
     else await Promise.resolve(proc.stdin.flush()).catch(() => {});
     // Read so the CLI never waits on it; it may quote the items, so it is not kept.
     proc.stderr.pipeTo(new WritableStream()).catch(() => {});
     const drained = new AbortController();
     proc.exited.then(() => setTimeout(() => drained.abort(), 500));
-    const names = tools?.names ?? [];
-    const servers = tools ? [RUN_SERVER] : [];
+    const { names, servers } = shape;
     /** What the CLI said it started with: the tools and the server it was given, each said. */
     let bare = false;
     let serverless = false;
@@ -332,9 +508,7 @@ export class Nanobots {
     for await (const line of lines(proc.stdout, drained.signal)) {
       for (const item of parseStreamLine(line)) {
         if (item.kind === "setup") {
-          bare =
-            item.permissionMode === "dontAsk" &&
-            item.tools?.every((name) => names.includes(name)) === true;
+          bare = item.permissionMode === "dontAsk" && item.tools?.every(shape.fits) === true;
           if (!bare) more(item.kind);
           else if (!names.every((name) => item.tools?.includes(name)))
             this.without(run, item.tools ?? []);
@@ -342,14 +516,24 @@ export class Nanobots {
         if (item.kind === "mcp") {
           serverless = item.servers.every(({ name }) => servers.includes(name));
           if (!serverless) more(item.kind);
+          const devpit = item.servers.find(({ name }) => name === DEVPIT_MCP_NAME);
+          if (shape.devpit && (!devpit || devpit.status === "failed")) {
+            this.log.error("the CLI did not connect to the devpit MCP", { runId: run.order.runId });
+            this.stop(run, "no_tools");
+          }
         }
-        if (item.kind === "spent") tools?.spend(item.id, item.tokens);
+        if (item.kind === "spent") {
+          tools?.spend(item.id, item.tokens);
+          if (run.spent) this.spend(run, item.id, item.tokens);
+        }
+        if (run.order.agent && item.kind === "event" && item.event.kind === "text")
+          run.wrote = keepEnd(`${run.wrote ?? ""}\n\n${item.event.text}`);
         if (item.kind === "event" && item.event.kind === "tool_use") {
           const { name, toolUseId } = item.event;
-          if (!tools) more(item.event.kind);
-          else if (name === CLI_SEARCH && tools.web) searches.add(toolUseId);
-          else if (!names.includes(name)) outside.add(toolUseId);
-          else tools.calling(name, item.event.input);
+          if (shape.none) more(item.event.kind);
+          else if (name === CLI_SEARCH && tools?.web) searches.add(toolUseId);
+          else if (!shape.fits(name)) outside.add(toolUseId);
+          else tools?.calling(name, item.event.input);
         }
         if (item.kind === "found" && searches.has(item.toolUseId))
           found.set(item.toolUseId, item.urls);
@@ -365,14 +549,26 @@ export class Nanobots {
           // An answer from a CLI that never said what it started with.
           if (item.result.ok && !(bare && serverless)) more(item.kind);
           const again = item.result.ok && !run.stopped ? judge(item.result) : undefined;
-          result = { ...item.result, usage: sum(result, item.result, tools !== undefined) };
+          result = { ...item.result, usage: sum(result, item.result, shape.open) };
           if (again) say(again);
-          else if (tools) await hangUp();
+          else if (shape.open) await hangUp();
         }
       }
     }
     await proc.exited;
     return result;
+  }
+
+  /** Counts what a run as its agent took; at its tokens it is stopped, with what it wrote. */
+  private spend(run: Run, message: string, tokens: number): void {
+    const spent = run.spent;
+    if (!spent) return;
+    spent.set(message, Math.max(tokens, spent.get(message) ?? 0));
+    const limit = run.order.limits?.tokens ?? NANOBOT_LIMITS.tokens;
+    if ([...spent.values()].reduce((a, b) => a + b, 0) >= limit) {
+      this.log.warn("a nanobot came to its tokens", { runId: run.order.runId });
+      this.stop(run, "tokens");
+    }
   }
 
   /** Ends a run whose CLI does not have the tools it was to have. */
@@ -403,7 +599,7 @@ export class Nanobots {
 
   private done(order: NanobotStart, started: number, ended: Ended): void {
     const { runId } = order;
-    const { usage, error, outcome, status, reached, calls } = ended;
+    const { usage, error, outcome, status, reached, calls, partial } = ended;
     const message: NanobotDone = {
       v: PROTOCOL_MAJOR,
       type: "nanobot.done",
@@ -414,6 +610,7 @@ export class Nanobots {
       ...(usage ? { usage } : {}),
       ...(reached ? { reached } : {}),
       ...(calls ? { calls } : {}),
+      ...(partial ? { partial } : {}),
       durationMs: Math.max(0, Date.now() - started),
     };
     this.log.info("nanobot ended", {
@@ -455,6 +652,7 @@ const fails = (code: string, message: string): Ended => ({
 
 const STOPPED: Record<Stopped, string> = {
   timeout: "The NanoBot took too long and was stopped.",
+  tokens: "The NanoBot came to the tokens it may use and was stopped.",
   not_isolated: "The CLI started with more than its job, so the node stopped it.",
   no_web: "Claude Code on this computer cannot search the web.",
   no_tools: "Claude Code on this computer did not take the run's tools.",
@@ -501,4 +699,64 @@ function plus(a: Usage | undefined, b: Usage): Usage {
     outputTokens: a.outputTokens + b.outputTokens,
     ...(a.costUsd !== undefined || b.costUsd !== undefined ? { costUsd: cost } : {}),
   };
+}
+
+const AGENT_RUNS_OFF = "This node does not run a NanoBot as its agent.";
+
+/** Why a run as its agent is refused before it starts; undefined when it may start. */
+function agentRefusal(agent: NanobotAgent, order: NanobotStart, can: boolean): Ended | undefined {
+  if (order.items.length || order.answers.length || order.tools?.services)
+    return fails(
+      "agent_with_items",
+      "A NanoBot's run as its agent brings no items, answers or services.",
+    );
+  if (!can) return fails("no_agent_runs", AGENT_RUNS_OFF);
+  // A page may carry instructions: what reads it has nothing private to give away.
+  const holds = Boolean(agent.connections?.length || agent.mcp.servers.length);
+  if (order.tools?.web && holds)
+    return fails("web_with_private", "A run that searches the web is given nothing private.");
+  return undefined;
+}
+
+/** What a run is and may call, as the CLI is held to it. */
+type Shape = {
+  /** Its own tools, by the CLI's names: each must be there. */
+  names: string[];
+  /** Whether the CLI may have a tool of this name. */
+  fits: (name: string) => boolean;
+  /** The MCP servers it may start. */
+  servers: string[];
+  /** The devpit MCP must be connected. */
+  devpit: boolean;
+  /** The conversation stays open after an answer, to be told once more. */
+  open: boolean;
+  /** It may call nothing at all. */
+  none?: boolean;
+};
+
+/** A run that reasons over what the cloud collected: its order's tools, or none. */
+function shapeOf(tools: ToolRun | undefined): Shape {
+  const names = tools?.names ?? [];
+  return {
+    names,
+    fits: (name) => names.includes(name),
+    servers: tools ? [RUN_SERVER] : [],
+    devpit: false,
+    open: tools !== undefined,
+    none: tools === undefined,
+  };
+}
+
+/** The ends of a run as its agent that bring what it wrote so far. */
+const PARTIAL_ENDS = new Set<string>(["cancelled", "timeout", "tokens", "no_answer"]);
+
+/** Of what a run writes, as much is kept as a partial may hold, and some to clean. */
+const keepEnd = (text: string) => text.slice(-2 * NANOBOT_PARTIAL_CHARS);
+
+/** The end of what a run wrote, as plain text that fits `partial`. */
+function partialOf(wrote: string | undefined): string | undefined {
+  if (!wrote) return undefined;
+  const plain = plainText(wrote, true).trim();
+  const end = plain.slice(-NANOBOT_PARTIAL_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
+  return end || undefined;
 }

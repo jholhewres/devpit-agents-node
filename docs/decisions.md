@@ -1694,3 +1694,17 @@ ADRs in `docs/adr/`. Newest last.
   - Nothing more is opened than before: with no such line, or a line read and the
     address still not given, it is refused as it was. With Claude Code the model
     thinks between the two, so the wait is rarely met outside tests.
+
+- 2026-12-13 · A NanoBot's run as its agent (`nanobots.agent`, cloud ADR-0017)
+  is a process of the category `nanobot`, which has no devpit tool: a run reads
+  outside content with nobody watching, so it may not save a memory, message or
+  start work on what that content says. It still connects to the devpit MCP,
+  which the cloud's run-scoped connection tokens and the node's relay key on.
+  - The operator's own CLI servers are never loaded in it (`loadCliServers` is
+    forced off): they are the operator's, not the agent's, and run unasked.
+  - A connection's write is refused in the node's relay for the category, not
+    sent to approvals: nobody is there to approve it, and a NanoBot only reads.
+  - At `tokens` it is stopped at once, unlike a run with tools that is told to
+    answer: its profile servers are not the node's, so no call can be held back.
+  - Its partial is the last 4,000 characters of the text it wrote, made plain;
+    it lives only in the run's memory until `nanobot.done`.
