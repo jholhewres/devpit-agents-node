@@ -29,6 +29,9 @@
   through.
 - A No to a prompt is told as what stopped the turn, with who gave it: you, or an
   agent.
+- `devpit-node diagnose on [MINUTES]` makes the log closer for a while (30
+  minutes when not given) without starting the service again, and it goes back
+  by itself. It never logs what was typed, shown or run.
 
 ## 0.3.2
 

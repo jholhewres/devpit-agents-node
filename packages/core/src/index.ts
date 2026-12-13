@@ -13,6 +13,7 @@ export * from "./config.ts";
 export * from "./connection.ts";
 export * from "./credentials.ts";
 export * from "./detect.ts";
+export * from "./diagnosis.ts";
 export * from "./exec.ts";
 export * from "./files.ts";
 export * from "./lane.ts";

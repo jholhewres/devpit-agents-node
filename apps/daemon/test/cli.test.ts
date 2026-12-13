@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveCloud } from "@devpit/node-core";
+import { Diagnosis, resolveCloud } from "@devpit/node-core";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { accountEnv, systemdUnit } from "../src/commands/service.ts";
@@ -687,6 +687,58 @@ describe("terminal", () => {
     expect(cli(["terminal", "input", "maybe"]).code).toBe(2);
     expect(cli(["terminal"]).code).toBe(2);
   });
+});
+
+describe("diagnose", () => {
+  test("the log is closer for the minutes asked, and the usual one again when told", () => {
+    expect(cli(["diagnose"]).out).toContain("The log is the usual one");
+    expect(cli(["diagnose", "on"]).out).toContain("closer for 30 more minutes");
+    expect(cli(["diagnose", "on", "1"]).out).toContain("closer for 1 more minute,");
+    expect(cli(["diagnose"]).out).toContain("closer for 1 more minute,");
+    expect(cli(["diagnose", "off"]).out).toContain("The log is the usual one");
+    for (const args of [
+      ["on", "0"],
+      ["on", "1441"],
+      ["on", "1e3"],
+      ["on", "-5"],
+      ["off", "5"],
+      ["maybe"],
+    ])
+      expect({ args, code: cli(["diagnose", ...args]).code }).toEqual({ args, code: 2 });
+    expect(cli(["diagnose"]).out).toContain("The log is the usual one");
+  });
+
+  test("a running node takes it up and goes back by itself, with no restart", async () => {
+    const node = Bun.spawn([process.execPath, main, "run", "--service"], {
+      env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    let log = "";
+    const reading = (async () => {
+      for await (const part of node.stderr) log += Buffer.from(part).toString();
+    })();
+    const logs = async (text: string) => {
+      for (let i = 0; i < 100 && !log.includes(text); i++) await Bun.sleep(100);
+      expect(log).toContain(text);
+    };
+    try {
+      await logs("not paired yet");
+      const diagnosis = new Diagnosis(join(home, "diagnosis.json"));
+      await diagnosis.start(0.05);
+      await logs("the log is closer for a while");
+      await logs("the log is the usual one again");
+      expect(await diagnosis.until()).toBeUndefined();
+      // One that says it goes on for longer than the command lets it counts for nothing.
+      const far = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+      await Bun.write(join(home, "diagnosis.json"), JSON.stringify({ until: far }));
+      expect(await diagnosis.until()).toBeUndefined();
+    } finally {
+      node.kill();
+      await node.exited;
+      await reading;
+    }
+  }, 30_000);
 });
 
 describe("mcp", () => {

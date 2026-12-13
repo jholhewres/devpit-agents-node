@@ -1,6 +1,7 @@
 import { NODE_ENVS, nodeEnv } from "@devpit/node-core";
 import { approvalsCommand } from "./commands/approvals.ts";
 import { configCommand } from "./commands/config.ts";
+import { diagnoseCommand } from "./commands/diagnose.ts";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
 import { mcpCommand } from "./commands/mcp.ts";
@@ -33,6 +34,9 @@ Commands:
   run [--debug]                      Run the node in the foreground
   status [--json]                    Paired, running and connected
   doctor                             Check everything the node needs, with how to fix it
+  diagnose [on [MINUTES]|off]        A closer log of what the sessions and the node do, for
+                                     a while (30 minutes), without restarting the service;
+                                     never what was typed, shown or run
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
   service <install|uninstall|status> Run the node as a service: your own (systemd --user),
@@ -81,6 +85,7 @@ const COMMANDS: Record<string, Command> = {
   run: runCommand,
   status: statusCommand,
   doctor: doctorCommand,
+  diagnose: diagnoseCommand,
   folders: foldersCommand,
   service: serviceCommand,
   secrets: secretsCommand,

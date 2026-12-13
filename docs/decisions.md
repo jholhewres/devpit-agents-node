@@ -1657,3 +1657,13 @@ ADRs in `docs/adr/`. Newest last.
     wheel, a drag, the focus and the terminal's own answers go through too.
   - A No to a prompt stops the turn with no hook. It is told as what stopped it,
     `code: refused`, by the operator from the web or by an agent.
+
+- **2026-12-12 — `devpit-node diagnose` turns the log closer for a while.**
+  To follow what sessions do on a computer in use without starting the service
+  again (that keeps the tmux sessions but loses a turn in progress).
+  - `diagnose on [MINUTES]` writes an end time (0600) that the running node reads
+    every two seconds: 30 minutes when not given, 24 hours at most, and a file that
+    says longer counts for nothing. It goes back by itself; `off` ends it at once.
+  - The closer log says each state change with a code for why, the keys the node
+    pressed, the hooks the CLI fired and how still a screen stood. Never what was
+    typed, shown or run.

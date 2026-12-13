@@ -3,6 +3,7 @@ import {
   type Credentials,
   cloudEndpoint,
   DevpitNode,
+  Diagnosis,
   isAlive,
   type Logger,
   loadCredentials,
@@ -39,15 +40,43 @@ async function pairing(
   }
 }
 
-/** Resolves once `until` holds for the stored pairing, or with undefined when aborted. */
+/** Says when the log turns closer, as `devpit-node diagnose` has it, and when it goes back. */
+class LogLevel {
+  private closer = false;
+  private readonly diagnosis: Diagnosis;
+
+  constructor(
+    path: string,
+    private readonly always: boolean,
+  ) {
+    this.diagnosis = new Diagnosis(path);
+  }
+
+  readonly get = () => (this.always || this.closer ? "debug" : "info");
+
+  async look(logger: Logger): Promise<void> {
+    const until = await this.diagnosis.until();
+    if (this.closer === (until !== undefined)) return;
+    this.closer = until !== undefined;
+    if (until) logger.info("the log is closer for a while", { until: until.toISOString() });
+    else logger.info("the log is the usual one again");
+  }
+}
+
+/**
+ * Resolves once `until` holds for the stored pairing, or with undefined when
+ * aborted. `look` is called each time it looks.
+ */
 async function watchPairing(
   ctx: CommandContext,
   logger: Logger,
   signal: AbortSignal,
   until: (found: Credentials | undefined) => boolean,
+  look: () => Promise<void>,
 ): Promise<{ found: Credentials | undefined } | undefined> {
   const said = {};
   while (!signal.aborted) {
+    await look();
     const found = await pairing(ctx, logger, said);
     if (until(found)) return { found };
     await new Promise<void>((resolve) => {
@@ -72,7 +101,10 @@ export const runCommand: Command = async (args, ctx) => {
       service: { type: "boolean", default: false },
     },
   });
-  const logger = streamLogger(undefined, values.debug ? "debug" : "info");
+  const level = new LogLevel(ctx.paths.diagnosis, values.debug);
+  const logger = streamLogger(undefined, level.get);
+  const look = () => level.look(logger);
+  await look();
   const ending = new AbortController();
   const end = () => ending.abort();
   process.once("SIGINT", end);
@@ -84,7 +116,7 @@ export const runCommand: Command = async (args, ctx) => {
     credentials = await pairing(ctx, logger, said);
     if (!credentials) {
       logger.info(`not paired yet; run: ${commandFor(ctx.nodeEnv)} pair`);
-      const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined);
+      const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined, look);
       credentials = paired?.found;
       if (!credentials) return 0;
     }
@@ -145,7 +177,7 @@ export const runCommand: Command = async (args, ctx) => {
 
   const { token } = credentials;
   // Unpaired or paired again, the node never goes on with a token that is no longer its own.
-  const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token);
+  const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token, look);
   if (!changed) logger.info("stopping");
   else if (values.service) logger.info("the pairing changed, starting again");
   else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");

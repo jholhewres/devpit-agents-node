@@ -26,14 +26,16 @@ const plain = (text: string) =>
       .join(""),
   );
 
-/** One line per event on stderr, for the user service's journal. */
+/**
+ * One line per event on stderr, for the user service's journal. `min` may be
+ * asked for at each line, for a node whose log turns closer while it runs.
+ */
 export function streamLogger(
   write: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
-  min: Level = "info",
+  min: Level | (() => Level) = "info",
 ): Logger {
-  const at = LEVELS.indexOf(min);
   const log = (level: Level) => (message: string, fields?: LogFields) => {
-    if (LEVELS.indexOf(level) < at) return;
+    if (LEVELS.indexOf(level) < LEVELS.indexOf(typeof min === "function" ? min() : min)) return;
     const extra = fields
       ? Object.entries(fields)
           .filter(([, v]) => v !== undefined)
