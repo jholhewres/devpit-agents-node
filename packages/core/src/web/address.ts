@@ -1,5 +1,5 @@
 import { BlockList, isIP } from "node:net";
-import { networkInterfaces } from "node:os";
+import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 
 /** An address of the web in a text; `withoutEnd` takes off what the sentence added. */
 export const ADDRESSES = /https?:\/\/[^\s"<>\\[\]]+/gi;
@@ -77,21 +77,32 @@ const SITE_BITS = 48;
  * and the address `outside` that the internet sees it at: its router's, which may
  * answer those inside as it does at the private one.
  */
-export function ownNetworks(outside?: string): BlockList {
+export function ownNetworks(
+  outside?: string,
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): BlockList {
   const own = new BlockList();
   const seen =
     outside && isIP(outside) === 6 && CARRY4.check(outside, "ipv6") ? carried(outside) : outside;
   const version = isIP(seen ?? "");
   if (seen && version === 4) own.addAddress(seen, "ipv4");
-  if (seen && version === 6 && !seen.includes("%")) own.addSubnet(seen, SITE_BITS, "ipv6");
-  for (const { address, cidr, family } of Object.values(networkInterfaces()).flatMap(
-    (i) => i ?? [],
-  )) {
-    const at = address.replace(/%.*$/, "");
-    if (family === "IPv6") own.addSubnet(at, SITE_BITS, "ipv6");
-    else own.addSubnet(at, Number(cidr?.split("/")[1] ?? 32), "ipv4");
+  if (seen && version === 6) addSite(own, seen);
+  // The loopback's too: a public address may be put on it, and lead to this computer.
+  for (const { address, cidr, family } of Object.values(interfaces).flatMap((i) => i ?? [])) {
+    if (family === "IPv6") addSite(own, address.replace(/%.*$/, ""));
+    else own.addSubnet(address, Number(cidr?.split("/")[1] ?? 32), "ipv4");
   }
   return own;
+}
+
+/**
+ * The site of a public IPv6 address. Of any other there is none to keep: no
+ * page is at it, and a site around `::1` or `::` would hold `::ffff:0:0/96`,
+ * which is every IPv4 address, as a BlockList checks IPv4 against IPv6 rules.
+ */
+function addSite(own: BlockList, address: string): void {
+  if (isIP(address) === 6 && !address.includes("%") && OPEN6.check(address, "ipv6"))
+    own.addSubnet(address, SITE_BITS, "ipv6");
 }
 
 /**

@@ -1667,3 +1667,19 @@ ADRs in `docs/adr/`. Newest last.
   - The closer log says each state change with a code for why, the keys the node
     pressed, the hooks the CLI fired and how still a screen stood. Never what was
     typed, shown or run.
+
+- **2026-12-12 — A computer's own networks never hold the IPv4 internet.**
+  A BlockList checks an IPv4 address against IPv6 rules too, by its mapped form
+  (`::ffff:a.b.c.d`). The site (/48) kept around each IPv6 address of the computer
+  made `::/48` of the loopback `::1`, which holds `::ffff:0:0/96`: on a computer
+  with `::1`, which is most, every IPv4 page counted as its own and a NanoBot
+  opened none. Tests passed on a computer with no `::1` and failed in CI.
+  - A site is kept only around a public IPv6 address (`2000::/3`), of an
+    interface or the one the cloud sees the node at. No page is at any other, so
+    nothing was lost by it.
+  - The loopback's addresses still count: a public address may be put on it (one
+    is on the computer this was written on), and a page there would be this
+    computer. Leaving out the interfaces the system calls internal was asked for
+    and not done, for that reason.
+  - The site stays a /48, not the interface's own /64: the rest of an operator's
+    site is as much theirs.
