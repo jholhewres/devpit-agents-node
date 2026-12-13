@@ -1,7 +1,7 @@
 import { type NanobotOutcome, type NanobotStart, nanobotOutcome } from "@devpit/protocol";
 import { z } from "zod";
-import { flatten, markData, markRelayed } from "../mcp/data.ts";
-import { safeField, safeText } from "../web/links.ts";
+import { markData, markRelayed } from "../mcp/data.ts";
+import { LINK_FIELD, linkField, plainText } from "../web/links.ts";
 
 const MAX_TEXT = 2000;
 const MAX_ITEMS = 50;
@@ -110,6 +110,11 @@ ${
 ${fields.map(({ name, about }) => `  - "${name}": ${about}`).join("\n")}`
     : '- "items": always [].'
 }
+- Every value is plain text, with no Markdown, no HTML and no address${
+    fields.some(({ name }) => name === LINK_FIELD)
+      ? `, but "${LINK_FIELD}": one address you were given, written exactly as it was given`
+      : ""
+  }.
 - When nothing is worth telling: ${JSON.stringify({ kind: "result", summary: "", items: [] })}${
     tools?.web
       ? `
@@ -174,18 +179,32 @@ const answered = z.discriminatedUnion("kind", [
   }),
 ]);
 
+/** How a run's answer is read. */
+export type Reading = {
+  /** The address the run was given, as it was given; without it a field `link` is always "". */
+  link?: (address: string) => string | undefined;
+  /** A run on the web: there is nobody to ask. */
+  web?: boolean;
+  /** Hears of each address left out of a text, or of a `link` that was not given. */
+  taken?: () => void;
+};
+
 /**
  * A run's outcome from what the model wrote, held to the fields asked for; or
- * what is wrong with it, in words that quote none of it. With `saw` it is a run
- * on the web: an address that run did not see is left out, and it asks nothing.
+ * what is wrong with it, in words that quote none of it. Every text in it is
+ * plain text, and an address is only in a field `link`, as the run was given it.
  */
 export function readOutcome(
   text: string,
   fields: NanobotStart["fields"],
-  saw?: (address: string) => boolean,
+  { link, web = false, taken }: Reading = {},
 ): { outcome: NanobotOutcome } | { wrong: string } {
   // Cut first: what a model writes may be long, and each of its addresses is looked up.
   const cut = (value: string) => value.slice(0, MAX_TEXT);
+  // And after, as a blank after a scheme makes a text longer. A cut may end a word where it
+  // reads as an address (a mail's name before its `@`): what is left is cleaned again.
+  const fits = (value: string, lines: boolean, most = MAX_TEXT) =>
+    plainText(value.slice(0, most).replace(/[\uD800-\uDBFF]$/, ""), lines);
   let data: unknown;
   try {
     // Some models fence the object, or say a word before it.
@@ -197,11 +216,11 @@ export function readOutcome(
   if (!said.success)
     return { wrong: 'it is neither a "result" nor an "ask" as they were described' };
   if (said.data.kind === "ask") {
-    if (saw) return { wrong: "it asks, and there is nobody to answer" };
-    const question = said.data.question.trim().slice(0, MAX_TEXT);
+    if (web) return { wrong: "it asks, and there is nobody to answer" };
+    const question = fits(plainText(cut(said.data.question), true, taken), true);
     if (!question) return { wrong: "it asks nothing" };
     const options = (said.data.options ?? [])
-      .map((option) => flatten(option).slice(0, 120).trim())
+      .map((option) => fits(plainText(cut(option), false, taken), false, 120))
       .filter(Boolean);
     return checked({
       kind: "ask",
@@ -216,11 +235,19 @@ export function readOutcome(
     return { wrong: `an item has a field other than ${names.join(", ")}` };
   return checked({
     kind: "result",
-    summary: safeText(cut((said.data.summary ?? "").trim()), saw),
+    summary: fits(plainText(cut(said.data.summary ?? ""), true, taken), true),
     items: items
       .map((item) =>
         Object.fromEntries(
-          names.map((name) => [name, safeField(cut(String(item[name] ?? "")), saw)]),
+          names.map((name) => {
+            const written = cut(String(item[name] ?? ""));
+            if (name !== LINK_FIELD) return [name, fits(plainText(written, false, taken), false)];
+            // An address is never cut: written as its URL, it may be longer than given.
+            const address = linkField(written, link);
+            const whole = address.length <= MAX_TEXT ? address : "";
+            if (!whole && written.trim()) taken?.();
+            return [name, whole];
+          }),
         ),
       )
       .filter((item) => Object.values(item).some(Boolean)),

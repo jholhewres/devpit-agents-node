@@ -23,6 +23,7 @@ import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { childEnv } from "./turns.ts";
+import { Given, textsIn } from "./web/links.ts";
 
 const MAX_WAITING = 20;
 const RUN_MS = 10 * 60_000;
@@ -59,10 +60,20 @@ type Run = {
   stopped?: "cancelled" | Stopped;
   /** What it may call, when its order brings tools. */
   tools?: ToolRun;
+  /** The addresses it was given: only these may be in its outcome. */
+  given?: Given;
 };
 
 /** The same order sent again is the same work; with one more answer it goes further. */
 const keyOf = (order: NanobotStart) => `${order.runId} ${order.answers.length}`;
+
+/** The addresses an order gives its run: in its instruction, its items and its answers. */
+function givenBy(order: NanobotStart): Given {
+  const given = new Given();
+  for (const text of [order.instruction, ...textsIn(order.items), ...textsIn(order.answers)])
+    given.addIn(text);
+  return given;
+}
 
 /**
  * NanoBots' runs: the cloud collected the items, and a CLI process that has
@@ -143,10 +154,12 @@ export class Nanobots {
     this.log.info("nanobot started", { runId: order.runId, nanobotId: order.nanobot.id });
     const { web = false, services } = order.tools ?? {};
     const limits = { ...NANOBOT_LIMITS, ...order.limits };
+    run.given = givenBy(order);
     if (web || services)
       run.tools = new ToolRun({
         web,
         job: order.instruction,
+        given: run.given,
         limits,
         onStuck: () => this.stop(run, "no_answer"),
         onRefused: (why, fields) =>
@@ -220,16 +233,28 @@ export class Nanobots {
       promptPath,
       ...(tools ? { tools: { names: tools.names, settingsPath } } : {}),
     });
-    const saw = tools?.web ? (address: string) => tools.saw(address) : undefined;
+    let taken = 0;
+    const reading = {
+      link: (address: string) => (tools ? tools.link(address) : run.given?.get(address)),
+      web: tools?.web ?? false,
+      taken: () => taken++,
+    };
     let usage: StreamResult["usage"];
     let outcome: NanobotOutcome | undefined;
     let wrong: string | undefined;
     let attempt = 0;
     /** Takes what the CLI answered; what to say to it when that could not be used. */
     const judge = (result: StreamResult): string | undefined => {
-      const read = readOutcome(result.result ?? "", order.fields, saw);
+      taken = 0;
+      const read = readOutcome(result.result ?? "", order.fields, reading);
       if ("outcome" in read) {
         outcome = read.outcome;
+        // How many, never which: they are what the model wrote.
+        if (taken)
+          this.log.info("took addresses out of a nanobot's answer", {
+            runId: order.runId,
+            count: taken,
+          });
         return undefined;
       }
       wrong = read.wrong;

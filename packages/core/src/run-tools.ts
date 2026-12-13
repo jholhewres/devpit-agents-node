@@ -7,7 +7,8 @@ import { type ConnectionAnswer, ConnectionRelay, goesAnywhere } from "./mcp/conn
 import { markData } from "./mcp/data.ts";
 import { bearerOf, rpcError, rpcRequest, rpcResult, rpcWelcome } from "./mcp/rpc.ts";
 import type { McpServer } from "./mcp/server.ts";
-import { ADDRESSES, withoutEnd } from "./web/address.ts";
+import { withoutEnd } from "./web/address.ts";
+import { Asked, Given, plain, sameAddress, textsIn } from "./web/links.ts";
 import { openPage, type Page, PageError, type PageOptions } from "./web/page.ts";
 
 /** The one MCP server a run has: the node, with the tools its order brings. */
@@ -23,8 +24,6 @@ const OPENED = "web_open";
  * 50,000 to disk (measured with 2.1.346), and the model has no tool to read it there.
  */
 const ANSWER_TEXT = 40_000;
-/** Longer than any address there is use for. */
-const MAX_ADDRESS = 2000;
 /** Refusals of one run that are logged: it may go on asking. */
 const MAX_LOGGED = 10;
 const MAX_ABOUT = 4000;
@@ -59,23 +58,9 @@ const said = (text: string, isError = false): Answered => ({
   isError,
 });
 
-/**
- * One address whatever its scheme, its fragment or a slash at its end; none when
- * it is no address, or has a user in it, for which one is easily taken.
- */
-function plain(address: string): string | undefined {
-  const given = /^www\./i.test(address) ? `https://${address}` : address;
-  if (given.length > MAX_ADDRESS || !URL.canParse(given)) return undefined;
-  const { host, pathname, search, username, password } = new URL(given);
-  if (!host || username || password) return undefined;
-  let end = pathname.length;
-  while (end > 0 && pathname[end - 1] === "/") end--;
-  return `${host}${pathname.slice(0, end)}${search}`;
-}
-
-/** A page or a site as an operator writes it, `example.com/news`; not where a mail goes. */
+/** A page or a site as an operator writes it, `example.com/news`; not where a mail goes, nor who it goes to. */
 const NAMED =
-  /(?<![\p{L}\p{N}@.-])(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:\/[^\s"<>\\[\]]*)?/gu;
+  /(?<![\p{L}\p{N}@.-])(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?![\p{L}\p{N}._%+-]*@)(?:\/[^\s"<>\\[\]]*)?/gu;
 const siteOf = (address: string) => new URL(address).hostname.replace(/^www\./, "");
 
 /** What one run may call, what it called and the addresses it saw. */
@@ -90,12 +75,14 @@ export class ToolRun {
   private readonly spent = new Map<string, number>();
   private readonly searches = new Set<string>();
   /** The addresses it was given, each as it was first written: these may be opened. */
-  private readonly seen = new Map<string, string>();
+  private readonly seen: Given;
   /**
    * Of the sites the job names, those on pages whose address the model put
    * together: it may tell of them, but what it put there could be in them.
    */
-  private readonly shown = new Set<string>();
+  private readonly shown = new Given();
+  /** The sites named in what it sent to a service, in any of its calls. */
+  private readonly asked = new Asked();
   private readonly closing = new AbortController();
   private readonly lanes: Promise<unknown>[] = Array(PAGES_AT_ONCE).fill(Promise.resolve());
   private readonly sites = new Set<string>();
@@ -109,6 +96,8 @@ export class ToolRun {
       web: boolean;
       /** The operator's words: the sites they name may be opened. */
       job: string;
+      /** The addresses its order gave it, in its items and answers too. */
+      given?: Given;
       limits: NanobotLimits;
       /** It goes on calling after a limit. */
       onStuck: () => void;
@@ -116,11 +105,12 @@ export class ToolRun {
       onRefused: (why: string, fields?: Record<string, string>) => void;
     },
   ) {
-    this.see(options.job);
+    this.seen = options.given ?? new Given();
+    this.seen.addIn(options.job);
     for (const [written] of options.job.matchAll(NAMED)) {
       const address = `https://${withoutEnd(written)}`;
       if (!URL.canParse(address)) continue;
-      this.give(address);
+      this.seen.add(address);
       this.sites.add(siteOf(address));
     }
   }
@@ -202,27 +192,23 @@ export class ToolRun {
   searched(id: string, ok: boolean, found?: string[]): boolean {
     if (!this.searches.delete(id)) return !ok;
     this.count(SEARCHED, ok);
-    for (const address of found ?? []) this.give(address);
+    for (const address of found ?? []) this.seen.add(address);
     return !ok || found !== undefined;
   }
 
-  private give(address: string): void {
-    const key = plain(address);
-    if (key && !this.seen.has(key)) this.seen.set(key, address);
+  /** The address the run may tell of, as it was given it; none when it was not. */
+  link(address: string): string | undefined {
+    return this.seen.get(address) ?? this.shown.get(address);
   }
 
-  /** Takes note of every address in a text that the model had no part in. */
-  private see(text: string): void {
-    for (const [written] of text.matchAll(ADDRESSES)) {
-      this.give(written);
-      this.give(withoutEnd(written));
+  /** Takes note of the addresses in a service's answer, but of none on a site any of its calls named. */
+  heard(answer: Answered, args: Record<string, unknown>): void {
+    this.asked.add(textsIn(args).join("\n"));
+    for (const part of answer.content) {
+      const { type, text } = Object(part) as Record<string, unknown>;
+      if (type === "text" && typeof text === "string")
+        this.seen.addIn(text, (address) => this.asked.names(address));
     }
-  }
-
-  /** Whether the run was given this address, and may tell of it. */
-  saw(address: string): boolean {
-    const key = plain(address);
-    return key !== undefined && (this.seen.has(key) || this.shown.has(key));
   }
 
   private named(address: string): boolean {
@@ -256,7 +242,7 @@ export class ToolRun {
     if (typeof url !== "string" || !URL.canParse(url))
       return said("Give the page's whole address as `url`.", true);
     // As it was given, not as the model writes it: the slashes at its end could tell something too.
-    const given = this.seen.get(plain(url) ?? "");
+    const given = this.seen.get(url);
     if (!given && !this.named(url)) {
       this.refused("a page whose address nothing gave it");
       return said(
@@ -265,7 +251,12 @@ export class ToolRun {
       );
     }
     // What the model put in an address stays on the sites the operator named.
-    const mayGo = (to: string) => this.named(to) || this.seen.has(plain(to) ?? "");
+    const mayGo = (to: string) => {
+      const original = this.seen.get(to);
+      const may = this.named(to) || (original !== undefined && sameAddress(original, to));
+      if (!may) this.refused("a redirect off the sites the job names");
+      return may;
+    };
     const lane = this.pages++ % this.lanes.length;
     const page = (this.lanes[lane] as Promise<unknown>).then(() =>
       read(given ?? new URL(url).href, { signal: this.signal, ...(given ? {} : { mayGo }) }),
@@ -275,11 +266,9 @@ export class ToolRun {
       const found = await page;
       const addresses = [found.url, ...found.links.map((link) => link.url)];
       if (given) {
-        for (const address of addresses) this.give(address);
-        this.see(`${found.title} ${found.text}`);
-      } else
-        for (const address of addresses)
-          if (this.named(address)) this.shown.add(plain(address) as string);
+        for (const address of addresses) this.seen.add(address);
+        this.seen.addIn(`${found.title} ${found.text}`);
+      } else for (const address of addresses) if (this.named(address)) this.shown.add(address);
       return said(markData(pageText(found).slice(0, ANSWER_TEXT), "web:page"));
     } catch (error) {
       if (error instanceof PageError && error.closed)
@@ -423,7 +412,11 @@ export class RunTools {
       name,
       ...(description ? { description: description.slice(0, MAX_ABOUT) } : {}),
       inputSchema,
-      call: async (args) => answered(await ask("tools/call", { name, arguments: args })),
+      call: async (args) => {
+        const answer = answered(await ask("tools/call", { name, arguments: args }));
+        run.heard(answer, args);
+        return answer;
+      },
     }));
   }
 
