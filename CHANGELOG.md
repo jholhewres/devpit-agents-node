@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
 - With a cloud that keeps the agents' memory, the node keeps none of its own:
   the `memory_*` tools go to the cloud, which also keeps a session's finished
