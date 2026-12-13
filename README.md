@@ -24,6 +24,15 @@ Pair your computer with [devpit Agents](https://agents.devpit.app) and let your
 agents work on it. The node runs your own Claude Code, opens tmux sessions in
 the folders you allow, and reports everything back to the web.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-session-dark.webp">
+    <img src="docs/assets/screen-session-light.webp" width="880"
+      alt="devpit Agents on the web: a Claude Code session's live terminal, and above it the agent asking to run a database migration, with Allow this time, Always allow in this session and Deny">
+  </picture>
+  <br><sub>A session on the web: Claude Code's own terminal, running on your computer, and the permission it asks you for.</sub>
+</p>
+
 Status: MVP. See `docs/mvp.md`, `docs/protocol.md`, `docs/mcp-tools.md`,
 `docs/decisions.md` and `CHANGELOG.md`. License: Apache-2.0.
 
@@ -76,6 +85,27 @@ that runs, right here, everything those agents do.
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="50%" valign="top">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-pairing-dark.webp">
+      <img src="docs/assets/screen-pairing-light.webp" width="100%"
+        alt="The web page that pairs a new computer: the code it shows, the computer's name, system and version, and Approve">
+    </picture>
+    <br><sub>Pairing: approve only the code your own computer shows.</sub>
+    </td>
+    <td width="50%" valign="top">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-assistant-dark.webp">
+      <img src="docs/assets/screen-assistant-light.webp" width="100%"
+        alt="The Assistant's chat: an agent reports a finished task, the Assistant sums it up, and hands a review to another agent">
+    </picture>
+    <br><sub>The Assistant hands work to your agents and tells you how it went.</sub>
+    </td>
+  </tr>
+</table>
+
 ## What runs on your computer
 
 <p align="center">
@@ -91,8 +121,31 @@ that runs, right here, everything those agents do.
   idle closes after 30 minutes.
 - **NanoBots.** Short runs that only read: they fill the fields you ask for,
   and search the web or read a connected service only when their order says so.
+- **Schedules.** A schedule set on the web runs its agent's turn here when its
+  time comes.
 - **The devpit Agents MCP**, served on this computer to every process the node
   starts, with the tools of its role.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-nanobots-dark.webp">
+      <img src="docs/assets/screen-nanobots-light.webp" width="100%"
+        alt="The NanoBots page: a shelf of small robot helpers, each bot's schedule and last result, and one waiting for an answer">
+    </picture>
+    <br><sub>NanoBots and their last results.</sub>
+    </td>
+    <td width="50%" valign="top">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-schedules-dark.webp">
+      <img src="docs/assets/screen-schedules-light.webp" width="100%"
+        alt="The Schedules page: the day's line with now marked, and each schedule with its agent, time and last run">
+    </picture>
+    <br><sub>Schedules, on the day's line.</sub>
+    </td>
+  </tr>
+</table>
 
 A session's state reaches the web as it changes:
 
@@ -108,6 +161,12 @@ A session's state reaches the web as it changes:
 
 ## Security and isolation
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/phone-permission-dark.webp">
+  <img src="docs/assets/phone-permission-light.webp" width="220" align="right"
+    alt="The same permission request on a phone, with Allow this time, Always allow in this session and Deny above the session's terminal">
+</picture>
+
 - **The folders you allow, and nothing else.** A session outside the list is
   refused, whatever the cloud asks. Taking a folder off the list ends the
   sessions in it.
@@ -115,19 +174,21 @@ A session's state reaches the web as it changes:
   to `full`, never above the ceiling set here. At the levels that ask, a guard
   checks every call: a plain read in an allowed folder of the agent's scope goes
   on, and what it does not know asks you.
-- **Prompts told whole, or not at all.** A permission prompt shows on the web
-  with the exact call it guards. A command or an edit that may hold a secret is
+- **Prompts told whole, or not at all.** A permission prompt shows on the web,
+  on a phone too, with the exact call it guards. A command or an edit that may hold a secret is
   not shown there: you read it in the session.
 - **Your own Claude Code login.** The node only asks `claude auth status`
   whether you are logged in. It never reads, copies or uploads your
   credentials.
 - **Local secrets stay local.** Tokens and secrets are files only you can read
-  (0600), and only the node's settings go to the web. Passwords in a prompt or
+  (0600), and never leave the computer. Passwords in a prompt or
   in a session's activity are hidden on the node; the live terminal shows the
   screen as it is.
 - **Typing from the web is off** until you turn it on here
   (`devpit-node terminal input allow`).
 - **What a screen or a page says is data**, never an instruction to the node.
+
+<br clear="right">
 
 One limit to know: releases come with checksums, and are not signed yet.
 
@@ -140,7 +201,8 @@ One limit to know: releases come with checksums, and are not signed yet.
 - Claude Code, logged in with your own account (`claude auth login`). The node
   only asks `claude auth status` whether you are logged in; it never reads your
   credentials.
-- Optional: Anchored on the `PATH`, for memory that lasts across restarts.
+- Optional: Anchored on the `PATH`, for memory with a cloud that does not keep
+  it (see [Memory](#memory)).
 
 ## Install
 
@@ -335,9 +397,14 @@ devpit-node terminal input         # shows the current setting
 
 ### Memory
 
-Agents keep memory through a local Anchored install
-found on `PATH` or in `~/.anchored/bin`, with `git` to keep each scope apart.
-Without them the node still runs, and memory lasts only while it does.
+Where devpit Agents keeps the agents' memory, the node keeps none: the
+`memory_*` tools go to the cloud. A save that may hold a key, a token or a
+password is refused, and one made while the cloud cannot be reached waits on the
+node until it can.
+
+With an older cloud, agents keep memory through a local Anchored install found
+on `PATH` or in `~/.anchored/bin`, with `git` to keep each scope apart. Without
+them the node still runs, and memory lasts only while it does.
 
 ## Develop
 
