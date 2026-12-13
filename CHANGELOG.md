@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The node no longer runs Anchored or keeps any memory of its own: devpit Agents
+  keeps what your agents remember, as it has since 0.3.4. One process fewer on
+  your computer (Anchored took about 0.4 s to start and up to 900 MB while it
+  searched), and nothing more to install for memory. With a devpit Agents from
+  before 0.3.4, the `memory_*` tools say they need an update, and nothing is
+  saved or looked up. The memory an older node kept stays on disk, untouched, in
+  `~/.devpit-node/memory`; `devpit-node doctor` no longer has a memory check,
+  and the `anchored` setting in `config.json` is ignored.
+
 ## 0.3.5
 
 - A NanoBot can run as the agent it belongs to: with that agent's prompt and MCP
