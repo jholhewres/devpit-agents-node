@@ -43,11 +43,13 @@ if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + "
 const settingsPath = argv[argv.indexOf("--settings") + 1];
 const settings = settingsPath ? await Bun.file(settingsPath).json() : { hooks: {} };
 const transcript = process.env.FAKE_TRANSCRIPT ?? "";
+/** The mode its person switched it to, told by every hook of the main conversation. */
+let mode;
 async function hook(event, extra = {}) {
   const command = settings.hooks?.[event]?.[0]?.hooks?.[0]?.command;
   if (!command) return;
   const proc = Bun.spawn(["sh", "-c", command], {
-    stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: event, session_id: "x", transcript_path: transcript, ...extra })),
+    stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: event, session_id: "x", transcript_path: transcript, ...(mode ? { permission_mode: mode } : {}), ...extra })),
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -185,6 +187,8 @@ let paste = null;
 async function handle(text) {
   console.log("GOT<<" + text + ">>");
   // process.exit drops writes still queued: a long answer would lose its end.
+  const switched = /please-mode (\\w+)/.exec(text)?.[1];
+  if (switched) { mode = switched; await hook("UserPromptSubmit"); }
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
   if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }

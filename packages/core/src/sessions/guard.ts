@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type { PermissionLevel } from "@devpit/protocol";
 import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
 import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
+import { above, asLevel, switched } from "./levels.ts";
 import { secretGlob, secretName, secretWithin } from "./secret-names.ts";
 
 /**
@@ -536,15 +537,47 @@ export function guard(input: GuardInput): GuardDecision | undefined {
 /** A tool's name for a reason line: short, with no control character. */
 const summary = (tool: string) => tool.replace(/[^\w.:-]/g, "").slice(0, 64) || "this";
 
-/** The folders the node keeps for a session's guard, in a file of its own; none when it cannot be read. */
-function foldersIn(path: string): string[] {
+/** What the node keeps for a session's guard, in a file of its own. */
+type Kept = {
+  folders: string[];
+  /** The level the session is at now, and the highest one this node allows. */
+  level?: PermissionLevel | undefined;
+  ceiling?: PermissionLevel | undefined;
+};
+
+/** Nothing when it cannot be read: the guard then knows the session's folder and first level alone. */
+function keptIn(path: string): Kept {
   try {
-    const { folders } = JSON.parse(readFileSync(path, "utf8")) as { folders?: unknown };
-    if (!Array.isArray(folders)) return [];
-    return folders.filter((f): f is string => typeof f === "string" && isAbsolute(f) && f !== "/");
+    const kept = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const folders = Array.isArray(kept.folders) ? kept.folders : [];
+    return {
+      folders: folders.filter(
+        (f): f is string => typeof f === "string" && isAbsolute(f) && f !== "/",
+      ),
+      level: asLevel(kept.level),
+      ceiling: asLevel(kept.ceiling),
+    };
   } catch {
-    return [];
+    return { folders: [] };
   }
+}
+
+/**
+ * The level a call is judged at. The operator may switch the CLI's mode while
+ * the session runs, and each call says the mode it runs in. A subagent's call
+ * says its own, which a repository's file may name: it counts for nothing.
+ */
+function levelOf(
+  started: PermissionLevel,
+  kept: Kept,
+  body: { permission_mode?: unknown; agent_id?: unknown },
+): PermissionLevel {
+  const { ceiling } = kept;
+  if (!ceiling || started === "read-only") return started;
+  const level = kept.level && kept.level !== "read-only" ? kept.level : started;
+  const now = above(level, ceiling) ? ceiling : level;
+  if (body.agent_id !== undefined) return now;
+  return switched(now, body.permission_mode, ceiling) ?? now;
 }
 
 /**
@@ -566,14 +599,17 @@ export function guardHook(
       tool_name?: unknown;
       tool_input?: unknown;
       cwd?: unknown;
+      permission_mode?: unknown;
+      agent_id?: unknown;
     };
     const known = GUARDED.find((l) => l === level);
     const root = isAbsolute(folder) ? tryCanonical(folder) : undefined;
     if (!known || !root || typeof body.tool_name !== "string") throw new Error("unreadable");
+    const kept = file === undefined ? { folders: [] } : keptIn(file);
     decided = guard({
-      level: known,
+      level: levelOf(known, kept, body),
       folder: root,
-      folders: file === undefined ? [] : foldersIn(file),
+      folders: kept.folders,
       tool: body.tool_name,
       toolInput:
         body.tool_input && typeof body.tool_input === "object"

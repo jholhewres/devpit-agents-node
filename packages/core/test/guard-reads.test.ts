@@ -290,4 +290,61 @@ describe("the guard's hook", () => {
     }
     expect(asked([`--folders=${file}`], join(own, "README.md"))).toBeUndefined();
   });
+
+  /** What the guard says of a command and of an edit in the session's folder; `cli` is the CLI's own word. */
+  const judged = async (
+    started: PermissionLevel,
+    kept: Record<string, unknown>,
+    call: Record<string, unknown>,
+  ) => {
+    const file = join(own, "..", "kept.json");
+    await writeFile(file, JSON.stringify({ folders: [own], ...kept }));
+    const say = (tool_name: string, tool_input: Record<string, unknown>) =>
+      guardHook(started, own, JSON.stringify({ tool_name, tool_input, cwd: own, ...call }), [
+        `--folders=${file}`,
+      ])?.hookSpecificOutput.permissionDecision ?? "cli";
+    return [
+      say("Bash", { command: "touch a.txt" }),
+      say("Write", { file_path: join(own, "a.txt") }),
+    ].join(" ");
+  };
+
+  test("follows the mode the operator switched the session to, up to the node's ceiling", async () => {
+    const at = (permission_mode: string, ceiling: string, started: PermissionLevel = "ask") =>
+      judged(started, { ceiling }, { permission_mode });
+    expect(await at("default", "auto")).toBe("ask ask");
+    expect(await at("acceptEdits", "auto")).toBe("ask cli");
+    expect(await at("auto", "auto")).toBe("cli cli");
+    expect(await at("auto", "full")).toBe("cli cli");
+    expect(await at("auto", "default")).toBe("ask cli");
+    expect(await at("auto", "ask")).toBe("ask ask");
+    // And down again.
+    expect(await at("default", "auto", "default")).toBe("ask ask");
+    expect(
+      await judged("ask", { level: "auto", ceiling: "auto" }, { permission_mode: "default" }),
+    ).toBe("ask ask");
+  });
+
+  test("abuse case: nothing but the operator's switch, within a known ceiling, has it ask less", async () => {
+    const auto = { permission_mode: "auto" };
+    // No ceiling the node wrote down.
+    expect(await judged("ask", {}, auto)).toBe("ask ask");
+    expect(await judged("ask", { level: "auto" }, auto)).toBe("ask ask");
+    expect(await judged("ask", { ceiling: "root" }, auto)).toBe("ask ask");
+    // A mode no session is switched to, or the node does not know.
+    for (const permission_mode of ["bypassPermissions", "dontAsk", "plan", "toString", 3, ["auto"]])
+      expect({
+        permission_mode,
+        judged: await judged("ask", { ceiling: "full" }, { permission_mode }),
+      }).toEqual({ permission_mode, judged: "ask ask" });
+    // A subagent's own mode, which a file of the repository names.
+    const sub = { ...auto, agent_id: "a1" };
+    expect(await judged("ask", { ceiling: "full" }, sub)).toBe("ask ask");
+    expect(await judged("ask", { level: "ask", ceiling: "full" }, sub)).toBe("ask ask");
+    expect(await judged("ask", { level: "auto", ceiling: "default" }, sub)).toBe("ask cli");
+    // It goes as far as the session itself.
+    expect(await judged("ask", { level: "auto", ceiling: "auto" }, sub)).toBe("cli cli");
+    // An agent that only reads goes on only reading.
+    expect(await judged("read-only", { level: "auto", ceiling: "full" }, auto)).toBe("ask deny");
+  });
 });

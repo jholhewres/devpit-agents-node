@@ -818,6 +818,59 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "2", 10_000);
     }, 40_000);
 
+    /** What the node keeps of s1: its record, and what its guard goes by. */
+    const kept = async () => {
+      const dir = join(root, "node", "sessions", "s1");
+      const { level } = await Bun.file(join(dir, "meta.json")).json();
+      const guard = await Bun.file(join(dir, "folders.json")).json();
+      return { level, guard: guard.level, ceiling: guard.ceiling };
+    };
+    const levels = () => cloud.messages("session.state").map((m) => m.permission);
+
+    test("yes_auto puts the session at the level it grants: told, kept, and what its guard holds", async () => {
+      sessionEnv.FAKE_PERMISSION = "edit";
+      cloud.send(start({ brief: "please-permission", permission: "ask" }));
+      const ask = await asked();
+      expect(new Set(levels())).toEqual(new Set(["ask"]));
+      expect(await kept()).toEqual({ level: "ask", guard: "ask", ceiling: "default" });
+      cloud.send(answer(ask.id, "yes_auto"));
+      await cloud.waitFor("session.state", (m) => m.permission === "default", 10_000);
+      await eventually(
+        async () =>
+          JSON.stringify(await kept()) ===
+          JSON.stringify({ level: "default", guard: "default", ceiling: "default" }),
+        5000,
+      );
+      await cloud.waitFor("session.state", (m) => m.state === "idle", 10_000);
+      expect(levels().at(-1)).toBe("default");
+    }, 40_000);
+
+    test("a switch at the terminal is told at the CLI's next hook, never past the ceiling", async () => {
+      const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+      await policy.set({ default: "default", ceiling: "auto" });
+      const say = (text: string) =>
+        cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
+      cloud.send(start({ brief: "hello", permission: "ask" }));
+      await cloud.waitFor("session.state", (m) => m.state === "idle", 10_000);
+      say("please-mode auto");
+      await cloud.waitFor("session.state", (m) => m.permission === "auto", 10_000);
+      say("please-mode default");
+      await until(() => levels().at(-1) === "ask", 10_000);
+      await policy.set({ default: "default", ceiling: "default" });
+      await eventually(async () => (await kept()).ceiling === "default", 15_000);
+      say("please-mode auto");
+      await until(() => levels().at(-1) === "default", 10_000);
+      say("please-mode bypassPermissions");
+      await sleep(1500);
+      expect(levels().at(-1)).toBe("default");
+      await eventually(
+        async () =>
+          JSON.stringify(await kept()) ===
+          JSON.stringify({ level: "default", guard: "default", ceiling: "default" }),
+        5000,
+      );
+    }, 60_000);
+
     test("abuse case: a choice not offered, an answer not from the operator, and a stale ask are refused", async () => {
       cloud.send(start({ brief: "please-permission" }));
       const first = await asked();

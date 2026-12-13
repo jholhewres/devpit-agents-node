@@ -1,6 +1,9 @@
 import { type PermissionLevel, permissionLevel } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
+import { above } from "./levels.ts";
+
+export { above } from "./levels.ts";
 
 /** The CLI permission mode each level runs in. */
 export const CLI_MODE: Record<PermissionLevel, string> = {
@@ -10,18 +13,6 @@ export const CLI_MODE: Record<PermissionLevel, string> = {
   auto: "auto",
   full: "bypassPermissions",
 };
-
-const RANK: Record<PermissionLevel, number> = {
-  "read-only": 0,
-  ask: 1,
-  default: 2,
-  auto: 3,
-  full: 4,
-};
-
-/** Whether `level` goes past `ceiling`. */
-export const above = (level: PermissionLevel, ceiling: PermissionLevel) =>
-  RANK[level] > RANK[ceiling];
 
 export type Permissions = { default: PermissionLevel; ceiling: PermissionLevel };
 

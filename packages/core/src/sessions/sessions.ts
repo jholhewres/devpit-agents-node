@@ -78,6 +78,7 @@ import {
 } from "./close.ts";
 import { type ClosedSessions, conversationIn } from "./closed.ts";
 import { GUARDED, guard } from "./guard.ts";
+import { switched } from "./levels.ts";
 import {
   above,
   CLI_MODE,
@@ -805,7 +806,7 @@ export class Sessions {
       const now = late ?? last;
       const live = this.live.get(id) as Live;
       // The allow-list may have changed while no node ran.
-      await this.tellFolders(live);
+      await this.tellGuard(live);
       if (late) live.background = late.background;
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, now.question);
@@ -968,30 +969,33 @@ export class Sessions {
   private async endDisallowed(): Promise<void> {
     this.restoreAgain();
     this.endLiveDisallowed();
-    for (const s of this.live.values()) this.tellFolders(s);
+    for (const s of this.live.values()) this.tellGuard(s);
     // One being taken back meanwhile was checked against the list as it was.
     await this.restoring;
     this.endLiveDisallowed();
   }
 
   /**
-   * Keeps, in a file of the session's, the folders its guard reads without
-   * asking: the allow-list as it is now, cut down to the agent's scope. One
-   * that cannot be written is taken away: the guard then knows the session's
-   * own folder alone.
+   * Keeps, in a file of the session's, what its guard goes by: the folders it
+   * reads without asking (the allow-list as it is now, cut down to the agent's
+   * scope), the level the session is at and the node's ceiling. One that cannot
+   * be written is taken away: the guard then knows the session's own folder and
+   * the level it started at alone.
    */
-  private tellFolders(s: Live): Promise<void> {
-    if (!s.level || !GUARDED.includes(s.level)) return Promise.resolve();
+  private tellGuard(s: Live): Promise<void> {
+    // One that waits to start is told as it starts.
+    if (!s.level) return Promise.resolve();
     const path = join(this.options.sessionsDir, s.start.sessionId, FOLDERS);
     s.saving = s.saving
       .then(async () => {
         if (s.ending) return;
         // Read when its turn comes: the last one written is never an older list.
+        const { ceiling } = await this.options.permissions.get();
         const folders = scopedFolders(s.start.scope, this.options.node.allowList);
-        await writePrivateFile(path, JSON.stringify({ folders }));
+        await writePrivateFile(path, JSON.stringify({ folders, level: s.level, ceiling }));
       })
       .catch(async (error: Error) => {
-        this.log.warn("a session's guard knows its own folder alone", {
+        this.log.warn("a session's guard knows its own folder and first level alone", {
           sessionId: s.start.sessionId,
           why: error.message,
         });
@@ -1114,7 +1118,7 @@ export class Sessions {
       const resume = start.resume ? await this.conversationOf(start, folder) : undefined;
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
-      await this.tellFolders(live);
+      await this.tellGuard(live);
       await this.channel.open();
       const proxy = this.options.proxyCommand;
       const identity = this.identity(start);
@@ -1470,20 +1474,9 @@ export class Sessions {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
     const transcript = typeof body.transcript_path === "string" ? body.transcript_path : undefined;
-    if (transcript && transcript !== s.transcript && (await this.takeTranscript(s, transcript))) {
-      await writePrivateFile(
-        join(this.options.sessionsDir, s.start.sessionId, RECORD),
-        JSON.stringify({
-          start: s.start,
-          token: s.token,
-          brief: s.brief,
-          ...(s.transcript ? { transcript: s.transcript } : {}),
-          channel: this.channel.path,
-          ...(s.level ? { level: s.level } : {}),
-          accountId: this.options.accountId,
-        } satisfies z.infer<typeof meta>),
-      ).catch(() => {});
-    }
+    if (transcript && transcript !== s.transcript && (await this.takeTranscript(s, transcript)))
+      await this.record(s);
+    if (typeof body.permission_mode === "string") this.follow(s, body.permission_mode, "terminal");
     switch (event) {
       case "SessionStart":
         if (!s.briefed) {
@@ -1764,6 +1757,7 @@ export class Sessions {
       inScope: ask.reading.action.inScope,
     });
     this.state(s, "busy");
+    if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");
   }
 
   /**
@@ -1833,7 +1827,48 @@ export class Sessions {
         from: this.ceilingSeen,
         to: ceiling,
       });
+    const told = this.ceilingSeen === ceiling;
     this.ceilingSeen = ceiling;
+    if (!told) for (const s of this.live.values()) if (s.ready) this.tellGuard(s);
+  }
+
+  /**
+   * Its operator switched the mode its CLI is in, by a prompt's answer or in its
+   * terminal: the session is at that level from here on, never past the ceiling.
+   */
+  private follow(s: Live, mode: string, by: "answer" | "terminal"): void {
+    const ceiling = this.ceilingSeen;
+    const level = s.level && ceiling && switched(s.level, mode, ceiling);
+    if (!level || s.ending) return;
+    this.log.info("the session's permission level changed", {
+      sessionId: s.start.sessionId,
+      from: s.level,
+      to: level,
+      by,
+    });
+    s.level = level;
+    this.record(s);
+    this.tellGuard(s);
+    this.report(s);
+  }
+
+  /** Writes down what the next node takes a session back by. */
+  private record(s: Live): Promise<void> {
+    const write = () =>
+      writePrivateFile(
+        join(this.options.sessionsDir, s.start.sessionId, RECORD),
+        JSON.stringify({
+          start: s.start,
+          token: s.token,
+          brief: s.brief,
+          ...(s.transcript ? { transcript: s.transcript } : {}),
+          channel: this.channel.path,
+          ...(s.level ? { level: s.level } : {}),
+          accountId: this.options.accountId,
+        } satisfies z.infer<typeof meta>),
+      );
+    s.saving = s.saving.then(() => (s.ending ? undefined : write())).catch(() => {});
+    return s.saving;
   }
 
   /** The permission modes the installed CLI lists, read once per binary. */

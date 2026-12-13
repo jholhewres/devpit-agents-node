@@ -11,6 +11,10 @@
   hands over what it has.
 - What a NanoBot writes comes out as plain text, with no link, image or HTML in
   it. An address is only in a field named `link`, as the run was given it.
+- A session you switch to another mode, with "Yes, and switch to auto mode" or
+  in its terminal, is asked about at that mode from then on, never past this
+  computer's ceiling, and the web shows its new level. Before, the node went on
+  asking at the level it started at. A subagent's own mode counts for nothing.
 
 ## 0.3.2
 

@@ -62,6 +62,25 @@ describe("a session's PermissionRequest hook", () => {
     ]);
   });
 
+  test("says the mode the session is in, and nothing of a subagent's own", async () => {
+    received = [];
+    const auto = { permission_mode: "auto" };
+    await postHook(env, "PermissionRequest", request({ command: "ls" }, auto));
+    await postHook(env, "Stop", JSON.stringify(auto));
+    await postHook(
+      env,
+      "PermissionRequest",
+      request({ command: "ls" }, { ...auto, agent_id: "a" }),
+    );
+    await postHook(env, "Stop", JSON.stringify({ permission_mode: ["auto"] }));
+    expect(received.map((r) => r.body.permission_mode)).toEqual([
+      "auto",
+      "auto",
+      undefined,
+      undefined,
+    ]);
+  });
+
   test("a long text is sent in part, up to a whole word, and said to be; too many are not sent", async () => {
     received = [];
     const input = { file_path: "/w/a", content: `${"x ".repeat(31_990)}${"y".repeat(60)}` };

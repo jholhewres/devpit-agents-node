@@ -76,6 +76,9 @@ export async function postHook(
     for (const key of ["transcript_path", "message", "hook_event_name", "notification_type"]) {
       if (typeof data[key] === "string") body[key] = data[key];
     }
+    // The mode the operator has the session in. A subagent runs in its own, which says nothing of it.
+    if (typeof data.permission_mode === "string" && data.agent_id === undefined)
+      body.permission_mode = data.permission_mode.slice(0, 64);
     if (event === "PermissionRequest") Object.assign(body, requestOf(data));
     // Idle at its prompt, it may still wait on work of its own that will wake it.
     if (event === "Stop") {
