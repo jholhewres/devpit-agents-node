@@ -121,7 +121,9 @@ afterEach(async () => {
 });
 
 /** A turn's process of agent ag1, with its connections. */
-function process_(over: { agentId?: string; turnId?: string; taskId?: string } = {}): string {
+function process_(
+  over: { agentId?: string; turnId?: string; taskId?: string; checkOnly?: boolean } = {},
+): string {
   const token = mcp.grant({
     category: "assistant",
     accountId: "acc1",
@@ -159,6 +161,16 @@ const settled = () => until(() => logged.some((l) => l.includes("approval receiv
 const refusals = () => cloud.messages("error").filter((e) => e.code === "approval_invalid");
 
 describe("a connection's tools", () => {
+  test("a status check still reads but cannot request a write approval", async () => {
+    const token = process_({ checkOnly: true });
+    const tools = (await ask(token, "tools/list")).result?.tools as { name: string }[];
+    expect(tools.map((t) => t.name)).toEqual(["GMAIL_FETCH"]);
+    expect((await call(token, "GMAIL_FETCH")).failed).toBe(false);
+    expect((await call(token, "GMAIL_SEND")).failed).toBe(true);
+    expect(requests()).toHaveLength(0);
+    expect(service.calls.map(({ tool }) => tool)).toEqual(["GMAIL_FETCH"]);
+  });
+
   test("a read goes through the node, and what it returns is marked as data", async () => {
     const token = process_();
     expect(await ask(token, "initialize", { protocolVersion: "2025-06-18" })).toMatchObject({

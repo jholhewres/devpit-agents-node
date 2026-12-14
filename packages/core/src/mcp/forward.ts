@@ -42,10 +42,13 @@ export function forwardThrough(connection: Connection): Forward {
         );
       }
       if (reason === "timeout") {
-        return errorOutcome(`devpit Agents did not answer ${tool} in time; try again.`, "timeout");
+        return errorOutcome(
+          `devpit Agents did not answer ${tool} in time. The outcome is unknown. Check current state before repeating any action.`,
+          "timeout",
+        );
       }
       return errorOutcome(
-        `devpit Agents is not reachable right now, so ${tool} did not run.`,
+        `The connection closed before ${tool} answered. Check current state before repeating any action.`,
         "offline",
       );
     }

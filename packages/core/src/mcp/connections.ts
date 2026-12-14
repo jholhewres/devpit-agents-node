@@ -223,7 +223,7 @@ export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
 
 /** Who a process is, as far as its calls to a connection need. */
 export type ConnectionCaller = Omit<WantedCall, "server" | "tool" | "args"> & {
-  /** A NanoBot's run: it sees only the tools that read, and a write is refused, never asked. */
+  /** NanoBot runs and status checks see only reads; writes are refused without asking. */
   onlyReads?: boolean;
 };
 export type ConnectionAnswer =
@@ -575,8 +575,9 @@ export class ConnectionRelay {
       let connection: string | undefined;
       if (!onlyReads(known)) {
         if (caller.onlyReads) {
-          record("refused", { why: "a nanobot only reads" });
-          return said("Not done: a NanoBot only reads.");
+          const why = caller.turnId ? "a status check only reads" : "a NanoBot only reads";
+          record("refused", { why });
+          return said(`Not done: ${why}.`);
         }
         const { onlyReads: _, ...asking } = caller;
         const permit = await this.options.permit({ ...asking, server: name, tool, args });

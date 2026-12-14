@@ -7,6 +7,8 @@ import {
   claudeTurnArgs,
   DevpitNode,
   forwardThrough,
+  headlessEnv,
+  isStatusCheck,
   type Marker,
   McpCommands,
   McpServer,
@@ -20,6 +22,7 @@ import {
   writePrivateFile,
 } from "@devpit/node-core";
 import { mcpProfile, type TurnStart } from "@devpit/protocol";
+import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -382,6 +385,70 @@ describe("turns", () => {
     cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
     const done = await cloud.waitFor("turn.done");
     expect(done.status).toBe("cancelled");
+  });
+
+  test("a resumed status check can inspect runs but cannot launch work, even by name", async () => {
+    mode = "sleep";
+    cloud.send(start({ text: "Vê agora?" }));
+    await cloud.waitFor("turn.event", (e) => e.event.kind === "init");
+    const { devpit } = (await Bun.file(join(home.home, "claude.mcp.json")).json()).mcpServers;
+    const rpc = async (method: string, params: object = {}) =>
+      (
+        await fetch(devpit.url, {
+          method: "POST",
+          headers: { ...devpit.headers, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        })
+      ).json();
+    const list = (await rpc("tools/list")) as { result: { tools: { name: string }[] } };
+    const names = list.result.tools.map((tool) => tool.name);
+    expect(names).toContain("nanobot_runs");
+    expect(names).toContain("nanobot_result");
+    expect(names).toContain("reply");
+    for (const name of [
+      "delegate",
+      "project_learn",
+      "nanobot_run",
+      "nanobot_edit",
+      "session_answer",
+    ]) {
+      expect(names).not.toContain(name);
+      expect(await rpc("tools/call", { name })).toMatchObject({ error: { code: -32602 } });
+    }
+    expect(cloud.messages("tool.call")).toHaveLength(0);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    expect((await cloud.waitFor("turn.done")).status).toBe("cancelled");
+  });
+
+  test("a success line followed by a failed CLI exit is not a successful answer", async () => {
+    bin = await fakeBin(
+      join(home.home, "bin"),
+      "failed",
+      `cat >/dev/null
+echo '{"type":"result","subtype":"success","result":"Done"}'
+exit 1`,
+    );
+    cloud.send(start());
+    const done = await cloud.waitFor("turn.done");
+    expect(done.status).toBe("error");
+    expect(done.result).toBeUndefined();
+  });
+
+  test("a cancellation discards a pending CLI answer even after it reported success", async () => {
+    bin = await fakeBin(
+      join(home.home, "bin"),
+      "late",
+      `cat >/dev/null
+echo '{"type":"system","subtype":"init","session_id":"still-running","permissionMode":"dontAsk","tools":[],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
+echo '{"type":"result","subtype":"success","session_id":"still-running","result":"Done"}'
+exec sleep 30`,
+    );
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (e) => e.event.kind === "init");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    const done = await cloud.waitFor("turn.done");
+    expect(done).toMatchObject({ status: "cancelled", cliSessionId: "still-running" });
+    expect(done.result).toBeUndefined();
   });
 
   test("when the connection drops, a running turn is stopped and nothing more is sent about it", async () => {
@@ -786,6 +853,18 @@ describe("abuse cases", () => {
 });
 
 describe("turn input framing", () => {
+  test("only a standalone operator recheck narrows this turn's tools", () => {
+    expect(headlessEnv({ ENABLE_TOOL_SEARCH: "auto" }).ENABLE_TOOL_SEARCH).toBe("false");
+    for (const text of ["  vê   agora! ", "Só confere agora", "Check now?"])
+      expect(isStatusCheck({ source: "operator", text })).toBe(true);
+    expect(isStatusCheck({ source: "operator", text: "vê agora e corrige" })).toBe(false);
+    expect(isStatusCheck({ source: "report", text: "vê agora" })).toBe(false);
+    const prompt = turnSystemPrompt(start({ text: "vê agora" }));
+    expect(prompt).toContain("status check only");
+    expect(prompt).not.toContain("nanobot_propose");
+    expect(prompt).not.toContain("project_learn");
+  });
+
   test("the operator's own words go as is; a delegated task is relayed, not the operator speaking", () => {
     expect(turnInput({ source: "operator", text: "fix the build" })).toBe("fix the build");
     expect(

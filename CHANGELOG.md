@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.9
+
+- Direct status rechecks such as “vê agora” use read-only devpit and connection
+  tools. Headless turns load the available tool schemas without ToolSearch.
+- Clarify how the Assistant handles changes of scope, reports and NanoBot
+  budgets. Fixed operations still require a local catalog and operator review.
+- Discard late results after cancellation and check CLI exit status before
+  reporting success.
+
 ## 0.3.8
 
 - NanoBots stay isolated by default. Configure their model, limits, web search

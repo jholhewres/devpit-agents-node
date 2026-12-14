@@ -14,7 +14,7 @@ import {
 } from "@devpit/protocol";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { withoutMentions } from "./claude/mentions.ts";
-import { turnInput, turnSystemPrompt } from "./claude/prompts.ts";
+import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { type Alarm, Clock } from "./clock.ts";
@@ -89,6 +89,11 @@ export function childEnv(
     out[key] = value;
   }
   return out;
+}
+
+/** With built-ins off, the CLI cannot discover deferred MCP tools. Load their schemas up front. */
+export function headlessEnv(env?: Record<string, string | undefined>): Record<string, string> {
+  return { ...childEnv(env), ENABLE_TOOL_SEARCH: "false" };
 }
 
 export type TurnsOptions = {
@@ -416,7 +421,7 @@ export class Turns {
     let seq = 0;
     const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
     const sendEvent = (full: TurnEvent) => {
-      if (running.lost) return;
+      if (running.lost || running.cancelled) return;
       // Only a cloud that keeps the memory knows the event, and tells the conversation again.
       if (full.kind === "compacted" && !this.options.node.cloudCan(MEMORY_CLOUD)) return;
       const event = quietly(full);
@@ -474,7 +479,7 @@ export class Turns {
     let tooLong: Alarm | undefined;
     let quietFor: Alarm | undefined;
     // turn.done goes out last, once the agent is free for its next turn.
-    let finish: (() => void) | undefined;
+    let finish: Told | undefined;
     // Whether a CLI was given the message: from then on the turn never runs again.
     let given = false;
     try {
@@ -487,6 +492,7 @@ export class Turns {
         accountId: this.options.accountId,
         agentId: agent.id,
         turnId,
+        ...(isStatusCheck(message.input) ? { checkOnly: true } : {}),
         ...(message.taskId ? { taskId: message.taskId } : {}),
         ...(message.project ? { projectId: message.project.id } : {}),
         ...(message.company ? { companyId: message.company.id } : {}),
@@ -512,7 +518,7 @@ export class Turns {
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
-      const env = childEnv(this.options.env);
+      const env = headlessEnv(this.options.env);
       const configDir = claudeConfigDir(env);
       const conversations = new Conversations(
         join(this.options.conversationsDir, `${agent.id}.json`),
@@ -538,17 +544,14 @@ export class Turns {
           resume = undefined;
         }
       }
-      if (running.cancelled) {
-        finish = () => this.done(turnId, "cancelled", started);
-        return;
-      }
+      if (running.cancelled) return;
       if (running.lost) {
         this.log.warn("connection lost before the CLI started: not starting it", { turnId });
         return;
       }
       tooLong = this.clock.after(this.options.timeoutMs ?? 30 * 60_000, () => {
         running.timedOut = true;
-        this.end(running);
+        this.stop(running);
       });
       const quiet =
         message.limits?.stalledMinutes === undefined
@@ -769,38 +772,46 @@ export class Turns {
       await conversations.remember(seen, configDir).catch((error: Error) => {
         this.log.warn("could not record the agent's conversation", { error: error.message });
       });
-      if (running.cancelled) {
-        finish = () => this.done(turnId, "cancelled", started, { ...(result ?? {}), restarted });
-      } else if (running.timedOut) {
-        finish = () =>
-          this.done(turnId, "error", started, {
+      if (running.timedOut) {
+        finish = [
+          "error",
+          started,
+          {
             restarted,
             error: { code: "timeout", message: "The turn took too long and was stopped." },
-          });
+          },
+        ];
       } else if (running.stalled !== undefined) {
         const minutes = running.stalled;
-        finish = () =>
-          this.done(turnId, "error", started, {
+        finish = [
+          "error",
+          started,
+          {
             restarted,
             error: {
               code: "stalled",
               message: `The turn's CLI said nothing for ${minutes} minutes and was ended.`,
             },
-          });
-      } else if (result?.ok) {
-        finish = () => this.done(turnId, "ok", started, { ...result, restarted });
+          },
+        ];
+      } else if (result?.ok && code === 0) {
+        finish = ["ok", started, { ...result, restarted }];
       } else {
-        if (tail) this.log.debug("CLI stderr", { turnId, tail });
-        finish = () =>
-          this.done(turnId, "error", started, {
-            ...(result ?? {}),
+        if (tail && !running.cancelled) this.log.debug("CLI stderr", { turnId, tail });
+        finish = [
+          "error",
+          started,
+          {
+            ...result,
+            result: result?.ok ? undefined : result?.result,
             restarted,
             error: {
               // One the node stopped says why by its own code; any other failure is the CLI's.
               code: result?.errorCode ?? "cli_error",
               message: result?.errorMessage ?? `The CLI exited with code ${code}.`,
             },
-          });
+          },
+        ];
       }
     } catch (error) {
       const code = error instanceof McpConfigError ? error.code : "node_error";
@@ -808,7 +819,7 @@ export class Turns {
         error instanceof McpConfigError ? error.message : "The node could not start the turn.";
       if (!(error instanceof McpConfigError))
         this.log.error("turn failed", { turnId, error: (error as Error).message });
-      finish = () => this.done(turnId, "error", started, { error: { code, message: text } });
+      finish = ["error", started, { error: { code, message: text } }];
     } finally {
       tooLong?.cancel();
       quietFor?.cancel();
@@ -821,7 +832,11 @@ export class Turns {
       this.running.delete(turnId);
       if (!given) this.ran.forget(turnId);
       else if (lost) this.ran.ended(turnId, "stopped");
-      if (!lost) finish?.();
+      // A cancellation during cleanup still wins over a late answer. Keep only metadata.
+      if (!lost && running.cancelled) {
+        const { cliSessionId, usage, restarted } = finish?.[2] ?? {};
+        this.done(turnId, "cancelled", started, { cliSessionId, usage, restarted });
+      } else if (!lost && finish) this.done(turnId, ...finish);
     }
   }
 

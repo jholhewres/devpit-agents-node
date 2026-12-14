@@ -35,7 +35,7 @@ import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
-import { childEnv } from "./turns.ts";
+import { headlessEnv } from "./turns.ts";
 import { Given, plainText, textsIn } from "./web/links.ts";
 
 const MAX_WAITING = 20;
@@ -90,6 +90,8 @@ type Run = {
   stopped?: "cancelled" | Stopped;
   /** What it may call, when its order brings tools. */
   tools?: ToolRun;
+  /** Revoke the agent's connection access without waiting for its CLI to exit. */
+  agentToken?: string;
   /** The addresses it was given: only these may be in its outcome. */
   given?: Given;
   /** A run as its agent: the end of what it wrote, for its partial result. */
@@ -252,7 +254,11 @@ export class Nanobots {
         else
           ended = {
             status: "ok",
-            outcome: { kind: "result", summary: "Operation completed.", items: [] },
+            outcome: {
+              kind: "result",
+              summary: "The fixed operation exited with code 0. Its output was not collected.",
+              items: [],
+            },
           };
       } else {
         ended = order.agent
@@ -289,6 +295,8 @@ export class Nanobots {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     this.runs.delete(key);
     // The node is closing: the cloud hands the run out again, here or elsewhere.
+    if (run.stopped === "cancelled" && ended.status === "ok")
+      ended = { status: "cancelled", usage: ended.usage, calls: ended.calls };
     if (!this.closed) this.done(order, started, ended);
   }
 
@@ -426,6 +434,8 @@ export class Nanobots {
       throw error;
     }
     try {
+      run.agentToken = prepared.token;
+      if (run.stopped) return stoppedAs(run.stopped);
       const { configPath, promptPath } = prepared;
       if (!promptPath) throw new Error("prepareMcp wrote no prompt file");
       const given = tools && this.options.tools ? cliFiles(tools, this.options.tools) : undefined;
@@ -506,10 +516,11 @@ export class Nanobots {
     judge: (result: StreamResult) => string | undefined,
     shape: Shape,
   ): Promise<StreamResult | undefined> {
+    if (run.stopped) return;
     const proc = await work.spawn(cmd, {
       cwd,
       // No file is attached to what it reads, whatever an item names.
-      env: { ...childEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
+      env: { ...headlessEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
     });
     const say = (text: string) => {
       const content = [{ type: "text", text }];
@@ -598,8 +609,8 @@ export class Nanobots {
         }
       }
     }
-    await proc.exited;
-    return result;
+    const code = await proc.exited;
+    return code !== 0 && result?.ok ? { ok: false, usage: result.usage } : result;
   }
 
   /** Stop at the token budget, counting each streamed model message only once. */
@@ -633,6 +644,7 @@ export class Nanobots {
 
   private stop(run: Run, why: NonNullable<Run["stopped"]>): void {
     run.stopped ??= why;
+    if (run.agentToken) this.options.agents?.mcp.revoke(run.agentToken);
     run.tools?.close();
     this.options.supervisor.leave("extraction", run.key);
     run.work?.stop().catch((error: Error) => {

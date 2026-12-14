@@ -166,13 +166,16 @@ const nanobotSettings = {
     .describe("Allow the host's configured MCP servers for isolated agent runs."),
   model: cliToken.nullish(),
 };
+const nanobotModes =
+  "Use limits (calls, seconds, tokens, maxAttempts, maxQuestions), not permission. Only the Assistant may set agentIds or choose a fixed operation: copy {nodeId, action, target, revision} exactly from nanobot_list. If absent, report the blocker. Fixed operations require operator review, take only limits.seconds and no commands, reads, MCP, web, retries or questions.";
+
 export const NANOBOT_TOOLS = {
   nanobot_list: {
     categories,
     local: false,
     data: true,
     description:
-      "The NanoBots you may use, reading tools, budgets and available fixed operations. Use exact catalog entries, never commands.",
+      "Inspect available NanoBots, reading tools, budgets and any fixed operations before proposing or editing. An empty or missing operation catalog grants no local action.",
     args: z.object({}).strict(),
   },
   nanobot_run: {
@@ -180,7 +183,7 @@ export const NANOBOT_TOOLS = {
     local: false,
     data: false,
     description:
-      "Run a NanoBot now, or once at the time `at` names, apart from its rhythm. Its result or its question reaches you when it is done.",
+      "Start a new run now or once at `at`, apart from its rhythm. For a reviewed manual fixed operation follow the exact single-run conditions in nanobot_list, never set at. Not a status check. Wait for its result or question before dependent work; acceptance is not completion.",
     /** `at` since 1.2. */
     args: z
       .object({ nanobotId: entityId, at: z.iso.datetime({ offset: true }).optional() })
@@ -190,7 +193,8 @@ export const NANOBOT_TOOLS = {
     categories,
     local: false,
     data: false,
-    description: "Answer the question a NanoBot's run waits on.",
+    description:
+      "Answer an open run question from authorized context, without secrets. A reply is not a permission grant.",
     args: z.object({ runId: entityId, answer: z.string().min(1).max(4000) }).strict(),
   },
   nanobot_result: {
@@ -223,8 +227,7 @@ export const NANOBOT_TOOLS = {
     categories,
     local: false,
     data: false,
-    description:
-      "Change a NanoBot of yours: its name, job, fields, words, rhythm, time zone, or switch it off and on. New reads or connections make it a draft again, for the operator to confirm. Only the Assistant changes which agents it answers to.",
+    description: `Change an existing NanoBot by nanobotId. Send only requested changes; limits replaces custom budgets. operation: null restores isolated mode. New reads or connections require confirmation again. ${nanobotModes}`,
     args: z
       .object({
         nanobotId: entityId,
@@ -257,8 +260,7 @@ export const NANOBOT_TOOLS = {
     categories,
     local: false,
     data: false,
-    description:
-      "Propose a NanoBot: a small robot with one job that runs on its own and brings you only the result. It may read outside services before it runs (reads: a connectionId and a reading tool from nanobot_list; in args, {{since}} (ISO), {{since_unix}} (seconds) or {{since_date}} (a day) become the moment of its last reading), or read nothing and do the job as you would, with your tools and only the connections in connectionIds. It is a draft: nothing runs until the operator confirms it in the web.",
+    description: `Propose a draft for operator confirmation in the web. Supply name and instruction: one objective, non-secret context, evidence and blockers. For pre-reads use reads with connectionId and tool from nanobot_list; args may use {{since}} (ISO), {{since_unix}} (seconds) or {{since_date}} (day). For isolated runs select only needed connectionIds or useMcp; webSearch requires no private sources. ${nanobotModes}`,
     args: z
       .object({
         ...nanobotSettings,
@@ -371,7 +373,8 @@ export const TOOLS = {
     data: false,
   }),
   delegate: tool({
-    description: "Hand a request to an agent as a child task; its answer comes back as a report.",
+    description:
+      "Create a child task only for requested work, not a status check. Give its owner one objective, necessary non-secret context, boundaries and expected evidence. Its answer comes back as a report.",
     args: z.object({
       agentId: entityId,
       request: z.string().min(1).max(32_000),
@@ -618,7 +621,7 @@ export const TOOLS = {
   }),
   session_answer: tool({
     description:
-      "Answer a permission prompt in a session of your chain, for the operator: yes or no, with the reason. Allowed only on the operator's chat message or a rule they set; the node takes a yes only to reads and edits in the session's folder, and refuses the rest (tests, commits, anything critical) with needs_operator.",
+      "Answer an open session permission prompt in your chain with yes or no and a reason, only when enabled on the node and covered by the operator's message or rule. Yes is limited to verified plain reads in the session folder. Edits, git, tests and critical actions require the operator.",
     args: z.object({
       sessionId: entityId,
       askId: entityId,
