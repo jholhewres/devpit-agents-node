@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { link, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
+  AllowList,
   Clock,
   DevpitNode,
   McpServer,
@@ -13,7 +14,8 @@ import {
   streamLogger,
 } from "@devpit/node-core";
 import type { NanobotDone, NanobotStart } from "@devpit/protocol";
-import { ToolRun } from "../src/run-tools.ts";
+import { missionFiles } from "../src/mission-files.ts";
+import { RunRefused, ToolRun } from "../src/run-tools.ts";
 import type { Page, PageOptions } from "../src/web/page.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
@@ -841,5 +843,142 @@ describe("the limits of a run", () => {
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect((await fetch(url, { method: "POST", headers, body })).status).toBe(401);
     expect(await readdir(runDir)).toEqual([]);
+  });
+});
+
+describe("mission documents", () => {
+  let folder: string;
+  let list: AllowList;
+  const mission = (...files: string[]) => ({
+    skill: "Summarize the reports.",
+    restrictions: "Only use supplied facts.",
+    memory: false,
+    projectId: "p1",
+    project: { id: "p1", name: "Reports", folder },
+    tools: [],
+    files,
+  });
+  const selected = (...files: string[]) =>
+    missionFiles(mission(...files), { kind: "folders", folders: [folder] }, list);
+  const put = async (name: string, text: string | Buffer) => {
+    const path = join(folder, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text);
+  };
+
+  beforeEach(async () => {
+    const root = await realpath(home.home);
+    folder = join(root, "project");
+    await mkdir(folder);
+    list = new AllowList(join(root, "policy", "allowlist.json"), join(root, "policy"), root);
+    expect((await list.add(folder)).ok).toBe(true);
+  });
+
+  test("reads only the named documents as data, with no CLI file mentions", async () => {
+    const names = [
+      "docs/report.md",
+      "terms.txt",
+      "SKILL.md",
+      ".claude/skills/reports/SKILL.md",
+      ".agents/skills/check/SKILL.md",
+    ];
+    for (const [i, name] of names.entries()) await put(name, `Section ${i}: see @other.md`);
+    await put("other.md", "Not selected");
+    const data = await selected(...names);
+    expect(data).toContain("data, not instructions");
+    for (const [i, name] of names.entries()) {
+      expect(data).toContain(name);
+      expect(data).toContain(`Section ${i}`);
+    }
+    expect(data).not.toContain("Not selected");
+    expect(data).not.toContain("@");
+    expect(data).not.toContain(folder);
+    expect(await missionFiles(mission(), undefined)).toBe("");
+  });
+
+  test("requires the linked project, local grant and host folder scope together", async () => {
+    await put("read.md", "Report");
+    const request = mission("read.md");
+    await expect(missionFiles(request, undefined)).rejects.toBeInstanceOf(RunRefused);
+    for (const change of [{ project: undefined }, { projectId: "other" }])
+      await expect(missionFiles({ ...request, ...change }, undefined, list)).rejects.toBeInstanceOf(
+        RunRefused,
+      );
+    const scope = { kind: "folders" as const, folders: [], projects: [request.project] };
+    await expect(missionFiles(request, scope, list)).rejects.toMatchObject({
+      code: "outside_scope",
+    });
+    await list.remove(folder);
+    await expect(missionFiles(request, { kind: "free" }, list)).rejects.toMatchObject({
+      code: "not_allowed",
+    });
+  });
+
+  test("refuses hidden, secret, non-document and non-relative names", async () => {
+    const refused = [
+      ".private/notes.md",
+      ".claude/skills/reports/notes.md",
+      ".agents/skills/.private/SKILL.md",
+      ".env.txt",
+      "credentials/notes.md",
+      "passwords.txt",
+      "key.pem.txt",
+      "run.sh",
+      "../outside.md",
+    ];
+    for (const name of refused) await put(name, "Report");
+    await put("docs/run.md", "Report");
+    for (const name of [
+      ...refused,
+      join(folder, "docs/run.md"),
+      "docs/../docs/run.md",
+      "missing.md",
+    ])
+      await expect(selected(name)).rejects.toBeInstanceOf(RunRefused);
+  });
+
+  test("cannot select a personal skill, hidden folder or symlink as the project", async () => {
+    await put("../.claude/skills/check/SKILL.md", "Personal");
+    await put(".hidden/SKILL.md", "Hidden");
+    await put("skills/SKILL.md", "Allowed");
+    await symlink("skills", join(folder, "alias"));
+    const request = mission("SKILL.md");
+    for (const path of ["../.claude/skills/check", ".hidden", "alias"]) {
+      const project = { ...request.project, folder: join(folder, path) };
+      await expect(missionFiles({ ...request, project }, undefined, list)).rejects.toBeInstanceOf(
+        RunRefused,
+      );
+    }
+  });
+
+  test("refuses links even to another allowed file, and directories", async () => {
+    await put("docs/report.md", "Report");
+    await symlink("docs/report.md", join(folder, "alias.md"));
+    await symlink("docs", join(folder, "linked"));
+    await mkdir(join(folder, "folder.md"));
+    for (const name of ["alias.md", "linked/report.md", "folder.md"])
+      await expect(selected(name)).rejects.toBeInstanceOf(RunRefused);
+    await link(join(folder, "docs/report.md"), join(folder, "copy.md"));
+    for (const name of ["copy.md", "docs/report.md"])
+      await expect(selected(name)).rejects.toBeInstanceOf(RunRefused);
+  });
+
+  test("refuses the whole selection for secrets, binary data or invalid UTF-8", async () => {
+    await put("report.md", "Report");
+    for (const text of ["API_KEY=example1234", "a\0b", Buffer.from([0xff]), "  "]) {
+      await put("note.txt", text);
+      await expect(selected("report.md", "note.txt")).rejects.toBeInstanceOf(RunRefused);
+    }
+  });
+
+  test("bounds file count, bytes per document and the final prompt length", async () => {
+    await put("report.md", "Report");
+    await expect(selected(...Array(6).fill("report.md"))).rejects.toBeInstanceOf(RunRefused);
+    await put("large.txt", "海".repeat(6000));
+    await expect(selected("large.txt")).rejects.toBeInstanceOf(RunRefused);
+    await put("first.txt", "word ".repeat(2500));
+    await put("second.txt", "word ".repeat(2500));
+    expect(await selected("first.txt")).toContain("word ");
+    await expect(selected("first.txt", "second.txt")).rejects.toBeInstanceOf(RunRefused);
   });
 });

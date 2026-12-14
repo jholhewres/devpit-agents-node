@@ -9,7 +9,7 @@ import {
   permissionLevel,
   typedText,
 } from "./envelope.ts";
-import { nanobotBudgets, nanobotSelection } from "./nanobot-policy.ts";
+import { nanobotBudgets, nanobotMission, nanobotSelection } from "./nanobot-policy.ts";
 
 /** What the Assistant may set on an agent besides its name, prompt and model (since 1.2). */
 const agentSettings = {
@@ -149,6 +149,11 @@ const nanobotRead = z
   })
   .strict();
 const nanobotSettings = {
+  mission: nanobotMission
+    .nullish()
+    .describe(
+      "One trained host: {skill: procedure, restrictions: stops, memory: scoped context, projectId?: linked project, files: relative training documents, tools: exact mcp__server__tool names}. Send [] for unused lists. No web or pre-reads. Use only trusted reads. Null leaves mission mode.",
+    ),
   operation: nanobotSelection
     .nullish()
     .describe(
@@ -163,7 +168,9 @@ const nanobotSettings = {
   useMcp: z
     .boolean()
     .optional()
-    .describe("Allow the host's configured MCP servers for isolated agent runs."),
+    .describe(
+      "Allow host MCP servers for isolated runs. For missions only explicitly selected tools are allowed.",
+    ),
   model: cliToken.nullish(),
 };
 const nanobotModes =
@@ -175,8 +182,8 @@ export const NANOBOT_TOOLS = {
     local: false,
     data: true,
     description:
-      "Inspect available NanoBots, reading tools, budgets and any fixed operations before proposing or editing. An empty or missing operation catalog grants no local action.",
-    args: z.object({}).strict(),
+      "Inspect NanoBots, reading tools and fixed operations. Pass hostId to check a responsible agent's mission support, linked projects and configured MCP tool names. An empty operation catalog grants no local action.",
+    args: z.object({ hostId: entityId.optional() }).strict(),
   },
   nanobot_run: {
     categories,

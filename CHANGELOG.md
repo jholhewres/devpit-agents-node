@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.10
+
+- NanoBot missions combine a single objective with a specialist's procedure,
+  explicit restrictions, scoped context, selected project documents and exact
+  MCP tool names. They do not inherit a terminal, personal CLI settings or chat.
+- The Assistant can check mission support for the intended host and prepare
+  training through the NanoBot tools. Existing runs keep their previous mode.
+
 ## 0.3.9
 
 - Direct status rechecks such as “vê agora” use read-only devpit and connection

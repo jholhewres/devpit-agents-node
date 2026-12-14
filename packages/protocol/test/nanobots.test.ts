@@ -157,6 +157,49 @@ describe("NanoBots (since 1.2)", () => {
     mcp: { servers: [], loadCliServers: false },
   };
 
+  test("missions accept bounded training and exact tools; only an order can carry resolved context", () => {
+    const mission = {
+      skill: "Read the current report",
+      restrictions: "One source only",
+      memory: true,
+      projectId: "project",
+      files: [".claude/skills/check/SKILL.md"],
+      tools: ["mcp__stats__read"],
+    };
+    const edit = (change: object) =>
+      NANOBOT_TOOLS.nanobot_edit.args.safeParse({
+        nanobotId: "bot",
+        mission: { ...mission, ...change },
+      }).success;
+    expect(edit({})).toBe(true);
+    for (const invalid of [
+      { skill: "  " },
+      { restrictions: "" },
+      { files: ["../secret.md"] },
+      { files: [".env"] },
+      { projectId: undefined },
+      { context: "injected" },
+      { project: { folder: "/tmp" } },
+      { tools: ["mcp__devpit__delegate"] },
+      { tools: ["mcp__stats__*"] },
+      { tools: ["Bash"] },
+    ])
+      expect(edit(invalid)).toBe(false);
+    const order = (id: string) =>
+      cloud({
+        agent: {
+          ...agent,
+          mission: {
+            ...mission,
+            context: "Background",
+            project: { id, name: "Shop", folder: "/shop" },
+          },
+        },
+      });
+    expect(order("project")).toMatchObject({ ok: true });
+    expect(order("another")).toMatchObject({ ok: false });
+  });
+
   test("an agent's run carries its agent, its MCP and only the chosen connections", () => {
     const connections = [{ name: "composio", url: services.url, token: services.token }];
     expect(cloud({ agent })).toMatchObject({ ok: true, message: { agent } });

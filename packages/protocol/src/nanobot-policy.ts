@@ -1,6 +1,34 @@
 import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
-import { entityId, instant } from "./envelope.ts";
+import { entityId, instant, typedText } from "./envelope.ts";
+
+/** nanobots.mission v1. Only the server can hydrate project paths and memory. */
+const documentName = z
+  .string()
+  .max(240)
+  .regex(
+    /^(?:(?:\.claude|\.agents)\/skills\/[A-Za-z0-9_-]+\/SKILL\.md|(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:md|txt))$/,
+  );
+export const missionTool = z
+  .string()
+  .max(200)
+  .regex(/^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/)
+  .refine((name) => {
+    const parts = name.split("__");
+    return parts.length === 3 && !/^(devpit|run|composio.*)$/i.test(parts[1] ?? "");
+  });
+export const nanobotMission = z
+  .object({
+    skill: typedText(3000).trim().min(1),
+    restrictions: typedText(1500).trim().min(1),
+    memory: z.boolean(),
+    projectId: entityId.optional(),
+    files: z.array(documentName).max(5),
+    tools: z.array(missionTool).max(12),
+  })
+  .strict()
+  .refine((m) => !m.files.length || !!m.projectId, "Documents require a linked project");
+export type NanobotMission = z.infer<typeof nanobotMission>;
 
 /** nanobots.operation v1: names from the node's catalog, never executable text. */
 const alias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);

@@ -8,9 +8,10 @@ import {
   connections,
   errorInfo,
   mcpProfile,
+  projectRef,
   workspaceRef,
 } from "./messages.ts";
-import { nanobotLimits, signedNanobotOperation } from "./nanobot-policy.ts";
+import { nanobotLimits, nanobotMission, signedNanobotOperation } from "./nanobot-policy.ts";
 
 export * from "./nanobot-policy.ts";
 
@@ -77,6 +78,14 @@ export const nanobotAgent = z.object({
   /** The relay's servers for the chosen connections alone, each with a token for this run. */
   connections: connections.optional(),
   workspace: workspaceRef.optional(),
+  /** Only after negotiating nanobots.mission. Never accept hydrated content from an edit. */
+  mission: nanobotMission
+    .safeExtend({
+      project: projectRef.required().optional(),
+      context: text(6000).optional(),
+    })
+    .refine((m) => m.projectId === m.project?.id && (!m.context || m.memory || !!m.project))
+    .optional(),
 });
 
 /**

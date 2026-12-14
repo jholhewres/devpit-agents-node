@@ -8,11 +8,14 @@ import {
   type NanobotDone,
   type NanobotOutcome,
   type NanobotStart,
+  nanobotAgent,
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
+import type { AllowList } from "./allowlist.ts";
 import { digestOf } from "./approvals.ts";
 import {
   agentRunArgs,
+  agentRunInput,
   agentRunPrompt,
   nanobotAgain,
   nanobotArgs,
@@ -29,10 +32,12 @@ import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
 import { prepareMcp } from "./mcp/launch.ts";
 import type { McpServer } from "./mcp/server.ts";
+import { missionFiles } from "./mission-files.ts";
 import type { NanobotOperations } from "./nanobot-operations.ts";
 import type { DevpitNode } from "./node.ts";
 import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
+import { projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { headlessEnv } from "./turns.ts";
@@ -67,6 +72,8 @@ export type NanobotsOptions = {
   tools?: RunTools;
   /** Without it, a run as its agent is refused (`no_agent_runs`). */
   agents?: AgentRunDeps;
+  /** The node's live allow-list for a mission's project documents. */
+  allowList?: Pick<AllowList, "check">;
   /** Only the node's own registered executables, with a signed one-run approval. */
   operations?: NanobotOperations;
   env?: Record<string, string | undefined>;
@@ -98,6 +105,8 @@ type Run = {
   wrote?: string;
   /** A run as its agent: what each message of the model's took. */
   spent?: Map<string, number>;
+  /** Mission calls across the entire conversation, including a corrected answer. */
+  missionCalls?: number;
 };
 
 /** The same order sent again is the same work; with one more answer it goes further. */
@@ -285,6 +294,8 @@ export class Nanobots {
     } else if ((bounded || run.spent) && (run.stopped === "timeout" || run.stopped === "tokens")) {
       ended = { ...ended, reached: [run.stopped === "timeout" ? "seconds" : "tokens"] };
     }
+    if ((run.missionCalls ?? 0) >= limits.calls)
+      ended = { ...ended, reached: [...(ended.reached ?? []), "calls"] };
     // What a run as its agent had written, when it did not finish: plain text, its end.
     if (order.agent && ended.status !== "ok" && PARTIAL_ENDS.has(run.stopped ?? "")) {
       const partial = partialOf(run.wrote);
@@ -392,6 +403,20 @@ export class Nanobots {
     if (!deps) return fails("no_agent_runs", AGENT_RUNS_OFF);
     const bin = this.options.claudeBin();
     if (!bin) return fails("cli_missing", "Claude Code is not installed on this node.");
+    const { mission } = agent;
+    const profile = { ...agent.mcp, loadCliServers: false };
+    let files = "";
+    if (mission) {
+      // Filter before prepareMcp: unselected servers must not start or resolve secrets.
+      const selected = new Set(mission.tools.map((name) => name.split("__")[1]));
+      profile.servers = profile.servers.filter(
+        (s) => selected.has(s.name) && (!s.nodeId || s.nodeId === deps.nodeId),
+      );
+      if (profile.servers.length !== selected.size)
+        return fails("no_tools", "A mission tool has no matching profile server on this node.");
+      files = await missionFiles(mission, agent.scope, this.options.allowList);
+      if (run.stopped) return stoppedAs(run.stopped);
+    }
     const { tools } = run;
     if (tools) {
       if (!this.options.tools)
@@ -418,7 +443,7 @@ export class Nanobots {
           ...(agent.workspace ? { workspaceId: agent.workspace.id } : {}),
         },
         // The CLI's own servers are the operator's, not the agent's: never in a NanoBot's run.
-        profile: { ...agent.mcp, loadCliServers: false },
+        profile,
         secrets: deps.secrets,
         nodeId: deps.nodeId,
         dir,
@@ -449,12 +474,16 @@ export class Nanobots {
       }
       const servers = [...prepared.servers, ...(given ? [RUN_SERVER] : [])];
       const builtIn = tools?.web ? [CLI_SEARCH] : [];
+      // The devpit MCP has no tools here and the connection relay only permits reads.
+      const connections = (agent.connections ?? []).map((s) => s.name);
+      const whole = mission ? [DEVPIT_MCP_NAME, ...connections] : servers;
       const cmd = agentRunArgs({
         bin,
         model: order.model,
         configPath,
         promptPath,
-        servers,
+        servers: whole,
+        exactTools: mission?.tools,
         builtIn,
         ...(given ? { settingsPath } : {}),
       });
@@ -480,15 +509,24 @@ export class Nanobots {
         again = false;
         return nanobotAgain(wrong);
       };
+      const offered = (name: string) =>
+        builtIn.includes(name) || servers.some((server) => name.startsWith(`mcp__${server}__`));
       const shape: Shape = {
-        names: tools?.names ?? [],
-        fits: (name) =>
-          builtIn.includes(name) || servers.some((server) => name.startsWith(`mcp__${server}__`)),
+        names: mission?.tools ?? tools?.names ?? [],
+        // Init lists everything a server offers, including tools dontAsk will refuse.
+        offered,
+        fits: mission
+          ? (name) =>
+              mission.tools.includes(name) ||
+              connections.some((server) => name.startsWith(`mcp__${server}__`))
+          : offered,
         servers,
+        required: mission ? profile.servers.map((s) => s.name) : undefined,
         devpit: true,
         open: true,
       };
-      const result = await this.ask(run, work, cmd, folder, "Do the job now.", judge, shape);
+      const input = agentRunInput(mission, files);
+      const result = await this.ask(run, work, cmd, folder, input, judge, shape);
       if (result?.usage) usage = result.usage;
       if (run.stopped) return { ...stoppedAs(run.stopped), usage };
       if (!result?.ok) return { ...fails("cli_error", "Claude Code could not answer."), usage };
@@ -560,7 +598,9 @@ export class Nanobots {
     for await (const line of lines(proc.stdout, drained.signal)) {
       for (const item of parseStreamLine(line)) {
         if (item.kind === "setup") {
-          bare = item.permissionMode === "dontAsk" && item.tools?.every(shape.fits) === true;
+          bare =
+            item.permissionMode === "dontAsk" &&
+            item.tools?.every(shape.offered ?? shape.fits) === true;
           if (!bare) more(item.kind);
           else if (!names.every((name) => item.tools?.includes(name)))
             this.without(run, item.tools ?? []);
@@ -568,6 +608,12 @@ export class Nanobots {
         if (item.kind === "mcp") {
           serverless = item.servers.every(({ name }) => servers.includes(name));
           if (!serverless) more(item.kind);
+          if (
+            shape.required?.some(
+              (name) => !item.servers.some((s) => s.name === name && s.status === "connected"),
+            )
+          )
+            this.stop(run, "no_tools");
           const devpit = item.servers.find(({ name }) => name === DEVPIT_MCP_NAME);
           if (shape.devpit && (!devpit || devpit.status === "failed")) {
             this.log.error("the CLI did not connect to the devpit MCP", { runId: run.order.runId });
@@ -587,7 +633,11 @@ export class Nanobots {
             searches.add(toolUseId);
             tools.calling(name, item.event.input, toolUseId);
           } else if (!shape.fits(name)) outside.add(toolUseId);
-          else tools?.calling(name, item.event.input);
+          else if (run.order.agent?.mission) {
+            run.missionCalls = (run.missionCalls ?? 0) + 1;
+            if (run.missionCalls > (run.order.limits?.calls ?? NANOBOT_LIMITS.calls))
+              this.stop(run, "no_answer");
+          } else tools?.calling(name, item.event.input);
         }
         if (item.kind === "found" && searches.has(item.toolUseId))
           found.set(item.toolUseId, item.urls);
@@ -771,8 +821,14 @@ function agentRefusal(agent: NanobotAgent, order: NanobotStart, can: boolean): E
       "A NanoBot's run as its agent brings no items, answers or services.",
     );
   if (!can) return fails("no_agent_runs", AGENT_RUNS_OFF);
+  if (agent.mission !== undefined) {
+    if (!nanobotAgent.safeParse(agent).success || order.tools?.since)
+      return fails("mission_invalid", "Invalid NanoBot mission or context.");
+    if (agent.mission.project && !projectRefInScope(agent.scope, agent.mission.project))
+      return fails("outside_scope", "The mission project is outside the agent's scope.");
+  }
   // A page may carry instructions: what reads it has nothing private to give away.
-  const holds = Boolean(agent.connections?.length || agent.mcp.servers.length);
+  const holds = Boolean(agent.mission || agent.connections?.length || agent.mcp.servers.length);
   if (order.tools?.web && holds)
     return fails("web_with_private", "A run that searches the web is given nothing private.");
   return undefined;
@@ -782,7 +838,11 @@ function agentRefusal(agent: NanobotAgent, order: NanobotStart, can: boolean): E
 type Shape = {
   /** Its own tools, by the CLI's names: each must be there. */
   names: string[];
-  /** Whether the CLI may have a tool of this name. */
+  /** Servers whose selected tools must be available at startup. */
+  required?: string[];
+  /** What a server may list at startup, when different from what may run. */
+  offered?: (name: string) => boolean;
+  /** Whether the CLI may call a tool of this name. */
   fits: (name: string) => boolean;
   /** The MCP servers it may start. */
   servers: string[];

@@ -282,6 +282,7 @@ export async function features(
     clock,
     runDir: nanobotsDir,
     claudeBin,
+    allowList: node.allowList,
     operations,
     tools: new RunTools({
       mcp,
@@ -305,6 +306,7 @@ export async function features(
   node.announce("nanobots.services");
   node.announce("nanobots.operation");
   node.announce("nanobots.agent", () => nanobots.runsAgents);
+  node.announce("nanobots.mission", () => nanobots.runsAgents);
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
   // The cloud lets a turn wait only for a node that can say whether it ran here.
