@@ -1,3 +1,4 @@
+import { endTree } from "./windows/kernel.ts";
 import { windows } from "./windows/path.ts";
 import { programPath } from "./windows/programs.ts";
 
@@ -97,7 +98,7 @@ export const exec: Exec = async (cmd, options = {}) => {
     release = resolve;
   });
   const kill = () => {
-    if (windows) return proc.kill("SIGKILL");
+    if (windows) return endTree(proc.pid);
     try {
       process.kill(-proc.pid, "SIGKILL");
     } catch {

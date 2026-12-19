@@ -16,7 +16,7 @@ import {
   rootOf,
   treeOf,
 } from "../processes.ts";
-import type { Pane, Tmux } from "./tmux.ts";
+import type { Pane, Panes } from "./panes.ts";
 
 /** The CLI's input line: its prompt sign and what is typed after it, alone or inside a box. */
 const INPUT = /^[\s│|]*[❯›>](?:\s+(.*?))?[\s│|]*$/u;
@@ -81,7 +81,7 @@ export function worksBehind(screen: string[]): boolean {
  * exactly that: with something the operator left half-written, the Enter would
  * send it as a prompt. False when it was not sent.
  */
-async function typeExit(tmux: Tmux, name: string): Promise<boolean> {
+async function typeExit(tmux: Panes, name: string): Promise<boolean> {
   await tmux.paste(name, "/exit");
   for (let tries = 0; tries < 10; tries++) {
     await Bun.sleep(100);
@@ -192,7 +192,7 @@ function rootsOf(panes: Pane[], known: Root[]): Root[] {
  * (SIGKILL); nothing in its tree outlives it.
  */
 export async function closePane(
-  tmux: Tmux,
+  tmux: Panes,
   name: string,
   options: CloseOptions = {},
 ): Promise<Closed> {
@@ -265,7 +265,7 @@ export type CloseLoop = {
  * the first round whatever tmux does; undefined when it was left unconfirmed.
  */
 export async function closeSurely(
-  tmux: Tmux,
+  tmux: Panes,
   name: string,
   options: CloseOptions,
   loop: CloseLoop,

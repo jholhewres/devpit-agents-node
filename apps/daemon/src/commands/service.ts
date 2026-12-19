@@ -1,12 +1,24 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
+import { defaultHome, exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
-import { selfCommand } from "../install.ts";
+import { inUse, isCompiled, layoutOf, selfCommand, use } from "../install.ts";
 import { profileProblem } from "../local-settings.ts";
+import { endSessions } from "../pairing.ts";
+import {
+  endAllFrom,
+  entryName,
+  installedAt,
+  installService,
+  logPath,
+  removeService,
+  restartNode,
+  supervise,
+  watchedState,
+} from "../windows-service.ts";
 
 /** `user`: the operator's own systemd, on a desktop. `system`: a dedicated account, on a server. */
 export type Scope = "user" | "system";
@@ -16,6 +28,12 @@ export const EXIT_CONFIG = 78;
 const SYSTEM_DIR = "/etc/systemd/system";
 const SYSTEM_USER = "devpit-node";
 const SYSTEM_HOME = "/var/lib/devpit-node";
+
+/** What the service is installed with; undefined where there is nothing for it. */
+export function managerOf(ctx: CommandContext): "systemd" | "windows" | undefined {
+  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
+  return platform === "linux" ? "systemd" : platform === "win32" ? "windows" : undefined;
+}
 
 export function unitName(which: NodeEnv): string {
   return which === "prod" ? "devpit-node.service" : `devpit-node-${which}.service`;
@@ -126,8 +144,37 @@ export function accountEnv(ctx: CommandContext): Record<string, string> {
   };
 }
 
-/** How systemd last saw an installed service's process end. */
-export async function lastEnd(ctx: CommandContext, state: ServiceState): Promise<string> {
+/** An environment's own home, whichever this command is for. */
+const homeOf = (ctx: CommandContext, which: NodeEnv) =>
+  which === ctx.nodeEnv ? ctx.paths.home : defaultHome(ctx.env, which);
+
+/** What an installed service runs, and the home it was given. */
+export async function serviceFile(
+  ctx: CommandContext,
+  state: Pick<ServiceState, "scope">,
+  which: NodeEnv,
+): Promise<{ binary?: string | undefined; home?: string | undefined }> {
+  if (managerOf(ctx) === "windows") {
+    const home = homeOf(ctx, which);
+    return { binary: (await installedAt(home))?.command[0], home };
+  }
+  const unit = await readFile(unitPath(ctx, state.scope, which), "utf8").catch(() => "");
+  return {
+    binary: /^ExecStart="([^"]+)"/m.exec(unit)?.[1],
+    home: /^Environment="DEVPIT_NODE_HOME=([^"\\%]+)"$/m.exec(unit)?.[1],
+  };
+}
+
+/** How the system last saw an installed service's process end. */
+export async function lastEnd(
+  ctx: CommandContext,
+  state: ServiceState,
+  which: NodeEnv,
+): Promise<string> {
+  if (managerOf(ctx) === "windows") {
+    const { lastExit } = await watchedState(homeOf(ctx, which), which);
+    return `last exit code ${lastExit ?? "unknown"}`;
+  }
   const shown = await exec(
     systemctl(state.scope, "show", state.unit, "-p", "Result", "-p", "ExecMainStatus"),
     { env: ctx.env, timeoutMs: 10_000 },
@@ -174,6 +221,11 @@ export async function serviceState(
   ctx: CommandContext,
   which: NodeEnv = ctx.nodeEnv,
 ): Promise<ServiceState | undefined> {
+  if (managerOf(ctx) === "windows") {
+    const home = homeOf(ctx, which);
+    if (!(await installedAt(home))) return undefined;
+    return { scope: "user", unit: entryName(which), ...(await watchedState(home, which)) };
+  }
   for (const scope of ["user", "system"] as const) {
     if (!existsSync(unitPath(ctx, scope, which))) continue;
     const unit = unitName(which);
@@ -196,8 +248,13 @@ export async function serviceState(
   return undefined;
 }
 
-/** Restarts an installed service; false when systemd refused. */
-export function restartService(ctx: CommandContext, state: ServiceState): Promise<boolean> {
+/** Restarts an installed service; false when the system refused. */
+export function restartService(
+  ctx: CommandContext,
+  state: ServiceState,
+  which: NodeEnv,
+): Promise<boolean> {
+  if (managerOf(ctx) === "windows") return restartNode(homeOf(ctx, which));
   return step(ctx, systemctl(state.scope, "restart", state.unit));
 }
 
@@ -313,15 +370,77 @@ async function installSystem(ctx: CommandContext, named: string | undefined): Pr
   return 0;
 }
 
+/** On Windows: the node of this account, from each logon on. */
+async function installWindows(ctx: CommandContext): Promise<number> {
+  const problem = await profileProblem(ctx);
+  if (problem) {
+    ctx.err(`The Claude Code profile cannot be used: ${problem}`);
+    return 1;
+  }
+  const which = ctx.nodeEnv;
+  // The installer runs the version it just put there: from here on that is the one in use.
+  const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+  const own = basename(dirname(process.execPath));
+  if (layout && own !== "current" && own !== (await inUse(layout))) await use(layout, own);
+  // PATH is asked of Windows at each logon, and not kept as it is now.
+  const { PATH: _, LANG: __, ...env } = serviceEnv(ctx);
+  const service = { command: selfCommand("--env", which, "run", "--service"), env };
+  const supervisor = selfCommand("--env", which, "service", "supervise", ctx.paths.home);
+  try {
+    await installService(ctx.paths.home, which, service, supervisor);
+  } catch (error) {
+    ctx.err((error as Error).message);
+    return 1;
+  }
+  ctx.out("Installed and started. It starts when you log on to this computer.");
+  ctx.out(`Logs: ${logPath(ctx.paths.home)}`);
+  return 0;
+}
+
+/** `service` on Windows; with `--sessions` an uninstall leaves no process, so no locked file either. */
+async function windowsService(args: string[], ctx: CommandContext): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { sessions: { type: "boolean", default: false } },
+  });
+  const [action, home] = positionals;
+  const which = ctx.nodeEnv;
+  if (action === "supervise" && home) return supervise(home, EXIT_CONFIG);
+  if (action === "install") return installWindows(ctx);
+  if (action === "status") {
+    const state = await serviceState(ctx);
+    ctx.out(`Service:    ${state ? state.unit : `not installed (${entryName(which)})`}`);
+    if (!state) return 1;
+    ctx.out(`State:      ${state.active}, restarted ${state.restarts} times`);
+    ctx.out(`At logon:   ${state.atBoot ? "yes" : "no"}`);
+    return state.active === "active" ? 0 : 1;
+  }
+  if (action === "uninstall") {
+    await removeService(ctx.paths.home, which);
+    if (values.sessions) {
+      const { unsure, still } = await endSessions(ctx);
+      const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+      if (layout) endAllFrom(layout.root);
+      if (unsure) ctx.err(`${unsure} session(s) may not have ended${still ? `: ${still}` : ""}.`);
+    }
+    ctx.out(`Removed the service. ${values.sessions ? "The" : "Open sessions keep running, and the"} node's state stays in ${ctx.paths.home}.`);
+    return 0;
+  }
+  ctx.err("Usage: devpit-node service <install | uninstall [--sessions] | status>");
+  return 2;
+}
+
 const USAGE = "Usage: devpit-node service <install [--system] [--user NAME] | uninstall | status>";
 
 export const serviceCommand: Command = async (args, ctx) => {
   const [action, ...rest] = args;
   const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
+  if (managerOf(ctx) === "windows") return windowsService(args, ctx);
   if (platform !== "linux") {
     // macOS packaging is outside the MVP: there, `devpit-node run` runs the node.
     ctx.err(
-      `A service is installed on Linux only for now (not ${platform}); use \`devpit-node run\`.`,
+      `A service is installed on Linux and Windows only for now (not ${platform}); use \`devpit-node run\`.`,
     );
     return 1;
   }

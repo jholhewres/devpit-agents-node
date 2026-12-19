@@ -25,6 +25,7 @@ import {
   McpServer,
   nameOf,
   nodePaths,
+  PaneSilent,
   type Proc,
   ProfileUnavailable,
   processes,
@@ -35,7 +36,6 @@ import {
   Sessions,
   streamLogger,
   Tmux,
-  TmuxSilent,
   tmuxSocketFor,
   writePrivateFile,
 } from "@devpit/node-core";
@@ -1487,7 +1487,7 @@ describe.if(hasTmux)("looking after sessions", () => {
 
   test("a message tmux may still type is not typed again: the operator is told", async () => {
     await open();
-    const paste = spyOn(tmux, "paste").mockRejectedValue(new TmuxSilent(false));
+    const paste = spyOn(tmux, "paste").mockRejectedValue(new PaneSilent(false));
     cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "half" });
     await until(() => lastState() === "waiting");
     expect(cloud.messages("session.state").at(-1)?.question).toContain("look at its terminal");

@@ -1,11 +1,12 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { httpOrigin, type PairFailure, SettingsStore } from "@devpit/node-core";
+import { detect, gitBash, httpOrigin, type PairFailure, SettingsStore } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
 import { readLocalState } from "../local.ts";
 import { changeSetting, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
+import { selfCommand } from "../install.ts";
 import { defaultName } from "../platform.ts";
 import { VERSION } from "../version.ts";
 import figure from "./assets/figure.webp" with { type: "file" };
@@ -62,9 +63,43 @@ async function nameOf({ paths, config }: CommandContext): Promise<string> {
   return settings.name ?? config.name ?? defaultName();
 }
 
+const MISSING_MS = 10_000;
+
+/** What agents cannot work without and this Windows does not have; asking Claude Code takes a moment. */
+function missingHere(ctx: CommandContext): () => string[] {
+  let found: string[] = [];
+  let at = 0;
+  const look = async () => {
+    const named = ctx.config.claude;
+    const { clis } = await detect({ env: ctx.env, ...(named ? { claudeBin: named } : {}) });
+    const claude = clis.find((c) => c.name === "claude");
+    found = [
+      ...("missing" in gitBash(ctx.env) ? ["git"] : []),
+      ...(!claude?.installed ? ["claude"] : claude.loggedIn ? [] : ["login"]),
+    ];
+  };
+  return () => {
+    if (process.platform === "win32" && Date.now() - at > MISSING_MS) {
+      at = Date.now();
+      void look().catch(() => {});
+    }
+    return found;
+  };
+}
+
+/** Opens Claude Code's own login in a window of its own; the node sees nothing of it. */
+function openLogin(ctx: CommandContext): void {
+  const cmd = `${ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows"}\\System32\\cmd.exe`;
+  const login = selfCommand("--env", ctx.nodeEnv, "login");
+  Bun.spawn([cmd, "/d", "/c", "start", "devpit Agents", ...login], {
+    windowsHide: true,
+    stdio: ["ignore", "ignore", "ignore"],
+  }).unref();
+}
+
 /** What starts the node of this page again, and keeps it running where it can. */
 const startCommand = ({ nodeEnv }: CommandContext) =>
-  `devpit-node ${nodeEnv === "prod" ? "" : `--env ${nodeEnv} `}${process.platform === "linux" ? "service install" : "run"}`;
+  `devpit-node ${nodeEnv === "prod" ? "" : `--env ${nodeEnv} `}${process.platform === "darwin" ? "run" : "service install"}`;
 
 export type Screen = {
   /** With the token after the `#`. */
@@ -107,6 +142,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   let state: Pairing | undefined;
   let attempt: AbortController | undefined;
   let once: { code: Buffer; until: number } | undefined;
+  const missing = missingHere(ctx);
   let lastSeen = Date.now();
   let resolveClosed: () => void = () => {};
   const closed = new Promise<void>((resolve) => {
@@ -161,6 +197,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         // While it runs: what a stopped node wrote last may be of another pairing.
         ...(status.report.running ? { refused: status.state?.refusedReason } : {}),
         start: startCommand(ctx),
+        isolated: process.platform !== "win32",
+        missing: missing(),
         sessions: status.report.sessions,
         runtime: status.report.runtime,
         ...(state ? { pairing: state } : {}),
@@ -180,6 +218,11 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
           : ` ${value}`;
       if (changed.ok) options.log?.(`Changed from the page: ${key}${told}`);
       return changed;
+    },
+    "POST /api/login": async () => {
+      if (process.platform !== "win32") throw new BadRequest();
+      openLogin(ctx);
+      return { ok: true };
     },
     "POST /api/look": async (body) => {
       if (!(await saveLook(ctx.paths.home, body))) throw new BadRequest();

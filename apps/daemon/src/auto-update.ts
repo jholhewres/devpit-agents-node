@@ -306,6 +306,7 @@ export async function autoUpdate(
         env: ctx.env,
         cwd: "/",
         detached: true,
+        windowsHide: true,
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",

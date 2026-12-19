@@ -84,6 +84,7 @@ import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } 
 import { DENIED_TOOLS, GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
+import { type Pane, PaneSilent, type Panes } from "./panes.ts";
 import {
   above,
   CLI_MODE,
@@ -93,7 +94,6 @@ import {
 } from "./permissions.ts";
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
-import { type Pane, type Tmux, TmuxSilent } from "./tmux.ts";
 import { interruptedAt, lastReplies, wasPrompted } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -390,7 +390,8 @@ export type SessionsOptions = {
   mcp: McpServer;
   /** The memory the cloud keeps, told what a session's conversation read. */
   cloudMemory?: Pick<CloudMemory, "marking">;
-  tmux: Tmux;
+  /** The terminals they run in. */
+  tmux: Panes;
   secrets: SecretStore;
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
@@ -447,6 +448,18 @@ const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
 
 function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Claude Code starts the node's proxy in the repository; it runs from `/`
+ * instead. On Windows it starts there, with no shell between them: the
+ * compiled node loads nothing of the folder it is in (`build.ts`).
+ */
+function fromRoot(command: string[]): { command: string; args: string[] } {
+  const [program = "", ...args] = command;
+  return windows
+    ? { command: program, args }
+    : { command: "/bin/sh", args: ["-c", 'cd / && exec "$0" "$@"', ...command] };
 }
 
 const halfTyped = (what: string) =>
@@ -1368,9 +1381,7 @@ export class Sessions {
           socket: this.channel.path,
           server: (token, connection) => ({
             type: "stdio",
-            // Claude Code starts it in the repository; it runs from `/` instead.
-            command: "/bin/sh",
-            args: ["-c", 'cd / && exec "$0" "$@"', ...proxy, ...(connection ? [connection] : [])],
+            ...fromRoot([...proxy, ...(connection ? [connection] : [])]),
             env: { DEVPIT_NODE_SOCKET: this.channel.path, DEVPIT_SESSION_TOKEN: token },
           }),
         },
@@ -1513,41 +1524,13 @@ export class Sessions {
         DEVPIT_SESSION_TOKEN: prepared.token,
         [SESSION_DIR]: dir,
       };
-      // Values never go on a command line, which other local accounts can read:
-      // a private file holds them, and the wrapper loads and removes it.
-      const envFile = join(dir, "env.sh");
-      await writePrivateFile(
-        envFile,
-        Object.entries(env)
-          .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
-          .map(([k, v]) => `export ${k}=${shellQuote(v)}\n`)
-          .join(""),
-      );
-      // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
-      // `env -i` drops what the long-lived tmux server inherited: the CLI gets env.sh and the terminal type only.
-      const exitFile = join(this.endedDir, start.sessionId);
-      // One that was opened before under this id left its own.
-      await rm(exitFile, { force: true });
-      const inner =
-        '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"';
-      const wrapper = [
-        "sh",
-        "-c",
-        'exec env -i TERM="$TERM" "$@"',
-        "sh",
-        // From its start, so this shell is known as the session's too.
-        `${SESSION_DIR}=${dir}`,
-        "/bin/sh",
-        "-c",
-        inner,
-        exitFile,
-        envFile,
-      ];
-      await this.options.tmux.newSession({
+      await this.options.tmux.launch({
         name,
         cwd: folder,
-        env: {},
-        command: [...wrapper, ...command],
+        env,
+        command,
+        dir,
+        exitFile: join(this.endedDir, start.sessionId),
       });
       // Known from now on, so it can be ended whatever becomes of tmux.
       await this.know(live, (await this.options.tmux.panesOf(name))?.[0]);
@@ -1709,7 +1692,7 @@ export class Sessions {
         s.unsent = true;
         await s.saving;
         const screen = await this.options.tmux.screen(s.name);
-        if (!screen.length) throw new TmuxSilent(true);
+        if (!screen.length) throw new PaneSilent(true);
         if (menuOn(screen)) {
           keep();
           this.save(s);
@@ -1744,7 +1727,7 @@ export class Sessions {
         pasted = true;
         await Bun.sleep(150);
         const after = await this.options.tmux.screen(s.name);
-        if (!after.length) throw new TmuxSilent(false);
+        if (!after.length) throw new PaneSilent(false);
         if (parseAsk(after) || (menuOn(after) && !inputShows(after, typed))) {
           this.log.warn("a prompt came up while a message was typed; it was not sent", {
             sessionId: s.start.sessionId,
@@ -1765,7 +1748,7 @@ export class Sessions {
       });
     return s.typing.catch((error: Error) => {
       this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message });
-      const untouched = error instanceof TmuxSilent ? error.untouched : !pasted;
+      const untouched = error instanceof PaneSilent ? error.untouched : !pasted;
       if (s.ending) {
         if (untouched) message.begun = undefined;
         return;
@@ -2364,7 +2347,7 @@ export class Sessions {
     );
     let unsure = false;
     const taken = await chosen.catch((error: Error) => {
-      unsure = error instanceof TmuxSilent;
+      unsure = error instanceof PaneSilent;
       this.log.warn(
         unsure
           ? "a permission prompt may have been answered: tmux did not say"

@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { RELEASE } from "../src/signature.ts";
@@ -21,7 +22,7 @@ const { values } = parseArgs({
     keys: { type: "string" },
   },
 });
-const root = new URL("../../../", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const out = resolve(values.out ?? join(root, "dist", "release"));
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });

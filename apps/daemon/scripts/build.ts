@@ -1,4 +1,5 @@
 // Compiles the devpit-node binary: `bun run build [--target bun-linux-x64] [--outfile path] [--version x.y.z] [--keys "ssh-ed25519 ..."]`.
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
@@ -13,7 +14,7 @@ const { values } = parseArgs({
   },
 });
 
-const root = new URL("../../../", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const suffix = values.target ? `-${values.target.replace(/^bun-/, "")}` : "";
 const outfile = values.outfile ?? `${root}dist/devpit-node${suffix}`;
 
