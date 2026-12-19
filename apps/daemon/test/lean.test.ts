@@ -42,6 +42,9 @@ test("a hook and the MCP proxy load only their own few files: no zod, no protoco
     "packages/core/src/sessions/line.ts",
     "packages/core/src/sessions/proxy.ts",
     "packages/core/src/sessions/secret-names.ts",
+    "packages/core/src/windows/acl.ts",
+    "packages/core/src/windows/path.ts",
+    "packages/core/src/windows/programs.ts",
     "packages/protocol/src/name.ts",
   ]);
 });
