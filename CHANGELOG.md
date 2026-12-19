@@ -4,8 +4,9 @@
 
 - Folders open by themselves. After pairing, a session opens in any common folder of
   your home, with nothing to add. Your home folder itself, hidden folders, `Library`
-  on a Mac, `AppData` on Windows, the node's own folder and what is outside your home
-  stay closed. In a session, reading or editing outside its folder still asks you.
+  on a Mac, `AppData` on Windows, `snap` on Linux, the node's own folder, your Claude Code
+  profiles and what is outside your home stay closed. At the default level a session edits
+  its own folder without asking; outside it, it still asks you (`auto` and `full` do not).
   - A computer that has a list, an empty one too, keeps it: nothing you took off comes
     back. To change: `devpit-node folders auto`, or `folders only` for just those you
     list, or one click on the local page. One that never had a list becomes automatic.

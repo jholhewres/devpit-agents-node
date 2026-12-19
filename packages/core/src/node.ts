@@ -11,6 +11,7 @@ import {
   type Welcome,
 } from "@devpit/protocol";
 import { AllowList, type AllowListChange } from "./allowlist.ts";
+import { profileFolders } from "./config.ts";
 import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
 import type { Credentials } from "./credentials.ts";
 import { type Detected, detect as defaultDetect } from "./detect.ts";
@@ -75,7 +76,13 @@ export class DevpitNode {
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
     this.settings = new SettingsStore(options.paths.settings, options.credentials.nodeId);
-    this.allowList = new AllowList(options.paths.allowlist, options.paths.home, options.home);
+    this.allowList = new AllowList(
+      options.paths.allowlist,
+      options.paths.home,
+      options.home,
+      undefined,
+      () => profileFolders(options.paths.config, options.env ?? process.env),
+    );
     this.connection = new Connection({
       url: options.url,
       token: options.credentials.token,

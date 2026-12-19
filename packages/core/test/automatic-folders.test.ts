@@ -238,4 +238,103 @@ describe("a list a person made", () => {
       stop();
     }
   });
+
+  test("abuse case: a list that disappears while the node runs does not become automatic", async () => {
+    await keep({ folders: [join(home, "code", "app")] });
+    const list = await open();
+    let changes = 0;
+    const stop = list.watch(
+      () => changes++,
+      () => {},
+      { events: false, pollMs: 100 },
+    );
+    const changed = async (count: number) => {
+      while (changes < count) await Bun.sleep(10);
+    };
+    try {
+      await rm(file());
+      await changed(1);
+      expect(list.automatic).toBe(false);
+      expect(list.check(join(home, "code", "app")).ok).toBe(false);
+      await keep({ folders: [], automatic: true });
+      await changed(2);
+      expect(list.check(join(home, "code")).ok).toBe(true);
+    } finally {
+      stop();
+    }
+  });
+
+  test("abuse case: a folder added meanwhile never undoes `folders only`", async () => {
+    for (let round = 0; round < 10; round++) {
+      await keep({ folders: [], automatic: true });
+      const [one, other] = [await open(), await open()];
+      await Promise.all([one.add(join(home, "code")), other.setAutomatic(false)]);
+      const now = await open();
+      expect(now.automatic).toBe(false);
+      expect(now.listed()).toEqual([join(home, "code")]);
+    }
+  });
+
+  test("a change tells what opened and what closed, the home included", async () => {
+    await keep({ folders: [join(home, "code")] });
+    const list = await open();
+    const seen: { added: string[]; removed: string[] }[] = [];
+    const stop = list.watch(
+      ({ added, removed }) => seen.push({ added, removed }),
+      () => {},
+      { events: false, pollMs: 100 },
+    );
+    try {
+      await (await open()).setAutomatic(true);
+      while (seen.length < 1) await Bun.sleep(10);
+      await (await open()).setAutomatic(false);
+      while (seen.length < 2) await Bun.sleep(10);
+      expect(seen).toEqual([
+        { added: [home], removed: [] },
+        { added: [], removed: [home] },
+      ]);
+    } finally {
+      stop();
+    }
+  });
+});
+
+describe("abuse cases: where programs and Claude Code keep their data", () => {
+  test("snap is closed on Linux, and only in the home itself", async () => {
+    await mkdir(join(home, "snap", "browser", "common"), { recursive: true });
+    const list = await open("linux");
+    expect(list.check(join(home, "snap")).ok).toBe(false);
+    expect(list.check(join(home, "snap", "browser", "common")).ok).toBe(false);
+    expect(list.check(join(home, "code", "snap")).ok).toBe(true);
+    // The other store of programs keeps theirs under a hidden name.
+    await mkdir(join(home, ".var", "app", "browser"), { recursive: true });
+    expect(list.check(join(home, ".var", "app", "browser")).ok).toBe(false);
+  });
+
+  test("a Claude Code profile never opens by itself, nor what holds it or is in it", async () => {
+    await mkdir(join(home, "accounts", "work", "projects"), { recursive: true });
+    let profiles = () => [join(home, "accounts", "work")];
+    const list = new AllowList(file(), nodeHome, home, "linux", () => profiles());
+    await list.load();
+    for (const folder of ["accounts", "accounts/work", "accounts/work/projects"])
+      expect(list.check(join(home, folder)).ok).toBe(false);
+    expect(list.check(join(home, "code")).ok).toBe(true);
+    profiles = () => {
+      throw new Error("unreadable");
+    };
+    expect(list.check(join(home, "code")).ok).toBe(false);
+  });
+
+  test("a name with a character that does not show is refused", async () => {
+    const list = await open();
+    expect(list.check(join(home, "\u200c.ssh")).ok).toBe(false);
+    expect(list.check(join(home, "code", "a\u200db")).ok).toBe(false);
+  });
+
+  test("the rule of the system this runs on is taken without being told", async () => {
+    const list = new AllowList(file(), nodeHome, home);
+    await list.load();
+    const own = process.platform === "darwin" ? ["Library", "library"] : ["snap"];
+    for (const folder of own) expect(list.check(join(home, folder)).ok).toBe(false);
+  });
 });

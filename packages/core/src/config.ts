@@ -1,5 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
 import { cliProfileName, DEFAULT_PROFILE, NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
+import { claudeConfigDir } from "./claude/conversations.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import type { NodeEnv } from "./paths.ts";
 
@@ -30,6 +32,19 @@ export async function loadConfig(path: string): Promise<NodeConfig> {
   const parsed = nodeConfig.safeParse(data);
   if (!parsed.success) throw new Error(`Invalid config at ${path}`);
   return parsed.data;
+}
+
+/**
+ * The folders of the Claude Code profiles agents run with: the default one, and
+ * those named in the config now. Throws when the config cannot be read.
+ */
+export function profileFolders(path: string, env: Record<string, string | undefined>): string[] {
+  const own = claudeConfigDir(env);
+  if (!existsSync(path)) return [own];
+  const { claudeConfigDir: chosen, claudeProfiles = {} } = nodeConfig.parse(
+    JSON.parse(readFileSync(path, "utf8")),
+  );
+  return [own, ...(chosen ? [chosen] : []), ...Object.values(claudeProfiles)];
 }
 
 /** Changes some of the config, keeping the rest; `undefined` removes one. */

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { absolutePath } from "@devpit/protocol";
 import { z } from "zod";
+import { alone } from "./alone.ts";
 import { resolveOrWhy, tryCanonical, within } from "./canonical.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 
@@ -11,6 +12,7 @@ export { canonical, tryCanonical, within } from "./canonical.ts";
 const MAX_FOLDERS = 256;
 /** How often a running node re-reads the file, in case a change event was missed. */
 const POLL_MS = 2000;
+const NO_FILE = "none";
 
 const stored = z.object({
   folders: z.array(z.string()).max(MAX_FOLDERS),
@@ -41,15 +43,22 @@ function holds(parent: string, child: string): boolean {
 
 /**
  * Whether a resolved folder never opens by itself: it is not inside the person's
- * home, or is under a hidden name there, or the system's (`Library` on a Mac,
- * `AppData` on Windows), or is, holds or is in the node's own folder. `git` lets
- * through what a repository keeps in its `.git`. All given paths are resolved.
+ * home, or is under a hidden name there, or is where programs keep their data
+ * (`Library` on a Mac, `AppData` on Windows, `snap` on Linux), or is, holds or is in
+ * the node's own folder or one of `profiles`, Claude Code's. `git` lets through what
+ * a repository keeps in its `.git`. All given paths are resolved.
  */
 export function closed(
   real: string,
-  where: { home: string; nodeHome: string; platform: string; git?: boolean },
+  where: {
+    home: string;
+    nodeHome: string;
+    platform: string;
+    profiles?: string[];
+    git?: boolean;
+  },
 ): boolean {
-  const { home, nodeHome, platform } = where;
+  const { home, nodeHome, platform, profiles = [] } = where;
   // The home, or what holds it, may be mounted again inside it.
   if (!within(real, home) || holds(real, home)) return true;
   if (platform === "darwin" && within(real, "/System/Volumes")) return true;
@@ -57,13 +66,16 @@ export function closed(
   // Not the home's own repository: its `.git` is a hidden folder as any other.
   const own = where.git ? names.indexOf(".git", 1) : -1;
   if ((own === -1 ? names : names.slice(0, own)).some((name) => name.startsWith("."))) return true;
-  const system = platform === "darwin" ? ["Library", "AppData"] : ["AppData"];
+  // A Mac's older disks read past these, so one may stand before the dot.
+  if (names.some((name) => /\p{Cf}/u.test(name))) return true;
+  const system = ["AppData"];
+  if (platform === "darwin") system.push("Library");
+  if (platform === "linux") system.push("snap");
   return (
     system.some(
       (name) => names[0]?.toLowerCase() === name.toLowerCase() || holds(join(home, name), real),
     ) ||
-    holds(nodeHome, real) ||
-    holds(real, nodeHome)
+    [nodeHome, ...profiles].some((own) => holds(own, real) || holds(real, own))
   );
 }
 
@@ -97,6 +109,8 @@ export class AllowList {
     private readonly nodeHome: string,
     private readonly home: string = homedir(),
     private readonly platform: string = process.platform,
+    /** Claude Code's folders on this computer, as they are now: none opens by itself. */
+    private readonly profiles: () => string[] = () => [],
   ) {}
 
   /** Whether the person's common folders are open without being listed. */
@@ -220,15 +234,20 @@ export class AllowList {
     });
   }
 
-  /** Runs a read-change-write again when another process wrote the file in between. */
+  /**
+   * Runs a read-change-write while no other process does, and again when one that
+   * takes no turn (an older `devpit-node`, an editor) wrote the file in between.
+   */
   private async retrying<T>(run: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await run();
-      } catch (error) {
-        if (!(error instanceof Conflict) || attempt >= 4) throw error;
+    return alone(this.path, async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await run();
+        } catch (error) {
+          if (!(error instanceof Conflict) || attempt >= 4) throw error;
+        }
       }
-    }
+    });
   }
 
   private async save(next: Stored): Promise<void> {
@@ -264,10 +283,18 @@ export class AllowList {
       if (within(real, folder)) return { ok: true, path: real };
     }
     const home = this.open ? this.root() : undefined;
+    if (!home) return refused;
+    let own: string[];
+    try {
+      own = this.profiles().map((folder) => tryCanonical(folder) ?? folder);
+    } catch {
+      // What must stay closed is not known.
+      return refused;
+    }
     const nodeHome = tryCanonical(this.nodeHome) ?? this.nodeHome;
-    return home && !closed(real, { home, nodeHome, platform: this.platform, git })
-      ? { ok: true, path: real }
-      : refused;
+    return closed(real, { home, nodeHome, platform: this.platform, profiles: own, git })
+      ? refused
+      : { ok: true, path: real };
   }
 
   /** The folder above which git looks for no repository of `folder`, which is allowed. */
@@ -283,7 +310,8 @@ export class AllowList {
   /**
    * Calls back when the file changes on disk (`devpit-node folders` from
    * another process). Change events are backed by a poll, so a removal always
-   * arrives. A file that can no longer be read opens no folder: it fails closed.
+   * arrives. A file that can no longer be read, or is gone, opens no folder: it
+   * fails closed. Only a node that starts with none is automatic.
    */
   watch(
     onChange: (change: AllowListChange) => void,
@@ -295,23 +323,28 @@ export class AllowList {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let watcher: ReturnType<typeof watch> | undefined;
     let seen = this.loaded ?? this.fingerprint();
+    let gone = false;
     // Reloads run one at a time, so an older read can never land after a newer one.
     let chain: Promise<void> = Promise.resolve();
     const report = (before: string[], refused: string[]) => {
-      const after = this.folders;
+      const after = this.list();
+      const inside = (list: string[], f: string) => list.some((folder) => within(f, folder));
       onChange({
-        added: after.filter((f) => !before.includes(f)),
-        removed: before.filter((f) => !after.includes(f)),
+        added: after.filter((f) => !inside(before, f)),
+        removed: before.filter((f) => !inside(after, f)),
         refused,
       });
     };
     const reload = () => {
       chain = chain
         .then(async () => {
+          const had = seen !== NO_FILE;
           seen = this.fingerprint();
           const before = this.list();
           let refused: string[] = [];
           try {
+            gone = seen === NO_FILE && (had || gone);
+            if (gone) throw new Error(`The allow-list is gone: ${this.path}`);
             refused = await this.load();
           } catch (error) {
             // Only a failed read empties the list; a failing callback below does not.
@@ -360,7 +393,7 @@ export class AllowList {
       const info = statSync(this.path);
       return `${info.ino}:${info.mtimeMs}:${info.size}`;
     } catch {
-      return "none";
+      return NO_FILE;
     }
   }
 }

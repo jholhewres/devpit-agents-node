@@ -180,27 +180,34 @@ nor another spelling leads there:
 - the home itself, and anything outside it, another account's home and the
   system's folders included;
 - any folder under a hidden name, at any depth (`.ssh`, `.config`, `.claude`);
-- `Library` on a Mac and `AppData` on Windows, in the home;
-- the node's own folder, and one that holds it.
+- where programs keep their data in the home: `Library` on a Mac, `AppData` on
+  Windows, `snap` on Linux (a browser installed that way has its cookies there);
+- the node's own folder and those of the Claude Code profiles it knows, and one that
+  holds any of them.
 
 A person may list one of these on the node, except the home, the disk and the
 node's own, which no list takes. In automatic, what they list opens besides the
 common folders.
 
 **Where a session may open is not what it reads.** In automatic a session reads and
-edits unasked in its own folder alone: not in the other common folders, nor in the
-ones its scope names, since nobody chose them one by one. With a list, plain reads in
+edits unasked in its own folder alone, at the levels that ask (`auto` and `full` do
+not): not in the other common folders, nor in the ones its scope names, since nobody
+chose them one by one. With a list, plain reads in
 the listed folders of its scope go unasked, as before.
 
 **A list already made stays**, an empty one too, so nothing a person took off comes
-back with an update. A list file the node cannot read opens nothing. One that is
-deleted is a node with no list, so automatic: whoever can delete it could write it.
+back with an update. A list file the node cannot read opens nothing. One that
+is gone while the node runs opens nothing either. A node that starts with none is
+automatic: whoever can delete the file could write it.
 An older node reads the list alone, and opens less.
 
 **The risk, accepted.** A compromised cloud may ask for a session in any common
-folder of the person's, and read there what the session's level lets it; before, only
-in those listed. It may also ask the node of the git branch and commits of those
-folders (`repo.query`). The level and its ceiling, the approvals, and the folders
+folder of the person's, and read and change there what the session's level lets it;
+before, only in those listed. At the default level that is every edit in the folder,
+a script the person runs later included. It may also ask the node of the git branch and commits of those
+folders (`repo.query`), and name up to five small `.md` or `.txt` files of one for a
+NanoBot's mission, which reads them with no session; a file that holds a secret is
+refused. The level and its ceiling, the approvals, and the folders
 above still hold.
 
 One part of it is more than reading. Claude Code loads a folder's own settings, hooks
