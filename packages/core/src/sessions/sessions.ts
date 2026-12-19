@@ -2427,6 +2427,7 @@ export class Sessions {
     const chosen = this.choose(s, ask, option.index, {
       agent: agent && m.choice !== "no",
       onWord,
+      refuses: m.choice !== "no" ? undefined : agent ? "agent" : "operator",
     });
     s.typing = chosen.then(
       () => undefined,
@@ -2446,6 +2447,7 @@ export class Sessions {
     s.answering = false;
     s.answeredAt = Date.now();
     if (!taken) {
+      s.refused = undefined;
       // Still on screen, it is read again as a new prompt.
       if (s.answered?.ask === ask) s.answered = undefined;
       const unclosed = (s as Live).pressed?.ask === ask;
@@ -2526,7 +2528,7 @@ export class Sessions {
     s: Live,
     ask: NonNullable<Live["ask"]>,
     index: number,
-    by: { agent: boolean; onWord: boolean },
+    by: { agent: boolean; onWord: boolean; refuses?: "operator" | "agent" | undefined },
   ): Promise<boolean> {
     await s.typing.catch(() => {});
     const from = Date.now();
@@ -2569,6 +2571,8 @@ export class Sessions {
         if (s.answered?.ask === ask) s.answered.at = Date.now();
         const pressed = { ask, last: s.requests.last };
         s.pressed = pressed;
+        // Known before the CLI stops on it, which may be read before the prompt is seen to close.
+        if (by.refuses) s.refused = { at: Date.now(), by: by.refuses };
         await this.press(s, "Enter");
         return this.closes(s, pressed);
       }
