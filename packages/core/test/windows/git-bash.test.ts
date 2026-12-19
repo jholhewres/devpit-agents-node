@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { canonical } from "../../src/canonical.ts";
 import { exec } from "../../src/exec.ts";
 import { GIT_MISSING, gitBash, guarded } from "../../src/git-bash.ts";
 import type { DevpitNode } from "../../src/node.ts";
@@ -109,7 +110,13 @@ describe.skipIf(!windows)("Git for Windows", () => {
       // As the state of a repository is read.
       const ran: string[] = [];
       const repositories = new Repositories({
-        node: { on() {}, allowList: { list: () => [at.other] } } as unknown as DevpitNode,
+        node: {
+          on() {},
+          allowList: {
+            list: () => [at.other],
+            check: (path: string) => ({ ok: true, path: canonical(path) }),
+          },
+        } as unknown as DevpitNode,
         env: first,
         exec: (cmd, options) => {
           ran.push(cmd[0] ?? "");

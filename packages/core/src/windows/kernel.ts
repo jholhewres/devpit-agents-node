@@ -179,12 +179,12 @@ export class Job {
 const HAD = [0, 0x80];
 
 /**
- * Holds a name until let go of, or until this process ends, however it ends;
+ * Holds a name, one for the whole computer, until let go of, or until this process ends, however it ends;
  * undefined while another process holds it.
  */
 export function holdName(name: string): (() => void) | undefined {
   const k = kernel();
-  const text = new Uint16Array([...`Local\\${name}\0`].map((c) => c.charCodeAt(0)));
+  const text = new Uint16Array([...`Global\\${name}\0`].map((c) => c.charCodeAt(0)));
   const handle = k.CreateMutexW(null, 0, ptr(text));
   if (!handle) return undefined;
   if (!HAD.includes(k.WaitForSingleObject(handle, 0))) {

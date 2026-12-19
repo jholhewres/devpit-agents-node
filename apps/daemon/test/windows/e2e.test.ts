@@ -85,6 +85,7 @@ async function telling<T>(check: () => Promise<T>): Promise<T> {
   } catch (error) {
     const log = await readFile(join(home, "node.log"), "utf8").catch(() => "(none)");
     console.log("NODE LOG\n", log.slice(-6000));
+    console.log("PROCESSES", processesOfNode(), await service().catch(String));
     console.log("STATES", JSON.stringify(cloud.messages("session.state").slice(-5)));
     console.log("MODEL WAS ASKED", JSON.stringify(model.asked.map((a) => a.slice(-300))));
     console.log("ERRORS", JSON.stringify(cloud.messages("error")));
@@ -324,8 +325,10 @@ describe.if(enabled)("the node on native Windows", () => {
       process.kill(node?.pid ?? 0, "SIGKILL");
       await idle(from, 60_000);
       expect((await service()).node?.pid).not.toBe(node?.pid);
+      const sent = cloud.received.length;
       cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "again" });
       await eventually(async () => model.asked.some((a) => a.includes("again")), 30_000);
+      await idle(sent);
     });
   }, 120_000);
 
@@ -333,11 +336,17 @@ describe.if(enabled)("the node on native Windows", () => {
     await telling(async () => {
       const { supervisor, node } = await service();
       const value = /REG_SZ\s+(.+?)\r?\n/.exec((await logon()).out)?.[1] ?? "";
-      const argv = [...value.matchAll(/"([^"]*)"/g)].map((m) => m[1] as string);
       process.kill(supervisor.pid, "SIGKILL");
       process.kill(node?.pid ?? 0, "SIGKILL");
       const from = cloud.received.length;
-      Bun.spawn(argv, { env, stdio: ["ignore", "ignore", "ignore"] }).unref();
+      // The entry as Windows runs it: its whole text, by a system's process, with nothing of ours.
+      const started = await start([
+        "powershell.exe",
+        "-NoProfile",
+        "-Command",
+        `(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${value}'}).ReturnValue`,
+      ]);
+      expect(started.out.trim()).toBe("0");
       await idle(from, 60_000);
       expect((await service()).supervisor.pid).not.toBe(supervisor.pid);
     });
