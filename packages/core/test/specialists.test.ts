@@ -353,7 +353,8 @@ test("the list that a release before kept still holds", async () => {
 
 test("a list broken on disk stops what runs until devpit's comes again", async () => {
   await installed();
-  const [file = ""] = (await readdir(paths.specialists)).filter((f) => f.startsWith("withdrawals"));
+  // Its lock is beside it, and which comes first is the disk's choice.
+  const [file = ""] = (await readdir(paths.specialists)).filter((f) => f.endsWith(".json"));
   const other = testKey("specialists-2");
   const both = new SpecialistStore(paths.specialists, [publisher.key, other.key]);
   await both.withdraw(signedList(other, 4));
