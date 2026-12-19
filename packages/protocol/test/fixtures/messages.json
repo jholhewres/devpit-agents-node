@@ -718,6 +718,7 @@
         }
       ],
       "commit": "abababababababababababababababababababab",
+      "report": "/home/me/.devpit-node/specialists/reports/ab12/report",
       "durationMs": 60000
     }
   }

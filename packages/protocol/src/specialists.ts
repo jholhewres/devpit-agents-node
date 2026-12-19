@@ -298,6 +298,8 @@ export const specialistDone = message("specialist.done", {
     .string()
     .regex(/^[0-9a-f]{40,64}$/)
     .optional(),
+  /** With `ok`: the folder on the computer that has the whole report, shared or not. */
+  report: absolutePath.optional(),
   durationMs: z.number().int().min(0),
 });
 
