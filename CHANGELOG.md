@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.14
+
+- Agents can use other Claude Code logins of this computer, such as a work
+  account. Log in to each in a folder of its own and name it with
+  `devpit-node config set claude-profiles.add work=$HOME/.claude-work`, or in
+  the local page. devpit Agents is told the names and whether each is logged in,
+  never the folder or the account. Work that asks for a login this computer does
+  not have is refused, never run on another account, also when a usage limit is
+  reached. It needs devpit Agents to support it.
+- The local page has the look of devpit Agents, dark or light, in English or
+  Portuguese. It shows the computer's state first, with the settings and what
+  stays where on pages of their own.
+- Folders and addresses can be typed in the local page's lists. Before, only
+  pasting with the mouse worked.
+- A pairing that cannot reach devpit Agents says so, instead of reading as refused.
+- Messages of the protocol that no node ever used were removed.
+- Known issue: on a very busy computer, a long message may stay in a session's
+  input without being sent. Press Enter in its terminal to send it.
+
 ## 0.3.13
 
 - A session no longer stops to ask about a line of several plain reads, such as
