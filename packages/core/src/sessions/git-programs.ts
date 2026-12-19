@@ -186,10 +186,13 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
 
 /** The content filters of the repository at `root`, of its own and not Git LFS's; none when git does not tell. */
 function ownFilters(root: string): string[] {
+  const program = programPath("git");
+  if (!program) return [];
   let told: string[];
   try {
-    told = Bun.spawnSync(["git", ...QUIET, "config", "--show-scope", "-z", "--list"], {
+    told = Bun.spawnSync([program, ...QUIET, "config", "--show-scope", "-z", "--list"], {
       cwd: root,
+      windowsHide: true,
       stdin: "ignore",
       stderr: "ignore",
       timeout: GIT_MS,
@@ -239,6 +242,8 @@ export function quietGit(
   }
   const at = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   return Object.fromEntries([
+    // Git Bash would rewrite what looks like a path of its own in them: a filter may have such a name.
+    ...(windows ? [["MSYS2_ENV_CONV_EXCL", "GIT_CONFIG_"]] : []),
     ["GIT_OPTIONAL_LOCKS", "0"],
     ["GIT_CONFIG_COUNT", String(at + set.length)],
     ...set.flatMap(([key, value], i) => [
