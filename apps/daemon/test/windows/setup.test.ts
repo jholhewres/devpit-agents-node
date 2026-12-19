@@ -129,14 +129,21 @@ describe.if(enabled)("the installer's windows", () => {
     const said = join(dir, "said.txt");
     await Bun.write(loose, Bun.file(join(app, "current", "devpit-node.exe")));
     // With a console of its own, as the desktop gives it.
-    const opened = `$p = Start-Process '${loose}' -RedirectStandardOutput '${said}' -PassThru; $p.Id`;
-    const pid = Number((await run("powershell.exe", "-NoProfile", "-Command", opened)).out);
+    const opened = `Start-Process '${loose}' -RedirectStandardOutput '${said}'`;
+    // Not through `run`: what is opened would hold its pipes open.
+    await Bun.spawn(["powershell.exe", "-NoProfile", "-Command", opened], {
+      env,
+      stdio: ["ignore", "ignore", "ignore"],
+    }).exited;
     await eventually(
       async () => (await readFile(said, "utf8")).includes("devpit-agents-setup.exe"),
       20_000,
     ).catch(async () => console.log("SAID", await readFile(said, "utf8").catch(String)));
     expect(await readFile(said, "utf8")).toContain("devpit-agents-setup.exe");
-    expect(imageOf(pid)?.toLowerCase()).toBe(loose.toLowerCase());
-    process.kill(pid, "SIGKILL");
+    const open = windowsProcesses().filter(
+      ({ pid }) => imageOf(pid)?.toLowerCase() === loose.toLowerCase(),
+    );
+    expect(open).toHaveLength(1);
+    for (const { pid } of open) process.kill(pid, "SIGKILL");
   }, 60_000);
 });
