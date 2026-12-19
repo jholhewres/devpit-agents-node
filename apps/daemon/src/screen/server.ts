@@ -64,7 +64,7 @@ async function nameOf({ paths, config }: CommandContext): Promise<string> {
 
 /** What starts the node of this page again, and keeps it running where it can. */
 const startCommand = ({ nodeEnv }: CommandContext) =>
-  `devpit-node ${nodeEnv === "prod" ? "" : `--env ${nodeEnv} `}${process.platform === "linux" ? "service install" : "run"}`;
+  `devpit-node ${nodeEnv === "prod" ? "" : `--env ${nodeEnv} `}service install`;
 
 export type Screen = {
   /** With the token after the `#`. */

@@ -7,7 +7,7 @@ import { RELEASE } from "../src/signature.ts";
 import { newKey, sign } from "./sign.ts";
 
 const published = await Bun.file(new URL("../../../install/node.sh", import.meta.url)).text();
-const asset = `devpit-node-linux-${process.arch === "arm64" ? "arm64" : "x64"}`;
+const asset = `devpit-node-${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const LATEST = "https://github.com/jholhewres/devpit-agents-node/releases/latest/download";
 
 let script: string;
@@ -60,79 +60,111 @@ function piped(text = script, ...args: string[]) {
   return { code: proc.exitCode, out: proc.stdout.toString() + proc.stderr.toString() };
 }
 
-describe.if(process.platform === "linux" && process.getuid?.() !== 0)(
-  "the installer, piped",
-  () => {
-    test("it installs the latest release over https, with no login, and again over it", async () => {
-      await release("1.2.3");
-      for (const _ of [1, 2]) {
-        const r = piped();
-        expect(r.out).toContain("Installing devpit-node 1.2.3");
-        expect(r.code).toBe(0);
-      }
-      await release("1.2.4");
-      expect(piped().code).toBe(0);
-      expect(await readlink(join(root, "current"))).toBe("versions/1.2.4");
-      const run = Bun.spawnSync([join(home, ".local/bin/devpit-node"), "--version"]);
-      expect(run.stdout.toString().trim()).toBe("1.2.4");
-      await release("1.2.3");
-      const older = piped();
-      expect(older.code).toBe(1);
-      expect(older.out).toContain("1.2.4 is installed and is newer");
-      await release("1.2.10");
-      expect(piped().code).toBe(0);
-      const asked = new Set((await Bun.file(join(dir, "asked")).text()).trim().split("\n"));
-      expect([...asked]).toEqual(
-        ["VERSION", "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) => `${LATEST}/${file}`),
-      );
-      expect(existsSync(join(dir, "gh-ran"))).toBe(false);
-    });
+describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
+  test("it installs the latest release over https, with no login, and again over it", async () => {
+    await release("1.2.3");
+    for (const _ of [1, 2]) {
+      const r = piped();
+      expect(r.out).toContain("Installing devpit-node 1.2.3");
+      expect(r.code).toBe(0);
+    }
+    await release("1.2.4");
+    expect(piped().code).toBe(0);
+    expect(await readlink(join(root, "current"))).toBe("versions/1.2.4");
+    const run = Bun.spawnSync([join(home, ".local/bin/devpit-node"), "--version"]);
+    expect(run.stdout.toString().trim()).toBe("1.2.4");
+    await release("1.2.3");
+    const older = piped();
+    expect(older.code).toBe(1);
+    expect(older.out).toContain("1.2.4 is installed and is newer");
+    await release("1.2.10");
+    expect(piped().code).toBe(0);
+    const asked = new Set((await Bun.file(join(dir, "asked")).text()).trim().split("\n"));
+    expect([...asked]).toEqual(
+      ["VERSION", "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) => `${LATEST}/${file}`),
+    );
+    expect(existsSync(join(dir, "gh-ran"))).toBe(false);
+  });
 
-    test("abuse case: a release that is not signed with the project's key installs nothing, unless it is a folder of one's own", async () => {
-      await release("1.2.3");
-      const refused = (r: { code: number; out: string }, why: string) => {
-        expect(r.out).toContain(why);
-        expect(r.code).toBe(1);
-      };
-      refused(piped(published), "signature is not the project's");
-      const sums = join(dir, "release", "SHA256SUMS");
-      const good = await Bun.file(sums).text();
-      await writeFile(sums, `${good}${"0".repeat(64)}  other\n`);
-      refused(piped(), "signature is not the project's");
-      await writeFile(sums, good);
-      await rm(`${sums}.sig`);
-      refused(piped(), "could not get SHA256SUMS.sig");
-      refused(piped(script, "--unsigned"), "only for --from a folder");
-      refused(piped(script, "--unsigned", "--from", "https://x.example/r"), "only for --from");
-      expect(await readdir(join(root, "versions")).catch(() => [])).toEqual([]);
-      const own = piped(script, "--unsigned", "--from", join(dir, "release"));
-      expect(own.out).toContain("Installed");
-      expect(own.code).toBe(0);
-    });
+  test("it takes the program of the system and the chip, an Apple one under Rosetta too", async () => {
+    await release("1.2.3");
+    const asks = async (os: string, machine: string, apple = "") => {
+      await tool("uname", `[ "$1" = -s ] && echo ${os} || echo ${machine}`);
+      await tool("sysctl", apple ? `echo ${apple}` : "exit 1");
+      await rm(join(dir, "asked"), { force: true });
+      piped();
+      return (await Bun.file(join(dir, "asked")).text()).trim().split("\n").at(-1);
+    };
+    const of = (name: string) => `${LATEST}/devpit-node-${name}`;
+    expect(await asks("Linux", "x86_64")).toBe(of("linux-x64"));
+    expect(await asks("Linux", "aarch64")).toBe(of("linux-arm64"));
+    expect(await asks("Darwin", "arm64", "1")).toBe(of("darwin-arm64"));
+    expect(await asks("Darwin", "x86_64", "0")).toBe(of("darwin-x64"));
+    expect(await asks("Darwin", "x86_64")).toBe(of("darwin-x64"));
+    expect(await asks("Darwin", "x86_64", "1")).toBe(of("darwin-arm64"));
+    await tool("uname", `[ "$1" = -s ] && echo FreeBSD || echo amd64`);
+    expect(piped().out).toContain("for Linux and macOS");
+  });
 
-    test("abuse case: a download of it cut short, anywhere, runs nothing", async () => {
-      await release("1.2.3");
-      const lines = script.trimEnd().split("\n");
-      const body = lines.indexOf("{") + 1;
-      expect(body).toBeGreaterThan(0);
-      for (let end = body; end < lines.length; end += 12) piped(lines.slice(0, end).join("\n"));
-      expect(piped(lines.slice(0, -1).join("\n")).code).not.toBe(0);
-      expect(existsSync(join(dir, "asked"))).toBe(false);
-      expect(await readdir(home)).toEqual([]);
-    });
+  test("it takes a release signed with the reserve key, and no more the key that was taken out", async () => {
+    const reserve = await newKey(dir, "reserve");
+    const [, first = ""] = /^RELEASE_KEYS="([^"]+)"$/m.exec(script) ?? [];
+    const trusting = (keys: string) =>
+      published.replace(/^RELEASE_KEYS=.*$/m, `RELEASE_KEYS="${keys}"`);
+    await release("1.2.3");
+    const sums = await Bun.file(join(dir, "release", "SHA256SUMS")).text();
+    await writeFile(join(dir, "release", "SHA256SUMS.sig"), sign(reserve.file, RELEASE, sums));
+    expect(piped(trusting(first)).code).toBe(1);
+    expect(piped(trusting(`${first},${reserve.key}`)).code).toBe(0);
+    await release("1.2.4");
+    expect(piped(trusting(`${first},${reserve.key}`)).code).toBe(0);
+    expect(piped(trusting(reserve.key)).code).toBe(1);
+  });
 
-    test("abuse case: a binary that does not match its checksum, or a release that is not there, installs nothing", async () => {
-      await release("1.2.3", "#!/bin/sh\necho 1.2.3 # changed\n");
-      const changed = piped();
-      expect(changed.code).toBe(1);
-      expect(changed.out).toContain("does not match its checksum");
-      expect(await readdir(join(root, "versions"))).toEqual([]);
-      await rm(join(dir, "release", "VERSION"));
-      const missing = piped();
-      expect(missing.code).toBe(1);
-      expect(missing.out).toContain(`could not get VERSION from ${LATEST}`);
-      expect(existsSync(join(dir, "gh-ran"))).toBe(false);
-      expect(await readdir(root)).toEqual(["versions"]);
-    });
-  },
-);
+  test("abuse case: a release that is not signed with the project's key installs nothing, unless it is a folder of one's own", async () => {
+    await release("1.2.3");
+    const refused = (r: { code: number; out: string }, why: string) => {
+      expect(r.out).toContain(why);
+      expect(r.code).toBe(1);
+    };
+    refused(piped(published), "signature is not the project's");
+    const sums = join(dir, "release", "SHA256SUMS");
+    const good = await Bun.file(sums).text();
+    await writeFile(sums, `${good}${"0".repeat(64)}  other\n`);
+    refused(piped(), "signature is not the project's");
+    await writeFile(sums, good);
+    await rm(`${sums}.sig`);
+    refused(piped(), "could not get SHA256SUMS.sig");
+    refused(piped(script, "--unsigned"), "only for --from a folder");
+    refused(piped(script, "--unsigned", "--from", "https://x.example/r"), "only for --from");
+    expect(await readdir(join(root, "versions")).catch(() => [])).toEqual([]);
+    const own = piped(script, "--unsigned", "--from", join(dir, "release"));
+    expect(own.out).toContain("Installed");
+    expect(own.code).toBe(0);
+  });
+
+  test("abuse case: a download of it cut short, anywhere, runs nothing", async () => {
+    await release("1.2.3");
+    const lines = script.trimEnd().split("\n");
+    const body = lines.indexOf("{") + 1;
+    expect(body).toBeGreaterThan(0);
+    for (let end = body; end < lines.length; end += 12) piped(lines.slice(0, end).join("\n"));
+    expect(piped(lines.slice(0, -1).join("\n")).code).not.toBe(0);
+    expect(existsSync(join(dir, "asked"))).toBe(false);
+    expect(await readdir(home)).toEqual([]);
+  });
+
+  test("abuse case: a binary that does not match its checksum, or a release that is not there, installs nothing", async () => {
+    await release("1.2.3", "#!/bin/sh\necho 1.2.3 # changed\n");
+    const changed = piped();
+    expect(changed.code).toBe(1);
+    expect(changed.out).toContain("does not match its checksum");
+    expect(await readdir(join(root, "versions"))).toEqual([]);
+    await rm(join(dir, "release", "VERSION"));
+    const missing = piped();
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain(`could not get VERSION from ${LATEST}`);
+    expect(existsSync(join(dir, "gh-ran"))).toBe(false);
+    expect(await readdir(root)).toEqual(["versions"]);
+  });
+});

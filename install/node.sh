@@ -1,11 +1,11 @@
 #!/bin/sh
-# Installs the devpit Agents node on Linux, or on Windows inside WSL2.
+# Installs the devpit Agents node on Linux or macOS, or on Windows inside WSL2.
 # A release has it under two names, node.sh and install.sh.
 #
 #   curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
 #
-#   | sh         your own account: ~/.local, a systemd user service
-#   | sudo sh    a server: /opt, a system service under its own account
+#   | sh         your own account: ~/.local, a service of yours
+#   | sudo sh    a Linux server: /opt, a system service under its own account
 #
 # Options, after `sh node.sh` or `| sh -s --`:
 #
@@ -46,13 +46,20 @@ while [ $# -gt 0 ]; do
 done
 case "$env_name" in prod | dev) ;; *) die "--env is prod or dev" ;; esac
 
-[ "$(uname -s)" = Linux ] || die "this installer is for Linux (on Windows, run it inside WSL2)"
+case "$(uname -s)" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) die "this installer is for Linux and macOS (on Windows, run it inside WSL2)" ;;
+esac
 case "$(uname -m)" in
   x86_64 | amd64) arch=x64 ;;
   aarch64 | arm64) arch=arm64 ;;
   *) die "no build for $(uname -m)" ;;
 esac
-asset="devpit-node-linux-$arch"
+# A Terminal under Rosetta calls an Apple chip Intel.
+if [ "$os" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then arch=arm64; fi
+asset="devpit-node-$os-$arch"
+[ "$os" = linux ] || [ "$(id -u)" != 0 ] || die "on a Mac, run it as yourself, without sudo"
 # As `devpit-node update` takes it: a password there would be printed and shown to `ps`.
 case "$from" in
   https://*)
@@ -71,7 +78,7 @@ else
 fi
 
 # WSL starts systemd only when its configuration says so; without it there is no service.
-if [ -n "$service" ] && [ ! -d /run/systemd/system ]; then
+if [ -n "$service" ] && [ "$os" = linux ] && [ ! -d /run/systemd/system ]; then
   if grep -qi microsoft /proc/version 2>/dev/null; then
     say "systemd is off in this WSL. Turn it on, then run this again:"
     say "  printf '[boot]\\nsystemd=true\\n' | sudo tee -a /etc/wsl.conf"
@@ -98,6 +105,8 @@ if [ -n "$missing" ]; then
   elif [ "$(id -u)" = 0 ] && has dnf; then
     # shellcheck disable=SC2086
     dnf install -y -q $missing
+  elif [ "$os" = darwin ]; then
+    say "Missing:$missing. Install them with Homebrew (https://brew.sh): brew install$missing"
   else
     say "Missing:$missing. Install them with your package manager; \`devpit-node doctor\` checks."
   fi
@@ -111,6 +120,10 @@ trap 'exit 1' INT TERM
 from_web() { # base, file
   has curl || die "curl is needed to download"
   curl -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/$2" "$1/$2"
+}
+
+sum() { # file
+  if has sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
 }
 
 get() { # file
@@ -144,23 +157,29 @@ fi
 get "$asset"
 for file in VERSION "$asset"; do
   want=$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$scratch/SHA256SUMS")
-  got=$(sha256sum "$scratch/$file" | cut -d ' ' -f 1)
+  got=$(sum "$scratch/$file")
   [ -n "$want" ] && [ "$want" = "$got" ] || die "$file does not match its checksum; nothing was installed"
 done
 
-mkdir "$scratch/version"
-mv "$scratch/$asset" "$scratch/version/devpit-node"
-chmod 755 "$scratch/version" "$scratch/version/devpit-node"
-[ "$("$scratch/version/devpit-node" --version)" = "$version" ] || die "the binary does not run here"
+# Not "version": on a Mac that is the VERSION beside it.
+mkdir "$scratch/new"
+mv "$scratch/$asset" "$scratch/new/devpit-node"
+chmod 755 "$scratch/new" "$scratch/new/devpit-node"
+[ "$("$scratch/new/devpit-node" --version)" = "$version" ] || die "the binary does not run here"
 if [ -f "$root/versions/$version/devpit-node" ]; then
   # Open sessions call this very file: it is replaced in one rename, never missing.
-  mv -f "$scratch/version/devpit-node" "$root/versions/$version/devpit-node"
+  mv -f "$scratch/new/devpit-node" "$root/versions/$version/devpit-node"
 else
   rm -rf "$root/versions/$version"
-  mv "$scratch/version" "$root/versions/$version"
+  mv "$scratch/new" "$root/versions/$version"
 fi
 ln -sfn "versions/$version" "$scratch/current"
-mv -T "$scratch/current" "$root/current"
+# The link itself in one rename: -T is GNU's, -h is macOS's.
+if [ "$os" = darwin ]; then
+  mv -fh "$scratch/current" "$root/current"
+else
+  mv -T "$scratch/current" "$root/current"
+fi
 ln -sfn "$root/current/devpit-node" "$bin/devpit-node"
 say "Installed $bin/devpit-node"
 

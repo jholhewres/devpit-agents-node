@@ -6,6 +6,17 @@ import { parseArgs } from "node:util";
 import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { selfCommand } from "../install.ts";
+import {
+  agentState,
+  BREW,
+  labelOf,
+  launchAgent,
+  loadAgent,
+  logPath,
+  plistPath,
+  removeAgent,
+  restartAgent,
+} from "../launchd.ts";
 import { profileProblem } from "../local-settings.ts";
 
 /** `user`: the operator's own systemd, on a desktop. `system`: a dedicated account, on a server. */
@@ -16,6 +27,12 @@ export const EXIT_CONFIG = 78;
 const SYSTEM_DIR = "/etc/systemd/system";
 const SYSTEM_USER = "devpit-node";
 const SYSTEM_HOME = "/var/lib/devpit-node";
+
+/** What the service is installed with: systemd, or macOS's launchd; undefined where there is neither. */
+export function managerOf(ctx: CommandContext): "systemd" | "launchd" | undefined {
+  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
+  return platform === "linux" ? "systemd" : platform === "darwin" ? "launchd" : undefined;
+}
 
 export function unitName(which: NodeEnv): string {
   return which === "prod" ? "devpit-node.service" : `devpit-node-${which}.service`;
@@ -103,9 +120,40 @@ export function systemdUnit(
 }
 
 export function unitPath(ctx: CommandContext, scope: Scope, which: NodeEnv): string {
+  if (managerOf(ctx) === "launchd") return plistPath(ctx, which);
   if (scope === "system") return join(SYSTEM_DIR, unitName(which));
   const config = ctx.env.XDG_CONFIG_HOME || join(ctx.env.HOME || homedir(), ".config");
   return join(config, "systemd", "user", unitName(which));
+}
+
+/** What an installed service runs, and the home it was given: read from its own file. */
+export function serviceFile(
+  ctx: CommandContext,
+  state: Pick<ServiceState, "scope">,
+  which: NodeEnv,
+): { binary?: string | undefined; home?: string | undefined } {
+  let file: string;
+  try {
+    file = readFileSync(unitPath(ctx, state.scope, which), "utf8");
+  } catch {
+    return {};
+  }
+  if (managerOf(ctx) === "launchd") {
+    const value = (before: RegExp) =>
+      new RegExp(`${before.source}\\s*<string>([^<]+)</string>`)
+        .exec(file)?.[1]
+        ?.replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+    return {
+      binary: value(/<key>ProgramArguments<\/key>\s*<array>/),
+      home: value(/<key>DEVPIT_NODE_HOME<\/key>/),
+    };
+  }
+  return {
+    binary: /^ExecStart="([^"]+)"/m.exec(file)?.[1],
+    home: /^Environment="DEVPIT_NODE_HOME=([^"\\%]+)"$/m.exec(file)?.[1],
+  };
 }
 
 /** `systemctl` on the scope's own manager. */
@@ -126,8 +174,14 @@ export function accountEnv(ctx: CommandContext): Record<string, string> {
   };
 }
 
-/** How systemd last saw an installed service's process end. */
-export async function lastEnd(ctx: CommandContext, state: ServiceState): Promise<string> {
+/** How the system last saw an installed service's process end. */
+export async function lastEnd(
+  ctx: CommandContext,
+  state: ServiceState,
+  which: NodeEnv,
+): Promise<string> {
+  if (managerOf(ctx) === "launchd")
+    return `last exit code ${(await agentState(ctx, which))?.lastExit ?? "unknown"}`;
   const shown = await exec(
     systemctl(state.scope, "show", state.unit, "-p", "Result", "-p", "ExecMainStatus"),
     { env: ctx.env, timeoutMs: 10_000 },
@@ -174,6 +228,18 @@ export async function serviceState(
   ctx: CommandContext,
   which: NodeEnv = ctx.nodeEnv,
 ): Promise<ServiceState | undefined> {
+  if (managerOf(ctx) === "launchd") {
+    if (!existsSync(plistPath(ctx, which))) return undefined;
+    const state = await agentState(ctx, which);
+    return {
+      scope: "user",
+      unit: labelOf(which),
+      active: state?.active ?? "inactive",
+      // At login: nothing of this account runs on a Mac before it.
+      atBoot: state !== undefined,
+      restarts: Math.max(0, (state?.runs ?? 0) - 1),
+    };
+  }
   for (const scope of ["user", "system"] as const) {
     if (!existsSync(unitPath(ctx, scope, which))) continue;
     const unit = unitName(which);
@@ -196,8 +262,13 @@ export async function serviceState(
   return undefined;
 }
 
-/** Restarts an installed service; false when systemd refused. */
-export function restartService(ctx: CommandContext, state: ServiceState): Promise<boolean> {
+/** Restarts an installed service; false when the system refused. */
+export function restartService(
+  ctx: CommandContext,
+  state: ServiceState,
+  which: NodeEnv,
+): Promise<boolean> {
+  if (managerOf(ctx) === "launchd") return restartAgent(ctx, which);
   return step(ctx, systemctl(state.scope, "restart", state.unit));
 }
 
@@ -249,6 +320,35 @@ async function installUser(ctx: CommandContext): Promise<number> {
         : `To start it with the computer, before you log in: sudo loginctl enable-linger ${username}`,
     );
   }
+  return 0;
+}
+
+/** A Mac's: the node of who is logged in, from each log in on. */
+async function installAgent(ctx: CommandContext): Promise<number> {
+  const problem = await profileProblem(ctx);
+  if (problem) {
+    ctx.err(`The Claude Code profile cannot be used: ${problem}`);
+    return 1;
+  }
+  const which = ctx.nodeEnv;
+  const command = selfCommand("--env", which, "run", "--service");
+  const env = serviceEnv(ctx);
+  env.PATH = [...new Set([...(env.PATH ?? "/usr/bin:/bin").split(":"), ...BREW])].join(":");
+  const log = logPath(ctx, which);
+  if ([...command, ...Object.values(env), log].some(hasControl)) {
+    ctx.err("Cannot write the service: a service value cannot hold control characters.");
+    return 1;
+  }
+  const why = await loadAgent(ctx, which, launchAgent(command, env, { which, log }));
+  if (why) {
+    ctx.err(
+      `launchd did not start the service: ${why}. Install it from a Terminal of the account logged in to this Mac.`,
+    );
+    return 1;
+  }
+  ctx.out(`Installed and started ${plistPath(ctx, which)}`);
+  ctx.out(`Logs: ${log}`);
+  ctx.out("It starts when you log in to this Mac.");
   return 0;
 }
 
@@ -317,12 +417,9 @@ const USAGE = "Usage: devpit-node service <install [--system] [--user NAME] | un
 
 export const serviceCommand: Command = async (args, ctx) => {
   const [action, ...rest] = args;
-  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
-  if (platform !== "linux") {
-    // macOS packaging is outside the MVP: there, `devpit-node run` runs the node.
-    ctx.err(
-      `A service is installed on Linux only for now (not ${platform}); use \`devpit-node run\`.`,
-    );
+  const manager = managerOf(ctx);
+  if (!manager) {
+    ctx.err("A service is installed on Linux and macOS only; use `devpit-node run`.");
     return 1;
   }
   const { values } = parseArgs({
@@ -332,6 +429,11 @@ export const serviceCommand: Command = async (args, ctx) => {
   const which = ctx.nodeEnv;
   if (action === "install") {
     const system = values.system || values.user !== undefined || isRoot();
+    if (manager === "launchd") {
+      if (!system) return installAgent(ctx);
+      ctx.err("On a Mac the node is a service of your own account: without sudo or --system.");
+      return 1;
+    }
     if (!system) return installUser(ctx);
     if (!isRoot()) {
       ctx.err("A system-wide service needs root: run it again with sudo.");
@@ -342,13 +444,24 @@ export const serviceCommand: Command = async (args, ctx) => {
   const state = await serviceState(ctx);
   if (action === "status") {
     if (!state) {
-      ctx.out(`Service:    not installed (${unitName(which)})`);
+      const name = manager === "launchd" ? labelOf(which) : unitName(which);
+      ctx.out(`Service:    not installed (${name})`);
       return 1;
     }
     ctx.out(`Service:    ${state.unit} (${state.user ? `system, as ${state.user}` : "user"})`);
     ctx.out(`State:      ${state.active}, restarted ${state.restarts} times`);
-    ctx.out(`At boot:    ${state.atBoot ? "yes" : "no"}`);
+    const at = manager === "launchd" ? "At log in: " : "At boot:   ";
+    ctx.out(`${at} ${state.atBoot ? "yes" : "no"}`);
     return state.active === "active" ? 0 : 1;
+  }
+  if (action === "uninstall" && manager === "launchd") {
+    if (!(await removeAgent(ctx, which))) {
+      ctx.err("The service did not stop, so it was left installed. Try again.");
+      return 1;
+    }
+    ctx.out(`Removed ${plistPath(ctx, which)}`);
+    ctx.out("Open sessions keep running, and the node's state stays where it is.");
+    return 0;
   }
   if (action === "uninstall") {
     const scope = state?.scope ?? (isRoot() ? "system" : "user");

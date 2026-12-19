@@ -2045,3 +2045,15 @@ ADRs in `docs/adr/`. Newest last.
     read counts as off. The local test node (`--env dev`) never updates itself.
   - A server's installation is root's and its node is not, on purpose. There the web
     only says that a version is out. A timer running as root was left out.
+- **2026-12-19 — On a Mac the node is a login agent.** This replaces "`service
+  install` is Linux only" of 2026-12-11.
+  - A login agent, not a system daemon: Claude Code's login is in the account's
+    keychain, which opens when the person logs in. So it starts then, not at boot.
+  - `AbandonProcessGroup` keeps the tmux server when the node stops, as
+    `KillMode=process` does under systemd.
+  - A restart asks the node to end and waits for launchd to start it again, instead
+    of `kickstart -k`, which kills it in the middle of what it was writing.
+  - The programs are built and signed ad hoc on a Mac in CI: the Intel one built on
+    Linux has a signature that does not match it. That is enough for a program that
+    `curl` brings, since only a browser marks a file as downloaded.
+    Notarization needs a paid Apple account and is left out.
