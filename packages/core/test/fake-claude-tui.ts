@@ -87,16 +87,18 @@ if (process.env.FAKE_CHILDREN) {
   await Bun.write(process.env.FAKE_CLAUDE_LOG + ".pids", pids.join("\\n"));
 }
 if (process.env.FAKE_TRUST) {
-  const newer = process.env.FAKE_TRUST === "2.1.353";
+  const newer = process.env.FAKE_TRUST.startsWith("2.1.353");
+  // So it says in a folder inside a repository.
+  const what = process.env.FAKE_TRUST.endsWith("inside") ? "repository" : "folder";
   let yes = false;
   let moved = false;
   const render = () =>
     process.stdout.write(
       "\\x1b[2J\\x1b[H " +
         (newer
-          ? "Trust this folder?\\n\\n " + process.cwd() + "\\n\\n Files here can run code without asking. Learn more\\n\\n"
+          ? "Trust this " + what + "?\\n\\n " + process.cwd() + "\\n\\n Files here can run code without asking. Learn more\\n\\n"
           : "Quick safety check: Is this a project you created or one you trust?\\n\\n") +
-        (yes ? "   No, exit\\n \\u276f Yes, I trust this folder\\n" : " \\u276f No, exit\\n   Yes, I trust this folder\\n") +
+        (yes ? "   No, exit\\n \\u276f Yes, I trust this " : " \\u276f No, exit\\n   Yes, I trust this ") + what + "\\n" +
         "\\n enter to confirm" + (newer ? " \\u00b7 esc to cancel" : "") + "\\n",
     );
   // As the CLI does, it listens before it draws: a key sent once it shows is never lost.

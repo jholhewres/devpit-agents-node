@@ -109,9 +109,9 @@ export const isSessionId = (name: string): boolean => ID.test(name);
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
 const TRUST_PROMPT =
-  /trust the files in this folder|one you trust|Do you trust|^\s*Trust this folder\?\s*$/im;
+  /trust the files in this folder|one you trust|Do you trust|^\s*Trust this (?:folder|repository)\?\s*$/im;
 /** The two options of the folder trust menu, alone on their lines, and the one selected. */
-const TRUST_YES = /^\s*(\u276f)?\s*(?:\d\.\s*)?Yes, I trust this folder\s*$/;
+const TRUST_YES = /^\s*(\u276f)?\s*(?:\d\.\s*)?Yes, I trust this (?:folder|repository)\s*$/;
 const TRUST_NO = /^\s*(\u276f)?\s*(?:\d\.\s*)?No, exit\s*$/;
 /** The key that brings the folder trust menu to its Yes, or confirms it there; undefined for any other screen. */
 function trustKey(screen: string[]): "Enter" | "Up" | "Down" | undefined {

@@ -256,14 +256,21 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
   }, 50_000);
 
-  test("the trust menu as Claude Code 2.1.353 words it is answered Yes, though it goes back to No once", async () => {
-    sessionEnv.FAKE_TRUST = "2.1.353";
-    cloud.send(start());
-    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
-    expect(await screen("dp-s1")).toContain("GOT<<");
-    expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
-    expect(cloud.messages("session.ended")).toEqual([]);
-  }, 30_000);
+  test.each([
+    ["", "2.1.353"],
+    [" in a folder inside a repository", "2.1.353 inside"],
+  ])(
+    "the trust menu as Claude Code 2.1.353 words it%s is answered Yes, though it goes back to No once",
+    async (_, menu) => {
+      sessionEnv.FAKE_TRUST = menu;
+      cloud.send(start());
+      await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+      expect(await screen("dp-s1")).toContain("GOT<<");
+      expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+      expect(cloud.messages("session.ended")).toEqual([]);
+    },
+    30_000,
+  );
 
   test.each([
     ["the operator answers", { FAKE_MENU: "1" }],
