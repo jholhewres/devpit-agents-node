@@ -85,7 +85,8 @@ with is `default`, is not listed, and its login is the one in `clis`.
   may carry `cliProfiles`, 1 to 8 names, the preferred first; `default` may be
   one of them. The node takes the first that is there and logged in. With none
   it answers `cli_profile_unavailable` and starts nothing: another login could be
-  another account. Without the field the node's default runs, as before.
+  another account. A named one has only the login of its folder: nothing the
+  node's environment or the computer's active account says stands in for it. Without the field the node's default runs, as before.
 - `turn.done` and `session.state` say in `cliProfile` which one was taken, only
   when some were named.
 - A conversation lives in the profile it was made under. A turn that runs with

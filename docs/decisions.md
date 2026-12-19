@@ -1953,6 +1953,12 @@ ADRs in `docs/adr/`. Newest last.
     the hooks it names.
   - The order decides each turn, so an agent goes back to its first choice once that
     one is logged in again, in a new conversation. A session keeps its own.
+  - A named profile gets no `ANTHROPIC_*` variable but those that name a model, and
+    an `ANTHROPIC_CONFIG_DIR` inside its folder. Without the latter Claude Code
+    2.1.353, with no login in the folder, says it is logged in and runs with the
+    account active in `~/.config/anthropic`.
+  - A project's settings can still set a key or an address, with or without profiles:
+    the operator's allow-list is the consent, and the README says so.
   - Left out: variables per profile, the account's e-mail in `status`, and the MCP
     servers of each profile in `mcp.state`. Codex stays refused: its hooks do not
     cover everything it runs, so the node could not keep its word on permissions.

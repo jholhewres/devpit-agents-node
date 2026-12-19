@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { type CliProfile, cliProfileName, DEFAULT_PROFILE } from "@devpit/protocol";
 import { loadConfig } from "../config.ts";
 import { parseStatus } from "../detect.ts";
@@ -30,11 +31,12 @@ const LOGIN_MS = 60_000;
 export const MAX_PROFILES = 16;
 
 /**
- * Variables that pick an account or a provider. Claude Code takes them over a
- * profile's own login, so one named by the operator runs without the node's.
+ * Variables that pick an account, an address or a provider. Claude Code takes them
+ * over a profile's own login, so a named one runs without the node's: of `ANTHROPIC_*`
+ * only those that name a model are kept, so one not known here does not get through.
  */
 const LOGIN_ENV =
-  /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL|CUSTOM_HEADERS|UNIX_SOCKET)|CLAUDE_CODE_(OAUTH|USE|API|SKIP)_.*)$/;
+  /^(ANTHROPIC_(?!\w*MODEL)|CLAUDE_SECURESTORAGE_|CLAUDE_CODE_(OAUTH|USE|API|SKIP|HOST|PROVIDER)_|CLAUDE_\w*(AUTH|CRED|TOKEN(?!S)))/;
 
 export const isProfileName = (name: string): boolean =>
   name !== DEFAULT_PROFILE && cliProfileName.safeParse(name).success;
@@ -108,7 +110,12 @@ export class ClaudeProfiles {
 
   private envOf(dir: string): Env {
     const kept = Object.entries(this.options.env).filter(([name]) => !LOGIN_ENV.test(name));
-    return { ...Object.fromEntries(kept), CLAUDE_CONFIG_DIR: dir };
+    return {
+      ...Object.fromEntries(kept),
+      CLAUDE_CONFIG_DIR: dir,
+      // With no login in `dir`, the CLI would take the account active in ~/.config/anthropic.
+      ANTHROPIC_CONFIG_DIR: join(dir, "anthropic"),
+    };
   }
 
   /** Claude Code runs the hooks a profile names: one another account could change is not used. */
@@ -128,8 +135,9 @@ export class ClaudeProfiles {
   /** As its own status command says (ADR-0004); undefined when it does not say. */
   private loggedIn(env: Env): Promise<boolean | undefined> {
     const now = (this.options.now ?? Date.now)();
-    const dir = claudeConfigDir(env);
-    const last = this.logins.get(dir);
+    // The node's own login may come from its environment, so it never answers for a folder.
+    const key = env === this.options.env ? "" : claudeConfigDir(env);
+    const last = this.logins.get(key);
     if (last && now - last.at < LOGIN_MS) return last.login;
     const bin = this.options.bin();
     if (!bin) return Promise.resolve(undefined);
@@ -140,7 +148,7 @@ export class ClaudeProfiles {
       ({ stdout }) => parseStatus(stdout).loggedIn,
       () => undefined,
     );
-    this.logins.set(dir, { at: now, login });
+    this.logins.set(key, { at: now, login });
     return login;
   }
 

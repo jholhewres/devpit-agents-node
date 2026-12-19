@@ -82,22 +82,60 @@ describe("the operator's Claude Code profiles", () => {
       CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: "3",
       CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR: "3",
       CLAUDE_CODE_USE_BEDROCK: "1",
+      ANTHROPIC_PROFILE: "x",
+      ANTHROPIC_CONFIG_DIR: "/x",
+      ANTHROPIC_FEDERATION_RULE_ID: "x",
+      ANTHROPIC_ORGANIZATION_ID: "x",
+      ANTHROPIC_IDENTITY_TOKEN_FILE: "/x",
+      ANTHROPIC_ANOTHER_TO_COME: "x",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/x",
+      CLAUDE_CODE_HOST_CREDS_FILE: "/x",
+      CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1",
+      CLAUDE_CODE_SESSION_ACCESS_TOKEN: "x",
+    };
+    const kept = {
+      HOME: home.home,
+      ANTHROPIC_MODEL: "m",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "m",
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1000",
     };
     const seen: object[] = [];
     const node = new ClaudeProfiles({
       path,
       bin: () => "/bin/claude",
-      env: { HOME: home.home, ANTHROPIC_MODEL: "m", ...own },
+      env: { ...kept, ...own },
       exec: async (_cmd, options) => {
         seen.push({ ...options?.env });
         return { code: 0, stdout: '{"loggedIn":true}', stderr: "", timedOut: false };
       },
     });
-    const clean = { HOME: home.home, ANTHROPIC_MODEL: "m", CLAUDE_CONFIG_DIR: dir("work") };
+    // Without a folder of its own there, the CLI takes the account active in ~/.config/anthropic.
+    const clean = {
+      ...kept,
+      CLAUDE_CONFIG_DIR: dir("work"),
+      ANTHROPIC_CONFIG_DIR: join(dir("work"), "anthropic"),
+    };
     expect((await node.choose(["work"])).env).toEqual(clean);
     expect(seen).toEqual([clean]);
     // The node's default is that login.
     expect((await node.choose(["default"])).env).toMatchObject(own);
+  });
+
+  test("abuse case: the node's own login never answers for a profile in the same folder", async () => {
+    const key = { HOME: home.home, CLAUDE_CONFIG_DIR: dir("work"), ANTHROPIC_API_KEY: "x" };
+    const node = new ClaudeProfiles({
+      path,
+      bin: () => "/bin/claude",
+      env: key,
+      exec: async (_cmd, options) => ({
+        code: 0,
+        stdout: JSON.stringify({ loggedIn: !!options?.env?.ANTHROPIC_API_KEY }),
+        stderr: "",
+        timedOut: false,
+      }),
+    });
+    expect((await node.choose(["default"])).profile).toBe("default");
+    await expect(node.choose(["work"])).rejects.toThrow("work is not logged in");
   });
 
   test("no more are told than a message carries", async () => {

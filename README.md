@@ -386,6 +386,17 @@ or the account. When it asks for profiles and none is logged in, the work is
 refused instead of running on another account. `claude-profile` is the one used
 when nothing else is asked.
 
+A named profile runs only with the login in its folder. Variables of the node's
+environment that pick an account, an address or a provider (`ANTHROPIC_API_KEY`,
+`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`...) and the account active in
+`~/.config/anthropic` are not used for it. One that needs a gateway or a key sets
+it in the `settings.json` of its folder.
+
+A project's own `.claude/settings.json` may still set a key or an address (`env`,
+`apiKeyHelper`), as it does when you run Claude Code there yourself: allow only
+folders you trust, or have sessions load none of it with
+`devpit-node config set setting-sources user`.
+
 ### MCP servers from a profile
 
 MCP profiles are edited on the web. The node still decides what runs on the

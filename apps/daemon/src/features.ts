@@ -56,6 +56,7 @@ import type { CommandContext } from "./context.ts";
 import { warnExposed } from "./exposed.ts";
 import { selfCommand } from "./install.ts";
 import type { Instance, Problem } from "./instance.ts";
+import { newestOnly } from "./newest.ts";
 import { VERSION } from "./version.ts";
 
 /** A project or company named in a call, refused when outside the caller's scope. */
@@ -146,13 +147,11 @@ async function reportLocal(
     });
   };
   const catalog = async () => node.note({ nanobotOperations: await operations.list() });
-  let newest = 0;
-  const logins = async () => {
-    const mine = ++newest;
-    const cliProfiles = await profiles.list();
-    // Asking a CLI may be slow: what was read before a change never comes after it.
-    if (mine === newest) node.note({ cliProfiles });
-  };
+  // Asking a CLI may be slow: what was read before a change never comes after it.
+  const logins = newestOnly(
+    () => profiles.list(),
+    (cliProfiles) => node.note({ cliProfiles }),
+  );
   const checks = async () => node.note({ checks: await reportedChecks(ctx) });
   const log = new ChoiceLog(ctx, logger);
   await log.look().catch(() => {});
