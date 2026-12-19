@@ -184,6 +184,15 @@ function start(overrides: Partial<SessionStart> = {}): SessionStart {
   };
 }
 
+/** Waits until the last prompt the fake CLI took is `text`: its box, drawn again, wipes what it said of it. */
+const took = (text: string) =>
+  eventually(async () => {
+    const got = await Bun.file(join(root, "claude.got"))
+      .text()
+      .catch(() => "");
+    return got.trimEnd().split("\n").at(-1) === JSON.stringify(text);
+  });
+
 const states = () => cloud.messages("session.state").filter((m) => m.sessionId === "s1");
 const lastState = () => states().at(-1)?.state;
 
@@ -800,7 +809,7 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     const keys = spyOn(tmux, "keys");
     send("please-lose one\ntwo\nthree\nfour");
     await shows("[Pasted text #1 +3 lines]");
-    await shows("four>>");
+    await took("please-lose one\ntwo\nthree\nfour");
     await until(() => lastState() === "idle", 10_000);
     expect(keys.mock.calls.filter(([, key]) => key === "Enter")).toHaveLength(2);
     expect(states().map((m) => m.state)).not.toContain("waiting");
