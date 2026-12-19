@@ -17,6 +17,7 @@ import {
   ProfileUnavailable,
   RanTurns,
   SecretStore,
+  streamLogger,
   Turns,
   turnInput,
   turnSystemPrompt,
@@ -44,6 +45,7 @@ let configDir: string | undefined;
 let session = "cli-sess-1";
 let timeoutMs: number | undefined;
 let capabilities: string[];
+let logged: string[];
 let marker: Marker | undefined;
 let hiddenServers: string[] | undefined;
 let minuteMs: number | undefined;
@@ -64,6 +66,7 @@ beforeEach(async () => {
   home = await tempHome();
   bin = await fakeClaude(join(home.home, "bin"));
   capabilities = ["queue"];
+  logged = [];
   cloud = new FakeCloud({
     get capabilities() {
       return capabilities;
@@ -135,6 +138,7 @@ beforeEach(async () => {
     get env() {
       return testEnv();
     },
+    logger: streamLogger((line) => logged.push(line)),
   });
   await node.start();
   await until(() => node.connection.online);
@@ -190,6 +194,20 @@ describe("a full node", () => {
   }
   const queued = (turnId: string) =>
     cloud.waitFor("turn.event", (m) => m.turnId === turnId && m.event.kind === "queued");
+
+  test("a turn there is no place for says why in the log, and the cloud hears what it did before", async () => {
+    // A cloud that keeps no turn waiting.
+    capabilities = [];
+    cloud.dropAll();
+    await until(() => node.connection.online && !node.cloudCan("queue"), 10_000);
+    await full();
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "next");
+    expect(done.error).toEqual({ code: "limit", message: expect.stringContaining("as it may") });
+    const line = logged.find((l) => l.includes("turn refused"));
+    expect(line).toContain('turnId="next"');
+    expect(line).toContain('reason="limit" running=1 max=1');
+  });
 
   test("a turn waits its turn, says so once, and starts when a place is free", async () => {
     await full();

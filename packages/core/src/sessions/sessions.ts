@@ -49,7 +49,7 @@ import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
-import { type Logger, silentLogger } from "../logger.ts";
+import { type LogFields, type Logger, silentLogger } from "../logger.ts";
 import { type Mask, masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
@@ -831,13 +831,14 @@ export class Sessions {
       .catch(() => {});
   }
 
-  private refuse(start: SessionStart, code: string, message: string): void {
+  private refuse(start: SessionStart, code: string, message: string, why: LogFields = {}): void {
     // Local record of what the cloud asked for and was refused; the folder stays on this computer.
     this.log.warn("session refused", {
       code,
       agentId: start.agentId,
       sessionId: start.sessionId,
       folder: start.folder,
+      ...why,
     });
     if (!ID.test(start.sessionId)) {
       this.options.node.sendError({ code, message }, start.id);
@@ -1398,7 +1399,7 @@ export class Sessions {
       await this.neverStarted(live);
       if ("code" in now) return this.refuse(start, now.code, now.reason);
       const { code, message } = this.supervisor.refusal(ask);
-      return this.refuse(start, code, message);
+      return this.refuse(start, code, message, this.supervisor.refusalFields(ask));
     }
     live.work = work;
     const { folder, bin } = now;

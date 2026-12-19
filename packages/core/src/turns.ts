@@ -494,18 +494,17 @@ export class Turns {
       this.running.delete(turnId);
       if (lost) return;
       if (cancelled) return this.done(turnId, "cancelled", started);
-      return this.done(
+      if (work) return this.done(turnId, "error", started, missing);
+      const error = passed
+        ? { code: "limit", message: "The operator's own message to this agent goes first." }
+        : this.supervisor.refusal(ask);
+      this.log.warn("turn refused", {
+        code: error.code,
         turnId,
-        "error",
-        started,
-        work
-          ? missing
-          : {
-              error: passed
-                ? { code: "limit", message: "The operator's own message to this agent goes first." }
-                : this.supervisor.refusal(ask),
-            },
-      );
+        agentId: agent.id,
+        ...(passed ? { reason: "operator_first" } : this.supervisor.refusalFields(ask)),
+      });
+      return this.done(turnId, "error", started, { error });
     }
     running.work = work;
     running.heardAt = started;

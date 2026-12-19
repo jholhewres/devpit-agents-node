@@ -160,18 +160,41 @@ export class Resources {
     return (this.free?.diskBytes ?? Number.POSITIVE_INFINITY) < DISK_BYTES;
   }
 
+  /**
+   * What says whether it is short, as last looked at, for the log: the memory
+   * left once what just started has taken its own, the load, and what each is
+   * held to. Undefined when the computer could not be read.
+   */
+  get figures(): Record<"freeMb" | "floorMb" | "load" | "maxLoad", number> | undefined {
+    const { free } = this;
+    if (!free) return undefined;
+    // Sets whether memory is short, which raises its floor.
+    void this.shortages;
+    return {
+      freeMb: Math.floor(this.left(free) / MB),
+      floorMb: Math.ceil((this.floorBytes * (this.short ? 1.25 : 1)) / MB),
+      load: Math.round(free.load1 * 100) / 100,
+      maxLoad: this.maxLoad,
+    };
+  }
+
+  private get maxLoad(): number {
+    return BUSY_LOAD * (this.total.loadCores ?? this.total.cores);
+  }
+
+  private left(free: Free): number {
+    return free.availableBytes - this.starts.length * START_BYTES;
+  }
+
   /** What it is short of, as last looked at. */
   get shortages(): Shortage[] {
     if (!this.free) return [];
     const now = this.now();
     this.starts = this.starts.filter((at) => now - at < START_MS);
-    const left = this.free.availableBytes - this.starts.length * START_BYTES;
-    this.short = left < this.floorBytes * (this.short ? 1.25 : 1);
+    this.short = this.left(this.free) < this.floorBytes * (this.short ? 1.25 : 1);
     return [
       ...(this.short ? (["memory"] as const) : []),
-      ...(this.free.load1 > BUSY_LOAD * (this.total.loadCores ?? this.total.cores)
-        ? (["load"] as const)
-        : []),
+      ...(this.free.load1 > this.maxLoad ? (["load"] as const) : []),
     ];
   }
 }

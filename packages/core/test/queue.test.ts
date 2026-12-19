@@ -129,6 +129,30 @@ describe("what waits to start", () => {
     expect(told("session").message).toContain("busy");
   });
 
+  test("the log has the figures behind a refusal, whatever it was", async () => {
+    const said = (kind: WorkKind = "turn", priority: WorkPriority = "agent") =>
+      supervisor.refusalFields({ kind, id: "x", agentId: "x", priority, size: 1 });
+    await ask("now");
+    expect(said()).toEqual({ reason: "limit", running: 1, max: 2, keptForOperator: 1 });
+    await ask("me", "operator");
+    expect(said("turn", "operator")).toEqual({ reason: "limit", running: 2, max: 2 });
+    // What just started still has its memory to take, so past that minute.
+    await pass(MINUTE);
+    free = { availableBytes: GB, load1: 0 };
+    await ask("b", "agent", { kind: "session" });
+    // A tenth of the 16 GB, and a quarter over it until it is no longer short.
+    expect(said("session")).toEqual({ reason: "memory", freeMb: 1024, floorMb: 2048 });
+    free = { availableBytes: 16 * GB, load1: 9.5 };
+    await pass(MINUTE);
+    expect(said("session")).toEqual({ reason: "load", load: 9.5, maxLoad: 8 });
+    free = { availableBytes: 16 * GB, load1: 0 };
+    await pass(MINUTE);
+    expect(said("session")).toEqual({ reason: "waited", running: 1, max: 4, keptForOperator: 1 });
+    free = { availableBytes: 16 * GB, load1: 0, diskBytes: 0 };
+    await ask("c", "agent", { kind: "session" });
+    expect(said("session")).toEqual({ reason: "disk" });
+  });
+
   test("agents that write to each other never take the operator's place", async () => {
     for (const id of ["a", "b", "c"]) await ask(id);
     expect(started).toEqual(["a"]);

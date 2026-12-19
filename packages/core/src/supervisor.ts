@@ -2,7 +2,7 @@ import type { WorkPriority } from "@devpit/protocol";
 import { z } from "zod";
 import { type Alarm, Clock } from "./clock.ts";
 import { readJson, writePrivateFile } from "./files.ts";
-import { type Logger, silentLogger } from "./logger.ts";
+import { type LogFields, type Logger, silentLogger } from "./logger.ts";
 import {
   bootId,
   endProcesses,
@@ -196,6 +196,26 @@ export class Supervisor {
   }
 
   /**
+   * The same for the log, with the figures behind it. `waited` is work that
+   * would fit by now: it waited too long, or had no room to wait.
+   */
+  refusalFields(ask: Ask): LogFields {
+    const { kind, priority } = ask;
+    if (this.diskFull) return { reason: "disk" };
+    const reason = this.queue.reason(ask, this.room()) ?? "waited";
+    const figures = this.options.resources?.figures;
+    if (reason === "memory") return { reason, freeMb: figures?.freeMb, floorMb: figures?.floorMb };
+    if (reason === "load") return { reason, load: figures?.load, maxLoad: figures?.maxLoad };
+    const kept = this.kept(kind, priority);
+    return {
+      reason,
+      running: this.count(kind),
+      max: this.options.limit(kind),
+      ...(kept ? { keptForOperator: kept } : {}),
+    };
+  }
+
+  /**
    * Takes a place for new work, now or when its turn comes. Undefined when it
    * was refused: it does not fit and may not wait, the queue or the disk is full, it waited
    * too long, or `leave` took it out.
@@ -253,10 +273,12 @@ export class Supervisor {
   }
 
   private free(kind: WorkKind, priority: WorkPriority): boolean {
-    const limit = this.options.limit(kind);
-    // The last place is the operator's, so agents that write to each other cannot take every one.
-    const kept = priority !== "operator" && limit >= KEEPS_ONE_FROM[kind] ? 1 : 0;
-    return this.count(kind) < limit - kept;
+    return this.count(kind) < this.options.limit(kind) - this.kept(kind, priority);
+  }
+
+  /** The last place is the operator's, so agents that write to each other cannot take every one. */
+  private kept(kind: WorkKind, priority: WorkPriority): number {
+    return priority !== "operator" && this.options.limit(kind) >= KEEPS_ONE_FROM[kind] ? 1 : 0;
   }
 
   /** Takes back work that outlived a node, whatever the limit. */

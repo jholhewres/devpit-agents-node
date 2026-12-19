@@ -305,6 +305,17 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).toEqual([]);
   });
 
+  test("a session there is no place for says why in the log, and the cloud hears what it did before", async () => {
+    node.settings.ceiling = { ...node.settings.ceiling, maxSessions: 1 };
+    cloud.send(start());
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    const refused = await cloud.waitFor("session.state", (m) => m.sessionId === "s2");
+    expect(refused).toMatchObject({ state: "error", error: { code: "limit" } });
+    const line = logged.find((l) => l.includes("session refused"));
+    expect(line).toContain('reason="limit" running=1 max=1');
+  }, 40_000);
+
   test("a session starts in the CLI mode of the level it names, with none the node's default, and reports it", async () => {
     const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
     const modeOf = async () => {
