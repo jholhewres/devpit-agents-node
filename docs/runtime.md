@@ -323,6 +323,15 @@ no webview and no timer: the tray changes when the node says something changed.
 The spike measures memory with the window open, minimized and closed, and CPU
 at rest.
 
+## What a turn took
+
+When a turn or a NanoBot's run ends, the node's log has one `measured` line: the
+wait in the queue (`queueMs`), what the node prepares (`prepareMs`), the CLI up to
+its `init` (`openMs`), from there to its first text (`firstTextMs`), all of it
+(`totalMs`), and the tokens read, read from the cache, put in it and written.
+`contextFirst` and `contextLast` are what the model was given at its first and last
+call. Numbers, ids and the kind of agent: never a text, a path or a name.
+
 ## Load tests
 
 Built, in `apps/daemon/test/load`: `DEVPIT_TEST_LOAD=all bun test
