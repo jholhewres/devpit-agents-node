@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.17
+## 0.3.18
 
 - You choose whether the node starts with the computer: on its local page, with
   `devpit-node config set autostart off`, or as you install it with
