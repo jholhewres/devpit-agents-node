@@ -1,5 +1,5 @@
 import { basename, isAbsolute, join } from "node:path";
-import type { AskAction } from "@devpit/protocol";
+import type { AskAction, SessionAsk } from "@devpit/protocol";
 import { newBudget } from "../canonical.ts";
 import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
@@ -75,6 +75,14 @@ export const visible = (text: string) =>
     c === " " || c === "\n" || c === "\t" ? c : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`,
   );
 
+/** Why what a call would do is not told. */
+export type Withheld = NonNullable<SessionAsk["withheld"]>;
+/** The same, for who reads only the summary. */
+const ONLY_THERE: Record<Withheld, string> = {
+  secret: "a command shown only in the session: it may hold a secret",
+  too_long: "a command shown only in the session, where Page Up shows its start: it is too long",
+};
+
 /** What the wire takes of a command. */
 const COMMAND_MAX = 16_384;
 
@@ -86,10 +94,10 @@ const COMMAND_MAX = 16_384;
 export function tellCommand(
   command: string,
   mask: Mask,
-): { text: string } | { text?: undefined; why: string } {
-  const long = { why: "it is too long" };
+): { text: string } | { text?: undefined; withheld: Withheld } {
+  const long = { withheld: "too_long" } as const;
   if (command.length > COMMAND_MAX) return long;
-  if (mask(command, "whole") === undefined) return { why: "it may hold a secret" };
+  if (mask(command, "whole") === undefined) return { withheld: "secret" };
   const text = visible(command).toWellFormed();
   return text.length > COMMAND_MAX ? long : { text };
 }
@@ -101,9 +109,8 @@ function summaryOf(text: string, mask: Mask = maskTold): string {
 
 /** The kind of a command: a plain one by its name, raised by anything critical it names. */
 export function commandKind(command: string): AskAction["kind"] {
-  const plain = command.trim();
-  const worst = ANYWHERE.find(([re]) => re.test(plain))?.[1];
-  const argv = words(plain);
+  const worst = ANYWHERE.find(([re]) => re.test(command))?.[1];
+  const argv = words(command);
   if (!argv) return worst ?? "other";
   const [name = "", sub = ""] = argv;
   const head = argv.slice(0, 3).join(" ");
@@ -172,10 +179,7 @@ export function classifyRequest(
       action: {
         kind,
         inScope,
-        summary:
-          told.text === undefined
-            ? `a command shown only in the session: ${told.why}`
-            : summaryOf(told.text, mask),
+        summary: told.text === undefined ? ONLY_THERE[told.withheld] : summaryOf(told.text, mask),
       },
       // Nobody answers for the operator what the operator was not shown.
       approvable:

@@ -15,7 +15,7 @@ test("surface-local-h6: a known secret of several lines is told in an edit's dif
         shown: { input, cut: false },
       },
       { partly: false, checkout: {}, mask },
-    )?.diff ?? "";
+    ).call?.diff ?? "";
   expect(
     diff.includes("second-line-of-mine"),
     "devflow-hole surface-local-h6: a secret the node keeps left in the diff",

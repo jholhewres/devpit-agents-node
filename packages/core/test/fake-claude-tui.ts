@@ -28,6 +28,8 @@ import { join } from "node:path";
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
  * FAKE_BOX=1 always draws that input in its box; FAKE_FOLD=1 shows a paste of many
  * lines as Claude Code does, folded; FAKE_RECORD=1 writes each prompt in its transcript.
+ * `please-question` ends its turn with the text of $FAKE_QUESTION on screen, a menu whose Enter
+ * chooses ($FAKE_CLAUDE_LOG.chose); so does a paste with `please-over`, before it is in the input.
  * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
  */
@@ -193,6 +195,9 @@ async function permission() {
       if (keys.includes("\\x1b[B") || keys.includes("\\x1bOB")) { at = Math.min(at + 1, options.length - 1); render(); }
       else if (keys.includes("\\x1b[A") || keys.includes("\\x1bOA")) { at = Math.max(at - 1, 0); render(); }
       else if (keys.includes("\\r")) { process.stdin.off("data", on); resolve(at + 1); }
+      // Scrolled up, only the last line still says that it waits.
+      else if (keys.includes("\\x1b[5~")) process.stdout.write("\\x1b[2J\\x1b[H the top of it\\n Waiting for your answer (ctrl+end) \\u2193\\n");
+      else if (keys.includes("\\x1b[1;5F")) render();
       else typed += keys;
     };
     process.stdin.on("data", on);
@@ -207,6 +212,24 @@ async function permission() {
   process.stdout.write("\\x1b[2J\\x1b[H");
   console.log("CHOSE<<" + chose + ">>");
   return options[chose - 1];
+}
+/** Any other menu: what it says is $FAKE_QUESTION, Enter chooses and Esc leaves it. */
+async function question() {
+  dialog = true;
+  process.stdout.write("\\x1b[2J\\x1b[H" + process.env.FAKE_QUESTION.replaceAll("\\n", "\\r\\n"));
+  process.stdin.setRawMode(true);
+  const key = await new Promise((resolve) => {
+    const on = (data) => {
+      const pressed = /[\\r\\x1b]/.exec(String(data).replace(/\\x1b\\[20[01]~/g, ""))?.[0];
+      if (!pressed) return;
+      process.stdin.off("data", on);
+      resolve(pressed);
+    };
+    process.stdin.on("data", on);
+  });
+  if (key === "\\r") await Bun.write(process.env.FAKE_CLAUDE_LOG + ".chose", "1");
+  dialog = false;
+  process.stdout.write("\\x1b[2J\\x1b[H");
 }
 let paste = null;
 async function handle(text) {
@@ -232,6 +255,12 @@ async function handle(text) {
       await permission();
       await hook("Stop");
     }, 50);
+    return;
+  }
+  if (text.includes("please-question")) {
+    const shown = question();
+    await hook("Stop");
+    await shown;
     return;
   }
   if (text.includes("please-hold")) {
@@ -348,6 +377,10 @@ process.stdin.on("data", (data) => {
     if (process.env.FAKE_FOLD === "1" && typed.split("\\n").length > 5) {
       folded = typed;
       typed = FOLD;
+    }
+    if (typed.includes("please-over")) {
+      question().then(draw);
+      return;
     }
     for (const part of typed.split(/(\\r)/)) if (part) key(part);
     return;

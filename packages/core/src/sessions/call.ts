@@ -10,7 +10,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { type AskRequest, askRequest } from "@devpit/protocol";
 import { type Mask, namesSecret } from "../mask.ts";
-import { shape, type ToolRequest, tellCommand, visible } from "./action.ts";
+import { shape, type ToolRequest, tellCommand, visible, type Withheld } from "./action.ts";
 
 /** What the wire takes of each. */
 const MAX = { diff: 32_768, input: 16_384, description: 500, path: 4096 } as const;
@@ -65,8 +65,12 @@ function changed(from: string, to: string): string[] {
  * Nothing when it also has what another tool says its change with: one of the
  * two is not what will happen. Nor when any of it may be a secret.
  */
-function diffOf(tool: string, input: Record<string, unknown>, mask: Mask): string | undefined {
-  const told = (texts: string[]) => texts.every((text) => mask(text, "whole") !== undefined);
+function diffOf(
+  tool: string,
+  input: Record<string, unknown>,
+  clear: (text: string) => boolean,
+): string | undefined {
+  const told = (texts: string[]) => texts.every(clear);
   const own = Object.hasOwn(CHANGES, tool) ? (CHANGES[tool] ?? []) : [];
   const others = Object.values(CHANGES).flat();
   if (others.some((name) => Object.hasOwn(input, name) !== own.includes(name))) return undefined;
@@ -114,45 +118,56 @@ function holdsSecret(value: unknown, mask: Mask, secret = false): boolean {
  * hold a secret is not told at all, never with a part of it hidden: that part
  * could be what the operator would refuse. `cut` then says that the change, or
  * the arguments, are to be read in the session; a command, or a path, leaves
- * nothing to tell.
+ * no `call` to tell. `withheld` says why, either way.
  */
 export function callOf(
   request: ToolRequest,
   about: { partly: boolean; why?: AskRequest["why"]; checkout: Checkout; mask: Mask },
-): AskRequest | undefined {
+): { call?: AskRequest; withheld?: Withheld } {
   const { tool, input, cwd, shown } = request;
+  let withheld: Withheld | undefined;
   const { mask } = about;
+  /** Whether all of a text may be told. */
+  const clear = (text: string) => {
+    if (mask(text, "whole") !== undefined) return true;
+    withheld = "secret";
+    return false;
+  };
   const cut: ("diff" | "input")[] = [];
   const fit = (what: "diff" | "input", whole: string | undefined) => {
     const text = whole === undefined ? undefined : visible(whole);
     if (text === undefined || text.length > MAX[what]) cut.push(what);
+    if (text === undefined && shown?.cut) withheld ??= "too_long";
     return text === undefined ? {} : { [what]: text.slice(0, MAX[what]).toWellFormed() };
   };
   const path = input.file_path ?? input.notebook_path;
-  if (mask(cwd, "whole") === undefined || (path && mask(path, "whole") === undefined))
-    return undefined;
+  if (!clear(cwd) || (path && !clear(path))) return { withheld: "secret" };
   const file = path ? { file: visible(path).slice(0, MAX.path) } : {};
   const said = shown?.input?.description;
   const args = () => {
-    if (!shown?.input || holdsSecret(shown.input, mask)) return undefined;
-    return mask(JSON.stringify(shown.input, null, 2), "whole");
+    if (!shown?.input) return undefined;
+    const text = JSON.stringify(shown.input, null, 2);
+    if (!holdsSecret(shown.input, mask) && clear(text)) return text;
+    withheld = "secret";
+    return undefined;
   };
   const call = () => {
     const is = shape(tool);
     if (is === "command") {
-      const { text } = tellCommand(input.command ?? "", mask);
-      return text ? { command: text } : undefined;
+      const told = tellCommand(input.command ?? "", mask);
+      if (told.text === undefined) withheld = told.withheld;
+      return told.text ? { command: told.text } : undefined;
     }
     if (is === "read") return file;
     // Which cell, and whether it is added, replaced or deleted, is in its arguments alone.
     if (tool === "NotebookEdit") return { ...file, ...fit("input", args()) };
     if (is === "edit")
-      return { ...file, ...fit("diff", shown?.input && diffOf(tool, shown.input, mask)) };
+      return { ...file, ...fit("diff", shown?.input && diffOf(tool, shown.input, clear)) };
     return fit("input", args());
   };
   try {
     const body = call();
-    if (!body) return undefined;
+    if (!body) return { ...(withheld ? { withheld } : {}) };
     if (shown?.cut && !cut.length && "diff" in body) cut.push("diff");
     if (shown?.cut && !cut.length && "input" in body) cut.push("input");
     const read = askRequest.safeParse({
@@ -167,10 +182,10 @@ export function callOf(
       ...about.checkout,
       ...(about.why ? { why: about.why } : {}),
     });
-    return read.success ? read.data : undefined;
+    return { ...(read.success ? { call: read.data } : {}), ...(withheld ? { withheld } : {}) };
   } catch {
     // Arguments nested deeper than can be walked.
-    return undefined;
+    return { withheld: "too_long" };
   }
 }
 

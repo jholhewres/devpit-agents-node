@@ -58,6 +58,33 @@ function grantOf(text: string): PermissionLevel | undefined {
   return undefined;
 }
 
+/** The keys of a menu, under it, where Enter would choose what is highlighted. */
+const MENU = /enter to (?:confirm|select)|space to toggle/i;
+/** The plan's menu names no such key: an option selected over this. */
+const LEAVE = /esc to cancel/i;
+const SELECTED = /^\s*\u276f\s*\d\.\s/;
+/** What stands at the end of the screen while an open dialog is scrolled away or behind the transcript. */
+const OUT_OF_VIEW = /waiting for your answer \(ctrl\+end\)|^\s*dialog waiting \u00b7 /im;
+
+/** The last lines there are: the CLI's own, under all that a session can show. */
+const footer = (screen: string[]) =>
+  screen
+    .filter((line) => line.trim())
+    .slice(-3)
+    .join("\n");
+
+/** Whether a dialog is open that the screen does not show now: its operator reads further up. */
+export const outOfView = (screen: string[]): boolean => OUT_OF_VIEW.test(footer(screen));
+
+/** Whether a screen shows a choice, of any kind: any Enter would make it. */
+export function menuOn(screen: string[]): boolean {
+  if (parseAsk(screen) !== undefined || outOfView(screen)) return true;
+  const keys = footer(screen);
+  if (MENU.test(keys)) return true;
+  const top = screen.findLastIndex((line) => BORDER.test(line));
+  return LEAVE.test(keys) && screen.slice(top + 1).some((line) => SELECTED.test(line));
+}
+
 /**
  * The permission dialog Claude Code shows at the bottom of a screen, if any:
  * "Do you want to …?" with numbered options. Only Yes, No and a "switch to

@@ -63,8 +63,9 @@ import {
   shape,
   type ToolRequest,
   unboundReading,
+  type Withheld,
 } from "./action.ts";
-import { type AskOption, parseAsk } from "./ask.ts";
+import { type AskOption, menuOn, outOfView, parseAsk } from "./ask.ts";
 import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
 import { callOf, checkoutOf } from "./call.ts";
 import { SessionChannel } from "./channel.ts";
@@ -119,17 +120,6 @@ function trustKey(screen: string[]): "Enter" | "Up" | "Down" | undefined {
 }
 /** How long the CLI gets to draw its input once a startup menu is gone. */
 const INPUT_MS = 10_000;
-/** A Claude Code select menu: Enter would choose its highlighted option. */
-const MENU = /enter to confirm/i;
-/** Whether a screen shows a choice, whose footer is the last there is: any Enter would make it. */
-const menuOn = (screen: string[]): boolean =>
-  parseAsk(screen) !== undefined ||
-  MENU.test(
-    screen
-      .filter((line) => line.trim())
-      .slice(-3)
-      .join("\n"),
-  );
 const MINUTE_MS = 60_000;
 /** In a session's folder while it waits for a place to start. */
 const WAITS = "waits";
@@ -365,6 +355,7 @@ type Live = {
     id: string;
     options: AskOption[];
     call?: AskRequest | undefined;
+    withheld?: Withheld | undefined;
     /** It fits more than one call that waits. */
     unclear?: boolean;
   };
@@ -730,6 +721,7 @@ export class Sessions {
               ...grantsOf(s.ask.options),
               action: s.ask.reading.action,
               ...(s.ask.call ? { request: s.ask.call } : {}),
+              ...(s.ask.withheld ? { withheld: s.ask.withheld } : {}),
             },
           }
         : {}),
@@ -1585,7 +1577,7 @@ export class Sessions {
     if (s.briefed || s.ending || this.detached) return;
     const lines = await this.options.tmux.screen(s.name);
     const screen = lines.join("\n");
-    if (TRUST_PROMPT.test(screen) || MENU.test(screen)) {
+    if (TRUST_PROMPT.test(screen) || menuOn(lines)) {
       s.menuAt = Date.now();
       if (!trustKey(lines)) {
         s.menuSince ??= Date.now();
@@ -1704,7 +1696,7 @@ export class Sessions {
         await Bun.sleep(150);
         const after = await this.options.tmux.screen(s.name);
         if (!after.length) throw new TmuxSilent(false);
-        if (parseAsk(after)) {
+        if (parseAsk(after) || (menuOn(after) && !inputShows(after, typed))) {
           this.log.warn("a prompt came up while a message was typed; it was not sent", {
             sessionId: s.start.sessionId,
           });
@@ -2103,8 +2095,16 @@ export class Sessions {
     // and it must keep the id the first of them gave it.
     const { ceiling } = await this.options.permissions.get();
     const readAt = Date.now();
-    const parsed = parseAsk(await this.options.tmux.screen(s.name));
+    const screen = await this.options.tmux.screen(s.name);
+    const parsed = parseAsk(screen);
     s.readAt = readAt;
+    if (!parsed && s.ask && outOfView(screen)) {
+      // Its operator reads the rest of it: the prompt is still open.
+      s.askMissed = 0;
+      s.askSeenAt = Date.now();
+      this.attend(s, WAITING_MS);
+      return;
+    }
     const recent =
       parsed !== undefined &&
       s.answered !== undefined &&
@@ -2181,7 +2181,7 @@ export class Sessions {
           mayRun: () => true,
         })
       : undefined;
-    const call = callOf(request, {
+    const { call, withheld } = callOf(request, {
       partly: taken.partly,
       ...(s.level ? { why: { level: s.level, rule: asked?.rule ?? "cli" } } : {}),
       checkout: checkoutOf(request.cwd, allowed),
@@ -2194,7 +2194,7 @@ export class Sessions {
         sessionId: s.start.sessionId,
       });
     }
-    Object.assign(ask, taken, { call, seen: s.requests.last });
+    Object.assign(ask, taken, { call, withheld, seen: s.requests.last });
     return true;
   }
 

@@ -40,6 +40,7 @@ import type { SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
+import { MENUS } from "./fixtures-menus.ts";
 import { tempHome } from "./helpers.ts";
 
 const hasTmux = Bun.which("tmux") !== null;
@@ -1250,6 +1251,39 @@ describe.if(hasTmux)("looking after sessions", () => {
     });
     await eventually(async () => (await shown()).includes("queued one"), 20_000);
     expect(await shown()).not.toContain("CHOSE<<1>>");
+  }, 60_000);
+
+  test("abuse case: no message is typed over a question of the CLI, and it goes in once that is gone", async () => {
+    env.FAKE_QUESTION = MENUS.question.join("\n");
+    await open();
+    const send = (text: string) =>
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "peer", text });
+    const shown = async () => (await tmux.capture("dp-s1", 200)).join("\n");
+    const chose = () => Bun.file(join(root, "claude.chose")).exists();
+    send("please-question");
+    await eventually(async () => (await shown()).includes("Which color"), 10_000);
+    send("queued one");
+    await until(() => logged.some((l) => l.includes("a message waits")), 20_000);
+    expect(await shown()).not.toContain("queued one");
+    expect(await chose()).toBe(false);
+    await tmux.keys("dp-s1", "Escape");
+    await eventually(async () => (await shown()).includes("queued one"), 20_000);
+    expect(await chose()).toBe(false);
+  }, 60_000);
+
+  test("abuse case: a question that comes up as a message is pasted is not answered by its Enter", async () => {
+    env.FAKE_QUESTION = MENUS.plan.join("\n");
+    await open();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-over",
+    });
+    await until(() => logged.some((l) => l.includes("a prompt came up")), 20_000);
+    await until(() => lastState() === "waiting", 20_000);
+    expect(await Bun.file(join(root, "claude.chose")).exists()).toBe(false);
   }, 60_000);
 
   test("a node that dies before a message's Enter says so when it is back, and types nothing", async () => {

@@ -21,7 +21,7 @@ test("surface-local-h5: a password in a command's own flag or variable is told w
       cwd: "/w",
       shown: { input: { command }, cut: false },
     };
-    const call = callOf(request, { partly: false, checkout: {}, mask: maskTold });
+    const { call } = callOf(request, { partly: false, checkout: {}, mask: maskTold });
     const { summary } = classifyRequest(request, "/w").action;
     return `${call?.command ?? ""}\n${summary}`.includes(word);
   });

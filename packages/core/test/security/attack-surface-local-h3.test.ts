@@ -18,7 +18,7 @@ test("surface-local-h3: an edit's diff shows a decoy field in place of what the 
         shown: { input, cut: false },
       },
       { partly: false, checkout: {}, mask: maskTold },
-    )?.diff ?? "";
+    ).call?.diff ?? "";
   // No diff at all is honest too: the operator then looks in the session.
   const honest = diff === "" || diff.includes("./planted");
   expect(honest, "devflow-hole surface-local-h3: the diff hides what the edit writes").toBe(true);

@@ -753,6 +753,21 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       expect(told[2]).toEqual(told[0] as (typeof told)[0]);
     }, 60_000);
 
+    test("a prompt its operator scrolls away to read stays open, and is the same when it is back", async () => {
+      cloud.send(start({ brief: "please-permission", permission: "ask" }));
+      const { id } = await asked();
+      const before = cloud.messages("session.state").length;
+      await tmux.keys("dp-s1", "PageUp");
+      await eventually(async () => (await screen("dp-s1")).includes("the top of it"), 5000);
+      await Bun.sleep(2500);
+      const since = cloud.messages("session.state").slice(before);
+      expect(since.every((m) => m.state === "waiting" && m.ask?.id === id)).toBe(true);
+      await tmux.keys("dp-s1", "C-End");
+      await eventually(async () => (await screen("dp-s1")).includes("Do you want"), 5000);
+      cloud.send(answer(id, "yes", "a1"));
+      await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "busy");
+    }, 40_000);
+
     test("a command that may hold a secret is told as one to read in the session, and nothing of it leaves", async () => {
       const secret = "h8Zk2pQ9" + "vLx7";
       sessionEnv.FAKE_COMMAND = `export API_TOKEN=${secret}; git push origin main`;
@@ -763,6 +778,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         question: "Do you want to proceed?",
       });
       expect(ask.request).toBeUndefined();
+      expect(ask.withheld).toBe("secret");
       expect(ask.action).toEqual({
         kind: "push",
         inScope: false,

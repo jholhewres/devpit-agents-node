@@ -210,7 +210,7 @@ describe("what a permission request would let happen", () => {
     expect(action.summary).toBe("a command shown only in the session: it may hold a secret");
     const long = `cat ${"a ".repeat(9000)}`;
     expect(read(bash(long)).action.summary).toBe(
-      "a command shown only in the session: it is too long",
+      "a command shown only in the session, where Page Up shows its start: it is too long",
     );
     expect(read(bash("cat a.txt")).approvable).toBe(true);
     expect(read(bash("cat password=h8Zk2pQ9"))).toMatchObject({

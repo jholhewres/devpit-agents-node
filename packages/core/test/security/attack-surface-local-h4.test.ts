@@ -23,7 +23,7 @@ test("surface-local-h4: a password with a shell sign in it is told in an edit's 
           shown: { input, cut: false },
         },
         { partly: false, checkout: {}, mask: maskTold },
-      )?.diff ?? "";
+      ).call?.diff ?? "";
     return diff.includes(a) || diff.includes(b);
   });
   expect(

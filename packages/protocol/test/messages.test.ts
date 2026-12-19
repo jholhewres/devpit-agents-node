@@ -512,6 +512,8 @@ describe("boundaries", () => {
       decodeNodeToCloud(JSON.stringify({ ...state, ask: { ...ask, ...more } }));
     const whole = told({ grants: "auto", request });
     expect(whole).toMatchObject({ ok: true, message: { ask: { grants: "auto", request } } });
+    for (const withheld of ["secret", "too_long"])
+      expect(told({ withheld })).toMatchObject({ ok: true, message: { ask: { withheld } } });
     // One that came later, for an older cloud: the code is told, whatever it is.
     expect(told({ request: { ...request, why: { level: "ask", rule: "new_one" } } }).ok).toBe(true);
     expect(told({ request: { tool: "Edit", folder: "/w", file: "/w/a", diff: "-a\n+b" } }).ok).toBe(
@@ -519,6 +521,7 @@ describe("boundaries", () => {
     );
     for (const bad of [
       { grants: "full" },
+      { withheld: "because" },
       { request: { ...request, folder: undefined } },
       { request: { ...request, tool: "" } },
       { request: { ...request, command: "x".repeat(16_385) } },

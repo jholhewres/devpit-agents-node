@@ -1806,3 +1806,15 @@ ADRs in `docs/adr/`. Newest last.
   and decision, never what the call was given, once a minute for each kind and
   32 kinds at most in that time. It is told over the session's own socket; with
   no node listening, the call is decided all the same.
+
+- **2026-12-19 — What a prompt does not show says why, and any menu holds a message.**
+  `ask.withheld` carries the reason as a code, so the web explains it in its own
+  language and reads no summary. Under a secret's name nothing is told in part,
+  a command or several words alike: names that end in `_COMMAND`, `_RUN` and the
+  like count as secrets again, now that no shell reader needs them apart.
+  Claude Code 2.1.353 has menus that are no permission prompt (a question, its
+  several choices and its last step, a plan to approve), captured from the real
+  CLI: a message waits behind each, and one pasted as it comes up gets no Enter.
+  In a prompt taller than the screen, Page Up goes to its start and Ctrl+End
+  back. While its operator does that, or looks at the transcript, the prompt is
+  still open: the node used to take it for answered.

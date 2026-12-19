@@ -11,7 +11,7 @@ test("surface-local-h2: a character that shows nothing is told raw in the comman
       callOf(
         { tool: "Bash", input: { command }, cwd: "/w", shown: { input: { command }, cut: false } },
         { partly: false, checkout: {}, mask: maskTold },
-      )?.command ?? "";
+      ).call?.command ?? "";
     if (told.includes(hidden)) raw.push(code.toString(16));
   }
   expect(

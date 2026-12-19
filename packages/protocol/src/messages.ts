@@ -750,6 +750,13 @@ export const sessionAsk = z.object({
   grants: z.enum(["default", "auto"]).optional(),
   action: askAction.optional(),
   request: askRequest.optional(),
+  /**
+   * Why the node did not send what the call would do, with no `request` or with
+   * one that lacks what its `cut` names: it may hold a secret, or it is too long.
+   * The operator reads it in the session, where Page Up shows the start of a
+   * prompt taller than the screen. Absent when all was sent, or sent in part.
+   */
+  withheld: z.enum(["secret", "too_long"]).optional(),
 });
 
 /**
