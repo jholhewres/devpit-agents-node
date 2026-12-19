@@ -26,6 +26,7 @@ import { rootOf } from "../processes.ts";
 import { freeNow } from "../resources.ts";
 import type { Supervisor, Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
+import { programOf } from "../windows/programs.ts";
 import type { SpecialistAdmission } from "./admission.ts";
 import { type AttackRun, attack, attackSettings, proveSandbox } from "./attack.ts";
 import type { Devflow } from "./devflow.ts";
@@ -342,7 +343,7 @@ export class Specialists {
     if (!claude) out.push(missing("cli", claudeMissing("this computer")));
     else if (node.detection.clis.some((cli) => cli.name === "claude" && cli.loggedIn === false))
       out.push(missing("cli_login", "Claude Code is not signed in on this computer."));
-    if (!Bun.which("git", { PATH: this.options.env?.PATH ?? process.env.PATH ?? "" }))
+    if (!programOf("git", this.options.env ?? process.env))
       out.push(missing("git", "Git is not installed on this computer."));
     const problem = await repositoryProblem(folder);
     if (problem) out.push(problem);
@@ -507,7 +508,7 @@ export class Specialists {
         () => run.stopped !== undefined,
         this.exec,
       );
-      const which = (name: string) => Bun.which(name, { PATH: env.PATH ?? "" }) ?? name;
+      const which = (name: string) => programOf(name, env) ?? name;
       const attacking: AttackRun = {
         work,
         devflow: binary,

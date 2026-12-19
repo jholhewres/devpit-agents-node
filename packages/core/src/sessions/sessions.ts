@@ -50,7 +50,7 @@ import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
-import { gitBash, shellEnv } from "../git-bash.ts";
+import { gitBash, guarded, shellEnv } from "../git-bash.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import { type Mask, masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
@@ -1482,7 +1482,8 @@ export class Sessions {
       live.dispose = prepared.dispose;
       if (await abandoned(false)) return;
       // From `/`, never the repository: a runtime there could load the repository's files.
-      const hook = `cd / && ${this.options.hookCommand.map(shellQuote).join(" ")}`;
+      const program = this.options.hookCommand.map(shellQuote).join(" ");
+      const hook = `cd / && ${program}`;
       const hooks = Object.fromEntries(
         (["SessionStart", "Stop", "StopFailure", "Notification", "UserPromptSubmit"] as const).map(
           (event) => [
@@ -1510,9 +1511,8 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  // Only 2 blocks the call: a guard that is not there, or fails, must not let it by.
-                  command: `${hook} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}${windows ? " || exit 2" : ""}`,
-                  // Late counts as a yes, and there an antivirus reads the program first.
+                  command: `cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}`)}`,
+                  // Past `guarded`'s own limit: late counts as a yes here.
                   timeout: windows ? 60 : 10,
                 },
               ],

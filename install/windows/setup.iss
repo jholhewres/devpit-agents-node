@@ -126,6 +126,15 @@ begin
     or GitIn(ExpandConstant('{%USERPROFILE}\scoop\apps\git\current'));
 end;
 
+{ On PATH, in a place of this account or of the system: elsewhere another account may have put it. }
+function OnPath(Name: String): Boolean;
+var
+  Found: String;
+begin
+  Found := Lowercase(FileSearch(Name, GetEnv('PATH')));
+  Result := (Pos(Lowercase(ExpandConstant('{%USERPROFILE}\')), Found) = 1) or (Pos(Lowercase(ExpandConstant('{commonpf64}\')), Found) = 1);
+end;
+
 { As `windowsClaude` looks: its own installer, winget and npm. }
 function HasClaude: Boolean;
 var
@@ -134,7 +143,7 @@ begin
   Result := FileExists(ExpandConstant('{%USERPROFILE}\.local\bin\claude.exe'))
     or FileExists(ExpandConstant('{localappdata}\Microsoft\WinGet\Links\claude.exe'))
     or FileExists(ExpandConstant('{userappdata}\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe'))
-    or (FileSearch('claude.exe', GetEnv('PATH')) <> '') or (FileSearch('claude.cmd', GetEnv('PATH')) <> '');
+    or OnPath('claude.exe') or OnPath('claude.cmd');
   if not Result and FindFirst(ExpandConstant('{localappdata}\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_*'), Found) then
   begin
     Result := True;
@@ -203,7 +212,8 @@ begin
   if WizardIsTaskSelected('git') then
   begin
     WizardForm.StatusLabel.Caption := CustomMessage('GettingGit');
-    Exec(ExpandConstant('{cmd}'), '/c winget install --id Git.Git --exact --source winget --scope user --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    { By its full path, the account's own: another account may have put one on PATH. Without it, the person is taken to the page. }
+    Exec(ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe'), 'install --id Git.Git --exact --source winget --scope user --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
   if WizardIsTaskSelected('claude') then
   begin

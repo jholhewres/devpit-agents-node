@@ -9,6 +9,7 @@ import {
   GIT_MISSING,
   gitBash,
   isAlive,
+  onlyOurs,
   readRuntimeState,
 } from "@devpit/node-core";
 import type { NodeCheck } from "@devpit/protocol";
@@ -267,6 +268,17 @@ export const doctorCommand: Command = async (_args, ctx) => {
       fix: installCommand(ctx, "tmux"),
     },
     git,
+    ...(windows && ctx.config.claude && !onlyOurs(ctx.config.claude)
+      ? [
+          {
+            name: "claude's place",
+            ok: false,
+            detail: `other accounts of this computer can change ${ctx.config.claude}`,
+            required: false,
+            fix: "install Claude Code for your own account, and name that one in the node's config",
+          },
+        ]
+      : []),
     {
       name: "claude",
       ok: Boolean(claude?.installed),

@@ -197,7 +197,7 @@ describe("service", () => {
     for (const action of ["install", "uninstall"]) {
       const r = cli(["service", action], env);
       expect(r.code).toBe(1);
-      expect(r.err).toContain("Linux and macOS only");
+      expect(r.err).toContain("Linux, macOS and Windows only");
     }
     expect(await Bun.file(calls).exists()).toBe(false);
     expect(await Bun.file(join(dir, "config")).exists()).toBe(false);

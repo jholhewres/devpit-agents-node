@@ -10,11 +10,13 @@ import {
 } from "@devpit/protocol";
 import { within } from "./allowlist.ts";
 import { exec as defaultExec, type Exec, type ExecResult, limited } from "./exec.ts";
+import { gitBash } from "./git-bash.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import { flatten } from "./mcp/data.ts";
 import type { DevpitNode } from "./node.ts";
 import { childEnv } from "./turns.ts";
-import { NO_HOOKS } from "./windows/programs.ts";
+import { windows } from "./windows/path.ts";
+import { NO_HOOKS, onlyOurs, programOf } from "./windows/programs.ts";
 
 /** What `repo.state` says of a folder the node may look at. */
 export type Repository = Omit<RepoState, "v" | "type" | "id" | "re" | "queryId" | "refused">;
@@ -136,6 +138,15 @@ const isFolder = (path: string) =>
     (found) => found.isDirectory(),
     () => false,
   );
+
+/** On Windows `find` is another program: the one meant comes with Git. */
+function findIn(env: Record<string, string>): string | undefined {
+  if (!windows) return programOf("find", env);
+  const found = gitBash(env);
+  if ("missing" in found) return undefined;
+  const find = join(dirname(dirname(found.git)), "usr", "bin", "find.exe");
+  return onlyOurs(find) ? find : undefined;
+}
 
 export type RepositoriesOptions = {
   node: DevpitNode;
@@ -331,7 +342,7 @@ export class Repositories {
       if (await lstat(join(common, "objects", "info", name)).catch(() => undefined)) return false;
     // With no path to look in, find would take the folder it runs in.
     if (!opened.length) return false;
-    const find = Bun.which("find", { PATH: this.env().PATH ?? "" });
+    const find = findIn(this.env());
     if (!find) throw new Error("find not found");
     const links = await this.exec([find, ...opened, "-type", "l", "-print", "-quit"], {
       cwd: "/",
@@ -439,7 +450,7 @@ export class Repositories {
   /** The newest pull requests as the operator's own `gh` lists them; none when it does not. */
   private async pulls({ host, path }: RepoRemote): Promise<RepoState["prs"]> {
     const env = this.env("GH_DEBUG", "GH_FORCE_TTY");
-    const gh = Bun.which("gh", { PATH: env.PATH ?? "" });
+    const gh = programOf("gh", env);
     // Its sign-in is for this service; a repository may name any other as its remote.
     if (!gh || host !== "github.com" || !/^[\w.-]+\/[\w.-]+$/.test(path)) return undefined;
     const fields = "number,title,state,isDraft,headRefName,author,url,statusCheckRollup,updatedAt";
@@ -481,7 +492,7 @@ export class Repositories {
     const cwd = found ? where.root : where;
     const pinned = found ? [`--git-dir=${where.gitDir}`, `--work-tree=${where.root}`] : [];
     const env = this.env("GIT_");
-    const git = Bun.which("git", { PATH: env.PATH ?? "" });
+    const git = programOf("git", env);
     if (!git) throw new Error("git not found");
     return this.exec([git, ...INERT, ...pinned, ...args], {
       cwd,

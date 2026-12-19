@@ -44,9 +44,13 @@ describe.if(process.platform === "win32")("finding Claude Code on Windows", () =
       const path = put(join(dir, "claude.exe"));
       const given = Bun.spawnSync(["icacls.exe", dir, "/grant", `${other}:(OI)(CI)M`]);
       expect(given.exitCode).toBe(0);
-      expect(windowsClaude({ Path: dir })).not.toBe(path);
-      // Said as such where there is no other to run.
-      expect([undefined, path]).toContain(refusedClaude({ Path: dir }));
+      // With no other of its own account, it is said where the refused one is.
+      const alone = { Path: dir, USERPROFILE: folder() };
+      expect(windowsClaude(alone)).toBeUndefined();
+      expect(refusedClaude(alone)).toBe(path);
+      // Nor does it hide the account's own.
+      const own = put(join(alone.USERPROFILE, ".local", "bin", "claude.exe"));
+      expect(windowsClaude(alone)).toBe(own);
     },
   );
 
