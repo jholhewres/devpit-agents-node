@@ -162,7 +162,8 @@ describe("devpit MCP", () => {
       const token = mcp.grant({ category, accountId: "acc1" });
       const list = await rpc(token, "tools/list", {}, {}, category === "session" ? "unix" : "tcp");
       const names = list.body.result.tools.map((t: { name: string }) => t.name);
-      expect(names).toEqual(toolsFor(category));
+      // In the catalog for the cloud, and not offered by the node yet.
+      expect(names).toEqual(toolsFor(category).filter((name) => name !== "chat_search"));
       for (const tool of list.body.result.tools) expect(tool.inputSchema.type).toBe("object");
     });
   }
