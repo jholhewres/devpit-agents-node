@@ -38,7 +38,9 @@ beforeEach(async () => {
 runs=$(cat ${dir}/runs 2>/dev/null || echo 0)
 case "$1" in
   print) [ -e ${dir}/loaded ] || exit 113; printf '%s = {\\n\\tstate = running\\n\\truns = %s\\n\\tlast exit code = 0\\n\\tspawn = {\\n\\t\\tstate = other\\n\\t}\\n}\\n' "$2" "$runs" ;;
-  bootstrap) touch ${dir}/loaded; echo $((runs + 1)) > ${dir}/runs ;;
+  print-disabled) printf 'disabled services = {\\n\\t"${label}" => %s\\n}\\n' "$(cat ${dir}/turned 2>/dev/null || echo enabled)" ;;
+  enable | disable) echo "$1d" > ${dir}/turned ;;
+  bootstrap) [ "$(cat ${dir}/turned)" = enabled ] || exit 5; touch ${dir}/loaded; echo $((runs + 1)) > ${dir}/runs ;;
   bootout) rm -f ${dir}/loaded ;;
   kill | kickstart) echo $((runs + 1)) > ${dir}/runs ;;
 esac`,
@@ -169,4 +171,24 @@ test("a log is emptied at a start only once it is large", async () => {
   await trimLog(log);
   expect((await stat(log)).size).toBe(0);
   await trimLog(join(dir, "none"));
+});
+
+test("turned off, a log in does not start it; it can be stopped and started, and stays turned off", async () => {
+  const state = async () => await serviceState(await context(), "prod");
+  expect(cli("service", "install").code).toBe(0);
+  expect(await state()).toMatchObject({ active: "active", autostart: true });
+  expect(cli("config", "set", "autostart", "off").code).toBe(0);
+  expect(await state()).toMatchObject({ active: "active", autostart: false, atBoot: false });
+  expect(cli("service", "stop").code).toBe(0);
+  expect(await state()).toMatchObject({ active: "inactive", autostart: false });
+  // launchd loads nothing that is turned off.
+  expect(cli("service", "start").code).toBe(0);
+  expect(await state()).toMatchObject({ active: "active", autostart: false });
+  // Installed again, as the installer does.
+  const again = cli("service", "install");
+  expect(again.code).toBe(0);
+  expect(again.out).toContain("does not start by itself");
+  expect(await state()).toMatchObject({ active: "active", autostart: false });
+  expect(cli("config", "set", "autostart", "on").code).toBe(0);
+  expect(await state()).toMatchObject({ autostart: true });
 });

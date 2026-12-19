@@ -101,7 +101,7 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
         ok: state.atBoot,
         detail: state.atBoot ? "when you log in to this Mac" : "no",
         required: false,
-        fix,
+        fix: `${self} config set autostart on`,
       },
     ];
   }
@@ -135,11 +135,17 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
       name: "start at boot",
       id: "boot",
       ok: state.atBoot,
-      detail: state.atBoot ? "yes" : "no: it stops when you log out",
+      detail: state.atBoot
+        ? "yes"
+        : state.autostart
+          ? "no: it stops when you log out"
+          : "no: turned off",
       required: false,
       fix:
         state.scope === "user"
-          ? "sudo loginctl enable-linger $USER"
+          ? state.autostart
+            ? "sudo loginctl enable-linger $USER"
+            : `${self} config set autostart on`
           : `${systemctl} enable ${state.unit}`,
     },
   ];

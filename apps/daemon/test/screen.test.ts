@@ -4,6 +4,7 @@ import { networkInterfaces, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { childEnv, saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
+import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { until } from "../../../packages/core/test/fake-cloud.ts";
 import { ChoiceLog } from "../src/choices.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
@@ -118,6 +119,41 @@ function cli(args: string[], env: Record<string, string> = {}) {
 }
 
 describe("the local screen", () => {
+  test("whether the node starts with the computer shows and changes there, when a service of the account runs it", async () => {
+    const { state } = await open();
+    expect(await state()).not.toHaveProperty("autostart");
+    screen?.stop();
+    const bin = join(dir, "bin");
+    await fakeBin(
+      bin,
+      "systemctl",
+      `case "$2" in
+  show) printf 'ActiveState=active\\nUnitFileState=%s\\nNRestarts=0\\n' "$(cat ${dir}/file)" ;;
+  enable | disable) echo "$2d" > ${dir}/file ;;
+esac`,
+    );
+    const units = join(dir, ".config", "systemd", "user");
+    await mkdir(units, { recursive: true });
+    await writeFile(join(units, "devpit-node-dev.service"), "[Unit]\n");
+    await writeFile(join(dir, "file"), "enabled\n");
+    const ctx = await context();
+    Object.assign(ctx.env, { DEVPIT_NODE_PLATFORM: "linux", PATH: `${bin}:/usr/bin:/bin` });
+    const page = startScreen(ctx);
+    screen = page;
+    const [base = "", token = ""] = page.url.split("#");
+    const ask = async (path: string, body?: unknown) =>
+      (
+        await fetch(new URL(path, base), {
+          method: body ? "POST" : "GET",
+          headers: { authorization: `Bearer ${token}` },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        })
+      ).json();
+    expect(await ask("/api/state")).toMatchObject({ autostart: true });
+    expect(await ask("/api/settings", { key: "autostart", value: "deny" })).toEqual({ ok: true });
+    expect(await ask("/api/state")).toMatchObject({ autostart: false });
+  });
+
   test("pairs: the code and link show, and an approval ends in a paired node", async () => {
     const { call, state } = await open();
     expect(await state()).toMatchObject({ env: "dev", paired: false, places: DATA_PLACES });

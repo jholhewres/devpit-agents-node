@@ -16,6 +16,10 @@ import {
   plistPath,
   removeAgent,
   restartAgent,
+  startAgent,
+  stopAgent,
+  turn,
+  turnedOff,
 } from "../launchd.ts";
 import { profileProblem } from "../local-settings.ts";
 
@@ -225,6 +229,8 @@ export type ServiceState = {
   unit: string;
   /** systemd's own words: `active`, `activating`, `failed`... */
   active: string;
+  /** Starts by itself: when the operator logs in, at the latest. */
+  autostart: boolean;
   /** Starts with the computer, with nobody logged in. */
   atBoot: boolean;
   restarts: number;
@@ -249,12 +255,14 @@ export async function serviceState(
   if (managerOf(ctx) === "launchd") {
     if (!existsSync(plistPath(ctx, which))) return undefined;
     const state = await agentState(ctx, which);
+    const autostart = !(await turnedOff(ctx, which));
     return {
       scope: "user",
       unit: labelOf(which),
       active: state?.active ?? "inactive",
       // At login: nothing of this account runs on a Mac before it.
-      atBoot: state !== undefined,
+      autostart,
+      atBoot: autostart,
       restarts: Math.max(0, (state?.runs ?? 0) - 1),
     };
   }
@@ -267,11 +275,14 @@ export async function serviceState(
     ).catch(() => undefined);
     const value = (key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(shown?.stdout ?? "")?.[1];
     const user = scope === "system" ? systemServiceUser(which) : undefined;
-    const enabled = value("UnitFileState") === "enabled";
+    const unitFile = value("UnitFileState");
+    const enabled = unitFile === "enabled";
     return {
       scope,
       unit,
       active: value("ActiveState") || "unknown",
+      // With no answer from systemd nobody is known to have turned it off.
+      autostart: enabled || !unitFile,
       atBoot: enabled && (scope === "system" || lingers(userInfo().username)),
       restarts: Number(value("NRestarts")) || 0,
       ...(user ? { user } : {}),
@@ -290,20 +301,82 @@ export function restartService(
   return step(ctx, systemctl(state.scope, "restart", state.unit));
 }
 
-async function writeUnit(ctx: CommandContext, scope: Scope, unit: string): Promise<boolean> {
+/** Whether a service of this kind is another account's to change: a server's, without root. */
+const needsRoot = (state: ServiceState) => state.scope === "system" && !isRoot();
+const NEEDS_ROOT = "This service is system-wide: run it again with sudo.";
+
+/** Whether the service starts by itself; what runs now goes on either way. */
+export async function setAutostart(
+  ctx: CommandContext,
+  value: string,
+): Promise<{ ok: true; note?: string } | { ok: false; reason: string }> {
+  const on = value === "on" || value === "allow";
+  if (!on && value !== "off" && value !== "deny") return { ok: false, reason: "Use on or off." };
+  const state = await serviceState(ctx);
+  if (!state)
+    return {
+      ok: false,
+      reason: `No service is installed: ${commandFor(ctx.nodeEnv)} service install`,
+    };
+  if (needsRoot(state)) return { ok: false, reason: NEEDS_ROOT };
+  const done =
+    managerOf(ctx) === "launchd"
+      ? await turn(ctx, ctx.nodeEnv, on)
+      : await step(ctx, systemctl(state.scope, on ? "enable" : "disable", state.unit));
+  return done ? { ok: true } : { ok: false, reason: "The system refused to change the service." };
+}
+
+/** `service start`, `stop` and `restart`: whether it starts by itself stays as it was. */
+async function control(
+  ctx: CommandContext,
+  action: "start" | "stop" | "restart",
+  state: ServiceState,
+): Promise<number> {
+  if (needsRoot(state)) {
+    ctx.err(NEEDS_ROOT);
+    return 1;
+  }
+  const which = ctx.nodeEnv;
+  let done: boolean;
+  if (managerOf(ctx) !== "launchd")
+    done = await step(ctx, systemctl(state.scope, action, state.unit));
+  else if (action === "stop") done = await stopAgent(ctx, which);
+  else if (action === "restart" && (await agentState(ctx, which)))
+    done = await restartAgent(ctx, which);
+  else done = await startAgent(ctx, which);
+  if (!done) {
+    ctx.err(`The service did not ${action}.`);
+    return 1;
+  }
+  ctx.out(
+    action === "stop"
+      ? "Stopped. Open sessions keep running."
+      : `${action === "start" ? "Started" : "Restarted"} ${state.unit}`,
+  );
+  return 0;
+}
+
+async function writeUnit(
+  ctx: CommandContext,
+  scope: Scope,
+  unit: string,
+  autostart: boolean,
+): Promise<boolean> {
   const path = unitPath(ctx, scope, ctx.nodeEnv);
+  const fresh = !existsSync(path);
   if (scope === "user") await mkdir(join(path, ".."), { recursive: true });
   await writeFile(path, unit, { mode: 0o644 });
   const name = unitName(ctx.nodeEnv);
-  return (
+  const set =
     (await step(ctx, systemctl(scope, "daemon-reload"))) &&
-    (await step(ctx, systemctl(scope, "enable", name))) &&
-    // Not `enable --now`: a service already running takes the new unit too.
-    (await step(ctx, systemctl(scope, "restart", name)))
-  );
+    (await step(ctx, systemctl(scope, autostart ? "enable" : "disable", name)));
+  // Left there, the next install would take it for one that was turned off.
+  if (!set && fresh) await rm(path, { force: true });
+  // Not `enable --now`: a service already running takes the new unit too.
+  return set && (await step(ctx, systemctl(scope, "restart", name)));
 }
 
-async function installUser(ctx: CommandContext): Promise<number> {
+async function installUser(ctx: CommandContext, autostart: boolean): Promise<number> {
   const problem = await profileProblem(ctx);
   if (problem) {
     ctx.err(`The Claude Code profile cannot be used: ${problem}`);
@@ -317,7 +390,7 @@ async function installUser(ctx: CommandContext): Promise<number> {
     ctx.err(`Cannot write the service: ${(error as Error).message}`);
     return 1;
   }
-  if (!(await writeUnit(ctx, "user", unit))) {
+  if (!(await writeUnit(ctx, "user", unit, autostart))) {
     ctx.err(
       "Is systemd running for your account? On a server, install it system-wide: sudo devpit-node service install",
     );
@@ -327,7 +400,8 @@ async function installUser(ctx: CommandContext): Promise<number> {
   ctx.out(`Installed and started ${unitPath(ctx, "user", which)}`);
   ctx.out(`Logs: journalctl --user -u ${name} -f`);
   const { username } = userInfo();
-  if (!lingers(username)) {
+  if (!autostart) ctx.out(BY_HAND);
+  else if (!lingers(username)) {
     // Own account only, which systemd allows without root on most systems.
     const done = await exec(["loginctl", "enable-linger"], { env: ctx.env, timeoutMs: 10_000 })
       .then((r) => r.code === 0)
@@ -341,8 +415,10 @@ async function installUser(ctx: CommandContext): Promise<number> {
   return 0;
 }
 
+const BY_HAND = "It does not start by itself: `devpit-node service start` does.";
+
 /** A Mac's: the node of who is logged in, from each log in on. */
-async function installAgent(ctx: CommandContext): Promise<number> {
+async function installAgent(ctx: CommandContext, autostart: boolean): Promise<number> {
   const problem = await profileProblem(ctx);
   if (problem) {
     ctx.err(`The Claude Code profile cannot be used: ${problem}`);
@@ -357,7 +433,7 @@ async function installAgent(ctx: CommandContext): Promise<number> {
     ctx.err("Cannot write the service: a service value cannot hold control characters.");
     return 1;
   }
-  const why = await loadAgent(ctx, which, launchAgent(command, env, { which, log }));
+  const why = await loadAgent(ctx, which, launchAgent(command, env, { which, log }), autostart);
   if (why) {
     ctx.err(
       `launchd did not start the service: ${why}. Install it from a Terminal of the account logged in to this Mac.`,
@@ -366,11 +442,15 @@ async function installAgent(ctx: CommandContext): Promise<number> {
   }
   ctx.out(`Installed and started ${plistPath(ctx, which)}`);
   ctx.out(`Logs: ${log}`);
-  ctx.out("It starts when you log in to this Mac.");
+  ctx.out(autostart ? "It starts when you log in to this Mac." : BY_HAND);
   return 0;
 }
 
-async function installSystem(ctx: CommandContext, named: string | undefined): Promise<number> {
+async function installSystem(
+  ctx: CommandContext,
+  named: string | undefined,
+  autostart: boolean,
+): Promise<number> {
   const which = ctx.nodeEnv;
   const user = named ?? SYSTEM_USER;
   if (user === "root" || user === "0") {
@@ -418,7 +498,7 @@ async function installSystem(ctx: CommandContext, named: string | undefined): Pr
     );
     return 1;
   }
-  if (!(await writeUnit(ctx, "system", unit))) return 1;
+  if (!(await writeUnit(ctx, "system", unit, autostart))) return 1;
   const as = `sudo -iu ${user}`;
   const self = commandFor(which);
   ctx.out(`Installed and started ${unitPath(ctx, "system", which)}, running as ${user}`);
@@ -430,7 +510,8 @@ async function installSystem(ctx: CommandContext, named: string | undefined): Pr
   return 0;
 }
 
-const USAGE = "Usage: devpit-node service <install [--system] [--user NAME] | uninstall | status>";
+const USAGE =
+  "Usage: devpit-node service <install [--system] [--user NAME] [--no-autostart] | start | stop | restart | uninstall | status>";
 
 export const serviceCommand: Command = async (args, ctx) => {
   const [action, ...rest] = args;
@@ -441,22 +522,29 @@ export const serviceCommand: Command = async (args, ctx) => {
   }
   const { values } = parseArgs({
     args: rest,
-    options: { system: { type: "boolean", default: false }, user: { type: "string" } },
+    options: {
+      system: { type: "boolean", default: false },
+      user: { type: "string" },
+      "no-autostart": { type: "boolean", default: false },
+    },
   });
   const which = ctx.nodeEnv;
   if (action === "install") {
+    // Installed again, for a new PATH or by the installer, it keeps what was chosen.
+    const before = await serviceState(ctx);
+    const autostart = !values["no-autostart"] && (before?.autostart ?? true);
     const system = values.system || values.user !== undefined || isRoot();
     if (manager === "launchd") {
-      if (!system) return installAgent(ctx);
+      if (!system) return installAgent(ctx, autostart);
       ctx.err("On a Mac the node is a service of your own account: without sudo or --system.");
       return 1;
     }
-    if (!system) return installUser(ctx);
+    if (!system) return installUser(ctx, autostart);
     if (!isRoot()) {
       ctx.err("A system-wide service needs root: run it again with sudo.");
       return 1;
     }
-    return installSystem(ctx, values.user);
+    return installSystem(ctx, values.user, autostart);
   }
   const state = await serviceState(ctx);
   if (action === "status") {
@@ -471,6 +559,11 @@ export const serviceCommand: Command = async (args, ctx) => {
     ctx.out(`${at} ${state.atBoot ? "yes" : "no"}`);
     return state.active === "active" ? 0 : 1;
   }
+  if (action === "start" || action === "stop" || action === "restart") {
+    if (state) return control(ctx, action, state);
+    ctx.err(`No service is installed: ${commandFor(which)} service install`);
+    return 1;
+  }
   if (action === "uninstall" && manager === "launchd") {
     if (!(await removeAgent(ctx, which))) {
       ctx.err("The service did not stop, so it was left installed. Try again.");
@@ -483,7 +576,7 @@ export const serviceCommand: Command = async (args, ctx) => {
   if (action === "uninstall") {
     const scope = state?.scope ?? (isRoot() ? "system" : "user");
     if (scope === "system" && !isRoot()) {
-      ctx.err("This service is system-wide: run it again with sudo.");
+      ctx.err(NEEDS_ROOT);
       return 1;
     }
     await step(ctx, systemctl(scope, "disable", "--now", unitName(which)));

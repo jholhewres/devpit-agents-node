@@ -121,6 +121,7 @@ export async function loadAgent(
   ctx: CommandContext,
   which: NodeEnv,
   plist: string,
+  autostart = true,
 ): Promise<string | undefined> {
   const path = plistPath(ctx, which);
   await mkdir(dirname(path), { recursive: true });
@@ -130,8 +131,17 @@ export async function loadAgent(
   if ((await agentState(ctx, which)) && !(await unload(ctx, which)))
     return "the one that runs did not stop";
   await writeFile(path, plist, { mode: 0o644 });
-  // One turned off by hand would not load.
-  await launchctl(ctx, "enable", `${domain()}/${labelOf(which)}`);
+  return load(ctx, which, autostart);
+}
+
+async function load(
+  ctx: CommandContext,
+  which: NodeEnv,
+  autostart: boolean,
+): Promise<string | undefined> {
+  const path = plistPath(ctx, which);
+  // One turned off does not load.
+  await turn(ctx, which, true);
   let why = "";
   // launchd may refuse for a moment what it has just let go of.
   const loaded = await until(async () => {
@@ -139,8 +149,33 @@ export async function loadAgent(
     why = said.stderr.trim() || `exit ${said.code}`;
     return said.code === 0;
   }, 10_000);
+  // What runs goes on: it is the next log in that does not start it.
+  if (!autostart) await turn(ctx, which, false);
   return loaded ? undefined : why;
 }
+
+/** Whether a log in starts the agent. */
+export const turn = async (ctx: CommandContext, which: NodeEnv, on: boolean): Promise<boolean> =>
+  (await launchctl(ctx, on ? "enable" : "disable", `${domain()}/${labelOf(which)}`)).code === 0;
+
+/** Whether the operator turned it off: launchd says `=> disabled`, or `=> true` before macOS 13. */
+export async function turnedOff(ctx: CommandContext, which: NodeEnv): Promise<boolean> {
+  const said = await launchctl(ctx, "print-disabled", domain()).catch(() => undefined);
+  return (said?.stdout ?? "")
+    .split("\n")
+    .some(
+      (line) => line.includes(`"${labelOf(which)}"`) && /=>\s*(?:disabled|true)\s*$/.test(line),
+    );
+}
+
+/** Starts an installed agent that is not loaded. */
+export const startAgent = async (ctx: CommandContext, which: NodeEnv): Promise<boolean> =>
+  (await agentState(ctx, which)) !== undefined ||
+  (await load(ctx, which, !(await turnedOff(ctx, which)))) === undefined;
+
+/** Stops it until it is started, or until the next log in. */
+export const stopAgent = async (ctx: CommandContext, which: NodeEnv): Promise<boolean> =>
+  (await agentState(ctx, which)) === undefined || (await unload(ctx, which));
 
 /** False, with its file left, when it did not stop. */
 export async function removeAgent(ctx: CommandContext, which: NodeEnv): Promise<boolean> {

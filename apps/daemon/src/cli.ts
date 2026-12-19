@@ -39,10 +39,12 @@ Commands:
                                      never what was typed, shown or run
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
-  service <install|uninstall|status> Run the node as a service: your own (systemd --user,
+  service <install|start|stop|restart|uninstall|status>
+                                     Run the node as a service: your own (systemd --user,
                                      or a login agent on a Mac),
                                      or with sudo a server's, under its own account
-                                     (--user NAME for an existing one)
+                                     (--user NAME for an existing one). It starts with
+                                     the computer: config set autostart off
   update [--check] [--from DIR|URL [--unsigned]] [--force] [--no-rollback]
                                      Install the latest release and restart the service;
                                      goes back by itself when the new one does not come up.

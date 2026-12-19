@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { httpOrigin, type PairFailure, SettingsStore } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
+import { serviceState, setAutostart } from "../commands/service.ts";
 import { readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
 import { readLocalState } from "../local.ts";
@@ -28,6 +29,8 @@ const IDLE_MS = 15 * 60_000;
 export const OPEN_MS = 2 * 60_000;
 /** The same reason to turn requests away is told at most this often. */
 const REFUSAL_LOG_MS = 60_000;
+/** How long what the system said of the service is taken as it was. */
+const AUTOSTART_MS = 10_000;
 
 /** Compares in the same time whatever differs. */
 function same(given: string, expected: Buffer): boolean {
@@ -143,6 +146,20 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       });
   };
 
+  // The page asks every two seconds, and only a change of it or of the system's makes this another.
+  let autostart: { on: boolean | undefined; at: number } | undefined;
+  const startsAlone = async () => {
+    if (!autostart || Date.now() - autostart.at > AUTOSTART_MS) {
+      const service = await serviceState(ctx).catch(() => undefined);
+      // A server's is root's to change.
+      autostart = {
+        on: service?.scope === "user" ? service.autostart : undefined,
+        at: Date.now(),
+      };
+    }
+    return autostart.on;
+  };
+
   const actions: Record<string, (body: unknown) => Promise<unknown>> = {
     "GET /api/state": async () => {
       const local = await readLocalState(ctx);
@@ -165,13 +182,17 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         runtime: status.report.runtime,
         ...(state ? { pairing: state } : {}),
         settings: await readSettings(ctx),
+        autostart: await startsAlone(),
         places: DATA_PLACES,
       };
     },
     "POST /api/settings": async (body) => {
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
-      const changed = await changeSetting(ctx, key, value);
+      autostart = undefined;
+      const changed = await (key === "autostart"
+        ? setAutostart(ctx, value)
+        : changeSetting(ctx, key, value));
       // An MCP address or command line may hold a key: of one only its origin is told, of the other nothing.
       const told = key.startsWith("mcp.origins.")
         ? ` ${httpOrigin(value) ?? ""}`

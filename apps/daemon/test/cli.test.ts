@@ -127,6 +127,73 @@ describe("service", () => {
     expect(cli(["service", "status"], env).code).toBe(1);
   });
 
+  describe("starting by itself, with a systemd that remembers", () => {
+    const env = () => ({ XDG_CONFIG_HOME: join(dir, "config"), DEVPIT_NODE_PLATFORM: "linux" });
+    const asked = async () => (await readFile(join(dir, "calls"), "utf8")).trim().split("\n");
+    beforeEach(() =>
+      fakeBin(
+        bin,
+        "systemctl",
+        `case "$2" in
+  show) printf 'ActiveState=active\\nUnitFileState=%s\\nNRestarts=0\\n' "$(cat ${dir}/file)"; exit 0 ;;
+  enable | disable) echo "$2d" > ${dir}/file ;;
+esac
+echo "$@" >> ${dir}/calls`,
+      ),
+    );
+
+    test("turned off, it is not enabled at boot, and what runs goes on; turned on, it is again", async () => {
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      await rm(join(dir, "calls"));
+      expect(cli(["config", "set", "autostart", "off"], env()).code).toBe(0);
+      expect(cli(["service", "status"], env()).out).toContain("At boot:    no");
+      expect(cli(["config", "set", "autostart", "on"], env()).code).toBe(0);
+      expect(await asked()).toEqual([
+        "--user disable devpit-node.service",
+        "--user enable devpit-node.service",
+      ]);
+      expect(cli(["config", "set", "autostart", "maybe"], env()).code).toBe(1);
+    });
+
+    test("installed with --no-autostart it starts now, and installing it again keeps the choice", async () => {
+      for (const args of [["--no-autostart"], []]) {
+        const r = cli(["service", "install", ...args], env());
+        expect(r.code).toBe(0);
+        expect(r.out).toContain("does not start by itself");
+        expect(await asked()).toEqual([
+          "--user daemon-reload",
+          "--user disable devpit-node.service",
+          "--user restart devpit-node.service",
+        ]);
+        await rm(join(dir, "calls"));
+      }
+    });
+
+    test("a first install the system refused is not taken for a service that was turned off", async () => {
+      const systemctl = await readFile(join(bin, "systemctl"), "utf8");
+      await fakeBin(bin, "systemctl", "exit 1");
+      expect(cli(["service", "install"], env()).code).toBe(1);
+      await writeFile(join(bin, "systemctl"), systemctl);
+      await writeFile(join(dir, "file"), "disabled");
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      expect(await asked()).toContain("--user enable devpit-node.service");
+    });
+
+    test("service start, stop and restart leave the choice alone, and need a service", async () => {
+      const none = cli(["service", "stop"], env());
+      expect(none.code).toBe(1);
+      expect(none.err).toContain("No service is installed");
+      expect(cli(["config", "set", "autostart", "off"], env()).err).toContain("service install");
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      await rm(join(dir, "calls"));
+      for (const action of ["stop", "start", "restart"])
+        expect(cli(["service", action], env()).code).toBe(0);
+      expect(await asked()).toEqual(
+        ["stop", "start", "restart"].map((action) => `--user ${action} devpit-node.service`),
+      );
+    });
+  });
+
   test("a server's unit runs as its own account, and never as a name systemd would read otherwise", () => {
     const unit = systemdUnit(
       ["/opt/devpit-node/current/devpit-node", "run"],

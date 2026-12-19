@@ -1,9 +1,10 @@
 import { resolve } from "node:path";
 import type { Command } from "../context.ts";
 import { changeSetting, readSettings, SETTING_KEYS } from "../local-settings.ts";
+import { setAutostart } from "./service.ts";
 
 const USAGE = `Usage: devpit-node config <show [--json] | set KEY VALUE>
-Keys: ${SETTING_KEYS.join(", ")}`;
+Keys: autostart (on or off), ${SETTING_KEYS.join(", ")}`;
 
 const shown = (value: unknown): string => {
   if (Array.isArray(value)) return value.length ? value.join("\n  ") : "none";
@@ -33,11 +34,14 @@ export const configCommand: Command = async (args, ctx) => {
   const path =
     /^(folders|project-accounts|trusted-folders)\.(add|remove)$/.test(key) ||
     (key === "claude-profile" && value !== "default");
-  const result = await changeSetting(
-    ctx,
-    key,
-    path ? resolve(value) : named ? value.slice(0, named) + resolve(value.slice(named)) : value,
-  );
+  const given = path
+    ? resolve(value)
+    : named
+      ? value.slice(0, named) + resolve(value.slice(named))
+      : value;
+  // The system keeps this one, not a file of the node's.
+  const result =
+    key === "autostart" ? await setAutostart(ctx, given) : await changeSetting(ctx, key, given);
   if (!result.ok) {
     ctx.err(result.reason);
     return 1;
