@@ -61,3 +61,25 @@ jobs:
         run: |
           $env:DEVPIT_TEST_SETUP = "$pwd\dist\devpit-agents-setup.exe"
           bun test apps/daemon/test/windows
+  # Apart from the installer: it holds nothing of it up.
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Another account of the computer
+        shell: pwsh
+        run: |
+          $pass = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | % { [char]$_ }) + "aA1!"
+          echo "::add-mask::$pass"
+          New-LocalUser -Name dpnother -Password (ConvertTo-SecureString $pass -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member dpnother
+          "DPN_OTHER=dpnother", "DPN_OTHER_PASS=$pass" >> $env:GITHUB_ENV
+      - name: Each abuse case fails without its protection
+        run: bun packages/core/test/windows/without.ts
