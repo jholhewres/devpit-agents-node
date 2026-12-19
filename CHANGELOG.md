@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.16
 
 - With `setting-sources user`, a project's `.mcp.json` is left out too. Until now Claude
   Code still offered its MCP servers. Where the folder or one above it has that file, a
@@ -35,6 +35,9 @@
   which asks there whether you trust the repository.
 - A session starts work only once Claude Code runs the node's permission checks;
   if it does not, the session closes and says why.
+
+Known limit: a long message may rarely stay in a session's input, unsent. The session
+then asks you to look; press Enter in its terminal. The next version fixes it.
 
 ## 0.3.15
 
