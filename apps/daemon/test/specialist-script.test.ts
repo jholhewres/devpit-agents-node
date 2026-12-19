@@ -53,7 +53,26 @@ test("makes a key only its owner reads, and what it signs a node with its public
   expect(run("key", "--key", key).code).not.toBe(0);
   await chmod(key, 0o644);
   expect(run("sign", "--key", key, pkg, `${pkg}.2`).code).toBe(1);
-});
+  await chmod(key, 0o600);
+
+  // It writes over nothing, the key least of all, and a later list only adds to the one before.
+  expect(run("sign", "--key", key, pkg, key).code).not.toBe(0);
+  expect((await Bun.file(key).text()).split("\n")[1]).toBe(secret);
+  const gone = [{ id: "pentest", version: "1.0.0" }];
+  const later = async (number: number, versions: object[], previous: string) => {
+    const file = join(home.home, `list-${number}-${versions.length}.json`);
+    const issuedAt = "2026-12-19T12:00:00.000Z";
+    await writeFile(
+      file,
+      JSON.stringify({ kind: "specialist.withdrawals", number, versions, issuedAt }),
+    );
+    return run("sign", "--key", key, "--previous", previous, file, `${file}.signed`).code;
+  };
+  expect(await later(1, gone, `${list}.signed`)).toBe(0);
+  expect(await later(2, [], join(home.home, "list-1-1.json.signed"))).toBe(1);
+  expect(await later(1, [...gone, ...gone], join(home.home, "list-1-1.json.signed"))).toBe(1);
+  // Several programs started one after another, on a busy computer.
+}, 60_000);
 
 test("keeps no key inside a repository", async () => {
   await mkdir(join(home.home, "repo", ".git"), { recursive: true });

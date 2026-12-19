@@ -25,6 +25,13 @@ const newestFirst = (a: string, b: string): number => {
   return 0;
 };
 
+/** Undefined for a file signed with a key this node no longer has: it counts for nothing. */
+const unlessDropped = (error: unknown): undefined => {
+  if (error instanceof SpecialistRefused && error.code === "specialist_unknown_key")
+    return undefined;
+  throw error;
+};
+
 /**
  * The Specialists installed on this computer, each as devpit signed it, and the
  * newest list of withdrawn versions seen. Both are checked again at every read.
@@ -52,7 +59,7 @@ export class SpecialistStore {
   async withdraw(data: unknown): Promise<boolean> {
     const signed = readWithdrawals(this.keys, data);
     return alone(this.listPath, async () => {
-      const now = await this.held();
+      const now = await this.held().catch(unlessDropped);
       if (now && now.number >= signed.withdrawals.number) return false;
       await writePrivateFile(this.listPath, `${JSON.stringify(signed)}\n`);
       for (const { id, version } of signed.withdrawals.versions)
@@ -86,13 +93,19 @@ export class SpecialistStore {
     const signed = readPackage(this.keys, data);
     await this.standing(signed.package);
     const digest = digestOf(signed.package);
-    const there = await readJson(this.pathOf(signed.package.id, signed.package.version));
-    if (there !== undefined && digestOf(readPackage(this.keys, there).package) !== digest)
+    const there = await this.file(signed.package.id, signed.package.version).catch(unlessDropped);
+    if (there && digestOf(there) !== digest)
       throw new SpecialistRefused(
         "specialist_changed",
         "Another package with this same version is installed: a version never changes.",
       );
     return { signed, digest };
+  }
+
+  /** What is on disk for a version, as devpit signed it. */
+  private async file(id: string, version: string): Promise<SpecialistPackage | undefined> {
+    const data = await readJson(this.pathOf(id, version));
+    return data === undefined ? undefined : readPackage(this.keys, data).package;
   }
 
   /** Keeps a package for use, and only the newest few beside it. */
@@ -101,7 +114,12 @@ export class SpecialistStore {
     const { id, version } = signed.package;
     await writePrivateFile(this.pathOf(id, version), `${JSON.stringify(signed)}\n`);
     const others = (await this.versions(id)).filter((v) => v !== version);
-    for (const old of others.slice(KEPT - 1)) await rm(this.pathOf(id, old), { force: true });
+    let kept = 1;
+    for (const old of others) {
+      // One that cannot run takes no place from one to go back to.
+      const usable = await this.get(id, old).catch(() => undefined);
+      if (!usable || ++kept > KEPT) await rm(this.pathOf(id, old), { force: true });
+    }
     return signed.package;
   }
 
@@ -116,8 +134,8 @@ export class SpecialistStore {
 
   /** An installed version, checked again as it is on disk now. */
   async get(id: string, version: string): Promise<SpecialistPackage> {
-    const data = await readJson(this.pathOf(id, version));
-    if (data === undefined) {
+    const pkg = await this.file(id, version);
+    if (!pkg) {
       const list = await this.held();
       if (list?.versions.some((v) => v.id === id && v.version === version))
         throw new SpecialistRefused(
@@ -129,7 +147,6 @@ export class SpecialistStore {
         `Version ${version} is not installed on this computer.`,
       );
     }
-    const { package: pkg } = readPackage(this.keys, data);
     if (pkg.id !== id || pkg.version !== version)
       throw new SpecialistRefused("specialist_invalid", "The file is another Specialist's.");
     await this.standing(pkg);

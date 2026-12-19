@@ -12,7 +12,7 @@ import {
   SpecialistAdmission,
   SpecialistStore,
 } from "@devpit/node-core";
-import { signedSpecialistPackage } from "@devpit/protocol";
+import { signedSpecialistPackage, specialistVersion } from "@devpit/protocol";
 import { tempHome } from "./helpers.ts";
 import {
   installGrant,
@@ -36,6 +36,7 @@ let open: () => SpecialistAdmission;
 const publisher = testKey("specialists-test");
 const cloud = testKey("cloud-1");
 const stranger = testKey("specialists-test");
+const FREE = { kind: "free" as const };
 const code = (work: Promise<unknown>) =>
   work.then(
     () => "taken",
@@ -46,7 +47,7 @@ beforeEach(async () => {
   home = await tempHome("dpn-spec-");
   paths = nodePaths(join(home.home, "node"));
   project = join(home.home, "code", "shop");
-  await mkdir(project, { recursive: true });
+  await mkdir(join(project, "src"), { recursive: true });
   const allowList = new AllowList(paths.allowlist, paths.home);
   await allowList.load();
   expect(await allowList.add(project)).toMatchObject({ ok: true });
@@ -135,7 +136,7 @@ describe("a package", () => {
     const kept = await Bun.file(path).json();
     kept.package.limits.level = "full";
     await writeFile(path, JSON.stringify(kept));
-    expect(await code(admission.run(runGrant(cloud, project), undefined))).toBe(
+    expect(await code(admission.run(runGrant(cloud, project), FREE))).toBe(
       "specialist_bad_signature",
     );
     expect(await store.list()).toEqual([]);
@@ -159,9 +160,7 @@ describe("a withdrawn version", () => {
   test("installed before stops running, also when an older list comes after", async () => {
     await installed();
     expect(await store.withdraw(signedList(publisher, 2, gone))).toBe(true);
-    expect(await code(admission.run(runGrant(cloud, project), undefined))).toBe(
-      "specialist_withdrawn",
-    );
+    expect(await code(admission.run(runGrant(cloud, project), FREE))).toBe("specialist_withdrawn");
     expect(await store.withdraw(signedList(publisher, 1))).toBe(false);
     expect(await code(open().install(installOrder(publisher, cloud)))).toBe("specialist_withdrawn");
   });
@@ -187,8 +186,7 @@ describe("going back", () => {
   test("to the version before runs it, with nothing to install", async () => {
     await installed();
     await installed(pentest({ version: "1.1.0" }));
-    const run = (version: string) =>
-      admission.run(runGrant(cloud, project, { version }), undefined);
+    const run = (version: string) => admission.run(runGrant(cloud, project, { version }), FREE);
     expect((await run("1.1.0")).pkg.version).toBe("1.1.0");
     await store.withdraw(signedList(publisher, 2, [{ id: "pentest", version: "1.1.0" }]));
     expect((await run("1.0.0")).pkg.version).toBe("1.0.0");
@@ -212,9 +210,7 @@ describe("a run", () => {
     await mkdir(outside);
     await symlink(outside, join(project, "link"));
     for (const folder of [outside, join(project, "link"), home.home])
-      expect(await code(admission.run(runGrant(cloud, folder), undefined))).toBe(
-        "folder_not_allowed",
-      );
+      expect(await code(admission.run(runGrant(cloud, folder), FREE))).toBe("folder_not_allowed");
   });
 
   test("stays in its agent's scope", async () => {
@@ -222,9 +218,36 @@ describe("a run", () => {
     expect(await code(admission.run(runGrant(cloud, project), scope))).toBe("outside_scope");
   });
 
+  test("with no scope said is refused", async () => {
+    const run = admission.run(runGrant(cloud, project), undefined as never);
+    expect(await code(run)).toBe("outside_scope");
+  });
+
+  test("takes no path that a link leads out of the folder", async () => {
+    await writeFile(join(home.home, "secret.txt"), "x");
+    await symlink(home.home, join(project, "out"));
+    for (const paths of [["out"], ["src", "out/secret.txt"]])
+      expect(await code(admission.run(runGrant(cloud, project, { paths }), FREE))).toBe(
+        "folder_not_allowed",
+      );
+  });
+
+  test("withdrawn while its click is used does not start", async () => {
+    const approvals = {
+      claimSpecialist: () =>
+        store.withdraw(signedList(publisher, 2, [{ id: "pentest", version: "1.0.0" }])),
+    };
+    const racing = new SpecialistAdmission({
+      ...(admission as unknown as { options: ConstructorParameters<typeof SpecialistAdmission>[0] })
+        .options,
+      approvals,
+    });
+    expect(await code(racing.run(runGrant(cloud, project), FREE))).toBe("specialist_withdrawn");
+  });
+
   test("above this computer's level is refused, never lowered", async () => {
     await installed(pentest({ version: "1.1.0", limits: { level: "auto", seconds: 60 } }));
-    const run = () => admission.run(runGrant(cloud, project, { version: "1.1.0" }), undefined);
+    const run = () => admission.run(runGrant(cloud, project, { version: "1.1.0" }), FREE);
     expect(await code(run())).toBe("permission_mode_refused");
     await policy.set({ default: "default", ceiling: "auto" });
     expect((await run()).pkg.limits.level).toBe("auto");
@@ -232,9 +255,9 @@ describe("a run", () => {
 
   test("needs the operator's click for it, used once, also after a restart", async () => {
     const approval = runGrant(cloud, project);
-    expect((await admission.run(approval, undefined)).folder).toBe(project);
-    expect(await code(admission.run(approval, undefined))).toBe("approval_invalid");
-    expect(await code(open().run(approval, undefined))).toBe("approval_invalid");
+    expect((await admission.run(approval, FREE)).folder).toBe(project);
+    expect(await code(admission.run(approval, FREE))).toBe("approval_invalid");
+    expect(await code(open().run(approval, FREE))).toBe("approval_invalid");
   });
 
   test("takes no other click", async () => {
@@ -249,7 +272,7 @@ describe("a run", () => {
       runGrant(cloud, project, { issuedAt: past, expiresAt: new Date().toISOString() }),
       altered,
     ])
-      expect(await code(admission.run(approval, undefined))).toBe("approval_invalid");
+      expect(await code(admission.run(approval, FREE))).toBe("approval_invalid");
   });
 });
 
@@ -262,6 +285,22 @@ test("a click installs the package it names and no other", async () => {
   const order = installOrder(publisher, cloud);
   order.approval = runGrant(cloud, project);
   expect(await code(admission.install(order))).toBe("approval_invalid");
+});
+
+test("a node release with another key takes new lists and packages, and nothing of the old key", async () => {
+  await installed();
+  const next = testKey("specialists-2");
+  const after = new SpecialistStore(paths.specialists, [next.key]);
+  expect(await after.list()).toEqual([]);
+  expect(await after.withdraw(signedList(next, 1))).toBe(true);
+  expect((await after.add(signedPackage(next))).version).toBe("1.0.0");
+  expect(await after.list()).toHaveLength(1);
+});
+
+test("a version has one spelling", () => {
+  expect(specialistVersion.safeParse("1.0.0").success).toBe(true);
+  for (const version of ["01.0.0", "1.00.0", "1.0"])
+    expect(specialistVersion.safeParse(version).success).toBe(false);
 });
 
 test("the node's own keys are devpit's, not one of a test's", async () => {

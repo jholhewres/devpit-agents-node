@@ -35,6 +35,7 @@ export const pentest = (over: Partial<SpecialistPackage> = {}): SpecialistPackag
   job: "devflow.attack",
   tools: ["read"],
   install: [],
+  runtimes: [],
   limits: { level: "read-only", seconds: 3600 },
   withdrawals: 1,
   issuedAt: "2026-12-19T12:00:00.000Z",
@@ -82,6 +83,7 @@ export const installGrant = (by: Signer, pkg: SpecialistPackage, over: object = 
     specialist: pkg.id,
     version: pkg.version,
     digest: digestOf(pkg),
+    runtimes: [],
     ...over,
   } as SpecialistGrant);
 

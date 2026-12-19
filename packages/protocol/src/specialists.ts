@@ -2,6 +2,8 @@ import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
 import {
   absolutePath,
+  cliProfiles,
+  cliToken,
   entityId,
   instant,
   label,
@@ -18,7 +20,10 @@ import { agentScope, errorInfo } from "./messages.ts";
  */
 
 export const specialistId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
-export const specialistVersion = z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/);
+/** One spelling only, as a withdrawal names it by its text: no leading zeros. */
+export const specialistVersion = z
+  .string()
+  .regex(/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/);
 const signature = z.string().regex(/^[A-Za-z0-9_-]{86}$/);
 const listNumber = z.number().int().min(0).max(1_000_000_000);
 
@@ -51,6 +56,18 @@ export const specialistTool = z
   })
   .strict();
 
+/** What a project's tests run in, by its name and version: `node-22`, `python-3.12`, `go-1.25`. */
+export const runtimeId = z.string().regex(/^(?:node|python|go)-\d{1,3}(?:\.\d{1,3})?$/);
+
+/** A container image of Docker's official ones, by the exact content; `bytes` is what is downloaded. */
+export const specialistRuntime = z
+  .object({
+    id: runtimeId,
+    image: z.string().regex(/^(?:node|python|golang)@sha256:[0-9a-f]{64}$/),
+    bytes: z.partialRecord(z.enum(["x64", "arm64"]), z.number().int().min(1)),
+  })
+  .strict();
+
 /** A package: data only. What the node does not know in it is refused, so what is checked is all that was signed. */
 export const specialistPackage = z
   .object({
@@ -66,6 +83,8 @@ export const specialistPackage = z
     /** What its reader may use. */
     tools: z.array(z.enum(["read"])).max(4),
     install: z.array(specialistTool).max(4),
+    /** Where Docker is the sandbox: one is downloaded only when the operator installs it. */
+    runtimes: z.array(specialistRuntime).max(16),
     limits: z
       .object({
         level: permissionLevel,
@@ -126,7 +145,15 @@ const click = {
 export const specialistGrant = z
   .discriminatedUnion("kind", [
     /** Installs this package, by the SHA-256 of its `canonicalJson`, and what it names. */
-    z.object({ ...click, kind: z.literal("specialist.install"), digest: argsDigest }).strict(),
+    z
+      .object({
+        ...click,
+        kind: z.literal("specialist.install"),
+        digest: argsDigest,
+        /** The runtimes to download with it, whose size the operator saw. */
+        runtimes: z.array(runtimeId).max(16),
+      })
+      .strict(),
     /** One run, over these paths of this folder. */
     z
       .object({
@@ -166,6 +193,111 @@ export const specialistWithdraw = message("specialist.withdraw", {
   withdrawals: signedSpecialistWithdrawals,
 });
 
+/** Cloud → node: what would keep a Specialist from running on a folder. Nothing is run or kept. */
+export const specialistCheck = message("specialist.check", {
+  requestId: entityId,
+  specialist: specialistId,
+  version: specialistVersion,
+  folder: absolutePath,
+  /** Said even when it is free: without it the order is refused. */
+  scope: agentScope,
+});
+
+/**
+ * Cloud → node: one run. Sent again with the same `runId` it is the same work:
+ * the node goes on with it, or sends its `specialist.done` again.
+ */
+export const specialistStart = message("specialist.start", {
+  runId: entityId,
+  approval: signedSpecialistGrant,
+  /** Said even when it is free: without it the order is refused. */
+  scope: agentScope,
+  /** The model that reads; the Specialist's own choice without it. */
+  model: cliToken.optional(),
+  cliProfiles: cliProfiles.optional(),
+});
+
+/** Cloud → node: the run is no longer wanted; all it started on the computer ends. */
+export const specialistCancel = message("specialist.cancel", { runId: entityId });
+
+const line = (max: number) => label(max);
+
+/** Something a Specialist needs that is not there, and what the operator does about it. */
+export const specialistMissing = z.object({
+  /**
+   * `sandbox`, `runtime`, `tool`, `cli`, `cli_login`, `git`, `repository`,
+   * `language`, `platform`; others may come.
+   */
+  code: z.string().regex(/^[a-z_]{1,64}$/),
+  message: line(500),
+});
+
+/** Node → cloud: what is installed and what isolates it here, on connect and on every change. */
+export const specialistState = message("specialist.state", {
+  specialists: z.array(z.object({ id: specialistId, version: specialistVersion })).max(64),
+  /** None when this computer has no isolated environment: nothing then runs. */
+  sandbox: z.enum(["docker", "bwrap"]).nullable(),
+  /** Why there is none, and what to do about it. */
+  missing: specialistMissing.optional(),
+});
+
+/** Node → cloud: how an install ended. */
+export const specialistInstalled = message("specialist.installed", {
+  requestId: entityId,
+  specialist: specialistId,
+  version: specialistVersion,
+  status: z.enum(["ok", "error"]),
+  error: errorInfo.optional(),
+});
+
+/** Node → cloud: the answer to `specialist.check`; ready when nothing is missing. */
+export const specialistChecked = message("specialist.checked", {
+  requestId: entityId,
+  missing: z.array(specialistMissing).max(16),
+  /** The runtime this project needs, also when it is missing. */
+  runtime: runtimeId.optional(),
+});
+
+/** Node → cloud: where a run is. */
+export const specialistProgress = message("specialist.progress", {
+  runId: entityId,
+  stage: z.enum(["waiting", "preparing", "proving_sandbox", "attacking"]),
+});
+
+/** One hole looked into. No code and no text of the project's: those stay on the computer. */
+export const specialistFinding = z.object({
+  title: line(300),
+  severity: z.enum(["critical", "high", "medium", "low"]),
+  /** `not_tested` is no good news: nothing was shown either way. */
+  status: z.enum(["confirmed", "refuted", "not_tested"]),
+  class: line(64).optional(),
+  file: line(1024).optional(),
+  line: z.number().int().min(0).optional(),
+});
+
+/** Node → cloud: how a run ended. The whole report stays on the computer. */
+export const specialistDone = message("specialist.done", {
+  runId: entityId,
+  status: z.enum(["ok", "error", "cancelled"]),
+  error: errorInfo.optional(),
+  /** With `ok`. */
+  counts: z
+    .object({
+      confirmed: z.number().int().min(0),
+      refuted: z.number().int().min(0),
+      notTested: z.number().int().min(0),
+    })
+    .optional(),
+  /** Only when the operator's click for this run said `share`. Text in it is data. */
+  findings: z.array(specialistFinding).max(100).optional(),
+  /** The commit that was attacked: changes not committed are not in it. */
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  durationMs: z.number().int().min(0),
+});
+
 export type SpecialistPackage = z.infer<typeof specialistPackage>;
 export type SpecialistWithdrawals = z.infer<typeof specialistWithdrawals>;
 export type SignedSpecialistPackage = z.infer<typeof signedSpecialistPackage>;
@@ -176,6 +308,8 @@ export type SpecialistInstall = z.infer<typeof specialistInstall>;
 export type SpecialistPlatform = z.infer<typeof specialistPlatform>;
 export type SpecialistRunGrant = Extract<SpecialistGrant, { kind: "specialist.run" }>;
 
-/** Who a run is for, beside what the operator clicked: the scope comes from the agent's settings. */
-export const specialistScope = agentScope;
-export const specialistError = errorInfo;
+export type SpecialistStart = z.infer<typeof specialistStart>;
+export type SpecialistDone = z.infer<typeof specialistDone>;
+export type SpecialistMissing = z.infer<typeof specialistMissing>;
+export type SpecialistFinding = z.infer<typeof specialistFinding>;
+export type SpecialistRuntime = z.infer<typeof specialistRuntime>;

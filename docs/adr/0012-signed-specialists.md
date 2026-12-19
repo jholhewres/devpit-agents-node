@@ -17,6 +17,8 @@ environment, with devflow as its engine.
   - the tools its reader may use, from a closed list (`read`);
   - what to install: a tool the node knows, its exact version, and the size and
     SHA-256 of its archive for each platform. The address is the node's own;
+  - where Docker is the sandbox, the container images a project's tests run in:
+    Docker's official ones only, each by its exact digest and with its size;
   - its limits: the permission level it needs and the most time a run may take;
   - the number of the newest withdrawal list when it was signed.
 - The schema is strict: a field the node does not know is refused, so what is
@@ -44,13 +46,16 @@ environment, with devflow as its engine.
   operator's click says that it may run here.
 
 ### No new power
-- The folder must be on the node's allow-list and in the agent's scope.
+- The folder and every path in it must be, links followed, on the node's
+  allow-list and in the agent's scope. An order that does not say the scope is
+  refused.
 - A level above the node's ceiling is refused, never lowered.
 - Pushes, deploys, production, deletions and root stay the operator's.
 
 ### Withdrawal
 - devpit signs one list of withdrawn versions with the same key. Its number only
   goes up and the node keeps the highest it has seen: an older list is refused.
+  A later list only adds to the one before; the signing script holds to that.
 - A withdrawn version is not installed and does not run. A run in progress is
   ended.
 - A package names the list number it needs, so a newer package cannot come

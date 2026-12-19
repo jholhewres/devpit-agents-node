@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type {
   AgentScope,
   SignedSpecialistGrant,
@@ -5,7 +6,7 @@ import type {
   SpecialistPackage,
   SpecialistRunGrant,
 } from "@devpit/protocol";
-import type { AllowList } from "../allowlist.ts";
+import { type AllowList, tryCanonical, within } from "../allowlist.ts";
 import type { Approvals } from "../approvals.ts";
 import { inScope, outsideScope } from "../scope.ts";
 import { above, type PermissionPolicy } from "../sessions/permissions.ts";
@@ -48,31 +49,49 @@ export class SpecialistAdmission {
       !(await approvals.claimSpecialist(order.approval))
     )
       throw NOT_APPROVED();
+    // Withdrawn while the click was used.
+    await store.check(order.package);
     return pkg;
   }
 
-  /** What a click lets run, and the folder as it really is. */
-  async run(
-    approval: SignedSpecialistGrant,
-    scope: AgentScope | undefined,
-  ): Promise<{ pkg: SpecialistPackage; grant: SpecialistRunGrant; folder: string }> {
-    const { store, approvals, allowList, permissions } = this.options;
-    const { grant } = approval;
-    if (grant.kind !== "specialist.run") throw NOT_APPROVED();
-    const pkg = await store.get(grant.specialist, grant.version);
+  /** Where and how far a version may go here now; throws when it may not. */
+  async place(
+    asked: { specialist: string; version: string; folder: string; paths?: string[] },
+    scope: AgentScope,
+  ): Promise<{ pkg: SpecialistPackage; folder: string }> {
+    const { store, allowList, permissions } = this.options;
+    const pkg = await store.get(asked.specialist, asked.version);
     const { ceiling } = await permissions.get();
     if (above(pkg.limits.level, ceiling))
       throw new SpecialistRefused(
         "permission_mode_refused",
         `It needs the level "${pkg.limits.level}" and this computer allows up to "${ceiling}".`,
       );
-    const folder = allowList.check(grant.folder);
+    const folder = allowList.check(asked.folder);
     if (!folder.ok) throw new SpecialistRefused("folder_not_allowed", folder.reason);
-    if (!inScope(scope, folder.path)) {
-      const { code, reason } = outsideScope(grant.folder);
-      throw new SpecialistRefused(code, reason);
+    for (const path of ["", ...(asked.paths ?? [])]) {
+      const real = tryCanonical(join(folder.path, path));
+      if (!real || !within(real, folder.path))
+        throw new SpecialistRefused("folder_not_allowed", "A chosen path leads out of the folder.");
+      // Only what was said: no scope is none here, not any folder.
+      if (!scope || !inScope(scope, real)) {
+        const { code, reason } = outsideScope(asked.folder);
+        throw new SpecialistRefused(code, reason);
+      }
     }
-    if (!(await approvals.claimSpecialist(approval))) throw NOT_APPROVED();
-    return { pkg, grant, folder: folder.path };
+    return { pkg, folder: folder.path };
+  }
+
+  /** What a click lets run, and the folder as it really is. */
+  async run(
+    approval: SignedSpecialistGrant,
+    scope: AgentScope,
+  ): Promise<{ pkg: SpecialistPackage; grant: SpecialistRunGrant; folder: string }> {
+    const { grant } = approval;
+    if (grant.kind !== "specialist.run") throw NOT_APPROVED();
+    await this.place(grant, scope);
+    if (!(await this.options.approvals.claimSpecialist(approval))) throw NOT_APPROVED();
+    // Again: a version withdrawn or a folder closed while the click was used.
+    return { ...(await this.place(grant, scope)), grant };
   }
 }
