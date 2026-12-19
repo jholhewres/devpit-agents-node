@@ -103,8 +103,9 @@ async function resolveSafely(
 async function othersAt(path: string): Promise<Others | undefined> {
   const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
+    return undefined;
   });
-  return found && othersMay(path);
+  return found ? othersMay(path) : undefined;
 }
 
 /**

@@ -212,7 +212,7 @@ export function othersIn(sddl: string): Others {
     const given = rightsOf(rights);
     any |= given;
     // Meant for what is made inside, not for the folder.
-    if (!(flags.match(/../g) ?? []).includes("IO")) here |= given;
+    if (!/^(?:..)*IO/.test(flags)) here |= given;
   }
   return {
     own: !trusted(accountOf(owner)),

@@ -60,6 +60,8 @@ export function shellEnv(env: Env = process.env): Record<string, string> {
   const found = gitBash(env);
   return {
     ...("path" in found ? { CLAUDE_CODE_GIT_BASH_PATH: found.path } : {}),
+    // Empty is none: in a settings file it takes the place of one set there.
+    CLAUDE_CODE_SHELL: "",
     CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
     NoDefaultCurrentDirectoryInExePath: "1",
   };

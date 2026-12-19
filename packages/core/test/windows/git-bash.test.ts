@@ -50,7 +50,9 @@ describe.skipIf(!windows)("Git for Windows", () => {
     expect(env.CLAUDE_CODE_USE_POWERSHELL_TOOL).toBe("0");
     expect(env.NoDefaultCurrentDirectoryInExePath).toBe("1");
     expect(env.PATH).toBeString();
-    expect(Object.keys(env).map((key) => key.toUpperCase())).not.toContain("CLAUDE_CODE_SHELL");
+    expect(
+      Object.entries(env).filter(([key]) => key.toUpperCase() === "CLAUDE_CODE_SHELL"),
+    ).toEqual([["CLAUDE_CODE_SHELL", ""]]);
     expect(env).not.toHaveProperty("BASH_ENV");
     const args = claudeTurnArgs({
       bin: "claude",
