@@ -1784,6 +1784,12 @@ export class Sessions {
         for (let i = 0; i < 30 && mayFold(typed) && inputAtRest(after) === ""; i++) {
           await Bun.sleep(100);
           after = await this.options.tmux.screen(s.name);
+          const touched = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name));
+          if (touched <= (message.begun ?? 0)) continue;
+          // What shows next may be theirs, not this text.
+          done();
+          this.state(s, "waiting", "typed_over_message", halfTyped("Somebody typed"));
+          return;
         }
         message.fold = foldOf(after, typed);
         if (!after.length) throw new TmuxSilent(false);
@@ -2468,7 +2474,6 @@ export class Sessions {
       action: ask.reading.action.kind,
       inScope: ask.reading.action.inScope,
     });
-    if (m.choice === "no") s.refused = { at: s.answeredAt, by: agent ? "agent" : "operator" };
     // The next one may be read already, or the turn over.
     if (!s.ask && s.state === "waiting") this.state(s, "busy", "prompt_answered");
     if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");

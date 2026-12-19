@@ -344,6 +344,8 @@ const draw = () =>
 let sent = "";
 let folded;
 let fold = "";
+/** It lost an Enter. */
+let lost = false;
 let pastes = 0;
 /** Stopped before its answer began: the prompt is back in the input, and nothing is written down. */
 function takenBack() {
@@ -356,8 +358,8 @@ function key(part) {
     input = "";
     return draw();
   }
-  if (part === "\\r" && (folded ?? input).includes("please-lose") && (!boxed || (folded ?? input).includes("please-lose-always"))) {
-    boxed = true;
+  if (part === "\\r" && (folded ?? input).includes("please-lose") && (!lost || (folded ?? input).includes("please-lose-always"))) {
+    lost = boxed = true;
     return draw();
   }
   if (part !== "\\r") {
