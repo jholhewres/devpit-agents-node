@@ -142,7 +142,8 @@ export function readReport(data: unknown): Report | undefined {
     const line = Number.isSafeInteger(one.line) && one.line >= 0 ? one.line : undefined;
     const ref = specialistRef.safeParse(one.id);
     findings.push({
-      ...(ref.success ? { ref: ref.data } : {}),
+      // The model names it: one that reads as a secret is not told.
+      ...(ref.success && maskTold(ref.data) === ref.data ? { ref: ref.data } : {}),
       title: text(one.title, 300) || "Untitled",
       severity: SEVERITY[String(one.severity)] ?? "low",
       status,

@@ -30,14 +30,17 @@ export async function partsOf(
   env: Record<string, string | undefined>,
   run: Exec,
 ): Promise<{ parts: SpecialistPart[]; partsLeft: number } | undefined> {
-  const listed = await run([...SAFE_GIT, "ls-tree", "-r", "-z", "HEAD"], {
-    cwd: project,
-    // Git holds a whole folder before it prints any of it.
-    // Nothing is fetched, also by a git that does not know GIT_NO_LAZY_FETCH.
-    env: { ...env, ...GIT_ENV, GIT_ALLOW_PROTOCOL: "none", GIT_ALLOC_LIMIT: "64m" },
-    timeoutMs: LIST_MS,
-    maxBytes: MOST_LIST,
-  });
+  const listed = await run(
+    [...SAFE_GIT, "-c", `core.maxTreeDepth=${DEEPEST}`, "ls-tree", "-r", "-z", "HEAD"],
+    {
+      cwd: project,
+      // Git holds a whole folder, and each it is in, before it prints any of it.
+      // Nothing is fetched, also by a git that does not know GIT_NO_LAZY_FETCH.
+      env: { ...env, ...GIT_ENV, GIT_ALLOW_PROTOCOL: "none", GIT_ALLOC_LIMIT: "8m" },
+      timeoutMs: LIST_MS,
+      maxBytes: MOST_LIST,
+    },
+  );
   if (listed.code !== 0 || listed.timedOut || listed.truncated) return undefined;
 
   const top = folder();

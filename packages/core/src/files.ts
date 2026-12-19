@@ -312,6 +312,6 @@ export async function readJson(
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error(`${path} is not valid JSON`);
+    throw new SyntaxError(`${path} is not valid JSON`);
   }
 }

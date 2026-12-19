@@ -122,12 +122,27 @@ test("folders named over and over, or too deep, are not read", async () => {
   expect(await parts()).toBeUndefined();
 }, 30_000);
 
+test("folders too deep are not gone down into, whatever the repository allows", async () => {
+  await put(`${"d/".repeat(100)}a.ts`);
+  await git("add", ".");
+  await git("commit", "-qm", "deep");
+  await git("config", "core.maxTreeDepth", "4000");
+  let said = "";
+  const run: typeof exec = async (cmd, options) => {
+    const done = await exec(cmd, options);
+    said = done.stderr;
+    return done;
+  };
+  expect(await partsOf(home.home, process.env, run)).toBeUndefined();
+  expect(said).toContain("depth");
+});
+
 test("a folder listed at a huge size is not loaded", async () => {
   await put("a.ts");
   await git("add", "a.ts");
   const blob = (await exec(["git", "rev-parse", ":a.ts"], { cwd: home.home })).stdout.trim();
   // Hidden ones: what git prints of them is small beside what it would hold.
-  const names = Array.from({ length: 700_000 }, (_, i) => `${"n".repeat(80)}${i}`).sort();
+  const names = Array.from({ length: 120_000 }, (_, i) => `${"n".repeat(80)}${i}`).sort();
   const id = Buffer.from(blob, "hex");
   const big = Buffer.concat(names.flatMap((n) => [Buffer.from(`100644 ${n}\0`), id]));
   await writeFile(join(home.home, "big"), big);

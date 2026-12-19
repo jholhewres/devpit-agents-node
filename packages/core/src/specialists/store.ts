@@ -83,8 +83,11 @@ export class SpecialistStore {
     const signed = readWithdrawals(this.keys, data);
     const path = this.listOf(signed.keyId);
     return alone(path, async () => {
-      // One that cannot be read holds nothing up: this one mends it.
-      const now = await this.listBy(signed.keyId).catch(() => undefined);
+      // A spoiled one holds nothing up: this one mends it. One that only cannot be read may be newer.
+      const now = await this.listBy(signed.keyId).catch((error: Error) => {
+        if (error instanceof SyntaxError || error instanceof SpecialistRefused) return undefined;
+        throw error;
+      });
       if (now && now.number >= signed.withdrawals.number) return false;
       await writePrivateFile(path, `${JSON.stringify(signed)}\n`);
       for (const { id, version } of signed.withdrawals.versions)

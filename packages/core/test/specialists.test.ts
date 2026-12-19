@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AllowList,
@@ -295,6 +295,15 @@ test("a node release with another key takes new lists and packages, and nothing 
   expect(await after.withdraw(signedList(next, 1))).toBe(true);
   expect((await after.add(signedPackage(next))).version).toBe("1.0.0");
   expect(await after.list()).toHaveLength(1);
+});
+
+test("a list that others could change is not taken for a broken one", async () => {
+  const gone = [{ id: "pentest", version: "1.0.0" }];
+  await store.withdraw(signedList(publisher, 9, gone));
+  const path = join(paths.specialists, `withdrawals-${publisher.key.id}.json`);
+  await chmod(path, 0o664);
+  expect(await code(store.withdraw(signedList(publisher, 1)))).toContain("other accounts");
+  expect(await Bun.file(path).json()).toMatchObject({ withdrawals: { number: 9 } });
 });
 
 test("a node that goes back to a release without the newer key loses no withdrawal", async () => {

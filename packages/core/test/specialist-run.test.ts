@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdir, readdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  rm,
+  symlink,
+  truncate,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { minisigned, Sandboxes } from "@devpit/node-core";
 import { programs } from "../src/specialists/attack.ts";
@@ -21,6 +30,7 @@ PATH=$FAKE_DIR/sys
 [ "$1" = doctor ] && { [ -f "$FAKE_DIR/unproven" ] && { echo "--  no canary runs"; exit 0; }; echo "ok  the attack is ready here: yes"; exit 0; }
 cp "$root/.devflow/devflow.yaml" "$FAKE_DIR/settings"
 [ -f "$FAKE_DIR/fill" ] && { mkdir -p "$XDG_CACHE_HOME/tree"; dd if=/dev/zero of="$XDG_CACHE_HOME/tree/big" bs=1M count=20 2>/dev/null; }
+[ -f "$FAKE_DIR/late" ] && sleep 5
 [ -f "$FAKE_DIR/hide" ] && (mkdir -p "$XDG_CACHE_HOME"; cd "$XDG_CACHE_HOME"; . "$FAKE_DIR/hide")
 [ -f "$FAKE_DIR/hang" ] && { echo $$ > "$FAKE_DIR/pid"; sleep 60 & wait; }
 vault=$XDG_CACHE_HOME/devflow/vault/r1; mkdir -p "$vault"
@@ -396,6 +406,54 @@ describe("running", () => {
   test("a test that closes a folder for a moment does not end the run", async () => {
     await writeFile(at("hide"), "mkdir a; chmod 0 a; sleep 1.5; chmod 700 a");
     expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+  });
+
+  test("devflow may take its time before it writes anything", async () => {
+    await writeFile(at("late"), "");
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+  }, 30_000);
+
+  test("a secret where a finding's reference goes is not told", async () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const told = { ...hole("confirmed"), id: secret };
+    await writeFile(at("report"), JSON.stringify({ hypotheses: [told, hole("refuted")] }));
+    const done = await (await bench.start("r1", { share: true }))();
+    expect(done.findings?.map((f) => f.ref)).toEqual([undefined, "h-refuted"]);
+    expect(JSON.stringify(done)).not.toContain(secret);
+  });
+
+  test("the report a run names is there, however many newer ones are kept", async () => {
+    // Ended while this one runs.
+    await writeFile(at("late"), "");
+    const newer = new Date(Date.now() + 3000);
+    for (let i = 0; i < 20; i++) {
+      const dir = join(bench.paths.specialists, "reports", `other${i}`);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeFile(join(dir, "done.json"), "{}");
+      await utimes(join(dir, "done.json"), newer, newer);
+    }
+    const done = await (await bench.start("r1"))();
+    expect(done).toMatchObject({ status: "ok" });
+    expect(await readdir(done.report ?? "none")).toContain("attack.json");
+  }, 30_000);
+
+  test("a run asked again as it ends is told how it ended", async () => {
+    const its = bench.specialists as unknown as { keep: (done: { status: string }) => unknown };
+    const keep = its.keep.bind(bench.specialists);
+    const ending = Promise.withResolvers<void>();
+    its.keep = async (done) => {
+      if (done.status === "ok") {
+        ending.resolve();
+        await Bun.sleep(200);
+      }
+      return keep(done);
+    };
+    const first = await bench.start("r1");
+    await ending.promise;
+    await bench.start("r1");
+    expect(await first()).toMatchObject({ status: "ok" });
+    await Bun.sleep(300);
+    expect(bench.cloud.messages("specialist.done").map((m) => m.status)).not.toContain("error");
   });
 
   test("devflow finds no other program, and nothing of Cargo's of the person's", async () => {

@@ -110,11 +110,11 @@ async function weight(dir: string, most: number, run: Exec): Promise<"fits" | "o
   const size = Number.parseInt(du.stdout, 10) * 1024;
   // Too much to count in that time is too much.
   if (du.timedOut || du.truncated || size > most) return "over";
-  // What is gone while it is counted is said too, and is no matter.
+  // What is gone while it is counted is said too, and is no matter; so is what is not there yet.
   const unread = du.stderr
     .split("\n")
     .some((line) => line && !/No such file or directory$/.test(line));
-  return unread || Number.isNaN(size) ? "hidden" : "fits";
+  return unread || (Number.isNaN(size) && !du.stderr) ? "hidden" : "fits";
 }
 
 /** Deletes a folder, what was closed to its owner in it too. Links are never followed. */
@@ -420,11 +420,17 @@ export class Specialists {
     if (stopped === "cancelled") ended = { status: "cancelled" };
     else if (stopped && stopped !== "closing")
       ended = { status: "error", error: { code: stopped, message: STOPS[stopped] } };
-    this.runs.delete(runId);
     // Closing: what was written as it began says that it was interrupted.
-    if (stopped === "closing") return;
+    if (stopped === "closing") {
+      this.runs.delete(runId);
+      return;
+    }
     const done = this.doneMessage(runId, ended, since);
     if (run.begun) await this.keep(done).catch(() => {});
+    // Only now: asked again before, it would be told that it was interrupted.
+    this.runs.delete(runId);
+    // After its own is kept, so this one counts as the newest.
+    await this.prune().catch(() => {});
     this.log.info("specialist ended", {
       runId,
       status: done.status,
@@ -564,7 +570,10 @@ export class Specialists {
             status: "ok",
             counts: report.counts,
             commit,
-            report: attacking.reportDir,
+            // One whose path the message cannot hold is left out, and the result still goes.
+            ...(specialistDone.shape.report.safeParse(attacking.reportDir).success
+              ? { report: attacking.reportDir }
+              : {}),
             ...(grant.share ? { findings: report.findings } : {}),
           };
       }
@@ -574,7 +583,6 @@ export class Specialists {
       watch?.cancel();
       await work.close();
       await this.clear(dir, run.pids);
-      await this.prune().catch(() => {});
     }
   }
 
