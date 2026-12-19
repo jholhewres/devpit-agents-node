@@ -11,6 +11,9 @@
   time. To turn it off: `devpit-node config set auto-update deny`, or on the local
   page. A server's node is not updated by itself: devpit Agents shows when a
   version is out.
+- The node runs on a Mac, Apple silicon or Intel, with the same install command. It
+  is a service of your account: it starts when you log in, and open sessions go on
+  when it restarts.
 
 ## 0.3.15
 

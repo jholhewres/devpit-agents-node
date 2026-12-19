@@ -318,19 +318,23 @@ describe("the level guard", () => {
       expect(call("Glob", { pattern })).toBeUndefined();
   });
 
-  test("abuse case: a command with too much to resolve is asked about, at once", async () => {
-    const from = performance.now();
-    expect(bash(`cat ${"a ".repeat(60_000)}`)).toBe("ask");
-    // Links that each lead through a long way to the next, and many that are not long.
-    const way = `${"src/../".repeat(500)}`;
-    for (let i = 0; i < 30; i++) await symlink(`${way}far${i + 1}`, join(folder, `far${i}`));
-    expect(bash("cat far0")).toBe("ask");
-    for (let i = 0; i < 60; i++) await symlink(`${way}src/a.ts`, join(folder, `long${i}`));
-    expect(bash("cat long0")).toBeUndefined();
-    const all = Array.from({ length: 60 }, (_, i) => `long${i}`).join(" ");
-    expect(bash(`cat ${all}`)).toBe("ask");
-    expect(performance.now() - from).toBeLessThan(2000);
-  });
+  // A Mac takes no link this long.
+  test.if(process.platform === "linux")(
+    "abuse case: a command with too much to resolve is asked about, at once",
+    async () => {
+      const from = performance.now();
+      expect(bash(`cat ${"a ".repeat(60_000)}`)).toBe("ask");
+      // Links that each lead through a long way to the next, and many that are not long.
+      const way = `${"src/../".repeat(500)}`;
+      for (let i = 0; i < 30; i++) await symlink(`${way}far${i + 1}`, join(folder, `far${i}`));
+      expect(bash("cat far0")).toBe("ask");
+      for (let i = 0; i < 60; i++) await symlink(`${way}src/a.ts`, join(folder, `long${i}`));
+      expect(bash("cat long0")).toBeUndefined();
+      const all = Array.from({ length: 60 }, (_, i) => `long${i}`).join(" ");
+      expect(bash(`cat ${all}`)).toBe("ask");
+      expect(performance.now() - from).toBeLessThan(2000);
+    },
+  );
 
   test("abuse case: the operator's broad allow rules cannot open their files to the agent", () => {
     // Read(//home/**) or Bash(cat:*) in the operator's settings would allow these unasked.

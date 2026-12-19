@@ -696,7 +696,8 @@ describe("who reaches a connection", () => {
     cloud.server.stop(true);
     const gone = await call(token, "GMAIL_FETCH");
     expect(gone.text).not.toContain("127.0.0.1");
-    const log = logged.join("\n");
+    // A Mac's temporary folders are under /private.
+    const log = logged.join("\n").replaceAll("/private/var/", "/var/");
     expect(log).toContain("GMAIL_FETCH");
     for (const secret of ["/relay/", service.token, token, "private"])
       expect(log).not.toContain(secret);

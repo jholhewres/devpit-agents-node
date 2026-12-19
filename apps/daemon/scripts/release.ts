@@ -8,10 +8,12 @@ import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { RELEASE } from "../src/signature.ts";
 
+const mac = process.platform === "darwin";
+const TARGETS = ["linux-x64", "linux-arm64", ...(mac ? ["darwin-x64", "darwin-arm64"] : [])];
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
   options: {
-    targets: { type: "string", default: "linux-x64,linux-arm64" },
+    targets: { type: "string", default: TARGETS.join(",") },
     out: { type: "string" },
     /** In place of package.json's, to test an update. */
     version: { type: "string", default: pkg.version },
@@ -44,6 +46,13 @@ for (const target of values.targets.split(",")) {
     { stdout: "inherit", stderr: "inherit" },
   );
   if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);
+  if (target.startsWith("darwin")) {
+    // macOS ends a program whose signature is not its own, and only a Mac can sign it again.
+    if (!mac) throw new Error(`${target} is released from a Mac only`);
+    const sign = ["codesign", "--force", "--sign", "-", join(out, file)];
+    const signed = Bun.spawnSync(sign, { stdout: "inherit", stderr: "inherit" });
+    if (signed.exitCode !== 0) process.exit(signed.exitCode ?? 1);
+  }
   files.push(file);
 }
 // Each binary has its source maps inside: the copies beside it are no part of a release.

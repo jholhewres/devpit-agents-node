@@ -194,23 +194,27 @@ describe("a git that reads, in a repository that may name a program", () => {
     expect(asks([...READS, `git show ${commit}`])).toEqual(["ask", "ask", "ask", "ask", "ask"]);
   });
 
-  test("abuse case: a submodule whose name is no UTF-8 is not passed over", async () => {
-    const at = Buffer.concat([Buffer.from(`${folder}/sub`), Buffer.from([0xff])]);
-    await mkdir(at);
-    await mkdir(Buffer.concat([at, Buffer.from("/.git")]));
-    expect(asks(["git status"])).toEqual([undefined]);
-    const entry = Buffer.concat([
-      Buffer.from(`160000 ${"1".repeat(40)} 0\tsub`),
-      Buffer.from([0xff, 0]),
-    ]);
-    const ran = Bun.spawnSync(["git", "update-index", "-z", "--index-info"], {
-      cwd: folder,
-      env: env(),
-      stdin: entry,
-    });
-    expect(ran.success).toBe(true);
-    expect(asks(["git status"])).toEqual(["ask"]);
-  });
+  // A Mac's disk takes no such name.
+  test.if(process.platform === "linux")(
+    "abuse case: a submodule whose name is no UTF-8 is not passed over",
+    async () => {
+      const at = Buffer.concat([Buffer.from(`${folder}/sub`), Buffer.from([0xff])]);
+      await mkdir(at);
+      await mkdir(Buffer.concat([at, Buffer.from("/.git")]));
+      expect(asks(["git status"])).toEqual([undefined]);
+      const entry = Buffer.concat([
+        Buffer.from(`160000 ${"1".repeat(40)} 0\tsub`),
+        Buffer.from([0xff, 0]),
+      ]);
+      const ran = Bun.spawnSync(["git", "update-index", "-z", "--index-info"], {
+        cwd: folder,
+        env: env(),
+        stdin: entry,
+      });
+      expect(ran.success).toBe(true);
+      expect(asks(["git status"])).toEqual(["ask"]);
+    },
+  );
 
   test("abuse case: a `.git` that leads out through a link and a `..` is not the one beside it", async () => {
     const other = join(root, "other");

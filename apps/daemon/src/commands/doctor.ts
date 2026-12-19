@@ -4,9 +4,10 @@ import { cloudEndpoint, detect, exec, isAlive, readRuntimeState } from "@devpit/
 import type { NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
+import { logPath } from "../launchd.ts";
 import { readLocalState } from "../local.ts";
 import { VERSION } from "../version.ts";
-import { commandFor, serviceState } from "./service.ts";
+import { commandFor, managerOf, serviceState } from "./service.ts";
 
 export type Check = {
   name: string;
@@ -57,18 +58,48 @@ async function checkGit(ctx: CommandContext): Promise<Check> {
 
 async function checkService(ctx: CommandContext): Promise<Check[]> {
   const self = commandFor(ctx.nodeEnv);
-  const platform = ctx.env.DEVPIT_NODE_PLATFORM || process.platform;
-  if (platform !== "linux")
+  const manager = managerOf(ctx);
+  if (!manager)
     return [
       {
         name: "service",
         ok: false,
-        detail: "a service is installed on Linux only for now",
+        detail: "a service is installed on Linux and macOS only",
         required: false,
         fix: `${self} run`,
       },
     ];
   const state = await serviceState(ctx);
+  if (manager === "launchd") {
+    const fix = `${self} service install`;
+    if (!state)
+      return [
+        {
+          name: "service",
+          ok: false,
+          detail: "not installed: the node runs only while `run` does",
+          required: false,
+          fix,
+        },
+      ];
+    return [
+      {
+        name: "service",
+        ok: state.active === "active",
+        detail: `${state.unit} ${state.active}, restarted ${state.restarts} times`,
+        required: true,
+        fix: `${fix}; its log: ${logPath(ctx, ctx.nodeEnv)}`,
+      },
+      {
+        name: "start at log in",
+        id: "boot",
+        ok: state.atBoot,
+        detail: state.atBoot ? "when you log in to this Mac" : "no",
+        required: false,
+        fix,
+      },
+    ];
+  }
   if (!state) {
     const systemd = hasSystemd();
     return [

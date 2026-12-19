@@ -28,7 +28,7 @@ No dates: progress is measured by milestones.
 | C1.2 | Realtime hub: node connections, presence, request/response with timeouts, web fan-out. |
 | C1.3 | Web onboarding "Pair your computer": install command with the code, wait for the node, node list and detail. |
 | C1.4 | Node settings: versioned storage, editor in the web, sync both ways. |
-| N1.1 | `install/node.sh`: detect platform, download, verify checksum, install binary, register service (systemd --user on Linux and WSL; launchd on macOS comes with macOS packaging, after the MVP). |
+| N1.1 | `install/node.sh`: detect platform, download, verify checksum, install binary, register service (systemd --user on Linux and WSL; launchd on macOS). |
 | N1.2 | `devpit-node pair <code>`: exchange for a node token, store it (0600), start the service. |
 | N1.3 | Connection: outbound WebSocket, reconnect with backoff, send queue, heartbeat. |
 | N1.4 | Detection: `claude`, `codex` (path, version, logged in yes/no, without reading credentials), tmux. |

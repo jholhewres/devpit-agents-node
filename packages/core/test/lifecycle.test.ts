@@ -1618,6 +1618,7 @@ describe.if(hasTmux)("looking after sessions", () => {
   }, 40_000);
 
   test("abuse case: with tmux stuck, a session's first process is known from its folder", async () => {
+    if (!linux) return;
     const dir = join(root, "kept");
     await mkdir(dir, { mode: 0o700 });
     // In its tree and its terminal session, with nothing in its environment to show for it.

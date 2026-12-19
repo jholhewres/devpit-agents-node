@@ -39,7 +39,8 @@ Commands:
                                      never what was typed, shown or run
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
-  service <install|uninstall|status> Run the node as a service: your own (systemd --user),
+  service <install|uninstall|status> Run the node as a service: your own (systemd --user,
+                                     or a login agent on a Mac),
                                      or with sudo a server's, under its own account
                                      (--user NAME for an existing one)
   update [--check] [--from DIR|URL [--unsigned]] [--force] [--no-rollback]
