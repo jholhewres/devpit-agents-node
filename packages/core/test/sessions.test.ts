@@ -1050,6 +1050,14 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         expect(line).toContain('action="read" inScope=true');
       }, 40_000);
 
+      /** The yes `id` reached the CLI; a refusal says why at once. */
+      const applied = (id: string) =>
+        eventually(async () => {
+          const refused = cloud.messages("error").find((m) => m.re === id);
+          if (refused) throw new Error(`${refused.code}: ${refused.message}`);
+          return (await chose().catch(() => "")) === "1";
+        }, 10_000);
+
       /** The operator's word, written `agoMs` ago. */
       const word = (agoMs?: number, askAgoMs = 1000): SessionAnswer["basis"] => ({
         kind: "chat",
@@ -1063,7 +1071,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         cloud.send(chained());
         const first = await asked();
         cloud.send(byAgent(first.id, "yes", "g1", word(0)));
-        await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
+        await applied("g1");
         await writeFile(join(root, "outside", "AGENTS.md"), "x");
         sessionEnv.FAKE_COMMAND = `cat ${join(root, "outside", "AGENTS.md")}`;
         cloud.send(chained({ id: "req2", sessionId: "s2" }));

@@ -97,8 +97,9 @@ if (process.env.FAKE_TRUST) {
         (yes ? "   No, exit\\n \\u276f Yes, I trust this folder\\n" : " \\u276f No, exit\\n   Yes, I trust this folder\\n") +
         "\\n enter to confirm" + (newer ? " \\u00b7 esc to cancel" : "") + "\\n",
     );
-  render();
+  // As the CLI does, it listens before it draws: a key sent once it shows is never lost.
   process.stdin.setRawMode(true);
+  render();
   const trusted = await new Promise((resolve) => {
     const on = (data) => {
       const keys = String(data);
@@ -190,8 +191,8 @@ async function permission() {
     process.stdout.write("\\x1b[2J\\x1b[H" + lines.join("\\n") + "\\n tab to amend \\u00b7 esc to cancel" + (over > 0 ? "" : "\\n"));
   };
   dialog = true;
-  render();
   process.stdin.setRawMode(true);
+  render();
   let typed = "";
   process.stdout.on("resize", () => dialog && render());
   const chose = await new Promise((resolve) => {
@@ -221,8 +222,8 @@ async function permission() {
 /** Any other menu: what it says is $FAKE_QUESTION, Enter chooses and Esc leaves it. */
 async function question() {
   dialog = true;
-  process.stdout.write("\\x1b[2J\\x1b[H" + process.env.FAKE_QUESTION.replaceAll("\\n", "\\r\\n"));
   process.stdin.setRawMode(true);
+  process.stdout.write("\\x1b[2J\\x1b[H" + process.env.FAKE_QUESTION.replaceAll("\\n", "\\r\\n"));
   const key = await new Promise((resolve) => {
     const on = (data) => {
       const pressed = /[\\r\\x1b]/.exec(String(data).replace(/\\x1b\\[20[01]~/g, ""))?.[0];
