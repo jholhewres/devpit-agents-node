@@ -357,6 +357,21 @@ export const connections = z
   });
 export type ConnectionServer = z.infer<typeof connectionServer>;
 
+/** What a node announces when it keeps the people of a team's computer apart. */
+export const PEOPLE_APART = "people.apart";
+/**
+ * Announced only beside `people.apart`: one agent takes a turn of each person at
+ * the same time. Without it, an agent takes one turn at a time, whoever asks.
+ */
+export const PEOPLE_PARALLEL = "people.parallel";
+
+/**
+ * Since 1.2, to a node that announces `people.apart`: whom the work is for. The
+ * node runs it where nobody else's conversations can be read, and refuses it
+ * when it cannot. Without it, the work is the operator's own.
+ */
+const personId = entityId;
+
 /** Cloud → node: run one agent turn. */
 export const turnStart = message("turn.start", {
   turnId: entityId,
@@ -398,9 +413,17 @@ export const turnStart = message("turn.start", {
   priority: workPriority.optional(),
   /** Since 1.2, to a node that announces `memory.cloud`: what the turn starts with. */
   memory: memoryBlock.optional(),
+  personId: personId.optional(),
 });
 
 export const turnCancel = message("turn.cancel", { turnId: entityId });
+
+/**
+ * Cloud → node, since 1.2, to one that announces `people.apart`: the person is
+ * no longer of the team. Their turns and sessions end, and what the node kept
+ * of them is deleted. May come more than once.
+ */
+export const personLeft = message("person.left", { personId });
 
 export const turnEvent = z.discriminatedUnion("kind", [
   z.object({
@@ -581,6 +604,8 @@ export const sessionStart = message("session.start", {
   priority: workPriority.optional(),
   /** Since 1.2, to a node that announces `memory.cloud`: what the session starts with. */
   memory: memoryBlock.optional(),
+  /** Also when it is opened again: a conversation goes on only for who began it. */
+  personId: personId.optional(),
 }).refine((m) => (m.purpose === "learn" ? m.learn !== undefined : m.brief !== undefined), {
   message: "a task session needs a brief, a learn session a learn target",
 });
@@ -916,6 +941,7 @@ export type SettingsState = z.infer<typeof settingsState>;
 export type CliServer = z.infer<typeof cliServer>;
 export type McpState = z.infer<typeof mcpState>;
 export type TurnCancel = z.infer<typeof turnCancel>;
+export type PersonLeft = z.infer<typeof personLeft>;
 export type SessionStop = z.infer<typeof sessionStop>;
 export type SessionState = z.infer<typeof sessionState>;
 export type SessionEnded = z.infer<typeof sessionEnded>;

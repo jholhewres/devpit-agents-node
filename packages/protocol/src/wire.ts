@@ -6,6 +6,7 @@ import {
   errorMessage,
   folderSeen,
   mcpState,
+  personLeft,
   repoQuery,
   repoState,
   sessionAnswer,
@@ -71,6 +72,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   specialistCheck,
   specialistStart,
   specialistCancel,
+  personLeft,
 ]);
 
 /** Every message a node sends the cloud. */

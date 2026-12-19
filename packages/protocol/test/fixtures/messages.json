@@ -101,6 +101,11 @@
       "id": "t2",
       "turnId": "turn1"
     },
+    "person.left": {
+      "v": 1,
+      "type": "person.left",
+      "personId": "person1"
+    },
     "tool.result": {
       "v": 1,
       "type": "tool.result",
