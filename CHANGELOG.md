@@ -18,10 +18,6 @@ This version has security fixes: update every computer.
   systemd drop-in.
 - A turn goes on when the connection to devpit Agents drops, for up to 10 minutes,
   and its answer arrives once the computer is back.
-- A team may use a computer of yours, on Linux and in WSL 2: each person has their
-  own conversations, files and history there, which the system keeps from the
-  others. `devpit-node team enable` sets it up, once. Nothing changes on a computer
-  only you use.
 - A long message the CLI folds into one line goes in also when its Enter was lost
   while the CLI still drew its screen.
   Two limits: a long first task may wait at the prompt, unsent, when Claude Code is very
@@ -29,9 +25,6 @@ This version has security fixes: update every computer.
   told as not sent.
 - Work that Claude Code refuses for want of a login says which it is: you are not
   logged in, or this version of Claude Code did not use the login you have.
-- Before a Specialist runs, devpit Agents can show the parts of the project to choose
-  from, and afterwards the folder on your computer that holds the whole report.
-- The log names again each folder you allow or take off, also one inside your home.
 - The node runs on Windows by itself, without WSL: download `devpit-agents-setup.exe`
   and open it. It offers Git for Windows and Claude Code where they are missing, needs
   no administrator, and starts the node when you log on. An install inside WSL 2 goes
@@ -39,8 +32,8 @@ This version has security fixes: update every computer.
   - Sessions run in the Bash of Git for Windows and have no PowerShell tool. Your common
     folders open by themselves; `AppData` and the folders Windows hides stay closed.
   - Not there yet: nothing isolates the commands agents run, which can do what your
-    account can; a team cannot use the computer; starting at logon cannot be turned off;
-    and the installer has no Windows certificate, so SmartScreen warns about it.
+    account can; starting at logon cannot be turned off; and the installer has no
+    Windows certificate, so SmartScreen warns about it.
 
 ## 0.3.17
 
