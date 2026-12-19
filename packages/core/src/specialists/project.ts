@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import type { SpecialistMissing } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "../exec.ts";
+import { NO_HOOKS } from "../windows/programs.ts";
 import { SpecialistRefused } from "./signed.ts";
 
 const GIT_MS = 2 * 60_000;
@@ -143,7 +144,7 @@ export async function copyProject(
   if (problem) throw new SpecialistRefused(problem.code, problem.message);
   const git = async (cwd: string, ...args: string[]) => {
     const done = await run(
-      ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+      ["git", "-c", NO_HOOKS, "-c", "core.fsmonitor=false", ...args],
       { cwd, env: { ...env, ...GIT_ENV }, timeoutMs: GIT_MS, maxBytes: 64 * 1024 * 1024 },
     );
     return done;

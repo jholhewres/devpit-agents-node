@@ -1,3 +1,6 @@
+import { windows } from "./windows/path.ts";
+import { programPath } from "./windows/programs.ts";
+
 export type ExecResult = {
   code: number;
   stdout: string;
@@ -73,12 +76,16 @@ export function limited(run: Exec, most: number): Exec {
 
 /** Runs a command without a shell; each output stream is bounded and the process killed on timeout. */
 export const exec: Exec = async (cmd, options = {}) => {
-  const proc = Bun.spawn(cmd, {
+  const [name = "", ...args] = cmd;
+  const program = programPath(name, options.env);
+  if (!program) throw new Error(`${name} was not found on this computer.`);
+  const proc = Bun.spawn([program, ...args], {
     stdout: "pipe",
     stderr: "pipe",
     stdin: options.input !== undefined ? new TextEncoder().encode(options.input) : "ignore",
     // Its own process group, so a kill reaches whatever it started too.
-    detached: true,
+    // On Windows that would open a console window for each program it starts.
+    ...(windows ? { windowsHide: true } : { detached: true }),
     ...(options.env ? { env: options.env } : {}),
     ...(options.cwd ? { cwd: options.cwd } : {}),
   });
@@ -90,6 +97,7 @@ export const exec: Exec = async (cmd, options = {}) => {
     release = resolve;
   });
   const kill = () => {
+    if (windows) return proc.kill("SIGKILL");
     try {
       process.kill(-proc.pid, "SIGKILL");
     } catch {

@@ -49,6 +49,7 @@ import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
+import { gitBash, shellEnv } from "../git-bash.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import { type Mask, masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
@@ -70,6 +71,7 @@ import { inScope, outsideScope, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
+import { windows } from "../windows/path.ts";
 import {
   type OpenAsk,
   PermissionRequests,
@@ -99,7 +101,7 @@ import {
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { quietGit } from "./git-programs.ts";
-import { GUARDED, guard, summary } from "./guard.ts";
+import { DENIED_TOOLS, GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import {
@@ -810,6 +812,8 @@ export class Sessions {
       };
     const bin = this.options.claudeBin();
     if (!bin) return { code: "cli_missing", reason: "Claude Code is not installed on this node." };
+    const bash = windows ? gitBash(this.options.env) : undefined;
+    if (bash && "missing" in bash) return { code: "git_missing", reason: bash.missing };
     if (start.purpose === "task" && !start.brief)
       return { code: "no_brief", reason: "A task session needs a brief." };
     return { folder: folder.path, bin };
@@ -1576,7 +1580,12 @@ export class Sessions {
             promptSuggestionEnabled: false,
             ...(sources === "user" ? { enableAllProjectMcpServers: false } : {}),
             ...held?.pins,
-            env: { ...held?.pins.env, ...NO_SUGGESTION, ...WITH_HOOKS },
+            env: {
+                ...held?.pins.env,
+                ...NO_SUGGESTION,
+                ...(windows ? shellEnv(login.env) : {}),
+                ...WITH_HOOKS,
+              },
             hooks,
             ...own.settings,
           },
@@ -1618,6 +1627,7 @@ export class Sessions {
         // an approval itself; another server's ask the person, as Bash does.
         "--allowedTools",
         [DEVPIT_MCP_NAME, ...connected].map((server) => `mcp__${server}`).join(","),
+        ...(DENIED_TOOLS.length ? ["--disallowedTools", DENIED_TOOLS.join(",")] : []),
         "--append-system-prompt",
         sessionSystemPrompt(start, boundToProject(start, identity)),
         ...(start.model ? ["--model", start.model] : []),
