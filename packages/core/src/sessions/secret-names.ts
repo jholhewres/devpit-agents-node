@@ -17,9 +17,13 @@ const FOLDERS =
 
 /**
  * Whether a path's names say it holds a secret: `.env`, a key, a credentials
- * file. Only its names are judged, never what is in it.
+ * file. Only its names are judged, never what is in it. A Mac's disk opens
+ * `secrets` by `ſecrets` too, so a name is judged as such letters fold as well.
  */
-export function secretName(path: string): boolean {
+export const secretName = (path: string): boolean =>
+  named(path) || (/[^\0-\x7f]/.test(path) && named(path.normalize("NFKC").toUpperCase()));
+
+function named(path: string): boolean {
   const names = path.split("/").filter(Boolean);
   const file = names.pop() ?? "";
   if (CODE.test(file)) return false;

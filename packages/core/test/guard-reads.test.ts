@@ -440,6 +440,10 @@ describe("a file whose name says it holds a secret", () => {
       "service-account.json",
       "prod.tfvars",
       ".git-credentials",
+      // A Mac's disk opens the plain name by these.
+      "\u017fecrets/prod.yml",
+      ".\u00dfh/config",
+      "id_r\u017fa",
     ])
       expect({ name, secret: secretName(name) }).toEqual({ name, secret: true });
     for (const name of [
@@ -453,6 +457,7 @@ describe("a file whose name says it holds a secret", () => {
       "keys.md",
       "README.md",
       "docs/monkey.txt",
+      "docs/a\u00e7\u00e3o.md",
     ])
       expect({ name, secret: secretName(name) }).toEqual({ name, secret: false });
     for (const glob of ["*.pem", "{a,.env}", ".env*", "src/**/credentials.*"])
