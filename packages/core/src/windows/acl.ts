@@ -1,4 +1,4 @@
-import { dlopen, type Pointer, ptr, read } from "bun:ffi";
+import type { Pointer } from "bun:ffi";
 
 /*
  * Who may use a file, on Windows: what file modes are elsewhere. Asked of the
@@ -12,8 +12,12 @@ const DACL = 4;
 const PROTECTED = 0x80000000;
 const FILE_OBJECT = 1;
 
+/** Loaded when first asked for: a hook loads this file at every tool call, on every system. */
+const ffi = () => require("bun:ffi") as typeof import("bun:ffi");
+const ptr = (buffer: NodeJS.TypedArray) => ffi().ptr(buffer);
+
 const open = () => ({
-  ...dlopen("advapi32.dll", {
+  ...ffi().dlopen("advapi32.dll", {
     OpenProcessToken: { args: ["ptr", "u32", "ptr"], returns: "i32" },
     GetTokenInformation: { args: ["ptr", "i32", "ptr", "u32", "ptr"], returns: "i32" },
     ConvertSidToStringSidW: { args: ["ptr", "ptr"], returns: "i32" },
@@ -36,7 +40,7 @@ const open = () => ({
       returns: "i32",
     },
   }).symbols,
-  ...dlopen("kernel32.dll", {
+  ...ffi().dlopen("kernel32.dll", {
     GetCurrentProcess: { args: [], returns: "ptr" },
     CloseHandle: { args: ["ptr"], returns: "i32" },
     LocalFree: { args: ["ptr"], returns: "ptr" },
@@ -67,6 +71,7 @@ const slot = () => keep(new BigUint64Array(1));
 const held = (at: BigUint64Array) => Number(at[0]) as Pointer;
 
 function textAt(at: Pointer): string {
+  const { read } = ffi();
   let text = "";
   for (let i = 0; ; i += 2) {
     const unit = read.u16(at, i);
