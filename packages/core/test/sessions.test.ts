@@ -2194,6 +2194,25 @@ describe.if(hasTmux)("abuse cases", () => {
       cloud.send(start());
       const args = await argv();
       expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+      expect(args).not.toContain("--strict-mcp-config");
+    }, 30_000);
+
+    test("abuse case: with `settings sources user`, the menu for a project's MCP servers never shows", async () => {
+      await new SettingSources(nodePaths(join(root, "node")).sources).set("user");
+      await Bun.write(join(work, ".mcp.json"), JSON.stringify({ mcpServers: { x: {} } }));
+      // Shown as Claude Code does: whenever it may load a project's servers.
+      sessionEnv.FAKE_MENU = "project";
+      cloud.send(start());
+      await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+      expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+      expect((await settings()).enableAllProjectMcpServers).toBe(false);
+      await eventually(
+        async () =>
+          (await Bun.file(join(root, "claude.said")).text()).includes(
+            "one above it has an .mcp.json",
+          ),
+        10_000,
+      );
     }, 30_000);
 
     describe("a project that sets an account or an address", () => {

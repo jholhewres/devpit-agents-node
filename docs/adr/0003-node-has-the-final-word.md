@@ -223,7 +223,9 @@ where a person gave it, on this computer:
 Anywhere else the session opens all the same, with the person's own settings alone, and
 says so in one line. Where a `.mcp.json` is in reach it loads no MCP server but the
 node's: Claude Code 2.1.353 offers a project's servers even with
-`--setting-sources user`, and cannot leave out only those.
+`--setting-sources user`, and cannot leave out only those. With `setting-sources user`
+set by the person, or used by the node because their address holds a password, the same
+holds in every folder, trusted or not.
 
 **A side effect, accepted.** Claude Code asks its question there too (measured on
 2.1.353), so the node answers yes, and Claude Code marks the folder as trusted. The node

@@ -189,6 +189,10 @@ export class TrustChanged extends Error {
   }
 }
 
+/** What a session that loads only the person's settings says where a project names MCP servers. */
+export const NO_SERVERS_NOTICE =
+  "devpit: this session loads only your own settings, and this folder or one above it has an .mcp.json: your own MCP servers were not loaded either, as Claude Code cannot leave out only the project's.";
+
 /** What a session says when its project's own was left out. */
 export const untrustedNotice = (
   folder: string,

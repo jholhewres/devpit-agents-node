@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- With `setting-sources user`, a project's `.mcp.json` is left out too. Until now Claude
+  Code still offered its MCP servers. Where the folder or one above it has that file, a
+  session does without your own MCP servers as well, and says so. The same holds when the
+  node leaves the folder's settings out because your address holds a password or a token.
 - Folders open by themselves. After pairing, a session opens in any common folder of
   your home, with nothing to add. Your home folder itself, hidden folders, `Library`
   on a Mac, `AppData` on Windows, `snap` on Linux, the node's own folder, your Claude Code

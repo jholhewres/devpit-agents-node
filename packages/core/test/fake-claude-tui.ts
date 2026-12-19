@@ -12,6 +12,7 @@ import { join } from "node:path";
  * that version does, and puts the first choice back on No. With FAKE_MENU=1 it then
  * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved),
  * redrawn from the cursor up as Claude Code does;
+ * FAKE_MENU=project shows it unless the servers of the CLI's own are off, and
  * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
  * draws a permission dialog (FAKE_PERMISSION=edit for the edit one) whose
  * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed; FAKE_DROP_ENTER is how many Enters it loses. `--help`
@@ -162,6 +163,8 @@ async function menu() {
   process.stdout.write("\\x1b[2J\\x1b[H");
 }
 if (process.env.FAKE_MENU === "1") await menu();
+// A project's own, offered whatever settings are loaded.
+if (process.env.FAKE_MENU === "project" && !argv.includes("--strict-mcp-config")) await menu();
 let dialog = false;
 let prompts = 0;
 let dropped = Number(process.env.FAKE_DROP_ENTER ?? 0);

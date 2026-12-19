@@ -455,7 +455,10 @@ accept them again. It has no effect on a profile chosen by name. A project that
 sets a secret you set too opens no session until you remove it there or accept
 it, as the node does not copy yours. If the address you set holds a password or a
 token, sessions load no project's settings. The rest of the folder's settings load as
-before; `devpit-node config set setting-sources user` has sessions load none.
+before; `devpit-node config set setting-sources user` has sessions load none. With it,
+where the folder or one above it has an `.mcp.json`, a session loads no MCP server of
+your own either, and says so: Claude Code cannot leave out only the project's. The same
+holds when the node leaves the folder's settings out for an address with a password.
 
 ### MCP servers from a profile
 

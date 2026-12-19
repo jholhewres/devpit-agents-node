@@ -41,6 +41,7 @@ import {
   answeredNotice,
   bringsServers,
   type FolderTrust,
+  NO_SERVERS_NOTICE,
   TrustChanged,
   untrustedNotice,
 } from "../claude/trust.ts";
@@ -293,6 +294,7 @@ const meta = z.object({
   account: z.object({ unheld: z.array(z.string()), alone: z.boolean() }).optional(),
   untrusted: z.object({ tell: z.boolean(), noServers: z.boolean() }).optional(),
   trustAnswered: z.string().optional(),
+  noServers: z.boolean().optional(),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -308,6 +310,8 @@ type Live = {
   account?: HeldAccount | undefined;
   /** Nobody trusts its folder, so nothing of the project's is loaded. */
   untrusted?: { tell: boolean; noServers: boolean } | undefined;
+  /** Only the operator's settings are loaded, so no MCP server of the CLI's own is: a project's would be offered. */
+  noServers?: boolean;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
   /** It is written down that the node answers it, for this folder or its repository. */
@@ -1014,6 +1018,7 @@ export class Sessions {
         login: data.login,
         account: data.account,
         untrusted: data.untrusted,
+        ...(data.noServers ? { noServers: true } : {}),
         ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: data.level ?? "default",
@@ -1523,6 +1528,7 @@ export class Sessions {
         });
       if (held) live.account = { unheld: held.unheld, alone: held.alone };
       const sources = held?.alone ? "user" : asked;
+      if (sources === "user" && bringsServers(folder)) live.noServers = true;
       const own = await ownServers({
         off: start.mcp.cliServersOff,
         given: prepared.servers,
@@ -1568,7 +1574,7 @@ export class Sessions {
           {
             disableAllHooks: false,
             promptSuggestionEnabled: false,
-            ...(live.untrusted ? { enableAllProjectMcpServers: false } : {}),
+            ...(sources === "user" ? { enableAllProjectMcpServers: false } : {}),
             ...held?.pins,
             env: { ...held?.pins.env, ...NO_SUGGESTION, ...WITH_HOOKS },
             hooks,
@@ -1589,6 +1595,7 @@ export class Sessions {
           ...(live.login ? { login: live.login } : {}),
           ...(live.account ? { account: live.account } : {}),
           ...(live.untrusted ? { untrusted: live.untrusted } : {}),
+          ...(live.noServers ? { noServers: true } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -1597,7 +1604,7 @@ export class Sessions {
         // Added to the CLI's own servers, never written into its config.
         "--mcp-config",
         prepared.configPath,
-        ...(own.strict || live.untrusted?.noServers ? ["--strict-mcp-config"] : []),
+        ...(own.strict || live.noServers ? ["--strict-mcp-config"] : []),
         // Added to the operator's own settings and hooks.
         "--settings",
         settingsPath,
@@ -2114,6 +2121,7 @@ export class Sessions {
       [
         account,
         left && (left.tell || left.noServers) && untrustedNotice(folder, left),
+        !left && s.noServers && NO_SERVERS_NOTICE,
         // For a folder they listed or trust, only what goes past it is news.
         marked && (left || marked !== folder) && answeredNotice(folder, marked),
       ]
@@ -2774,6 +2782,7 @@ export class Sessions {
           ...(s.login ? { login: s.login } : {}),
           ...(s.account ? { account: s.account } : {}),
           ...(s.untrusted ? { untrusted: s.untrusted } : {}),
+          ...(s.noServers ? { noServers: true } : {}),
           ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
