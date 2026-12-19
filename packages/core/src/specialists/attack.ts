@@ -1,7 +1,7 @@
 import { chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SpecialistFinding, SpecialistPackage } from "@devpit/protocol";
-import { label } from "@devpit/protocol";
+import { label, specialistRef } from "@devpit/protocol";
 import { within } from "../canonical.ts";
 import { maskTold } from "../mask.ts";
 import type { Work } from "../supervisor.ts";
@@ -140,7 +140,9 @@ export function readReport(data: unknown): Report | undefined {
     const status = STATUS[String(one.status)] ?? "not_tested";
     counts[status === "not_tested" ? "notTested" : status]++;
     const line = Number.isSafeInteger(one.line) && one.line >= 0 ? one.line : undefined;
+    const ref = specialistRef.safeParse(one.id);
     findings.push({
+      ...(ref.success ? { ref: ref.data } : {}),
       title: text(one.title, 300) || "Untitled",
       severity: SEVERITY[String(one.severity)] ?? "low",
       status,

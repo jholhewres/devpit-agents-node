@@ -81,7 +81,7 @@ export type SpecialistsOptions = {
 };
 
 type Order<T extends CloudToNode["type"]> = Extract<CloudToNode, { type: T }>;
-type Ended = Pick<SpecialistDone, "status" | "error" | "counts" | "findings" | "commit">;
+type Ended = Pick<SpecialistDone, "status" | "error" | "counts" | "findings" | "commit" | "report">;
 type Run = {
   /** Known before its last check, so a withdrawal that comes after it ends the run. */
   pkg?: SpecialistPackage;
@@ -395,14 +395,15 @@ export class Specialists {
   private async start(order: SpecialistStart): Promise<void> {
     const { runId } = order;
     if (this.runs.has(runId) || this.closed) return;
+    // Known before anything is waited for: a cancel may be right behind.
+    const run: Run = { pids: [] };
+    this.runs.set(runId, run);
     const before = specialistDone.safeParse(await readJson(this.doneOf(runId)).catch(() => {}));
     if (before.success) {
+      this.runs.delete(runId);
       this.options.node.send(before.data);
       return;
     }
-    if (this.runs.has(runId) || this.closed) return;
-    const run: Run = { pids: [] };
-    this.runs.set(runId, run);
     const since = Date.now();
     let ended: Ended;
     try {
@@ -485,6 +486,8 @@ export class Specialists {
     const login = await loginFor(order.cliProfiles, { profiles, env: this.options.env });
     const env = childEnv(login.env);
 
+    // Stopped while it was looked at: it then has no place in line to leave.
+    if (run.stopped) return { status: "cancelled" };
     this.send("specialist.progress", { runId, stage: "waiting" });
     const work = await supervisor.place({
       kind: "turn",
@@ -561,6 +564,7 @@ export class Specialists {
             status: "ok",
             counts: report.counts,
             commit,
+            report: attacking.reportDir,
             ...(grant.share ? { findings: report.findings } : {}),
           };
       }

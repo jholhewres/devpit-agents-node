@@ -37,6 +37,7 @@ case "$1" in
   pull) echo "$3" >> "$FAKE_DIR/images" ;;
 esac`;
 const hole = (status: string) => ({
+  id: `h-${status}`,
   title: `A ${status} one`,
   class: "traversal",
   file: "src/a.js",
@@ -187,6 +188,13 @@ describe("running", () => {
     expect(done.findings).toBeUndefined();
     const shared = await (await bench.start("r2", { share: true }))();
     expect(shared.findings).toHaveLength(4);
+    expect(shared.findings?.map((one) => one.ref).sort()).toEqual([
+      "h-confirmed",
+      "h-not_run",
+      "h-refuted",
+      "h-tried",
+    ]);
+    expect(await Bun.file(join(shared.report ?? "", "attack.json")).exists()).toBe(true);
     expect(JSON.stringify(shared)).not.toContain("secret code");
     expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
     expect(bench.logged.join("")).not.toContain("A confirmed one");
@@ -295,6 +303,13 @@ describe("running", () => {
       expect(await read("docker.log")).toContain(`devflow-exploit-${pid}-`);
       expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
     }
+  });
+
+  test("a cancel right behind its start is not lost", async () => {
+    const done = await bench.start("r1");
+    bench.cloud.send({ v: 1, type: "specialist.cancel", runId: "r1" });
+    expect(await done()).toMatchObject({ status: "cancelled" });
+    expect(await read("devflow.log")).not.toContain("--surface");
   });
 
   const git = (...args: string[]) => {

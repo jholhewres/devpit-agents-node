@@ -274,8 +274,8 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
 - **What stays here.** The code and the whole report. `specialist.done` brings
   `counts`, and `findings` only when the click said `share`: no code in them, and
   their text is data. `notTested` is no good news; show it apart.
-  With `ok`, `report` may name the folder here that has it whole, shared or not.
-  A finding's `ref` names it within its run only.
+  With `ok`, `report` is the folder here that has it whole, shared or not, while
+  the run is among the last 20. A finding's `ref` names it within its run only.
 - **Nothing runs without an isolated environment**: Docker on this computer, that
   its account may already use. `specialist.state` says whether there is one
   (`sandbox`), or in `missing` why not. Ask `specialist.check` before the
