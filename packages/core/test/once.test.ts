@@ -504,10 +504,14 @@ describe.if(hasTmux)("a node that dies while it types a message", () => {
 
 describe.if(hasTmux)("somebody types right after the node pastes a message", () => {
   const got = async () => {
-    const text = await Bun.file(join(root, "claude.got")).text();
+    // Not there until its first prompt.
+    const text = await Bun.file(join(root, "claude.got"))
+      .text()
+      .catch(() => "");
     return text
       .trim()
       .split("\n")
+      .filter(Boolean)
       .map((line) => JSON.parse(line) as string);
   };
   const screen = async () => (await tmux.screen("dp-s1")).join("\n");
