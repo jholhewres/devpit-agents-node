@@ -173,7 +173,7 @@ describe("a NanoBot's run", () => {
     });
     await answers(refused, line(RESULT));
     cloud.send(order());
-    expect(await done()).toMatchObject({ status: "error", error: { code: "cli_login" } });
+    expect(await done()).toMatchObject({ status: "error", error: { code: "cli_outdated" } });
     expect(await runs()).toBe(1);
   });
 
