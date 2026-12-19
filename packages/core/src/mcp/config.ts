@@ -16,6 +16,7 @@ export const SESSION_VARS = [
   "DEVPIT_SESSION_ID",
   "DEVPIT_SESSION_TOKEN",
   "DEVPIT_SESSION_DIR",
+  "DEVPIT_MISSED_DIR",
 ] as const;
 
 export class McpConfigError extends Error {

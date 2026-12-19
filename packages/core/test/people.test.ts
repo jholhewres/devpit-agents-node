@@ -1,0 +1,251 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ClosedSessions, type Exec, People, PeopleError } from "@devpit/node-core";
+import { bubblewrap, TooBroad } from "../src/people/bubblewrap.ts";
+import { loginCommandEnv } from "../src/people/login.ts";
+import { tryAttempts, withSockets } from "../src/people/probe.ts";
+import { tempHome } from "./helpers.ts";
+
+const linux = process.platform === "linux";
+let temp: Awaited<ReturnType<typeof tempHome>>;
+let root: string;
+let claude: string;
+
+beforeEach(async () => {
+  temp = await tempHome("dpn-people-");
+  root = await realpath(temp.home);
+  claude = join(root, "claude");
+  await writeFile(claude, "#!/bin/sh\n", { mode: 0o700 });
+  await mkdir(join(root, "node"), { mode: 0o700 });
+});
+afterEach(() => temp.cleanup());
+
+/** A node given to a team, whose barrier and login answer as `exec` says. */
+function people(exec: Exec, env: Record<string, string> = {}) {
+  return new People({
+    dir: join(root, "node", "people"),
+    home: join(root, "node"),
+    env: { PATH: "/usr/bin:/bin", HOME: root, ...env },
+    claudeBin: () => claude,
+    self: [process.execPath],
+    bwrap: () => "/usr/bin/true",
+    exec,
+  });
+}
+const said = (stdout: string, code = 0) => ({ code, stdout, stderr: "", timedOut: false });
+const holds: Exec = async (cmd) =>
+  said(
+    cmd.includes("people-probe") ? "[]" : cmd.includes("status") ? '{"loggedIn":true}' : "",
+    cmd[0] === "git" ? 1 : 0,
+  );
+async function team(exec: Exec = holds, env?: Record<string, string>) {
+  const made = people(exec, env);
+  await made.give(true);
+  await made.look();
+  return made;
+}
+const code = (run: Promise<unknown>) =>
+  run.then(
+    () => "ran",
+    (error) => (error instanceof PeopleError ? error.code : String(error)),
+  );
+
+describe("what one person's process sees", () => {
+  const view = (write: string[]) => ({
+    cwd: "/work/app",
+    write,
+    read: [],
+    tmp: "/p/tmp",
+    hidden: ["/home/owner", "/home/owner/.devpit-node"],
+  });
+
+  test("a folder that holds the owner's home or the node's is never shown", () => {
+    for (const folder of ["/", "/home", "/home/owner"])
+      expect(() => bubblewrap("bwrap", view([folder]))).toThrow(TooBroad);
+    expect(bubblewrap("bwrap", view(["/home/owner/work"]))).toContain("/home/owner/work");
+  });
+
+  test("a home that is on the PATH is not shown for its programs", () => {
+    const args = bubblewrap("bwrap", { ...view([]), read: ["/home/owner", "/home/owner/bin"] });
+    expect(args).toContain("/home/owner/bin");
+    expect(args).not.toContain("/home/owner");
+  });
+
+  test("a project below /tmp makes no place for itself in the person's own folder", () => {
+    expect(bubblewrap("bwrap", view(["/tmp/app"]))).not.toContain("/p/tmp");
+    expect(bubblewrap("bwrap", view(["/work/app"]))).toContain("/p/tmp");
+  });
+
+  test("its processes end with it, and it has no privilege nor namespace of its own to make", () => {
+    const args = bubblewrap("bwrap", view([]));
+    for (const flag of ["--unshare-pid", "--die-with-parent", "--disable-userns"])
+      expect(args).toContain(flag);
+    expect(args.slice(args.indexOf("--cap-drop"))[1]).toBe("ALL");
+    expect(args.at(-1)).toBe("--");
+  });
+});
+
+describe.if(linux)("a computer given to a team", () => {
+  test("one that was not is not looked at, and takes no work for a person", async () => {
+    let ran = 0;
+    const own = people(async () => (ran++, said("[]")));
+    expect((await own.look())?.code).toBe("off");
+    expect(ran).toBe(0);
+    expect(await code(own.of("ana"))).toBe("people_not_apart");
+  });
+
+  test.each([
+    ["does not start", said("", 1), "barrier_blocked"],
+    ["lets something through", said('["a file of another"]'), "barrier_leaks"],
+    ["says nothing that can be read", said("?"), "barrier_blocked"],
+  ])("whose barrier %s takes no work for a person", async (_, answer, why) => {
+    const made = await team(async (cmd) => (cmd.includes("people-probe") ? answer : holds(cmd)));
+    expect(made.why?.code).toBe(why as never);
+    expect(made.apart).toBe(false);
+    expect(await code(made.of("ana"))).toBe("people_not_apart");
+  });
+
+  test("whose CLI no longer keeps the login apart takes none either, and never the owner's", async () => {
+    const made = await team(async (cmd) =>
+      cmd.includes("status") ? said('{"loggedIn":false}') : holds(cmd),
+    );
+    expect(made.why?.code).toBe("login_missing");
+    expect(await code(made.of("ana"))).toBe("people_not_apart");
+  });
+
+  test("gives a process nothing of the owner's environment that opens anything", async () => {
+    const made = await team(holds, {
+      ANTHROPIC_API_KEY: "key",
+      GITHUB_TOKEN: "token",
+      SSH_AUTH_SOCK: "/run/ssh",
+      DOCKER_HOST: "tcp://x",
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus",
+      LANG: "C.UTF-8",
+    });
+    const { login } = await made.of("ana");
+    expect(login.env.LANG).toBe("C.UTF-8");
+    for (const name of ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "DOCKER_HOST"])
+      expect(login.env[name]).toBeUndefined();
+    expect(login.env.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+    expect(login.configDir.startsWith(join(root, "node", "people", "each"))).toBe(true);
+  });
+
+  test("an agent that asks for another profile alone does not run with the team's login", async () => {
+    const made = await team();
+    expect(await code(made.of("ana", ["work"]))).toContain("team's login");
+    expect(await code(made.of("ana", ["work", "default"]))).toBe("ran");
+  });
+
+  test("each has a folder of their own, and a command shows no other's", async () => {
+    const made = await team();
+    const [ana, bia] = [await made.of("ana"), await made.of("bia")];
+    expect(ana.dir).not.toBe(bia.dir);
+    expect(ana.dir).not.toContain("ana");
+    const line = ana.wrap([claude, "--resume", "x"], ana.place.home).join("\n");
+    expect(line).toContain(ana.place.config);
+    expect(line).not.toContain(bia.dir);
+    // Nor the folder around theirs, where a link could take the place of one of them.
+    expect(ana.wrap([claude], ana.place.home)).not.toContain(ana.dir);
+  });
+
+  test("a conversation goes on for who began it and for nobody else", async () => {
+    const made = await team();
+    const [ana, owner] = [await made.of("ana"), join(root, ".claude")];
+    for (const [config, id] of [
+      [ana.place.config, "hers"],
+      [owner, "owners"],
+    ] as const) {
+      await mkdir(join(config, "projects", "p"), { recursive: true });
+      await writeFile(join(config, "projects", "p", `${id}.jsonl`), "{}\n");
+    }
+    expect(await code(made.checkConversation("hers", "ana", owner))).toBe("ran");
+    expect(await code(made.checkConversation("hers", "bia", owner))).toBe(
+      "conversation_of_another",
+    );
+    expect(await code(made.checkConversation("owners", "ana", owner))).toBe(
+      "conversation_of_another",
+    );
+  });
+
+  test("who leaves has their work ended before their folder goes, and only theirs", async () => {
+    const made = await team();
+    const [ana, bia] = [await made.of("ana"), await made.of("bia")];
+    const outside = join(root, "outside");
+    await writeFile(outside, "kept");
+    await symlink(root, join(ana.place.home, "link"));
+    // What a tool closed even to its own account goes too.
+    await mkdir(join(ana.place.home, "closed", "in"), { recursive: true });
+    await chmod(join(ana.place.home, "closed"), 0o500);
+    let during = "";
+    await made.left("ana", async () => {
+      expect(existsSync(ana.dir)).toBe(true);
+      during = await code(made.of("ana"));
+    });
+    expect(during).toBe("person_leaving");
+    expect([existsSync(ana.dir), existsSync(bia.dir), existsSync(outside)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    // It may be told again, and they may come back.
+    await made.left("ana", async () => {});
+    expect(await code(made.of("ana"))).toBe("ran");
+  });
+
+  test("one whose work could not be ended keeps their folder, for the cloud to ask again", async () => {
+    const made = await team();
+    const ana = await made.of("ana");
+    const ended = made.left("ana", () => Promise.reject(new Error("still runs")));
+    await expect(ended).rejects.toThrow("still runs");
+    expect(existsSync(ana.dir)).toBe(true);
+  });
+});
+
+describe.if(linux)("the attempt to cross the barrier", () => {
+  test("finds out a barrier that holds nothing", async () => {
+    const theirs = join(root, "theirs");
+    await writeFile(theirs, "x");
+    const reached = await withSockets(root, (sockets) =>
+      tryAttempts({
+        own: theirs,
+        files: [theirs],
+        folders: [root],
+        link: join(root, "link"),
+        sockets,
+        pids: "",
+      }),
+    );
+    for (const what of ["by a link", "a folder", "by /proc", "a socket"])
+      expect(reached.join()).toContain(what);
+  });
+});
+
+test("the login command leaves no trace of the owner's account", async () => {
+  const env = await loginCommandEnv(join(root, "login"), join(root, "scratch"), {
+    PATH: "/bin",
+    CLAUDE_CONFIG_DIR: "/home/owner/.claude",
+    ANTHROPIC_API_KEY: "key",
+  });
+  expect(env.CLAUDE_CONFIG_DIR).toBe(join(root, "scratch"));
+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
+test("the closed sessions of who left are forgotten, and no other", async () => {
+  const closed = new ClosedSessions(join(root, "node", "closed.json"));
+  const session = (id: string) => ({
+    accountId: "a",
+    agentId: "g",
+    folder: "/w",
+    cliSessionId: id,
+    transcript: `/c/${id}.jsonl`,
+  });
+  await closed.keep("s1", { ...session("c1"), personId: "ana" });
+  await closed.keep("s2", { ...session("c2"), personId: "bia" });
+  await closed.keep("s3", session("c3"));
+  await closed.forget("ana");
+  expect(await closed.get("s1")).toBeUndefined();
+  expect((await closed.get("s2"))?.personId).toBe("bia");
+  expect(await closed.get("s3")).toBeDefined();
+});

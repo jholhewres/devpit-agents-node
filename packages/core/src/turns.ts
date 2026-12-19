@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { basename, join, sep } from "node:path";
 import {
   cliToken,
   type ErrorInfo,
@@ -14,7 +14,8 @@ import {
   type TurnStart,
   type WorkPriority,
 } from "@devpit/protocol";
-import { Conversations } from "./claude/conversations.ts";
+import { tryCanonical } from "./canonical.ts";
+import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { withoutMentions } from "./claude/mentions.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
@@ -33,6 +34,7 @@ import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
 import { OutsideMarks } from "./memory/outside.ts";
 import type { DevpitNode } from "./node.ts";
+import { type People, PeopleError } from "./people/people.ts";
 import { profileBlock } from "./profile.ts";
 import type { Ask } from "./queue.ts";
 import { lower } from "./queue.ts";
@@ -136,6 +138,8 @@ export type TurnsOptions = {
   cliServers?: Pick<CliServers, "known">;
   /** The profiles the cloud may name for a turn; without it, a turn that names one is refused. */
   profiles?: Pick<ClaudeProfiles, "choose">;
+  /** Keeps the people of a team apart; without it, a turn for one is refused. */
+  people?: People;
   /** Has a conversation that goes on use the devpit tools as they are now. */
   toolRefresh?: ToolRefresh;
   accountId: string;
@@ -186,6 +190,8 @@ export function turnOf(runDir: string): (args: string[]) => boolean {
 
 type Running = {
   agentId: string;
+  /** Whom it is for, on a team's computer. */
+  personId?: string;
   priority: WorkPriority;
   /** Its place among what the node runs, and its CLI's processes; none while it waits for one. */
   work?: Work;
@@ -211,12 +217,26 @@ type Running = {
   outside?: boolean;
 };
 
-/** The file Claude Code keeps conversation `id` in, under `configDir`; undefined when there is none. */
-async function conversationFile(configDir: string, id: string): Promise<string | undefined> {
+/**
+ * The file Claude Code keeps conversation `id` in, under `configDir`; undefined
+ * when there is none, or when a link there leads out of it.
+ */
+async function conversationFile(
+  configDir: string,
+  id: string,
+  apart = false,
+): Promise<string | undefined> {
   if (!ID.test(id)) return undefined;
   const projects = join(configDir, "projects");
-  for await (const found of new Bun.Glob(`*/${id}.jsonl`).scan({ cwd: projects, onlyFiles: true }))
-    return join(projects, found);
+  for await (const found of new Bun.Glob(`*/${id}.jsonl`).scan({
+    cwd: projects,
+    onlyFiles: true,
+  })) {
+    const file = join(projects, found);
+    // A person can write all of their folder: what a link of theirs names is not read for them.
+    const inside = join(tryCanonical(configDir) ?? "", "projects", found);
+    return apart && tryCanonical(file) !== inside ? undefined : file;
+  }
   return undefined;
 }
 
@@ -301,6 +321,8 @@ type TurnRestart = NonNullable<TurnDone["restarted"]>;
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
   private running = new Map<string, Running>();
+  /** Each turn until all of it is over, with whom it is for. */
+  private readonly starts = new Map<Promise<void>, string | undefined>();
   private readonly readings = new Readings();
 
   /** What the node knows of a turn's process for the memory: whether its conversation read from outside. */
@@ -311,8 +333,12 @@ export class Turns {
   }
 
   /** Whether conversation `id` read from outside, as its file tells; undefined when it cannot. */
-  private async outsideOf(configDir: string, id: string): Promise<boolean | undefined> {
-    const file = await conversationFile(configDir, id).catch(() => undefined);
+  private async outsideOf(
+    configDir: string,
+    id: string,
+    apart: boolean,
+  ): Promise<boolean | undefined> {
+    const file = await conversationFile(configDir, id, apart).catch(() => undefined);
     return file ? this.readings.outside(file) : undefined;
   }
   private readonly log: Logger;
@@ -336,7 +362,11 @@ export class Turns {
       new Supervisor({ limit: () => options.node.settings.limits.maxTurns, logger: this.log });
     // No agent's id has a dot.
     this.outside = new OutsideMarks(join(options.conversationsDir, "outside.list.json"));
-    options.node.on("turn.start", (m) => this.start(m));
+    options.node.on("turn.start", (m) => {
+      const run = this.start(m).finally(() => this.starts.delete(run));
+      this.starts.set(run, m.personId);
+      return run;
+    });
     options.node.on("turn.cancel", (m) => this.cancel(m.turnId));
     options.node.count("turns", () => this.supervisor.count("turn"));
     options.node.holdTurns(() => [
@@ -468,7 +498,7 @@ export class Turns {
       return;
     }
     const priority = turnPriority(message);
-    const taken = this.heldBy(agent, priority);
+    const taken = this.heldBy(agent, priority, message.personId);
     if (taken) {
       this.done(turnId, "error", started, { error: { code: "busy", message: taken } });
       return;
@@ -476,6 +506,7 @@ export class Turns {
 
     const running: Running = {
       agentId: agent.id,
+      ...(message.personId ? { personId: message.personId } : {}),
       priority,
       cancelled: false,
       timedOut: false,
@@ -559,10 +590,26 @@ export class Turns {
     let given = false;
     let cliProfile: string | undefined;
     try {
-      const login = await loginFor(agent.cliProfiles, this.options);
+      const { personId } = message;
+      if (personId && !this.options.people)
+        throw new PeopleError("people_not_apart", "This node does not keep people apart.");
+      const person = personId && (await this.options.people?.of(personId, agent.cliProfiles));
+      if (person && agent.cliSessionId)
+        await this.options.people?.checkConversation(
+          agent.cliSessionId,
+          personId,
+          claudeConfigDir(this.options.env ?? process.env),
+        );
+      const login = person ? person.login : await loginFor(agent.cliProfiles, this.options);
       cliProfile = login.profile;
-      const dir = join(this.options.agentsDir, agent.id);
-      const filesDir = join(this.options.runDir, agent.id);
+      const dir = join(person ? person.place.agents : this.options.agentsDir, agent.id);
+      const filesDir = person
+        ? join(this.options.runDir, basename(person.dir), agent.id)
+        : join(this.options.runDir, agent.id);
+      const spawn = (cmd: string[], env: Record<string, string>) =>
+        person
+          ? work.spawn(person.wrap(cmd, dir, { read: [filesDir] }), { cwd: person.dir, env })
+          : work.spawn(cmd, { cwd: dir, env });
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(filesDir, { recursive: true, mode: 0o700 });
       const identity: ProcessIdentity = {
@@ -599,7 +646,8 @@ export class Turns {
       const env = headlessEnv(login.env);
       const { configDir } = login;
       const conversations = new Conversations(
-        join(this.options.conversationsDir, `${agent.id}.json`),
+        // Beside a person's folders, where their processes do not see it, and gone with them.
+        join(person ? person.dir : this.options.conversationsDir, `${agent.id}.json`),
       );
       let resume = agent.cliSessionId;
       let restarted: TurnRestart | undefined;
@@ -730,7 +778,7 @@ export class Turns {
           message.input.source === "nanobot"
             ? true
             : resumeId
-              ? await this.outsideOf(configDir, resumeId)
+              ? await this.outsideOf(configDir, resumeId, person !== undefined)
               : false;
         // The file may lag behind what its process did.
         if (resumeId && running.outside === false)
@@ -740,7 +788,7 @@ export class Turns {
         // Before its CLI starts: one that cannot be written down starts nothing.
         if (!halted() && !(await this.ran.began(turnId)) && !halted()) throw new NotRecorded();
         timing.spawning();
-        const proc = await work.spawn(cmd, { cwd: dir, env });
+        const proc = await spawn(cmd, env);
         running.heardAt = Date.now();
         running.openTools.clear();
         // Stopped while it started: nothing had its processes to end yet.
@@ -849,7 +897,7 @@ export class Turns {
       const file =
         resume &&
         this.options.toolRefresh &&
-        (await conversationFile(configDir, resume).catch(() => undefined));
+        (await conversationFile(configDir, resume, person !== undefined).catch(() => undefined));
       if (resume && file && !running.cancelled && !running.lost) {
         // It says nothing for as long as it takes: the CLI is not stuck.
         running.openTools.add(COMPACTING);
@@ -862,7 +910,7 @@ export class Turns {
             sources,
             model: agent.model,
             spawn: async (cmd) => {
-              const proc = await work.spawn(cmd, { cwd: dir, env });
+              const proc = await spawn(cmd, env);
               if (running.cancelled || running.lost || running.timedOut) this.end(running);
               return proc;
             },
@@ -941,6 +989,7 @@ export class Turns {
       const known =
         error instanceof McpConfigError ||
         error instanceof NotRecorded ||
+        error instanceof PeopleError ||
         error instanceof ProfileUnavailable;
       const code = known ? error.code : "node_error";
       const text = known ? error.message : "The node could not start the turn.";
@@ -976,9 +1025,14 @@ export class Turns {
    * only waits to start gives way to the operator: other agents' messages must
    * not keep them from an agent that runs nothing.
    */
-  private heldBy(agent: TurnStart["agent"], priority: WorkPriority): string | undefined {
+  private heldBy(
+    agent: TurnStart["agent"],
+    priority: WorkPriority,
+    personId: string | undefined,
+  ): string | undefined {
     for (const [turnId, other] of this.running) {
-      const same = other.agentId === agent.id;
+      // For another person it runs in other folders, with another conversation.
+      const same = other.agentId === agent.id && other.personId === personId;
       // Two CLIs resuming one CLI session at once would interleave its history.
       if (!same && !(agent.cliSessionId && other.resume === agent.cliSessionId)) continue;
       // Cancelled before it had a CLI, it only has its end left to say.
@@ -1058,6 +1112,14 @@ export class Turns {
   private stop(running: Running): void {
     if (running.token) this.options.mcp.revoke(running.token);
     this.end(running);
+  }
+
+  /** Ends every turn of a person who left; nothing of them runs when this settles. */
+  async endPerson(personId: string): Promise<void> {
+    for (const [turnId, running] of this.running)
+      if (running.personId === personId) this.cancel(turnId);
+    const theirs = [...this.starts].flatMap(([run, of]) => (of === personId ? [run] : []));
+    await Promise.allSettled(theirs);
   }
 
   /** Ends every turn; their CLIs and all they started are gone when this settles. */

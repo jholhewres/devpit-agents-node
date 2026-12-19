@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { type FSWatcher, watch as watchFolder } from "node:fs";
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { constants, existsSync, type FSWatcher, watch as watchFolder } from "node:fs";
+import { mkdir, open, readdir, rm, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
@@ -64,6 +64,7 @@ import {
 } from "../mcp/server.ts";
 import { type CloudMemory, Readings } from "../memory/cloud.ts";
 import type { DevpitNode } from "../node.ts";
+import { type People, PeopleError, type PersonWork } from "../people/people.ts";
 import { nameOf, type Root } from "../processes.ts";
 import type { Ask, Waiting } from "../queue.ts";
 import { inScope, outsideScope, unaskedFolders } from "../scope.ts";
@@ -145,6 +146,10 @@ const HOOK_WAITS = { drawn: 2, undrawn: 9 };
 const MINUTE_MS = 60_000;
 /** In a session's folder while it waits for a place to start. */
 const WAITS = "waits";
+/** The one part of a person's session folder that its processes may write. */
+const MISSED_DIR = "missed";
+/** Names the login of a team's computer, which is none of the operator's profiles. */
+const TEAM_LOGIN = "team";
 /** The folders its guard reads without asking, in its own folder. */
 const FOLDERS = "folders.json";
 /** How long a starting node waits for the sessions it closes; the rest go on behind it. */
@@ -292,6 +297,17 @@ type Ending = {
 };
 
 /** A closed session the node cannot open again with its conversation. */
+/** The JSON of a file that a person's processes may have put there: no link or pipe is opened. */
+async function readOwn(path: string): Promise<unknown> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const is = await file.stat();
+    return is.isFile() && is.size <= 64_000 ? JSON.parse(await file.readFile("utf8")) : undefined;
+  } finally {
+    await file.close();
+  }
+}
+
 class ConversationMissing extends Error {
   readonly code = "conversation_missing";
   constructor() {
@@ -488,6 +504,8 @@ export type SessionsOptions = {
   clock?: Clock;
   /** The cloud revoked this pairing: what the node before this one left ends, as a stop ends it. */
   revoked?: boolean;
+  /** Keeps the people of a team apart; without it, a session for one is refused. */
+  people?: People;
   /** Told of the folder of each session that starts. */
   onFolder?: (folder: string) => void;
   /** How often a screen that matters is read (tests). */
@@ -588,7 +606,11 @@ export class Sessions {
   /** The conversations of sessions that are neither live nor kept as closed yet. */
   private readonly held = new Map<string, string>();
   /** Sessions being started: one ended meanwhile undoes what it made. */
-  private readonly starts = new Set<Promise<void>>();
+  private readonly starts = new Map<Promise<void>, string | undefined>();
+  /** Those who left the team: none of their sessions goes on. */
+  private readonly left = new Set<string>();
+  /** The socket people's sessions reach the node by: in a folder that holds nothing else. */
+  private readonly peopleChannel: SessionChannel | undefined;
   /** Nothing is taken back any more: what is found of the node before this one ends. */
   private revoked: boolean;
   /** Sessions being closed, which takes the CLI some seconds. */
@@ -605,6 +627,8 @@ export class Sessions {
   constructor(private readonly options: SessionsOptions) {
     // Not a session id (those have no dot), so restore never takes it for one.
     this.channel = new SessionChannel(join(options.sessionsDir, ".node.sock"), options.mcp);
+    this.peopleChannel =
+      options.people && new SessionChannel(options.people.channelPath, options.mcp);
     this.log = options.logger ?? silentLogger;
     this.revoked = options.revoked === true;
     this.envSecrets = secretsIn(options.env ?? process.env);
@@ -639,7 +663,7 @@ export class Sessions {
     });
     node.on("session.start", (m) => {
       const run = this.start(m).finally(() => this.starts.delete(run));
-      this.starts.add(run);
+      this.starts.set(run, m.personId);
       return run;
     });
     node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
@@ -910,6 +934,10 @@ export class Sessions {
   private async takeBack(): Promise<void> {
     // The allow-list decides which sessions come back: it must be read first.
     await this.options.node.load();
+    const people = await this.peopleChannel?.open().then(
+      () => true,
+      () => false,
+    );
     const channel = await this.channel.open().then(
       () => true,
       (error: Error) => {
@@ -982,27 +1010,33 @@ export class Sessions {
       }
       const allowed = this.options.node.allowList.check(start.data.folder).ok;
       // Its MCP proxy and hooks reach only the socket it was started with.
-      const reachable = data.channel === this.channel.path;
+      const { personId } = start.data;
+      const reachable = personId
+        ? people === true && data.channel === this.peopleChannel?.path
+        : data.channel === this.channel.path;
+      const gone = personId !== undefined && this.left.has(personId);
       // One started before levels ran at default.
       const permitted = !above(data.level ?? "default", ceiling);
       // Paired again with another account: what the first one opened is not the second's.
       const foreign = (data.accountId ?? this.options.accountId) !== this.options.accountId;
-      const revoked = foreign || !allowed || !permitted;
+      const revoked = foreign || gone || !allowed || !permitted;
       const transcript =
         data.transcript && (await this.conversationFile(data.transcript, id, data.login));
       if (revoked || this.revoked || (running && (!pane || !reachable))) {
         this.log.warn(
           foreign
             ? "session was opened by another account; ended"
-            : !allowed
-              ? "session folder no longer allowed; ended"
-              : !permitted
-                ? "session's permission level is above the node's ceiling; ended"
-                : this.revoked
-                  ? "session is of a pairing the cloud revoked; ended"
-                  : pane
-                    ? "session's devpit MCP channel moved; ended"
-                    : "session is gone; what it left is ended",
+            : gone
+              ? "session is of a person who left; ended"
+              : !allowed
+                ? "session folder no longer allowed; ended"
+                : !permitted
+                  ? "session's permission level is above the node's ceiling; ended"
+                  : this.revoked
+                    ? "session is of a pairing the cloud revoked; ended"
+                    : pane
+                      ? "session's devpit MCP channel moved; ended"
+                      : "session is gone; what it left is ended",
           { sessionId: id },
         );
         ending.push(
@@ -1021,7 +1055,7 @@ export class Sessions {
       // What may go on waits for tmux to answer, and for the socket it talks through.
       if (!running || !channel) continue;
       // Any the CLI ran while no node did; reading the state takes the file.
-      const missed = () => Bun.file(join(this.options.sessionsDir, id, MISSED)).exists();
+      const missed = () => Bun.file(this.missedPath(id)).exists();
       const ran = await missed();
       const last = await this.lastState(id, name);
       // An older node did not say so, but only a hook told it the transcript.
@@ -1278,6 +1312,13 @@ export class Sessions {
     return { state, background, interrupted, ...(question ? { question } : {}), ...rest };
   }
 
+  /** Where a hook no node took is kept: a person's is in the one folder they may write. */
+  private missedPath(id: string): string {
+    const own = join(this.options.sessionsDir, id);
+    const theirs = join(own, MISSED_DIR);
+    return join(existsSync(theirs) ? theirs : own, MISSED);
+  }
+
   /** The state the last hook no node took says, once: the file is removed. */
   private async missedHook(id: string): Promise<
     | {
@@ -1288,9 +1329,9 @@ export class Sessions {
       }
     | undefined
   > {
-    const path = join(this.options.sessionsDir, id, MISSED);
+    const path = this.missedPath(id);
     const at = (await stat(path).catch(() => undefined))?.mtimeMs ?? Date.now();
-    const missed = await readJson(path).catch(() => undefined);
+    const missed = await readOwn(path).catch(() => undefined);
     if (missed === undefined) return undefined;
     await rm(path, { force: true }).catch(() => {});
     const hook = z
@@ -1463,6 +1504,10 @@ export class Sessions {
         await this.permissionModes(bin),
       );
       live.level = level;
+      const person =
+        start.personId === undefined
+          ? undefined
+          : await this.personWork(start.personId, start.cliProfiles);
       const kept = start.resume ? await this.conversationOf(start, folder) : undefined;
       const resume = kept?.id;
       // Its last ones: the cloud may not know of one somebody sent just before it closed.
@@ -1475,13 +1520,25 @@ export class Sessions {
         kept && (kept.login || start.cliProfiles)
           ? [kept.login?.profile ?? DEFAULT_PROFILE]
           : start.cliProfiles;
-      const login = await loginFor(names, this.options);
+      const login = person
+        ? { ...person.login, profile: TEAM_LOGIN }
+        : await loginFor(names, this.options);
       if (kept?.login && kept.login.configDir !== login.configDir) throw new ConversationMissing();
-      if (login.profile) live.login = { profile: login.profile, configDir: login.configDir };
-      await mkdir(dir, { recursive: true, mode: 0o700 });
+      if (login.profile)
+        live.login = {
+          profile: login.profile,
+          configDir: login.configDir,
+          ...(person ? { apart: true } : {}),
+        };
+      const missed = join(dir, MISSED_DIR);
+      const channel = person && this.peopleChannel ? this.peopleChannel : this.channel;
+      /** In the folder: for a person, behind the barrier, where the node's record of it is only read. */
+      const inFolder = (cmd: string[]) =>
+        person ? person.wrap(cmd, folder, { write: [folder, missed], read: [dir] }) : cmd;
+      await mkdir(person ? missed : dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
       await this.tellGuard(live);
-      await this.channel.open();
+      await channel.open();
       const proxy = this.options.proxyCommand;
       const identity = this.identity(start);
       const prepared = await prepareMcp({
@@ -1496,13 +1553,13 @@ export class Sessions {
         root: this.options.sessionsDir,
         logger: this.log,
         channel: {
-          socket: this.channel.path,
+          socket: channel.path,
           server: (token, connection) => ({
             type: "stdio",
             // Claude Code starts it in the repository; it runs from `/` instead.
             command: "/bin/sh",
             args: ["-c", 'cd / && exec "$0" "$@"', ...proxy, ...(connection ? [connection] : [])],
-            env: { DEVPIT_NODE_SOCKET: this.channel.path, DEVPIT_SESSION_TOKEN: token },
+            env: { DEVPIT_NODE_SOCKET: channel.path, DEVPIT_SESSION_TOKEN: token },
           }),
         },
         ...(start.connections ? { connections: start.connections } : {}),
@@ -1563,7 +1620,8 @@ export class Sessions {
         asked === "all"
           ? await holdAccount({
               folder,
-              configDir: login.configDir,
+              // A person's own settings are no operator's: there are none to take an account from.
+              configDir: person ? dir : login.configDir,
               env: childEnv(login.env),
               accounts: this.accountsFor(live),
             })
@@ -1606,8 +1664,8 @@ export class Sessions {
           model: start.model,
           // In its folder, as the CLI looks for a conversation there; with no tool, so nothing is run in it.
           spawn: (cmd) =>
-            work.spawn(cmd, {
-              cwd: folder,
+            work.spawn(inFolder(cmd), {
+              cwd: person ? person.dir : folder,
               env: { ...headlessEnv(login.env), ...RESUME_WHOLE, ...quiet },
             }),
         });
@@ -1638,7 +1696,7 @@ export class Sessions {
           start,
           token,
           brief,
-          channel: this.channel.path,
+          channel: channel.path,
           level,
           ...(live.login ? { login: live.login } : {}),
           ...(live.account ? { account: live.account } : {}),
@@ -1677,7 +1735,8 @@ export class Sessions {
         ...NO_SUGGESTION,
         ...(resume ? RESUME_WHOLE : {}),
         ...quiet,
-        DEVPIT_NODE_SOCKET: this.channel.path,
+        DEVPIT_NODE_SOCKET: channel.path,
+        ...(person ? { DEVPIT_MISSED_DIR: missed } : {}),
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
         [SESSION_DIR]: dir,
@@ -1718,7 +1777,7 @@ export class Sessions {
         name,
         cwd: folder,
         env: {},
-        command: [...wrapper, ...command],
+        command: [...wrapper, ...inFolder(command)],
       });
       // Known from now on, so it can be ended whatever becomes of tmux.
       await this.know(live, (await this.options.tmux.panesOf(name))?.[0]);
@@ -1752,6 +1811,7 @@ export class Sessions {
         error instanceof ProfileUnavailable ||
         error instanceof ProjectAccountConflict ||
         error instanceof TrustChanged ||
+        error instanceof PeopleError ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
       const message = known ? error.message : "The node could not start the session.";
@@ -3005,7 +3065,8 @@ export class Sessions {
           token: s.token,
           brief: s.brief,
           ...(s.transcript ? { transcript: s.transcript } : {}),
-          channel: this.channel.path,
+          channel: (s.start.personId && this.peopleChannel ? this.peopleChannel : this.channel)
+            .path,
           ...(s.level ? { level: s.level } : {}),
           ...(s.login ? { login: s.login } : {}),
           ...(s.account ? { account: s.account } : {}),
@@ -3099,6 +3160,8 @@ export class Sessions {
         : (this.options.transcriptsRoot ??
             join(claudeConfigDir(childEnv(this.options.env)), "projects")),
     );
+    if (login?.apart && root !== join(tryCanonical(login.configDir) ?? "", "projects"))
+      return undefined;
     const full = tryCanonical(path);
     return root && full?.endsWith(".jsonl") && full.startsWith(root + sep) ? full : undefined;
   }
@@ -3221,6 +3284,7 @@ export class Sessions {
         transcript,
         ...(login ? { login } : {}),
         ...(taken.length ? { taken } : {}),
+        ...(start.personId ? { personId: start.personId } : {}),
       })
       .catch((error: Error) =>
         this.log.warn("could not keep a closed session's conversation", { error: error.message }),
@@ -3238,6 +3302,11 @@ export class Sessions {
     taken: string[] | undefined;
   }> {
     const kept = await this.options.closed?.get(start.sessionId).catch(() => undefined);
+    if (kept && kept.personId !== start.personId)
+      throw new PeopleError(
+        "conversation_of_another",
+        "This session was begun by another person, so it does not open for this one.",
+      );
     // Made under this Claude Code profile, still there, and still its own.
     const file =
       kept && (await this.conversationFile(kept.transcript, start.sessionId, kept.login));
@@ -3567,6 +3636,28 @@ export class Sessions {
     return s?.ready && !s.ending ? s.name : undefined;
   }
 
+  private personWork(personId: string, profiles: string[] | undefined): Promise<PersonWork> {
+    if (!this.options.people)
+      throw new PeopleError("people_not_apart", "This node does not keep people apart.");
+    return this.options.people.of(personId, profiles);
+  }
+
+  /** Ends every session of a person who left the team, and forgets their conversations. */
+  async endPerson(personId: string): Promise<void> {
+    this.left.add(personId);
+    try {
+      await this.restoring;
+      if (this.unsettled.size) await this.restore();
+      const theirs = [...this.live].filter(([, s]) => s.start.personId === personId);
+      await Promise.all(theirs.map(([id]) => this.stop(id)));
+      const starts = [...this.starts].flatMap(([run, of]) => (of === personId ? [run] : []));
+      await Promise.allSettled([...starts, ...this.closing]);
+      await this.options.closed?.forget(personId);
+    } finally {
+      this.left.delete(personId);
+    }
+  }
+
   /** Ends every session as a stop from the web does: its conversation and its files stay. */
   async endAll(): Promise<void> {
     this.revoked = true;
@@ -3574,7 +3665,7 @@ export class Sessions {
     // Those tmux has not told of yet: each is closed until it does.
     if (this.unsettled.size) await this.restore();
     await Promise.all([...this.live.keys()].map((id) => this.stop(id)));
-    await Promise.allSettled([...this.starts, ...this.closing]);
+    await Promise.allSettled([...this.starts.keys(), ...this.closing]);
     await this.detach();
   }
 
@@ -3594,6 +3685,7 @@ export class Sessions {
     await Promise.all([...this.live.values()].map((s) => s.saving));
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);
     this.channel.close();
+    this.peopleChannel?.close();
   }
 }
 

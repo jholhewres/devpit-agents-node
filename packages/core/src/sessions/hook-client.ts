@@ -97,7 +97,8 @@ export async function postHook(
     return typeof notice === "string" ? notice : undefined;
   }
   // A missed request is stale by the time a node reads it: its prompt reads as `other`.
-  if (event !== "PermissionRequest") await keepMissed(env.DEVPIT_SESSION_DIR, event, body);
+  if (event !== "PermissionRequest")
+    await keepMissed(env.DEVPIT_MISSED_DIR ?? env.DEVPIT_SESSION_DIR, event, body);
 }
 
 /** Tells the node's log what the session's guard held back. The call waits for it a moment at most. */

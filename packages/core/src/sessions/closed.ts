@@ -7,7 +7,12 @@ import { readJson, writePrivateFile } from "../files.ts";
 const KEPT = 500;
 
 /** A session's Claude Code profile and where that one keeps its conversations. */
-export const sessionLogin = z.object({ profile: z.string(), configDir: z.string() });
+export const sessionLogin = z.object({
+  profile: z.string(),
+  configDir: z.string(),
+  /** A person of a team's: they can write all of `configDir`, so no link in it is followed. */
+  apart: z.boolean().optional(),
+});
 export type SessionLogin = z.infer<typeof sessionLogin>;
 
 const closedSession = z.object({
@@ -22,6 +27,8 @@ const closedSession = z.object({
   login: sessionLogin.optional(),
   /** Ids of the last messages it took, not to be typed when it opens again. */
   taken: z.array(z.string()).optional(),
+  /** Whom it was for, on a team's computer: only they open it again. */
+  personId: z.string().optional(),
 });
 export type ClosedSession = z.infer<typeof closedSession>;
 
@@ -55,6 +62,18 @@ export class ClosedSessions {
     await this.queue;
     const all = await this.read().catch(() => ({}) as Record<string, ClosedSession>);
     return Object.entries(all).flatMap(([id, s]) => (id === sessionId ? [] : [s.transcript]));
+  }
+
+  /** Forgets the sessions of a person who left. */
+  forget(personId: string): Promise<void> {
+    const run = this.queue.then(async () => {
+      const all = Object.entries(await this.read());
+      const kept = all.filter(([, session]) => session.personId !== personId);
+      if (kept.length < all.length)
+        await writePrivateFile(this.path, `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`);
+    });
+    this.queue = run.catch(() => {});
+    return run;
   }
 
   keep(sessionId: string, session: ClosedSession): Promise<void> {

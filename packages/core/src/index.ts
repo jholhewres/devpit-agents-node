@@ -38,6 +38,7 @@ export * from "./nanobots.ts";
 export * from "./node.ts";
 export * from "./pairing.ts";
 export * from "./paths.ts";
+export * from "./people/people.ts";
 export * from "./processes.ts";
 export * from "./profile.ts";
 export * from "./queue.ts";

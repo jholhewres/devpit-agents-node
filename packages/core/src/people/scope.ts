@@ -1,0 +1,86 @@
+import { dlopen, FFIType, ptr } from "bun:ffi";
+import { readFileSync } from "node:fs";
+
+/** The kernel's own numbers, the same on x64 and arm64. */
+const CREATE_RULESET = 444;
+const RESTRICT_SELF = 446;
+const ASK_VERSION = 1;
+const SCOPE_ABSTRACT_SOCKETS = 1n;
+const PR_SET_NO_NEW_PRIVS = 38;
+/** The first Landlock that can keep a process from others' abstract sockets (Linux 6.12). */
+const SCOPES_FROM = 6;
+
+function libc() {
+  const symbols = {
+    syscall: {
+      args: [FFIType.i64, FFIType.ptr, FFIType.u64, FFIType.u64],
+      returns: FFIType.i64,
+    },
+    prctl: {
+      args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64],
+      returns: FFIType.i32,
+    },
+    execv: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  } as const;
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+  let why: unknown;
+  for (const name of ["libc.so.6", `libc.musl-${arch}.so.1`])
+    try {
+      return dlopen(name, symbols).symbols;
+    } catch (error) {
+      why = error;
+    }
+  throw why;
+}
+
+/** Whether this kernel can keep a process from the abstract sockets of others. */
+export function canScope(): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    return Number(libc().syscall(CREATE_RULESET, null, 0, ASK_VERSION)) >= SCOPES_FROM;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether anything listens on a socket that has no file. Unsure counts as yes. */
+export function abstractListeners(): boolean {
+  try {
+    // Num RefCount Protocol Flags Type St Inode Path; this flag is a socket that listens.
+    return readFileSync("/proc/net/unix", "utf8")
+      .split("\n")
+      .some((line) => {
+        const [, , , flags, , , , path] = line.trim().split(/\s+/);
+        return path?.startsWith("@") && (Number.parseInt(flags ?? "", 16) & 0x10000) !== 0;
+      });
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Becomes `cmd`, which can reach no abstract socket made outside: they have no
+ * file, so hiding files does not hide them (a desktop's X server has one). Only
+ * returns by throwing.
+ */
+export function becomeScoped(cmd: string[]): never {
+  const [file] = cmd;
+  if (!file?.startsWith("/")) throw new Error("a program is named by its whole path");
+  const c = libc();
+  if (canScope()) scope(c);
+  const held = cmd.map((arg) => Buffer.from(`${arg}\0`));
+  const argv = new BigUint64Array([...held.map((arg) => BigInt(ptr(arg))), 0n]);
+  c.execv(ptr(held[0] as Buffer), ptr(argv));
+  throw new Error(`could not start ${file}`);
+}
+
+function scope(c: ReturnType<typeof libc>): void {
+  // Files, network, scope: only the last one is asked for.
+  const rules = new BigUint64Array([0n, 0n, SCOPE_ABSTRACT_SOCKETS]);
+  const fd = Number(c.syscall(CREATE_RULESET, ptr(rules), rules.byteLength, 0));
+  if (fd < 0) throw new Error("the kernel refused the scope");
+  if (c.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) !== 0) throw new Error("privileges stay open");
+  // The second argument is the descriptor, which the same signature passes as an address.
+  if (Number(c.syscall(RESTRICT_SELF, fd as never, 0, 0)) !== 0)
+    throw new Error("the scope was not taken");
+}

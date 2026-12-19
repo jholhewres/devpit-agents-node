@@ -49,6 +49,8 @@ export type NodePaths = {
   memory: string;
   /** Signed Specialists, what they have installed and their reports. */
   specialists: string;
+  /** What a team's people have here, each in a folder no other sees. */
+  people: string;
   run: string;
   /** What the node runs, for the one after it should this one die. */
   owned: string;
@@ -108,6 +110,7 @@ export function nodePaths(home: string): NodePaths {
     updateState: join(home, "update-state.json"),
     memory: join(home, "memory"),
     specialists: join(home, "specialists"),
+    people: join(home, "people"),
     run: join(home, "run"),
     owned: join(home, "run", "owned.json"),
   };
