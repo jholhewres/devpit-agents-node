@@ -121,3 +121,8 @@ export const exec: Exec = async (cmd, options = {}) => {
   release();
   return { code, stdout, stderr, timedOut, ...(truncated ? { truncated } : {}) };
 };
+
+/** One argument as a shell reads it back, whatever is in it. */
+export function shellQuote(arg: string): string {
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}

@@ -62,9 +62,11 @@ async function hook(event, extra = {}) {
   if (!command) return;
   const proc = Bun.spawn(["sh", "-c", command], {
     stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: event, session_id: "x", transcript_path: transcript, ...(mode ? { permission_mode: mode } : {}), ...extra })),
-    stdout: "ignore",
+    stdout: "pipe",
     stderr: "ignore",
   });
+  const said = await new Response(proc.stdout).text();
+  if (said && process.env.FAKE_CLAUDE_LOG) require("node:fs").appendFileSync(process.env.FAKE_CLAUDE_LOG + ".said", said);
   await proc.exited;
 }
 const deaf = process.env.FAKE_DEAF === "1";

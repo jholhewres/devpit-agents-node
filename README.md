@@ -393,10 +393,23 @@ environment that pick an account, an address or a provider (`ANTHROPIC_API_KEY`,
 `~/.config/anthropic` are not used for it. One that needs a gateway or a key sets
 it in the `settings.json` of its folder.
 
-A project's own `.claude/settings.json` may still set a key or an address (`env`,
-`apiKeyHelper`), as it does when you run Claude Code there yourself: allow only
-folders you trust, or have sessions load none of it with
-`devpit-node config set setting-sources user`.
+A project's own `.claude/settings.json` and `settings.local.json` do not change
+the account, the address, the provider or the proxy a session uses. What you set
+in your own Claude Code, or your company in its managed settings, goes on. The
+session says which names of which file were ignored, never a value. To use a
+project's own, accept it on this computer:
+
+```
+devpit-node config set project-accounts.add ~/code/app
+devpit-node config set project-accounts.remove ~/code/app
+```
+
+It holds for sessions opened in that folder until those settings change; then
+accept them again. It has no effect on a profile chosen by name. A project that
+sets a secret you set too opens no session until you remove it there or accept
+it, as the node does not copy yours. If the address you set holds a password or a
+token, sessions load no project's settings. The rest of the folder's settings load as
+before; `devpit-node config set setting-sources user` has sessions load none.
 
 ### MCP servers from a profile
 

@@ -27,10 +27,17 @@ import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
+import {
+  accountNotice,
+  type HeldAccount,
+  holdAccount,
+  ProjectAccountConflict,
+  type ProjectAccounts,
+} from "../claude/project-account.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
-import { exec as defaultExec, type Exec } from "../exec.ts";
+import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import { type Mask, masking, secretsIn } from "../mask.ts";
@@ -263,6 +270,7 @@ const meta = z.object({
   /** The permission level it runs at. */
   level: permissionLevel.optional(),
   login: sessionLogin.optional(),
+  account: z.object({ unheld: z.array(z.string()), alone: z.boolean() }).optional(),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -274,6 +282,10 @@ type Live = {
   level?: PermissionLevel;
   /** Undoes what launching it prepared (config, start folder); absent on a restored session. */
   dispose?: () => Promise<void>;
+  /** How it is held to the operator's account; nothing when it loads no project's settings. */
+  account?: HeldAccount | undefined;
+  /** What its operator was last told of its project's settings. */
+  accountTold?: string;
   start: SessionStart;
   name: string;
   token: string;
@@ -428,6 +440,8 @@ export type SessionsOptions = {
   assistantAnswers?: { level(): Promise<AssistantLevel> };
   /** Which of the CLI's own settings sessions load; without it, only the operator's (`user`). */
   sources?: { get(): Promise<SourceChoice> };
+  /** The projects whose own account and address the operator accepted; without it, none. */
+  projectAccounts?: Pick<ProjectAccounts, "has">;
   /** Runs `claude --help` for the permission modes the CLI offers. */
   exec?: Exec;
   /** Where Claude Code keeps transcripts (its config dir's projects); paths outside it are ignored. */
@@ -442,10 +456,6 @@ const ANSWER_MS = 15_000;
 const CLOSE_MS = 3000;
 
 const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
-
-function shellQuote(arg: string): string {
-  return `'${arg.replace(/'/g, `'\\''`)}'`;
-}
 
 const halfTyped = (what: string) =>
   `${what} while a message was typed into this session. It may be at its prompt, not sent: look at its terminal.`;
@@ -942,6 +952,7 @@ export class Sessions {
         requests: new PermissionRequests(),
         ...(transcript ? { transcript } : {}),
         login: data.login,
+        account: data.account,
         // One started before levels ran at default.
         level: data.level ?? "default",
         ending: false,
@@ -1414,7 +1425,25 @@ export class Sessions {
             },
           ],
         });
-      const sources = (await this.options.sources?.get()) ?? "user";
+      const asked = (await this.options.sources?.get()) ?? "user";
+      // Only a folder whose own settings are loaded can change the account they run with.
+      const held =
+        asked === "all"
+          ? await holdAccount({
+              folder,
+              configDir: login.configDir,
+              env: childEnv(login.env),
+              accounts: this.accountsFor(live),
+            })
+          : undefined;
+      if (held?.ignored.length)
+        this.log.warn("a project's settings do not change the account or the address", {
+          sessionId: start.sessionId,
+          names: held.ignored.map(({ name }) => name).join(" "),
+          files: [...new Set(held.ignored.map(({ file }) => file))].join(" "),
+        });
+      if (held) live.account = { unheld: held.unheld, alone: held.alone };
+      const sources = held?.alone ? "user" : asked;
       const own = await ownServers({
         off: start.mcp.cliServersOff,
         given: prepared.servers,
@@ -1428,6 +1457,8 @@ export class Sessions {
       });
       // Asking the CLI took a while: its folder may be allowed no more.
       if (await abandoned(false)) return;
+      const accountPath = held && join(dir, "account.json");
+      if (accountPath) await writePrivateFile(accountPath, JSON.stringify(held.unasked));
       if (kept) {
         const renewed = await this.options.toolRefresh?.renew({
           conversation: kept.id,
@@ -1435,6 +1466,7 @@ export class Sessions {
           offered: this.options.mcp.offered(identity),
           bin,
           sources,
+          settings: accountPath,
           model: start.model,
           // In its folder, as the CLI looks for a conversation there; with no tool, so nothing is run in it.
           spawn: (cmd) =>
@@ -1454,7 +1486,8 @@ export class Sessions {
           {
             disableAllHooks: false,
             promptSuggestionEnabled: false,
-            env: NO_SUGGESTION,
+            ...held?.pins,
+            env: { ...held?.pins.env, ...NO_SUGGESTION },
             hooks,
             ...own.settings,
           },
@@ -1471,6 +1504,7 @@ export class Sessions {
           channel: this.channel.path,
           level,
           ...(live.login ? { login: live.login } : {}),
+          ...(live.account ? { account: live.account } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -1574,6 +1608,7 @@ export class Sessions {
         error instanceof McpConfigError ||
         error instanceof PermissionError ||
         error instanceof ProfileUnavailable ||
+        error instanceof ProjectAccountConflict ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
       const message = known ? error.message : "The node could not start the session.";
@@ -1920,9 +1955,34 @@ export class Sessions {
     identity: ProcessIdentity,
     event: HookEvent,
     body: Record<string, unknown>,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
+    const notice =
+      event === "SessionStart" || event === "UserPromptSubmit"
+        ? this.ignoredOf(s).catch(() => undefined)
+        : undefined;
+    await this.reported(s, event, body);
+    return notice;
+  }
+
+  /** What the operator accepted counts unless another profile was chosen by name. */
+  private accountsFor({ login }: Live): Pick<ProjectAccounts, "has"> | undefined {
+    const named = login !== undefined && login.profile !== DEFAULT_PROFILE;
+    return named ? undefined : this.options.projectAccounts;
+  }
+
+  /** What to tell in a session of its project's settings, once each time they change. */
+  private async ignoredOf(s: Live): Promise<string | undefined> {
+    if (!s.account) return;
+    const told = await accountNotice(folderOf(s), this.accountsFor(s), s.account);
+    if (told === s.accountTold) return;
+    if (told) s.accountTold = told;
+    else delete s.accountTold;
+    return told;
+  }
+
+  private async reported(s: Live, event: HookEvent, body: Record<string, unknown>): Promise<void> {
     if (event === "PreToolUse") return this.logBarred(s, body);
     this.log.debug("the CLI reported", {
       sessionId: s.start.sessionId,
@@ -2561,6 +2621,7 @@ export class Sessions {
           channel: this.channel.path,
           ...(s.level ? { level: s.level } : {}),
           ...(s.login ? { login: s.login } : {}),
+          ...(s.account ? { account: s.account } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );

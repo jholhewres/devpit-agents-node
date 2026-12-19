@@ -2001,3 +2001,21 @@ ADRs in `docs/adr/`. Newest last.
     The agents' memory was still listed as only here; the cloud has kept it since 0.3.4.
   - A failed pairing now says when the cloud could not be reached (`unreachable`),
     which was told as a refusal.
+- **2026-12-19 — A project's settings do not change the account or the address.**
+  Claude Code takes a key, an address, a provider or a proxy from a folder's settings
+  without a word, also while a session is open. Where those settings load, the node now
+  names each of them in the settings it passes, which outrank the folder's and not a
+  company's managed ones.
+  - Each is the operator's own value (their Claude Code settings, then the node's
+    environment), or empty. A secret of theirs is never copied: a project that sets the
+    same one opens no session (`project_account`).
+  - `ANTHROPIC_API_KEY` is held only where the project sets it: Claude Code asks before
+    it takes one, takes none written while it is open, and a project's own programs read it.
+  - So a secret the operator set is not held: one a project writes while the session is
+    open may be used, at the operator's address, and the session says so at the next
+    message. Where that address itself holds a secret, no project's settings are loaded.
+  - The session says which names of which file were ignored, as it opens and when they
+    change. Nothing new goes over the protocol.
+  - The operator accepts a folder's own with `project-accounts.add`. What is kept is a
+    salted digest: a change is accepted again. It never counts for a profile chosen by name.
+  - Turns and NanoBots run in the node's own folders, which have no such settings.

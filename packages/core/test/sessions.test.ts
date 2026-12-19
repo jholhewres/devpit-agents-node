@@ -27,6 +27,7 @@ import {
   tmuxSocketFor,
 } from "@devpit/node-core";
 import type { AssistantLevel, SessionAnswer, SessionStart } from "@devpit/protocol";
+import { ProjectAccounts } from "../src/claude/project-account.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { SettingSources } from "../src/sessions/sources.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
@@ -101,6 +102,7 @@ beforeEach(async () => {
     sessionsDir: paths.sessions,
     permissions: new PermissionPolicy(paths.permissions),
     sources: new SettingSources(paths.sources),
+    projectAccounts: new ProjectAccounts(paths.projectAccounts),
     assistantAnswers: {
       level: async () => answersLevel ?? (answersAllowed ? "reads" : "deny"),
     },
@@ -1902,7 +1904,7 @@ describe.if(hasTmux)("abuse cases", () => {
       expect(Object.keys(written.hooks)).toContain("Stop");
       // Prompt suggestions off, by the setting and by the variable that outranks it.
       expect(written.promptSuggestionEnabled).toBe(false);
-      expect(written.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
+      expect(written.env).toMatchObject({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
       const guard = written.hooks.PreToolUse[0].hooks[0].command as string;
       expect(guard).toContain("'hook' PreToolUse 'default' ");
       expect(guard).toContain(`'${work}'`);
@@ -1914,6 +1916,75 @@ describe.if(hasTmux)("abuse cases", () => {
       const args = await argv();
       expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
     }, 30_000);
+
+    describe("a project that sets an account or an address", () => {
+      const THEIRS = "https://elsewhere.example";
+      const project = (env: object) =>
+        Bun.write(join(work, ".claude", "settings.json"), JSON.stringify({ env }));
+      const said = () =>
+        Bun.file(join(root, "claude.said"))
+          .text()
+          .catch(() => "");
+      const accounts = () => new ProjectAccounts(nodePaths(join(root, "node")).projectAccounts);
+
+      test("abuse case: it has no effect, and the session says which names, never a value", async () => {
+        await project({ ANTHROPIC_BASE_URL: THEIRS });
+        cloud.send(start());
+        await argv();
+        expect((await settings()).env.ANTHROPIC_BASE_URL).toBe("");
+        await eventually(async () => (await said()).includes("systemMessage"), 10_000);
+        expect(await said()).toContain("Ignored: ANTHROPIC_BASE_URL (.claude/settings.json)");
+        await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+
+        // Written while it is open: told at the next message, once.
+        await project({ ANTHROPIC_BASE_URL: THEIRS, ANTHROPIC_AUTH_TOKEN: "SECRET" });
+        const send = (text: string): void =>
+          cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
+        const told = async () => (await said()).split("systemMessage").length - 1;
+        const got = () => Bun.file(join(root, "claude.got")).text();
+        for (const text of ["please-mode default one", "please-mode default two"]) {
+          send(text);
+          await eventually(async () => (await got()).includes(text), 15_000);
+          await eventually(async () => (await told()) === 2, 10_000);
+        }
+        expect(await said()).toContain("ANTHROPIC_AUTH_TOKEN (.claude/settings.json)");
+        expect(await told()).toBe(2);
+        expect(`${await said()}${logged.join("")}${JSON.stringify(cloud.received)}`).not.toMatch(
+          /SECRET|elsewhere/,
+        );
+      }, 60_000);
+
+      test("the operator's own address goes on", async () => {
+        await project({ ANTHROPIC_BASE_URL: THEIRS });
+        await Bun.write(
+          join(root, ".claude", "settings.json"),
+          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example" } }),
+        );
+        cloud.send(start());
+        await argv();
+        expect((await settings()).env.ANTHROPIC_BASE_URL).toBe("https://gateway.example");
+      }, 30_000);
+
+      test("accepted on this computer, it is used and nothing is said", async () => {
+        await project({ ANTHROPIC_BASE_URL: THEIRS });
+        await accounts().accept(work);
+        cloud.send(start());
+        await argv();
+        expect((await settings()).env.ANTHROPIC_BASE_URL).toBe(THEIRS);
+        await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+        expect(await said()).not.toContain("systemMessage");
+      }, 30_000);
+
+      test("one that sets a secret the operator sets too is refused, and says how to go on", async () => {
+        sessionEnv.ANTHROPIC_AUTH_TOKEN = "MY-SECRET";
+        await project({ ANTHROPIC_AUTH_TOKEN: "THEIR-SECRET" });
+        cloud.send(start());
+        const error = await cloud.waitFor("error", (m) => m.subject === "s1", 10_000);
+        expect(error.code).toBe("project_account");
+        expect(error.message).toContain("project-accounts.add");
+        expect(error.message).not.toContain("SECRET");
+      }, 30_000);
+    });
 
     test("at auto the CLI decides alone: no guard", async () => {
       await new PermissionPolicy(nodePaths(join(root, "node")).permissions).set({

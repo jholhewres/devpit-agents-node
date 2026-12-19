@@ -184,9 +184,19 @@ describe("the local screen", () => {
     expect(await set("claude-profile", join(dir, "profile"))).toMatchObject({ ok: true });
     await mkdir(join(dir, "second"), { mode: 0o700 });
     expect(await set("claude-profiles.add", `work=${join(dir, "second")}`)).toEqual({ ok: true });
+    expect(await set("project-accounts.add", work)).toMatchObject({ ok: false });
+    await mkdir(join(work, ".claude"));
+    const env = { ANTHROPIC_AUTH_TOKEN: "SECRET" };
+    await Bun.write(join(work, ".claude", "settings.json"), JSON.stringify({ env }));
+    expect(await set("project-accounts.add", dir)).toMatchObject({ ok: false });
+    const taken = await set("project-accounts.add", work);
+    expect(taken).toMatchObject({ ok: true });
+    expect(JSON.stringify(taken)).toContain("ANTHROPIC_AUTH_TOKEN (.claude/settings.json)");
+    expect(JSON.stringify(taken)).not.toContain("SECRET");
     const { settings } = await state();
     expect(settings).toMatchObject({
       folders: [work],
+      "project-accounts": [work],
       "permissions.ceiling": "auto",
       "permissions.default": "ask",
       "assistant-answers": "chat",
