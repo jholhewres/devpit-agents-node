@@ -91,6 +91,8 @@ gh workflow run rollout.yml -f version=1.2.3 -f percent=0     # holds it back
 Each computer draws its own place and keeps it for that version, so a larger
 share includes the smaller one. Holding a release back stops the computers that
 have not taken it yet. One that has keeps it: publish a newer release to fix it.
+A rollout does not tell Linux from macOS, and a release runs its tests on Linux
+alone: open one only once main's CI is green on both Macs.
 
 ## A build of your own
 
