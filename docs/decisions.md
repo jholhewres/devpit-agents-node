@@ -1845,3 +1845,13 @@ ADRs in `docs/adr/`. Newest last.
   `usage_limit` or `api_error`, and none of what the API said. The CLI names an
   account's limit and too many requests at once alike (`rate_limit`); only the
   second is shown as `API Error`, and that is what tells them apart.
+
+- **2026-12-19 — A long command of one line is told, and `git -C` is judged by its folder.**
+  Claude Code draws its `│` before any command past 80 characters, not only before
+  one of many lines (seen on 2.1.353); the node took that for another command, so
+  the operator was asked without being told what. A shorter one that a narrow
+  screen breaks has no mark, and loses a space at the break: it is told as `partly`.
+  `git -C <folder>` with a plain read runs unasked when the folder is in the
+  agent's scope and its repository passes what a git read in the session's folder
+  does. The CLI asks about each `-C` by itself, so the node answers for it. Two
+  `-C`, `-c`, `--git-dir` and `--work-tree` ask as before.

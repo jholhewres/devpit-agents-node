@@ -263,6 +263,24 @@ describe("binding a request to the dialog on screen", () => {
     expect(renders(dialog(fileDialog("src/a.ts")), bash("src/a.ts"))).toBeUndefined();
   });
 
+  test("a command of one line binds as Claude Code 2.1.353 draws it: marked past 80 characters, broken by a narrow screen", () => {
+    const at = `/srv/${"work/".repeat(9)}app`;
+    const long = `git -C ${at} status --short --branch`;
+    expect(long.length).toBeGreaterThan(80);
+    expect(renders(dialog(bashDialog(`│ ${long}`)), bash(long))).toBe("exact");
+    expect(renders(dialog(bashDialog(`│ ${long}`)), bash(`${long} -z`))).toBeUndefined();
+    const broken = dialog(bashDialog(`│ git -C ${at}`, "│  status --short --branch"));
+    expect(renders(broken, bash(long))).toBe("partly");
+    // Not marked, a break loses its space: what shows could be a like one's.
+    const short = `git -C ${at} status`;
+    expect(short.length).toBeLessThanOrEqual(80);
+    const narrow = dialog(bashDialog("git -C", ` ${at}`, " status"));
+    expect(renders(narrow, bash(short))).toBe("partly");
+    for (const other of [`${short} -s`, `git -C ${at} log`, `x ${short}`, `git -C ${at}`, long])
+      expect({ other, drawn: renders(narrow, bash(other)) }).toEqual({ other, drawn: undefined });
+    expect(renders(narrow, bash(`git -C ${at}\nstatus`))).toBeUndefined();
+  });
+
   test("a command of many lines, broken by the screen or taller than it binds as Claude Code 2.1.346 draws it", () => {
     const many = "cat > x.sh <<'EOF'\n\nif true; then\n  echo hi\nfi\nEOF";
     const drawn = many.split("\n").map((l) => `│ ${l}`.trimEnd());

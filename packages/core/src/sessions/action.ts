@@ -219,8 +219,10 @@ function between(body: string[]): string[] | undefined {
   return body.slice(from + 1, to);
 }
 
-/** What Claude Code 2.1.346 draws before each line of a command that takes more than one. */
+/** What Claude Code 2.1.346 draws before each line of a command that takes more than one, or is long. */
 const MARK = /^│(?: |$)/;
+/** A command of one line has no mark up to here. */
+const UNMARKED_MAX = 80;
 const unmarked = (shown: string[]) => shown.map((l) => l.replace(MARK, ""));
 const squashed = (text: string) => text.replace(/\s+/g, "");
 const spaced = (text: string) => text.replace(/\s+/g, " ");
@@ -264,6 +266,23 @@ function broken(drawn: string[], command: string[], cut: boolean): boolean {
 }
 
 /**
+ * Whether lines with no mark are a short command's one line, broken by a narrow
+ * screen. What the break does to its spaces is not known by then.
+ */
+function brokenShort(drawn: string[], command: string): boolean {
+  let left = spaced(command).trim();
+  if (drawn.length < 2 || /\n/.test(command.trim()) || command.length > UNMARKED_MAX) return false;
+  return (
+    drawn.every((line) => {
+      const piece = spaced(line).trim();
+      const fits = piece !== "" && left.startsWith(piece);
+      left = left.slice(piece.length).trimStart();
+      return fits;
+    }) && left === ""
+  );
+}
+
+/**
  * Whether the dialog on screen shows this request: for a command, exactly its
  * lines between the separators under a "Bash command" header; for a file, its
  * path under the file header. Anything else does not bind, so the prompt reads
@@ -283,13 +302,16 @@ export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly
         ? between(ask.body)
         : undefined;
     if (!shown || !command.trim()) return undefined;
-    if (shown.length > 1 && shown.every((l) => MARK.test(l))) {
+    const marked = shown.length > 1 || command.length > UNMARKED_MAX;
+    if (marked && shown.every((l) => MARK.test(l))) {
       const drawn = unmarked(shown).filter((l) => l.trim());
       const own = command.split("\n").filter((l) => l.trim());
       if (!ask.cut && unbroken(drawn, own)) return "exact";
       return drawn.length && broken(drawn, own, ask.cut) ? "partly" : undefined;
     }
-    return !ask.cut && lines(shown.join("\n")) === lines(command) ? "exact" : undefined;
+    if (ask.cut) return undefined;
+    if (lines(shown.join("\n")) === lines(command)) return "exact";
+    return brokenShort(shown, command) ? "partly" : undefined;
   }
   if (EDITS.has(request.tool)) {
     const path = request.input.file_path ?? request.input.notebook_path ?? "";

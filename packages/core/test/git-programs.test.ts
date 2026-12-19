@@ -256,6 +256,66 @@ describe("a git that reads, in a repository that may name a program", () => {
     expect(asks()).toEqual([undefined, undefined, undefined, undefined]);
   });
 
+  test("`git -C` of a folder in the agent's scope is judged as a git that runs there", async () => {
+    const session = join(root, "session");
+    await repository(session);
+    const asked = (
+      command: string,
+      folders: string[] = [folder],
+      level: "ask" | "read-only" = "ask",
+    ) =>
+      guard({
+        level,
+        folder: session,
+        folders,
+        tool: "Bash",
+        toolInput: { command },
+        cwd: session,
+      })?.decision;
+    // The CLI itself asks about each `-C`: the node has to say yes.
+    for (const at of [session, ".", folder])
+      for (const read of ["status --short", "log --oneline -1", "diff a.txt", "show"])
+        expect({ at, read, asked: asked(`git -C ${at} ${read}`) }).toEqual({
+          at,
+          read,
+          asked: "allow",
+        });
+    expect(asked(`git -C ${session} status`, [], "read-only")).toBe("allow");
+    expect(asked(`git -C ${folder} status`, [folder], "read-only")).toBe("ask");
+
+    const link = join(session, "link");
+    await symlink(join(folder, ".git/objects"), link);
+    await mkdir(join(session, ".ssh"));
+    await repository(join(session, ".ssh/keys"));
+    for (const command of [
+      `git -C ${root} status`,
+      `git -C ${join(root, "none")} status`,
+      `git -C ${session} -C ${folder} status`,
+      `git -C ${session} -c core.fsmonitor=./run status`,
+      `git -c core.fsmonitor=./run -C ${session} status`,
+      `git -C ${session} --git-dir=${folder}/.git status`,
+      `git --work-tree=${folder} -C ${session} status`,
+      `git -C${session} status`,
+      `git -C ${session} push`,
+      `git -C ${session} diff ${root}/x`,
+      `git -C ${folder} diff ../outside`,
+      "git -C '' status",
+      "git -C",
+      `git -C ${session}`,
+      `git -C ${link}/.. status`,
+      "git -C ../repo/../.. status",
+      `git -C ${folder} show HEAD:.env`,
+    ])
+      expect({ command, asked: asked(command) }).toEqual({ command, asked: "ask" });
+    // A path is of the folder git runs in, not of the one the command does.
+    await put(join(folder, "deep/.env"), "x");
+    expect(asked(`git -C ${folder}/deep diff .env`)).toBe("ask");
+
+    git(folder, "config", "core.fsmonitor", "./run");
+    expect(asked(`git -C ${folder} status`)).toBe("ask");
+    expect(asked(`git -C ${session} status`)).toBe("allow");
+  });
+
   test("the reason says why, without the repository's words", () => {
     git(folder, "config", "diff.external", "./secret-program");
     const { reason, rule } = decided("git diff") ?? {};

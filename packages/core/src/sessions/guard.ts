@@ -386,6 +386,31 @@ export function words(line: string): string[] | undefined {
   return out.length ? out : undefined;
 }
 
+/** Where `git -C <folder>` runs, and what follows it; nowhere when that is not plain. */
+function gitIn(args: string[], cwd: string): { at: string | undefined; args: string[] } {
+  if (args[0] !== "-C") return { at: cwd, args };
+  return { at: args[1] ? leads(cwd, args[1]) : undefined, args: args.slice(2) };
+}
+
+/** The repository a plain git command reads, when it is whole in one of the folders. */
+function repositoryOf(
+  command: string,
+  cwd: string,
+  folder: string | readonly string[],
+): { top: string; elsewhere: boolean } | undefined {
+  const [name, ...all] = words(command) ?? [];
+  if (name !== "git") return undefined;
+  const elsewhere = all[0] === "-C";
+  // Without it, only in the session's own folder, where the CLI judges it too.
+  if (!elsewhere && typeof folder !== "string") return undefined;
+  const { at } = gitIn(all, cwd);
+  for (const root of at === undefined ? [] : [folder].flat()) {
+    const top = repositoryInside(at as string, root);
+    if (top) return { top, elsewhere };
+  }
+  return undefined;
+}
+
 /**
  * Whether a command only reads inside the folder, as far as a plain reading can
  * tell. What it does not know, a command or a flag, is never a plain read.
@@ -396,20 +421,21 @@ export function readsInside(
   folder: string | readonly string[],
 ): boolean {
   if (command.length > MAX_COMMAND || !inside(".", cwd, folder)) return false;
-  const [name = "", ...args] = words(command) ?? [];
+  const [name = "", ...all] = words(command) ?? [];
+  const { at, args } = name === "git" ? gitIn(all, cwd) : { at: cwd, args: all };
+  if (at === undefined || (at !== cwd && !inside(all[1] ?? "", cwd, folder))) return false;
   let flags = Object.hasOwn(READ_ONLY, name) ? READ_ONLY[name] : undefined;
   if (name === "git") {
     const read = args.shift() ?? "";
     flags = Object.hasOwn(GIT_READS, read) ? GIT_READS[read] : undefined;
     // `%G?` and its like run the program that checks a signature.
     if (args.some((arg) => /%[-+ ]*G/.test(arg))) return false;
-    // Only in the session's own folder, where the CLI judges it too.
-    if (typeof folder !== "string" || !repositoryInside(cwd, folder)) return false;
+    if (!repositoryOf(command, cwd, folder)) return false;
   }
   if (!flags) return false;
   const known = flags;
   const budget = newBudget();
-  const named = (path: string) => inside(path, cwd, folder, budget);
+  const named = (path: string) => inside(path, at, folder, budget);
   return [...new Set(args)].every((arg) => {
     // It ends the flags only where no flag takes it as a value, and `find` reads on after it:
     // so a word that begins with a dash is judged as a flag past it too.
@@ -442,9 +468,11 @@ function deepSecret(paths: string[], cwd: string, folder: string): boolean {
 }
 
 /** Whether a plain command that only reads would show what is in a file of a secret's name. */
-export function showsSecret(command: string, cwd: string, folder: string): boolean {
-  const [name = "", ...args] = words(command) ?? [];
+export function showsSecret(command: string, ran: string, folder: string): boolean {
+  const [name = "", ...all] = words(command) ?? [];
   if (NAMES_ONLY.has(name)) return false;
+  const { at: cwd, args } = name === "git" ? gitIn(all, ran) : { at: ran, args: all };
+  if (cwd === undefined || (args !== all && isSecret(cwd, ran))) return true;
   try {
     // What it looks for by name, wherever it is: git's paths and `<commit>:<path>`, and `--include`.
     const past = args.indexOf("--");
@@ -543,22 +571,24 @@ export function guard(input: GuardInput): GuardDecision | undefined {
     const command = text("command") ?? "";
     const here = readsInside(command, cwd, folder);
     // Git runs what its repository names, which the command does not say.
-    const repository = here && words(command)?.[0] === "git" && repositoryInside(cwd, folder);
-    if (repository && (input.mayRun ?? mayRunPrograms)(repository))
+    const there = here || readsInside(command, cwd, folders);
+    const repository = there ? repositoryOf(command, cwd, here ? folder : folders) : undefined;
+    if (repository && (input.mayRun ?? mayRunPrograms)(repository.top))
       return {
         decision: "ask",
         rule: "command",
         reason:
           "devpit Agents: git may run a program that this repository's settings name, so the agent's level asks.",
       };
-    if (!here && !readsInside(command, cwd, folders))
+    if (!there)
       return {
         decision: "ask",
         rule: "command",
         reason: "devpit Agents: the agent's level asks before this command.",
       };
     if (showsSecret(command, cwd, folder)) return SECRET;
-    return here ? undefined : PLAIN;
+    // The CLI asks about any `git -C`, for what was looked at above.
+    return here && !repository?.elsewhere ? undefined : PLAIN;
   }
   if (QUIET.has(tool)) return undefined;
   // Any other tool may run a command (Monitor does, under the Bash allow rules;
