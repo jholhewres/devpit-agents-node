@@ -421,10 +421,13 @@ async function windowsService(args: string[], ctx: CommandContext): Promise<numb
     if (values.sessions) {
       const { unsure, still } = await endSessions(ctx);
       const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
-      if (layout) endAllFrom(layout.root);
+      // Not the whole folder: the uninstaller that asked runs from it.
+      if (layout) for (const dir of [layout.versions, layout.current]) endAllFrom(dir);
       if (unsure) ctx.err(`${unsure} session(s) may not have ended${still ? `: ${still}` : ""}.`);
     }
-    ctx.out(`Removed the service. ${values.sessions ? "The" : "Open sessions keep running, and the"} node's state stays in ${ctx.paths.home}.`);
+    ctx.out(
+      `Removed the service. ${values.sessions ? "The" : "Open sessions keep running, and the"} node's state stays in ${ctx.paths.home}.`,
+    );
     return 0;
   }
   ctx.err("Usage: devpit-node service <install | uninstall [--sessions] | status>");

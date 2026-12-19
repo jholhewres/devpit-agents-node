@@ -109,9 +109,13 @@ export function imageOf(pid: number): string | undefined {
 export function endTree(pid: number): void {
   const all = windowsProcesses();
   const tree = all.filter((p) => p.pid === pid);
+  // A pid is used again: a child never started before its parent.
   for (const parent of tree)
-    // A pid is used again: a child never started before its parent.
-    tree.push(...all.filter((p) => p.ppid === parent.pid && p.started >= parent.started && !tree.includes(p)));
+    tree.push(
+      ...all.filter(
+        (p) => p.ppid === parent.pid && p.started >= parent.started && !tree.includes(p),
+      ),
+    );
   for (const one of tree)
     try {
       process.kill(one.pid, "SIGKILL");

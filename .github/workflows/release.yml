@@ -26,8 +26,45 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun test
-  build:
+  # Its own computer: only Windows makes a Windows installer.
+  windows:
     needs: check
+    runs-on: windows-latest
+    outputs:
+      key: ${{ steps.files.outputs.key }}
+      digest: ${{ steps.files.outputs.digest }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: |
+          mkdir -p dist/windows
+          bun apps/daemon/scripts/build.ts --version "${GITHUB_REF_NAME#v}" --outfile dist/windows/devpit-node-windows-x64.exe
+          rm -f dist/windows/*.map
+      - shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DBinary=$pwd\dist\windows\devpit-node-windows-x64.exe" "/O$pwd\dist\windows" install\windows\setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - id: files
+        run: |
+          echo "key=windows-$(openssl rand -hex 16)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(cd dist/windows && sha256sum --text * | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ steps.files.outputs.key }}
+          path: dist/windows
+          enableCrossOsArchive: true
+  build:
+    needs: [check, windows]
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.files.outputs.key }}
@@ -43,8 +80,18 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: The tag is the version
         run: test "$GITHUB_REF_NAME" = "v$(bun -p 'require("./apps/daemon/package.json").version')"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ needs.windows.outputs.key }}
+          path: dist/windows
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+      - name: They are the files Windows made
+        run: test "$(cd dist/windows && sha256sum --text * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
+        env:
+          DIGEST: ${{ needs.windows.outputs.digest }}
       # Not `bun run release`: that would look for programs among the dependencies' first.
-      - run: bun apps/daemon/scripts/release.ts
+      - run: bun apps/daemon/scripts/release.ts --with dist/windows
       - name: The changelog's section is the notes
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/release/notes.md

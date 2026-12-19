@@ -218,8 +218,8 @@ export const doctorCommand: Command = async (_args, ctx) => {
       detail: windows
         ? "the node's own"
         : found.tmux.installed
-        ? `tmux ${found.tmux.version ?? "(unknown version)"}`
-        : "not found on PATH",
+          ? `tmux ${found.tmux.version ?? "(unknown version)"}`
+          : "not found on PATH",
       required: true,
       fix: installCommand(ctx, "tmux"),
     },

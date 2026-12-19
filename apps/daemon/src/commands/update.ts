@@ -1,11 +1,5 @@
 import { Database } from "bun:sqlite";
-import {
-  appendFile,
-  chmod,
-  mkdtemp,
-  readdir,
-  rm,
-} from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -20,8 +14,8 @@ import {
   accountEnv,
   lastEnd,
   restartService,
-  serviceFile,
   type ServiceState,
+  serviceFile,
   serviceState,
 } from "./service.ts";
 import type { StatusReport } from "./status.ts";
@@ -111,7 +105,8 @@ async function switchTo(
   for (const service of services) {
     ctx.out(`Restarting ${service.state.unit}; its open sessions keep running...`);
     const ok =
-      (await restartService(ctx, service.state, service.which)) && (await healthy(ctx, layout, service, version));
+      (await restartService(ctx, service.state, service.which)) &&
+      (await healthy(ctx, layout, service, version));
     if (!ok) {
       bad.push(`${service.state.unit} (${await lastEnd(ctx, service.state, service.which)})`);
       break;

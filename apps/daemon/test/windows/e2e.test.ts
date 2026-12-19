@@ -1,34 +1,41 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { detectClaude, processes, treeOf } from "@devpit/node-core";
-import { DEVPIT_MCP_NAME, MEMORY_CLOUD } from "@devpit/protocol";
+import { detectClaude, imageOf, windowsProcesses } from "@devpit/node-core";
+import { DEVPIT_MCP_NAME, MEMORY_CLOUD, type NodeToCloud } from "@devpit/protocol";
 import { FakeAnthropic } from "../../../../packages/core/test/fake-anthropic.ts";
 import { eventually, FakeCloud } from "../../../../packages/core/test/fake-cloud.ts";
 
 /**
- * The compiled node and the real Claude Code on a real Windows:
- * a turn and a session that run a command in Git Bash and call the devpit MCP,
- * and a session that outlives the node. Only the cloud and the model are faked.
+ * The node as a person has it on a real Windows: put there by its installer,
+ * running as their service, with the real Claude Code. Only the cloud and the
+ * model are faked, so no account is logged in. `DEVPIT_TEST_SETUP` is the
+ * installer; it is installed, updated and uninstalled for real.
  */
-const enabled = process.platform === "win32" && process.env.DEVPIT_TEST_WINDOWS === "1";
+const setup = process.env.DEVPIT_TEST_SETUP ?? "";
+const enabled = process.platform === "win32" && setup !== "";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const TOKEN = "e2e-node-token-0123456789abcdefghijklmnopq";
+const NEWER = "99.0.0";
+const app = join(process.env.LOCALAPPDATA ?? "", "Programs", "devpit-agents");
+const binary = join(app, "current", "devpit-node.exe");
+const home = join(homedir(), ".devpit-node");
+const RUN = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 let dir: string;
-let binary: string;
 let work: string;
 let cloud: FakeCloud;
 let model: FakeAnthropic;
 let env: Record<string, string>;
-let run: ReturnType<typeof Bun.spawn> | undefined;
-let log = "";
 
-async function cli(...args: string[]) {
-  const proc = Bun.spawn([binary, ...args], { env, stdout: "pipe", stderr: "pipe" });
+const slashed = (path: string) => path.replaceAll("\\", "/");
+
+async function start(cmd: string[]) {
+  const proc = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -36,28 +43,46 @@ async function cli(...args: string[]) {
   ]);
   return { code, out, err };
 }
+const cli = (...args: string[]) => start([binary, ...args]);
+const logon = () => start(["reg.exe", "query", RUN, "/v", "devpit Agents"]);
 
-function startNode(): void {
-  const proc = Bun.spawn([binary, "run", "--debug"], { env, stdout: "pipe", stderr: "pipe" });
-  run = proc;
-  (async () => {
-    for await (const chunk of proc.stderr) log += new TextDecoder().decode(chunk);
-  })();
-}
+const processesOfNode = () =>
+  windowsProcesses().filter((p) =>
+    imageOf(p.pid)?.toLowerCase().startsWith(`${app.toLowerCase()}\\`),
+  );
+
+type Service = { supervisor: { pid: number }; node?: { pid: number } };
+const service = async () =>
+  JSON.parse(await readFile(join(home, "service-state.json"), "utf8")) as Service;
+
+/** Messages of a type that came after `from`. */
+const since = <T extends NodeToCloud["type"]>(from: number, type: T) =>
+  cloud.received
+    .slice(from)
+    .map((r) => r.message)
+    .filter((m): m is Extract<NodeToCloud, { type: T }> => m.type === type);
+
+const idle = (from = 0, ms = 90_000) =>
+  eventually(
+    async () =>
+      since(from, "session.state").some((m) => m.sessionId === "s1" && m.state === "idle"),
+    ms,
+  );
 
 /** Runs `check`, and on failure says what the node and the session's screen said. */
 async function telling<T>(check: () => Promise<T>): Promise<T> {
   try {
     return await check();
   } catch (error) {
-    const pipes = cloud.messages("session.state").slice(-5);
-    console.log("NODE LOG\n", log.slice(-6000), "\nSTATES", JSON.stringify(pipes));
-    console.log("MODEL WAS ASKED", JSON.stringify(model.asked.map((a) => a.slice(0, 300))));
+    const log = await readFile(join(home, "node.log"), "utf8").catch(() => "(none)");
+    console.log("NODE LOG\n", log.slice(-6000));
+    console.log("STATES", JSON.stringify(cloud.messages("session.state").slice(-5)));
+    console.log("MODEL WAS ASKED", JSON.stringify(model.asked.map((a) => a.slice(-300))));
     console.log("ERRORS", JSON.stringify(cloud.messages("error")));
     cloud.send({
       v: 1,
       type: "terminal.open",
-      streamId: "dbg",
+      streamId: `dbg${Date.now()}`,
       sessionId: "s1",
       cols: 120,
       rows: 40,
@@ -74,26 +99,23 @@ async function telling<T>(check: () => Promise<T>): Promise<T> {
 beforeAll(async () => {
   if (!enabled) return;
   dir = await realpath(await mkdtemp(join(homedir(), "dpn-e2e-")));
-  binary = join(dir, "devpit-node.exe");
-  const build = Bun.spawnSync([
-    process.execPath,
-    join(root, "apps/daemon/scripts/build.ts"),
-    "--outfile",
-    binary,
-  ]);
-  if (build.exitCode !== 0) throw new Error(`build failed: ${build.stderr}`);
   work = join(dir, "work", "my app");
   await mkdir(work, { recursive: true });
+  await writeFile(join(dir, "private.txt"), "canary-outside-7301");
   const profile = join(dir, "profile");
   await mkdir(profile);
   await writeFile(join(profile, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
-  model = new FakeAnthropic((last) => {
-    if (last.includes("RESULT")) return { text: `SAW ${last.slice(0, 300)}` };
-    if (last.includes("please-bash"))
+  model = new FakeAnthropic((last, tools) => {
+    if (last.includes("please-nanobot"))
       return {
-        tool: "Bash",
-        input: { command: "echo made-by-$0 > made.txt && uname -s", description: "x" },
+        text: JSON.stringify({ kind: "result", summary: "one", items: [{ number: "4821" }] }),
       };
+    // Without tools it is the CLI's own small question, as for a title.
+    if (!tools.length) return { text: "ok" };
+    if (last.includes("RESULT")) return { text: `SAW ${last.slice(0, 300)}` };
+    const bash = (command: string) => ({ tool: "Bash", input: { command, description: "x" } });
+    if (last.includes("please-touch")) return bash("touch made.txt");
+    if (last.includes("please-outside")) return bash(`cat "${slashed(join(dir, "private.txt"))}"`);
     if (last.includes("please-brief")) return { tool: `mcp__${DEVPIT_MCP_NAME}__brief`, input: {} };
     if (last.includes("please-agents"))
       return { tool: `mcp__${DEVPIT_MCP_NAME}__agents_list`, input: {} };
@@ -105,37 +127,66 @@ beforeAll(async () => {
   });
   env = {
     ...(process.env as Record<string, string>),
-    DEVPIT_NODE_HOME: join(dir, "node"),
+    DEVPIT_NODE_CLOUD: cloud.url,
     CLAUDE_CONFIG_DIR: profile,
     ANTHROPIC_BASE_URL: model.url,
     ANTHROPIC_AUTH_TOKEN: "not-a-token",
     DISABLE_AUTOUPDATER: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    TEMP: tmpdir(),
   };
-}, 120_000);
+}, 60_000);
 
 afterAll(async () => {
   if (!enabled) return;
-  run?.kill();
   cloud.stop();
   model.stop();
   await rm(dir, { recursive: true, force: true }).catch(() => {});
 });
 
 describe.if(enabled)("the node on native Windows", () => {
-  test("it pairs, allows a folder and connects as Windows", async () => {
+  test("its installer asks no administrator nor question, and the service is up", async () => {
     expect((await detectClaude()).installed).toBe(true);
-    const paired = await cli("pair", "--cloud", cloud.url, "--name", "win-box");
+    const log = join(dir, "setup.log");
+    const ran = await start([
+      setup,
+      "/VERYSILENT",
+      "/SUPPRESSMSGBOXES",
+      "/NORESTART",
+      `/LOG=${log}`,
+    ]);
+    if (ran.code !== 0 || !existsSync(binary))
+      console.log((await readFile(log, "utf8")).slice(-6000));
+    expect(ran.code).toBe(0);
+    const status = await cli("service", "status");
+    if (status.code !== 0) console.log(await cli("service", "install"));
+    expect(status.out).toMatch(/active, restarted 0 times\r?\nAt logon: +yes/);
+    expect((await logon()).out).toContain("--headless");
+  }, 180_000);
+
+  test("it pairs, allows a folder and connects as Windows", async () => {
+    const paired = await cli("pair", "--name", "win-box");
     expect(`${paired.out}${paired.err}`).toContain("Paired as node n1");
     const added = await cli("folders", "add", work);
     expect([added.code, added.err]).toEqual([0, ""]);
-    startNode();
     await telling(async () => {
       const hello = await cloud.waitFor("hello", () => true, 30_000);
       expect(hello.node).toMatchObject({ os: "windows" });
-      const { settings } = await cloud.waitFor("settings.state", () => true, 20_000);
-      expect(settings.allowList.folders).toEqual([work.replaceAll("\\", "/")]);
+      await eventually(
+        async () =>
+          cloud
+            .messages("settings.state")
+            .some((m) => m.settings.allowList.folders.includes(slashed(work))),
+        20_000,
+      );
+      const { settings } = await cloud.waitFor(
+        "settings.state",
+        (m) => m.settings.checks !== undefined,
+        40_000,
+      );
+      expect(settings.clis[0]).toMatchObject({ name: "claude", installed: true });
+      expect(settings.checks).toContainEqual(
+        expect.objectContaining({ id: "isolation", ok: false, required: false }),
+      );
     });
   }, 120_000);
 
@@ -164,7 +215,28 @@ describe.if(enabled)("the node on native Windows", () => {
     });
   }, 150_000);
 
-  test("a real session opens, gets its brief, reads it by the MCP and goes idle", async () => {
+  test("a NanoBot's run ends with its findings", async () => {
+    await telling(async () => {
+      cloud.send({
+        v: 1,
+        type: "nanobot.start",
+        runId: "run1",
+        nanobot: { id: "bot1", name: "Invoices" },
+        model: "haiku",
+        instruction: "please-nanobot",
+        fields: [{ name: "number", about: "The invoice's number" }],
+        items: [{ subject: "Invoice 4821" }],
+        answers: [],
+      });
+      const done = await cloud.waitFor("nanobot.done", (m) => m.runId === "run1", 90_000);
+      expect(done).toMatchObject({
+        status: "ok",
+        outcome: { kind: "result", items: [{ number: "4821" }] },
+      });
+    });
+  }, 120_000);
+
+  test("a real session opens, reads its brief by the MCP and goes idle", async () => {
     await telling(async () => {
       cloud.send({
         v: 1,
@@ -172,49 +244,104 @@ describe.if(enabled)("the node on native Windows", () => {
         sessionId: "s1",
         agentId: "dev1",
         taskId: "task1",
-        folder: work.replaceAll("\\", "/"),
+        folder: slashed(work),
         cli: "claude",
         purpose: "task",
         brief: "please-brief",
-        permission: "auto",
+        permission: "default",
         mcp: { servers: [], loadCliServers: false },
       });
-      await cloud.waitFor(
-        "session.state",
-        (m) => m.sessionId === "s1" && m.state === "idle",
-        90_000,
-      );
-      expect(model.asked.some((a) => a.startsWith("RESULT") && a.includes("please-brief"))).toBe(
+      await idle();
+      expect(model.asked.some((a) => a.includes("RESULT") && a.includes("please-brief"))).toBe(
         true,
       );
     });
   }, 120_000);
 
-  test("killed and started again, the node takes the same session back and types in it", async () => {
+  test("it runs a command in its folder, and one that reads outside is refused", async () => {
     await telling(async () => {
-      run?.kill("SIGKILL");
-      await run?.exited;
-      const seen = cloud.received.length;
-      startNode();
+      const send = (text: string) =>
+        cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
+      send("please-touch");
+      await eventually(async () => existsSync(join(work, "made.txt")), 40_000);
+      await idle();
+      const asked = model.asked.length;
+      send("please-outside");
       await eventually(
-        async () =>
-          cloud.received
-            .slice(seen)
-            .some(({ message: m }) => m.type === "session.state" && m.state === "idle"),
+        async () => model.asked.slice(asked).some((a) => a.includes("RESULT")),
         40_000,
       );
+      expect(model.asked.join("\n")).not.toContain("canary-outside-7301");
+    });
+  }, 120_000);
+
+  test("ended by force, the node is started again and takes the same session back", async () => {
+    await telling(async () => {
+      const { node } = await service();
+      const from = cloud.received.length;
+      process.kill(node?.pid ?? 0, "SIGKILL");
+      await idle(from, 60_000);
+      expect((await service()).node?.pid).not.toBe(node?.pid);
       cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "again" });
       await eventually(async () => model.asked.some((a) => a.includes("again")), 30_000);
     });
+  }, 120_000);
+
+  test("what the account starts at logon brings the node back", async () => {
+    await telling(async () => {
+      const { supervisor, node } = await service();
+      const value = /REG_SZ\s+(.+?)\r?\n/.exec((await logon()).out)?.[1] ?? "";
+      const argv = [...value.matchAll(/"([^"]*)"/g)].map((m) => m[1] as string);
+      process.kill(supervisor.pid, "SIGKILL");
+      process.kill(node?.pid ?? 0, "SIGKILL");
+      const from = cloud.received.length;
+      Bun.spawn(argv, { env, stdio: ["ignore", "ignore", "ignore"] }).unref();
+      await idle(from, 60_000);
+      expect((await service()).supervisor.pid).not.toBe(supervisor.pid);
+    });
   }, 90_000);
 
-  test("stopped, the session leaves no process behind", async () => {
+  test("an update restarts it on the new version, its session still open", async () => {
+    const release = join(dir, "release");
+    const asset = "devpit-node-windows-x64.exe";
+    await mkdir(release);
+    const built = await start([
+      process.execPath,
+      join(root, "apps/daemon/scripts/build.ts"),
+      "--version",
+      NEWER,
+      "--outfile",
+      join(release, asset),
+    ]);
+    expect(built.code).toBe(0);
+    await writeFile(join(release, "VERSION"), `${NEWER}\n`);
+    const sums: string[] = [];
+    for (const file of [asset, "VERSION"])
+      sums.push(
+        `${createHash("sha256")
+          .update(await readFile(join(release, file)))
+          .digest("hex")}  ${file}`,
+      );
+    await writeFile(join(release, "SHA256SUMS"), `${sums.join("\n")}\n`);
     await telling(async () => {
-      cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
-      await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 30_000);
-      const own = { pid: run?.pid ?? 0, started: processes().get(run?.pid ?? 0)?.started ?? "" };
-      expect(treeOf(own)).toHaveLength(1);
-      expect(existsSync(join(dir, "node", "sessions", "s1"))).toBe(false);
+      const from = cloud.received.length;
+      const updated = await cli("update", "--from", release, "--unsigned");
+      expect([updated.code, updated.err]).toEqual([0, ""]);
+      expect((await cli("--version")).out.trim()).toBe(NEWER);
+      await idle(from, 60_000);
     });
-  }, 60_000);
+  }, 240_000);
+
+  test("uninstalled, it leaves no process, no start at logon and no file, but its data", async () => {
+    const uninstall = join(app, "unins000.exe");
+    const ran = await start([uninstall, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+    expect(ran.code).toBe(0);
+    // The uninstaller goes on from a copy of itself.
+    await eventually(async () => !existsSync(app), 60_000).catch(() => {});
+    expect(processesOfNode()).toEqual([]);
+    expect(existsSync(app)).toBe(false);
+    expect((await logon()).code).not.toBe(0);
+    expect(existsSync(join(home, "credentials.json"))).toBe(true);
+    expect(windowsProcesses().filter((p) => p.name.toLowerCase() === "claude.exe")).toEqual([]);
+  }, 120_000);
 });
