@@ -52,6 +52,8 @@ with your login, to an address the project chose.
   marked as free of outside text, also in later messages of the conversation.
 - A git repository that borrows objects from another is asked about also on
   disks that ignore case, as a project under `/mnt/c` in WSL2 or on a Mac.
+- In WSL2, a secret on a Windows disk is asked about by whatever name the file is
+  opened.
 
 ## 0.3.14
 
