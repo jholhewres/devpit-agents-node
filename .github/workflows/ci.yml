@@ -40,6 +40,37 @@ jobs:
         env:
           DEVPIT_TEST_LOAD: ci
 
+  # A computer given to a team by the command itself, then attacked (ADR-0015). It needs the
+  # administrator and changes the system, so it runs only here.
+  people:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      # The command installs it.
+      - run: sudo apt-get remove -y bubblewrap
+      - run: bun install --frozen-lockfile
+      - run: bun run build --target bun-linux-x64
+      - name: The command gives the computer to a team
+        run: bun test apps/daemon/test/team-real.test.ts
+        env:
+          DEVPIT_TEST_TEAM: 1
+      - name: One person tries to reach another, and the owner
+        run: bun test packages/core/test/people-real.test.ts
+        env:
+          DEVPIT_TEST_BARRIER: 1
+      - run: bun test packages/core/test/people.test.ts packages/core/test/people-work.test.ts
+
   build:
     runs-on: ubuntu-latest
     strategy:
