@@ -50,6 +50,14 @@ test("what the guard held back goes to the node as a tool, a rule and a decision
   expect(received).toHaveLength(1);
 });
 
+test("a session's start says why it started, and a subagent's is not the session's", async () => {
+  received = [];
+  await postHook(env, "SessionStart", JSON.stringify({ source: "compact" }));
+  await postHook(env, "SessionStart", JSON.stringify({ source: "compact", agent_id: "a" }));
+  await postHook(env, "Stop", JSON.stringify({ source: "compact" }));
+  expect(received.map(({ body }) => body)).toEqual([{ source: "compact" }, {}, {}]);
+});
+
 describe("a session's PermissionRequest hook", () => {
   test("sends the node the tool, its folder, the fields it classifies by, and all of it to be read", async () => {
     received = [];

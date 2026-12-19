@@ -15,6 +15,7 @@ import {
   type SessionEnded,
   type SessionSend,
   type SessionStart,
+  type SessionState,
   type SessionStateKind,
   type SessionStop,
   sessionInterrupted,
@@ -219,6 +220,8 @@ const savedState = z.object({
   unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
   interrupted: sessionInterrupted.optional(),
+  // One that cannot be read loses nothing else of the session.
+  compacted: z.object({ at: z.iso.datetime() }).optional().catch(undefined),
   messages: z.array(savedMessage).optional(),
   taken: z.array(z.string()).optional(),
 });
@@ -233,6 +236,7 @@ const HOOK_STATE: Record<string, SessionStateKind> = {
 
 type EndReason = SessionEnded["reason"];
 type Interrupted = z.infer<typeof sessionInterrupted>;
+type Compacted = NonNullable<SessionState["compacted"]>;
 type Ending = {
   exitCode?: number | undefined;
   /** The node no longer allows it, so nothing it started stays. */
@@ -306,6 +310,8 @@ type Live = {
   refused?: { at: number; by: "operator" | "agent" };
   /** Why its last turn stopped before its end, until the next one starts. */
   interrupted?: Interrupted | undefined;
+  /** When its conversation was last compacted. */
+  compacted?: Compacted | undefined;
   /** When the CLI took a stopped prompt back into its input, where the next one would go. */
   takenBack?: number | undefined;
   /** The stillness of its screen that was last looked at for a turn that is over. */
@@ -649,6 +655,7 @@ export class Sessions {
       ...(s.background ? { background: s.background } : {}),
       ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
       ...(s.interrupted ? { interrupted: s.interrupted } : {}),
+      ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(messages.length ? { messages } : {}),
       ...(s.taken.length ? { taken: s.taken } : {}),
     });
@@ -689,6 +696,7 @@ export class Sessions {
         : {}),
       ...(s.level ? { permission: s.level } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
+      ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
       ...(s.ask
         ? {
@@ -910,6 +918,7 @@ export class Sessions {
         since: Date.now(),
         background: last.background,
         interrupted: last.interrupted,
+        compacted: last.compacted,
         briefed: last.briefed,
         queue: last.queue,
         going: last.begun ? [last.begun] : [],
@@ -1085,7 +1094,7 @@ export class Sessions {
       begun?: Message | undefined;
       /** A hook no node took said the state. */
       missed?: boolean;
-    } & Pick<Live, "queue" | "untyped" | "taken" | "newest">
+    } & Pick<Live, "queue" | "untyped" | "taken" | "newest" | "compacted">
   > {
     const dir = join(this.options.sessionsDir, id);
     const read = savedState.safeParse(
@@ -1109,7 +1118,7 @@ export class Sessions {
       ...(typed ? { begun: begun.at(-1) } : {}),
     };
     const newest = messages.findLast((m) => m.id)?.id ?? held.taken.at(-1);
-    const rest = { briefed, ...held, newest };
+    const rest = { briefed, ...held, newest, compacted: saved?.compacted };
     const missed = await this.missedHook(id);
     if (missed) return { ...missed, ...rest, missed: true };
     const background = saved?.background || 0;
@@ -1395,8 +1404,8 @@ export class Sessions {
       });
       // Asking the CLI took a while: its folder may be allowed no more.
       if (await abandoned(false)) return;
-      if (kept)
-        await this.options.toolRefresh?.renew({
+      if (kept) {
+        const renewed = await this.options.toolRefresh?.renew({
           conversation: kept.id,
           transcript: kept.file,
           offered: this.options.mcp.offered(identity),
@@ -1410,6 +1419,8 @@ export class Sessions {
               env: { ...headlessEnv(this.options.env), ...RESUME_WHOLE },
             }),
         });
+        if (renewed) live.compacted = { at: new Date().toISOString() };
+      }
       if (await abandoned(false)) return;
       const settingsPath = join(dir, "settings.json");
       // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
@@ -1899,6 +1910,14 @@ export class Sessions {
     if (typeof body.permission_mode === "string") this.follow(s, body.permission_mode, "terminal");
     switch (event) {
       case "SessionStart":
+        if (body.source === "compact") {
+          this.log.info("the CLI compacted a session's conversation", {
+            sessionId: s.start.sessionId,
+          });
+          s.compacted = { at: new Date().toISOString() };
+          this.save(s);
+          this.report(s);
+        }
         if (!s.briefed) {
           await Bun.sleep(800);
           await this.briefWhenReady(s);

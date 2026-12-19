@@ -71,6 +71,9 @@ export async function postHook(
     // The mode the operator has the session in. A subagent runs in its own, which says nothing of it.
     if (typeof data.permission_mode === "string" && data.agent_id === undefined)
       body.permission_mode = data.permission_mode.slice(0, 64);
+    // Why a conversation starts, a compaction among them. A subagent's is not the session's.
+    if (event === "SessionStart" && typeof data.source === "string" && data.agent_id === undefined)
+      body.source = data.source.slice(0, 64);
     if (event === "StopFailure") {
       // A subagent's: the turn goes on without it.
       if (data.agent_id !== undefined) return;

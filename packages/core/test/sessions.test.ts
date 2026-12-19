@@ -1401,6 +1401,36 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(waiting.question).toContain("Allow Bash?");
   }, 40_000);
 
+  test("a conversation its CLI compacted is told, once it was, and by the next node too", async () => {
+    cloud.send(start({ brief: "hello" }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    // The start of a session is no compaction.
+    expect(cloud.messages("session.state").some((m) => m.compacted)).toBe(false);
+    const before = Date.now();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      id: "c1",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-compact",
+    });
+    const told = await cloud.waitFor("session.state", (m) => m.compacted !== undefined);
+    expect(Date.parse(told.compacted?.at ?? "")).toBeGreaterThanOrEqual(before);
+    // It changes nothing of what the session does.
+    expect(told.state).toBe("busy");
+    const idle = await cloud.waitFor(
+      "session.state",
+      (m) => m.state === "idle" && m.compacted !== undefined,
+    );
+    expect(idle.compacted).toEqual(told.compacted);
+    await sessions.detach();
+    const count = cloud.messages("session.state").length;
+    await restarted().restore();
+    await until(() => cloud.messages("session.state").length > count, 10_000);
+    expect(cloud.messages("session.state").at(-1)?.compacted).toEqual(told.compacted);
+  }, 40_000);
+
   test("a turn the CLI's API ended while the node was down is told by the next one", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);

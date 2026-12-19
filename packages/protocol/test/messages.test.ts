@@ -409,6 +409,15 @@ describe("boundaries", () => {
     }
   });
 
+  test("session.state may say when the conversation was last compacted (since 1.2)", () => {
+    const state = messages.nodeToCloud["session.state"];
+    const read = (compacted: unknown) => decodeNodeToCloud(JSON.stringify({ ...state, compacted }));
+    const compacted = { at: "2026-12-19T21:22:50.465Z" };
+    expect(read(compacted)).toMatchObject({ ok: true, message: { compacted } });
+    for (const bad of [{}, { at: "just now" }, true])
+      expect(read(bad)).toMatchObject({ ok: false });
+  });
+
   test("session.state may carry the open permission prompt and session.answer answers it (since 1.2); abuse shapes are refused", () => {
     const state = messages.nodeToCloud["session.state"];
     const answer = messages.cloudToNode["session.answer"];

@@ -760,6 +760,11 @@ export const sessionState = message("session.state", {
   permission: permissionLevel.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
   interrupted: sessionInterrupted.optional(),
+  /**
+   * Since 1.2: when the conversation was last compacted, by the CLI itself, the
+   * operator or the node. What it was told before may be gone from it.
+   */
+  compacted: z.object({ at: instant }).optional(),
   /** Since 1.2: the permission prompt it waits on, while the screen shows one. */
   ask: sessionAsk.optional(),
   /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */

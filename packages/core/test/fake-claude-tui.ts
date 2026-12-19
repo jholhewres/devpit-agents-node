@@ -253,6 +253,7 @@ async function handle(text) {
   if (text.includes("please-think")) { working = "alone"; boxed = true; return; }
   if (text.includes("please-rest")) { boxed = true; return; }
   if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }
+  if (text.includes("please-compact")) { await hook("SessionStart", { source: "compact" }); }
   if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }
   if (text.includes("please-wake")) {
     await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] });

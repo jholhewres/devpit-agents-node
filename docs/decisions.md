@@ -1934,3 +1934,11 @@ ADRs in `docs/adr/`. Newest last.
     the folder, hidden folders in other letters, and `mkdir` and `touch` in them.
   - Left as it is: a `cd` moves the CLI's own folder, as one the operator approved
     does, and every call is judged by the folder the CLI reports with it.
+
+- **2026-12-19 — The node does not compact a session; it says when the CLI did.**
+  Claude Code compacts a long conversation by itself (720 of the 728 compactions found
+  on one computer were its own), so a limit of the node's would only do it earlier.
+  What was missing is that the cloud did not know: a session's `SessionStart` hook
+  comes with `source: compact`, and `session.state` now carries `compacted {at}`. A
+  cloud that does not know the field drops it. One that happens while no node runs is
+  not told.
