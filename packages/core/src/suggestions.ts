@@ -15,7 +15,7 @@ import {
 import { z } from "zod";
 import type { AllowList } from "./allowlist.ts";
 import { isRoot, tryCanonical, within } from "./canonical.ts";
-import { claudeConfigDir } from "./claude/conversations.ts";
+import { claudeConfigDir } from "./claude/config-dir.ts";
 import { profileFolders } from "./config.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";

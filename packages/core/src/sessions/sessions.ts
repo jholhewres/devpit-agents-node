@@ -30,10 +30,11 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { canonical, tryCanonical, within } from "../allowlist.ts";
-import { claudeConfigDir, underConfigDir } from "../claude/conversations.ts";
+import { headlessEnv } from "../claude/args.ts";
+import { claudeConfigDir, underConfigDir } from "../claude/config-dir.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { claudeMissing } from "../claude/missing.ts";
-import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
+import { type ClaudeProfiles, loginFor } from "../claude/profiles.ts";
 import {
   accountNotice,
   type HeldAccount,
@@ -54,6 +55,8 @@ import {
 } from "../claude/trust.ts";
 import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
+import { ProfileUnavailable } from "../engine.ts";
+import { childEnv } from "../env.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, removeTree, writePrivateFile } from "../files.ts";
 import { gitBash, guarded, shellEnv } from "../git-bash.ts";
@@ -81,7 +84,6 @@ import type { Ask, Waiting } from "../queue.ts";
 import { inScope, openableBy, outsideScope, scopeWithLink, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
-import { childEnv, headlessEnv } from "../turns.ts";
 import { windows } from "../windows/path.ts";
 import { isWorktreeOf } from "../worktree.ts";
 import {

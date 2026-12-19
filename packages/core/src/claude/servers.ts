@@ -2,6 +2,7 @@ import { type CliServer, cliServer } from "@devpit/protocol";
 import { z } from "zod";
 import { type Exec, exec } from "../exec.ts";
 import type { Logger } from "../logger.ts";
+import { passesFor } from "../mcp/names.ts";
 
 /** The CLI tries each remote server before it answers: with dozens of them, over a minute. Nobody waits for it. */
 const LIST_MS = 4 * 60_000;
@@ -245,25 +246,6 @@ export class CliServers {
     }
     return undefined;
   }
-}
-
-/** The name Claude Code gives a server in its tools' names, `mcp__NAME__tool`. */
-export function toolPrefix(server: string): string {
-  const plain = server.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const name = server.startsWith("claude.ai ")
-    ? plain.replace(/_+/g, "_").replace(/^_|_$/g, "")
-    : plain;
-  return `mcp__${name}__`;
-}
-
-/**
- * Whether a server of the CLI's own passes for one the process is given: a
- * rule that lets `claude_ai_Mail` run unasked holds for `claude.ai Mail` too.
- */
-export function passesFor(own: string, given: string[]): boolean {
-  // Of two with the very same name the CLI starts the one it is given. A longer one counts:
-  // Claude Code 2.1.346 tells `a__b` and `a_` from `a`, which its documentation does not promise.
-  return !given.includes(own) && given.some((name) => toolPrefix(own).startsWith(toolPrefix(name)));
 }
 
 /**

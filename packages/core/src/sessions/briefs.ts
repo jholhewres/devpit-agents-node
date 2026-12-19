@@ -1,5 +1,5 @@
 import type { SessionStart } from "@devpit/protocol";
-import { connectionsPrompt } from "../claude/connections.ts";
+import { connectionsPrompt } from "../connections-prompt.ts";
 import { markData, markRelayed } from "../mcp/data.ts";
 import { profileBlock } from "../profile.ts";
 import { typedText } from "./text.ts";

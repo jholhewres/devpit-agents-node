@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { cliProfileName, DEFAULT_PROFILE, NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
-import { claudeConfigDir } from "./claude/conversations.ts";
+import { claudeConfigDir } from "./claude/config-dir.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import type { NodeEnv } from "./paths.ts";
 

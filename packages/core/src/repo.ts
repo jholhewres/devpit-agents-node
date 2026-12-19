@@ -9,13 +9,13 @@ import {
   repoState,
 } from "@devpit/protocol";
 import { within } from "./allowlist.ts";
+import { childEnv } from "./env.ts";
 import { exec as defaultExec, type Exec, type ExecResult, limited } from "./exec.ts";
 import { gitBash } from "./git-bash.ts";
 import { gitAway, gitAwayInside } from "./git-places.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import { flatten } from "./mcp/data.ts";
 import type { DevpitNode } from "./node.ts";
-import { childEnv } from "./turns.ts";
 import { windows } from "./windows/path.ts";
 import { NO_HOOKS, onlyOurs, programOf } from "./windows/programs.ts";
 

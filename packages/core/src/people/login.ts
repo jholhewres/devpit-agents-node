@@ -1,7 +1,8 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_PROFILE } from "@devpit/protocol";
-import { type ClaudeLogin, ProfileUnavailable } from "../claude/profiles.ts";
+import type { ClaudeLogin } from "../claude/profiles.ts";
+import { ProfileUnavailable } from "../engine.ts";
 
 /** Where Claude Code keeps its login apart from all else. Not in its documentation: looked at on each start. */
 const LOGIN_DIR = "CLAUDE_SECURESTORAGE_CONFIG_DIR";

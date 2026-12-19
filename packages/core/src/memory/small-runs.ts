@@ -1,16 +1,13 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { MemorySummarized, NodeToCloud } from "@devpit/protocol";
-import { loginRefused } from "../claude/login-refused.ts";
-import { claudeMissing } from "../claude/missing.ts";
-import { nanobotArgs } from "../claude/nanobot.ts";
-import { lines, parseStreamLine, type StreamResult } from "../claude/stream.ts";
+import { ClaudeEngine } from "../claude/engine.ts";
 import type { Clock } from "../clock.ts";
+import type { Engine, StreamResult } from "../engine.ts";
 import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
 import type { Supervisor, Work } from "../supervisor.ts";
-import { childEnv } from "../turns.ts";
 
 /** How long a run may take. */
 const RUN_MS = 3 * 60_000;
@@ -26,6 +23,8 @@ export type SmallRunsOptions = {
   /** Where each run keeps its files while it runs: the node's alone. */
   runDir: string;
   claudeBin: () => string | undefined;
+  /** What runs it; Claude Code at `claudeBin` when not given. */
+  engine?: Engine;
   env?: Record<string, string | undefined>;
   logger?: Logger;
   timeoutMs?: number;
@@ -46,6 +45,7 @@ export abstract class SmallRuns<Order extends { model: string }> {
   private readonly starts = new Set<Promise<void>>();
   private readonly ended = new Map<string, { at: number; message: NodeToCloud }>();
   private readonly log: Logger;
+  private readonly engine: Engine;
   private closed = false;
 
   /** What it is called in the log and among this computer's work. */
@@ -57,6 +57,8 @@ export abstract class SmallRuns<Order extends { model: string }> {
 
   constructor(private readonly options: SmallRunsOptions) {
     this.log = options.logger ?? silentLogger;
+    this.engine =
+      options.engine ?? new ClaudeEngine({ bin: options.claudeBin, env: () => options.env });
   }
 
   protected take(order: Order): Promise<void> {
@@ -109,8 +111,8 @@ export abstract class SmallRuns<Order extends { model: string }> {
   }
 
   private async run(order: Order, work: Work): Promise<Ended> {
-    const bin = this.options.claudeBin();
-    if (!bin) return fails("cli_missing", claudeMissing());
+    const { engine } = this;
+    if (!engine.installed()) return fails("cli_missing", engine.missing());
     await mkdir(this.options.runDir, { recursive: true, mode: 0o700 });
     const dir = await mkdtemp(join(this.options.runDir, `${this.kind}-`));
     const timer = this.options.clock.after(this.options.timeoutMs ?? RUN_MS, () => {
@@ -119,44 +121,38 @@ export abstract class SmallRuns<Order extends { model: string }> {
     try {
       const folder = join(dir, "empty");
       await mkdir(folder, { mode: 0o500 });
-      const mcpPath = join(dir, "mcp.json");
+      const configPath = join(dir, "mcp.json");
       const promptPath = join(dir, "prompt");
-      await writePrivateFile(mcpPath, JSON.stringify({ mcpServers: {} }));
+      await writePrivateFile(configPath, JSON.stringify({ mcpServers: {} }));
       await writePrivateFile(promptPath, this.prompt(order));
-      const cmd = nanobotArgs({ bin, model: order.model, mcpPath, promptPath });
-      const env = { ...childEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" };
-      const proc = await work.spawn(cmd, { cwd: folder, env });
+      const proc = await engine.open(
+        { kind: "bare", model: order.model, configPath, promptPath },
+        (cmd, env) => work.spawn(cmd, { cwd: folder, env }),
+      );
       // Stopped as it started: the stop did not see it, and it is given nothing.
       if (this.closed) return fails("stopped", "The node stopped.");
-      const content = [{ type: "text", text: this.input(order) }];
-      proc.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
-      await Promise.resolve(proc.stdin.end()).catch(() => {});
-      // Read so the CLI never waits on it; it may quote what was said, so it is not kept.
-      proc.stderr.pipeTo(new WritableStream()).catch(() => {});
-      const drained = new AbortController();
-      proc.exited.then(() => setTimeout(() => drained.abort(), 500));
+      proc.say(this.input(order));
+      await proc.hangUp();
       let result: StreamResult | undefined;
       let bare = false;
-      for await (const line of lines(proc.stdout, drained.signal)) {
-        for (const item of parseStreamLine(line)) {
-          // Nothing but the model: a CLI that started with a tool, or called one, is not believed.
-          if (item.kind === "setup")
-            bare = item.permissionMode === "dontAsk" && (item.tools ?? ["?"]).length === 0;
-          if (item.kind === "mcp" && item.servers.length) bare = false;
-          if (item.kind === "event" && item.event.kind === "tool_use") bare = false;
-          if (item.kind === "result") result = item.result;
-        }
+      for await (const item of proc.items) {
+        // Nothing but the model: a CLI that started with a tool, or called one, is not believed.
+        if (item.kind === "setup")
+          bare = item.permissionMode === "dontAsk" && (item.tools ?? ["?"]).length === 0;
+        if (item.kind === "mcp" && item.servers.length) bare = false;
+        if (item.kind === "event" && item.event.kind === "tool_use") bare = false;
+        if (item.kind === "result") result = item.result;
       }
       await proc.exited;
       const usage = result?.usage;
       const text = result?.ok && bare ? (result.result ?? "").trim() : "";
       if (!text) {
         if (result?.ok && !bare) this.log.error("the CLI gave a small model more than its job");
-        const refused = result?.noLogin && !this.closed ? await loginRefused(bin, env) : undefined;
+        const refused = result?.noLogin && !this.closed ? await engine.refused() : undefined;
         return {
           ...fails(
             refused?.code ?? "cli_error",
-            refused?.message ?? "Claude Code could not do it.",
+            refused?.message ?? `${engine.name} could not do it.`,
           ),
           ...(usage ? { usage } : {}),
         };

@@ -110,6 +110,8 @@ const SINCE_ARGS: [string, Partial<Record<ToolName, readonly string[]>>][] = [
   [WORK_STANDING, STANDING_ARGS],
   [READ_ONLY_QUIET, READ_ONLY_ARGS],
 ];
+/** A tool as the devpit MCP offers it. */
+export type OfferedTool = { name: string; description: string; inputSchema: unknown };
 
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
 export function processTools(

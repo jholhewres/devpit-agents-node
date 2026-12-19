@@ -14,28 +14,19 @@ import {
 } from "@devpit/protocol";
 import type { AllowList } from "./allowlist.ts";
 import { digestOf } from "./approvals.ts";
-import { loginRefused } from "./claude/login-refused.ts";
-import { claudeMissing } from "./claude/missing.ts";
-import {
-  agentRunArgs,
-  agentRunInput,
-  agentRunPrompt,
-  nanobotAgain,
-  nanobotArgs,
-  nanobotInput,
-  nanobotPrompt,
-  readOutcome,
-} from "./claude/nanobot.ts";
-import {
-  type ClaudeLogin,
-  type ClaudeProfiles,
-  loginFor,
-  ProfileUnavailable,
-} from "./claude/profiles.ts";
+import { ClaudeEngine } from "./claude/engine.ts";
+import type { ClaudeProfiles } from "./claude/profiles.ts";
 import type { CliServers } from "./claude/servers.ts";
-import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import type { Clock } from "./clock.ts";
+import {
+  CliMissing,
+  type Engine,
+  type EngineLaunch,
+  type EngineLogin,
+  ProfileUnavailable,
+  type StreamResult,
+} from "./engine.ts";
 import { writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -44,6 +35,14 @@ import { prepareMcp } from "./mcp/launch.ts";
 import type { McpServer } from "./mcp/server.ts";
 import { missionFiles } from "./mission-files.ts";
 import type { NanobotOperations } from "./nanobot-operations.ts";
+import {
+  agentRunInput,
+  agentRunPrompt,
+  nanobotAgain,
+  nanobotInput,
+  nanobotPrompt,
+  readOutcome,
+} from "./nanobot-prompts.ts";
 import type { DevpitNode } from "./node.ts";
 import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
@@ -52,7 +51,6 @@ import type { SecretStore } from "./secrets.ts";
 import { refusedRead } from "./sessions/mcp-reads.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
-import { headlessEnv } from "./turns.ts";
 import { Given, plainText, textsIn } from "./web/links.ts";
 
 const MAX_WAITING = 20;
@@ -81,6 +79,8 @@ export type NanobotsOptions = {
   /** Where each run keeps its files while it runs: the node's alone. */
   runDir: string;
   claudeBin: () => string | undefined;
+  /** What runs them; Claude Code at `claudeBin` when not given. */
+  engine?: Engine;
   /** The tools an order may bring; without it, such an order is refused. */
   tools?: RunTools;
   /** Without it, a run as its agent is refused (`no_agent_runs`). */
@@ -154,12 +154,21 @@ export class Nanobots {
   private readonly runs = new Map<string, Run>();
   private readonly ended = new Map<string, { at: number; message: NanobotDone }>();
   private readonly log: Logger;
+  private readonly engine: Engine;
   private closed = false;
   /** The CLI here showed that it has no web search the node can hold to a limit. */
   private searchless = false;
 
   constructor(private readonly options: NanobotsOptions) {
     this.log = options.logger ?? silentLogger;
+    this.engine =
+      options.engine ??
+      new ClaudeEngine({
+        bin: options.claudeBin,
+        env: () => options.env,
+        profiles: options.agents?.profiles,
+        cliServers: options.agents?.cliServers,
+      });
     options.node.on("nanobot.start", (order) => this.start(order));
     options.node.on("nanobot.cancel", (m) => this.cancel(m.runId));
   }
@@ -300,7 +309,8 @@ export class Nanobots {
           : await this.reason(run, work, dir);
       }
     } catch (error) {
-      if (error instanceof RunRefused) ended = fails(error.code, error.message);
+      if (error instanceof RunRefused || error instanceof CliMissing)
+        ended = fails(error.code, error.message);
       else if (order.operation) ended = fails("operation_failed", "The operation failed.");
       else {
         this.log.error("nanobot failed", { runId: order.runId, error: (error as Error).message });
@@ -344,8 +354,7 @@ export class Nanobots {
   /** Asks for the outcome, and once more when it could not be used. */
   private async reason(run: Run, work: Work, dir: string): Promise<Ended> {
     const { order } = run;
-    const bin = this.options.claudeBin();
-    if (!bin) return fails("cli_missing", claudeMissing());
+    if (!this.engine.installed()) return fails("cli_missing", this.engine.missing());
     const { tools } = run;
     if (tools) {
       if (!this.options.tools)
@@ -354,11 +363,11 @@ export class Nanobots {
     }
     const folder = join(dir, "empty");
     await mkdir(folder, { mode: 0o500 });
-    const mcpPath = join(dir, "mcp.json");
+    const configPath = join(dir, "mcp.json");
     const promptPath = join(dir, "prompt");
     const settingsPath = join(dir, "settings.json");
     const given = tools && this.options.tools ? cliFiles(tools, this.options.tools) : undefined;
-    await writePrivateFile(mcpPath, JSON.stringify({ mcpServers: given?.servers ?? {} }));
+    await writePrivateFile(configPath, JSON.stringify({ mcpServers: given?.servers ?? {} }));
     if (given) await writePrivateFile(settingsPath, JSON.stringify(given.settings));
     const told = tools && {
       names: tools.names,
@@ -366,13 +375,13 @@ export class Nanobots {
       today: new Date(this.options.clock.now()).toLocaleDateString("sv"),
     };
     await writePrivateFile(promptPath, nanobotPrompt(order, told));
-    const cmd = nanobotArgs({
-      bin,
+    const launch: EngineLaunch = {
+      kind: "bare",
       model: order.model ?? "",
-      mcpPath,
+      configPath,
       promptPath,
-      ...(tools ? { tools: { names: tools.names, settingsPath } } : {}),
-    });
+      ...(tools ? { tools: tools.names, settingsPath } : {}),
+    };
     let taken = 0;
     const reading = {
       link: (address: string) => (tools ? tools.link(address) : run.given?.get(address)),
@@ -404,10 +413,10 @@ export class Nanobots {
     };
     for (; attempt < 2 && !outcome && !run.stopped; attempt++) {
       const text = tools ? "Do the job now." : nanobotInput(order, wrong);
-      const result = await this.ask(run, work, cmd, folder, text, judge, shapeOf(tools));
+      const result = await this.ask(run, work, launch, folder, text, judge, shapeOf(tools));
       if (result?.usage) usage = plus(usage, result.usage);
       // What the CLI says of it may quote what it was given.
-      if (!run.stopped && !result?.ok) return { ...(await this.unanswered(result, bin)), usage };
+      if (!run.stopped && !result?.ok) return { ...(await this.unanswered(result)), usage };
       if (tools) break;
     }
     if (run.stopped) return { ...stoppedAs(run.stopped), usage };
@@ -429,8 +438,7 @@ export class Nanobots {
     const { order } = run;
     const deps = this.options.agents;
     if (!deps) return fails("no_agent_runs", AGENT_RUNS_OFF);
-    const bin = this.options.claudeBin();
-    if (!bin) return fails("cli_missing", claudeMissing());
+    if (!this.engine.installed()) return fails("cli_missing", this.engine.missing());
     const { mission } = agent;
     const profile = { ...agent.mcp, loadCliServers: false };
     let files = "";
@@ -464,10 +472,10 @@ export class Nanobots {
       today: new Date(this.options.clock.now()).toLocaleDateString("sv"),
     };
     let prepared: Awaited<ReturnType<typeof prepareMcp>>;
-    let login: ClaudeLogin;
+    let login: EngineLogin;
     let remote = new Map<string, string>();
     try {
-      login = await loginFor(agent.cliProfiles, { ...deps, env: this.options.env });
+      login = await this.engine.login(agent.cliProfiles);
       if (own.length) {
         remote = (await login.cliServers?.addresses?.(own)) ?? remote;
         if (run.stopped) return stoppedAs(run.stopped);
@@ -523,16 +531,17 @@ export class Nanobots {
       // The devpit MCP has no tools here and the connection relay only permits reads.
       const connections = (agent.connections ?? []).map((s) => s.name);
       const whole = mission ? [DEVPIT_MCP_NAME, ...connections] : servers;
-      const cmd = agentRunArgs({
-        bin,
+      const launch: EngineLaunch = {
+        kind: "agent_run",
+        env: login.env,
         model: order.model ?? "",
         configPath,
         promptPath,
         servers: whole,
-        exactTools: mission?.tools,
+        ...(mission ? { exactTools: mission.tools } : {}),
         builtIn,
         ...(given ? { settingsPath } : {}),
-      });
+      };
       const reading = {
         link: (address: string) => (tools ? tools.link(address) : run.given?.get(address)),
         web: tools !== undefined,
@@ -572,10 +581,10 @@ export class Nanobots {
         open: true,
       };
       const input = agentRunInput(mission, files);
-      const result = await this.ask(run, work, cmd, folder, input, judge, shape, login.env);
+      const result = await this.ask(run, work, launch, folder, input, judge, shape);
       if (result?.usage) usage = result.usage;
       if (run.stopped) return { ...stoppedAs(run.stopped), usage };
-      if (!result?.ok) return { ...(await this.unanswered(result, bin, login.env)), usage };
+      if (!result?.ok) return { ...(await this.unanswered(result, login.env)), usage };
       if (outcome) return { status: "ok", outcome, usage };
       return {
         ...fails("bad_outcome", `The NanoBot's answer could not be used: ${wrong}.`),
@@ -616,11 +625,10 @@ export class Nanobots {
   /** Why the CLI gave no answer. What it says of it may quote what it was given, so it is not told. */
   private async unanswered(
     result: StreamResult | undefined,
-    bin: string,
-    env = this.options.env,
+    env?: Record<string, string | undefined>,
   ): Promise<Ended> {
-    if (!result?.noLogin) return fails("cli_error", "Claude Code could not answer.");
-    const { code, message } = await loginRefused(bin, headlessEnv(env));
+    if (!result?.noLogin) return fails("cli_error", `${this.engine.name} could not answer.`);
+    const { code, message } = await this.engine.refused(env);
     return fails(code, message);
   }
 
@@ -631,36 +639,21 @@ export class Nanobots {
   private async ask(
     run: Run,
     work: Work,
-    cmd: string[],
+    launch: EngineLaunch,
     cwd: string,
     text: string,
     judge: (result: StreamResult) => string | undefined,
     shape: Shape,
-    env = this.options.env,
   ): Promise<StreamResult | undefined> {
     if (run.stopped) return;
     run.timing.spawning();
-    const proc = await work.spawn(cmd, {
-      cwd,
-      // No file is attached to what it reads, whatever an item names.
-      env: { ...headlessEnv(env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
-    });
-    const say = (text: string) => {
-      const content = [{ type: "text", text }];
-      proc.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
-    };
-    const hangUp = () => Promise.resolve(proc.stdin.end()).catch(() => {});
+    const proc = await this.engine.open(launch, (cmd, env) => work.spawn(cmd, { cwd, env }));
     // Stopped while it started: nothing had its processes to end yet.
     if (run.stopped) await work.stop();
-    else say(text);
+    else proc.say(text);
     const { tools } = run;
     // With tools it may be told once more, in the conversation that holds what it found.
-    if (run.stopped || !shape.open) await hangUp();
-    else await Promise.resolve(proc.stdin.flush()).catch(() => {});
-    // Read so the CLI never waits on it; it may quote the items, so it is not kept.
-    proc.stderr.pipeTo(new WritableStream()).catch(() => {});
-    const drained = new AbortController();
-    proc.exited.then(() => setTimeout(() => drained.abort(), 500));
+    if (run.stopped || !shape.open) await proc.hangUp();
     const { names, servers } = shape;
     /** What the CLI said it started with: the tools and the server it was given, each said. */
     let bare = false;
@@ -680,69 +673,67 @@ export class Nanobots {
       });
       this.stop(run, "not_isolated");
     };
-    for await (const line of lines(proc.stdout, drained.signal)) {
-      for (const item of parseStreamLine(line)) {
-        run.timing.hear(item);
-        if (item.kind === "setup") {
-          bare =
-            item.permissionMode === "dontAsk" &&
-            item.tools?.every(shape.offered ?? shape.fits) === true;
-          if (!bare) more(item.kind);
-          else if (!names.every((name) => item.tools?.includes(name)))
-            this.without(run, item.tools ?? []);
-        }
-        if (item.kind === "mcp") {
-          serverless = item.servers.every(({ name }) => servers.includes(name));
-          if (!serverless) more(item.kind);
-          if (
-            shape.required?.some(
-              (name) => !item.servers.some((s) => s.name === name && s.status === "connected"),
-            )
+    for await (const item of proc.items) {
+      run.timing.hear(item);
+      if (item.kind === "setup") {
+        bare =
+          item.permissionMode === "dontAsk" &&
+          item.tools?.every(shape.offered ?? shape.fits) === true;
+        if (!bare) more(item.kind);
+        else if (!names.every((name) => item.tools?.includes(name)))
+          this.without(run, item.tools ?? []);
+      }
+      if (item.kind === "mcp") {
+        serverless = item.servers.every(({ name }) => servers.includes(name));
+        if (!serverless) more(item.kind);
+        if (
+          shape.required?.some(
+            (name) => !item.servers.some((s) => s.name === name && s.status === "connected"),
           )
-            this.stop(run, "no_tools");
-          const devpit = item.servers.find(({ name }) => name === DEVPIT_MCP_NAME);
-          if (shape.devpit && (!devpit || devpit.status === "failed")) {
-            this.log.error("the CLI did not connect to the devpit MCP", { runId: run.order.runId });
-            this.stop(run, "no_tools");
-          }
+        )
+          this.stop(run, "no_tools");
+        const devpit = item.servers.find(({ name }) => name === DEVPIT_MCP_NAME);
+        if (shape.devpit && (!devpit || devpit.status === "failed")) {
+          this.log.error("the CLI did not connect to the devpit MCP", { runId: run.order.runId });
+          this.stop(run, "no_tools");
         }
-        if (item.kind === "spent") {
-          tools?.spend(item.id, item.tokens);
-          if (run.spent) this.spend(run, item.id, item.tokens);
-        }
-        if (run.order.agent && item.kind === "event" && item.event.kind === "text")
-          run.wrote = keepEnd(`${run.wrote ?? ""}\n\n${item.event.text}`);
-        if (item.kind === "event" && item.event.kind === "tool_use") {
-          const { name, toolUseId } = item.event;
-          if (shape.none) more(item.event.kind);
-          else if (name === CLI_SEARCH && tools) {
-            searches.add(toolUseId);
-            tools.calling(name, item.event.input, toolUseId);
-          } else if (!shape.fits(name)) outside.add(toolUseId);
-          else if (run.order.agent?.mission) {
-            run.missionCalls = (run.missionCalls ?? 0) + 1;
-            if (run.missionCalls > (run.order.limits?.calls ?? NANOBOT_LIMITS.calls))
-              this.stop(run, "no_answer");
-          } else tools?.calling(name, item.event.input);
-        }
-        if (item.kind === "found" && searches.has(item.toolUseId))
-          found.set(item.toolUseId, item.urls);
-        if (item.kind === "event" && item.event.kind === "tool_result") {
-          const { toolUseId, isError } = item.event;
-          if (outside.has(toolUseId) && !isError) more(item.event.kind);
-          // A CLI that does not ask the node before it searches keeps to no limit.
-          const asked = searches.delete(toolUseId);
-          if (asked && !tools?.searched(toolUseId, !isError, found.get(toolUseId)))
-            this.without(run, []);
-        }
-        if (item.kind === "result") {
-          // An answer from a CLI that never said what it started with.
-          if (item.result.ok && !(bare && serverless)) more(item.kind);
-          const again = item.result.ok && !run.stopped ? judge(item.result) : undefined;
-          result = { ...item.result, usage: sum(result, item.result, shape.open) };
-          if (again) say(again);
-          else if (shape.open) await hangUp();
-        }
+      }
+      if (item.kind === "spent") {
+        tools?.spend(item.id, item.tokens);
+        if (run.spent) this.spend(run, item.id, item.tokens);
+      }
+      if (run.order.agent && item.kind === "event" && item.event.kind === "text")
+        run.wrote = keepEnd(`${run.wrote ?? ""}\n\n${item.event.text}`);
+      if (item.kind === "event" && item.event.kind === "tool_use") {
+        const { name, toolUseId } = item.event;
+        if (shape.none) more(item.event.kind);
+        else if (name === CLI_SEARCH && tools) {
+          searches.add(toolUseId);
+          tools.calling(name, item.event.input, toolUseId);
+        } else if (!shape.fits(name)) outside.add(toolUseId);
+        else if (run.order.agent?.mission) {
+          run.missionCalls = (run.missionCalls ?? 0) + 1;
+          if (run.missionCalls > (run.order.limits?.calls ?? NANOBOT_LIMITS.calls))
+            this.stop(run, "no_answer");
+        } else tools?.calling(name, item.event.input);
+      }
+      if (item.kind === "found" && searches.has(item.toolUseId))
+        found.set(item.toolUseId, item.urls);
+      if (item.kind === "event" && item.event.kind === "tool_result") {
+        const { toolUseId, isError } = item.event;
+        if (outside.has(toolUseId) && !isError) more(item.event.kind);
+        // A CLI that does not ask the node before it searches keeps to no limit.
+        const asked = searches.delete(toolUseId);
+        if (asked && !tools?.searched(toolUseId, !isError, found.get(toolUseId)))
+          this.without(run, []);
+      }
+      if (item.kind === "result") {
+        // An answer from a CLI that never said what it started with.
+        if (item.result.ok && !(bare && serverless)) more(item.kind);
+        const again = item.result.ok && !run.stopped ? judge(item.result) : undefined;
+        result = { ...item.result, usage: sum(result, item.result, shape.open) };
+        if (again) proc.say(again);
+        else if (shape.open) await proc.hangUp();
       }
     }
     const code = await proc.exited;

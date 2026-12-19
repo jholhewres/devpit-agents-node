@@ -1,5 +1,6 @@
 import { cliServerName, type TurnEvent } from "@devpit/protocol";
-import { toolPrefix } from "./servers.ts";
+import type { StreamItem } from "../engine.ts";
+import { toolPrefix } from "../mcp/names.ts";
 
 const MAX_TEXT = 64_000;
 const clip = (text: string, max = MAX_TEXT) =>
@@ -24,44 +25,7 @@ const NO_LOGIN = { error: "no_credential", text: "Not logged in" };
 /** How the CLI says that it never reached its API. */
 const UNREACHABLE = /^API Error: (?:Can't reach the API server|Unable to connect|Connection error)/;
 
-export type StreamResult = {
-  ok: boolean;
-  result?: string;
-  cliSessionId?: string;
-  usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
-  /** Input read for the first time and put in the CLI's cache; not in `usage`. */
-  cachedTokens?: number;
-  /** Every token of the run, by how it was read; only for the node's own log. */
-  tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number };
-  errorMessage?: string;
-  /** Why the node stopped the CLI, when it did: the cloud says it in the operator's language. */
-  errorCode?: "cli_not_isolated" | "cli_extra_mcp" | "cli_no_devpit_mcp";
-  /** The CLI found no conversation with the id it was asked to resume. */
-  conversationMissing?: boolean;
-  /** Tools it called that nothing let it run. */
-  denied?: string[];
-  /** The CLI had no login to answer with. */
-  noLogin?: boolean;
-  /** Its API could not be reached at all: the network, not an answer. */
-  unreachable?: boolean;
-};
-
 type InitEvent = Extract<TurnEvent, { kind: "init" }>;
-
-export type StreamItem =
-  | { kind: "event"; event: TurnEvent }
-  | { kind: "result"; result: StreamResult }
-  | { kind: "mcp"; servers: { name: string; status: string }[] }
-  /**
-   * What one message of the model's took: what it read for the first time and what
-   * it wrote, not what it read again. `context` is all it was given, read again or not.
-   * Told again, by the same id, with each part of it.
-   */
-  | { kind: "spent"; id: string; tokens: number; context?: number }
-  /** The addresses that a search of the CLI's own found, before its `tool_result`. */
-  | { kind: "found"; toolUseId: string; urls: string[] }
-  /** What the CLI says it started with: its tools and permission mode. */
-  | { kind: "setup"; tools?: string[]; permissionMode?: string };
 
 function obj(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
