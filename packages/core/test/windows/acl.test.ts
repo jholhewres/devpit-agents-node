@@ -123,11 +123,11 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
     mkdirSync(home);
     icacls(home, "/grant", "*S-1-5-32-545:(OI)(CI)M");
     mkdirSync(`${home}\\agents`);
-    expect(privateDir(home)).rejects.toThrow("other accounts");
+    await expect(privateDir(home)).rejects.toThrow("other accounts");
     // Nor on the next try, nor empty: what is put there meanwhile would stay.
-    expect(privateDir(home)).rejects.toThrow("other accounts");
+    await expect(privateDir(home)).rejects.toThrow("other accounts");
     rmSync(`${home}\\agents`, { recursive: true });
-    expect(privateDir(home)).rejects.toThrow("other accounts");
+    await expect(privateDir(home)).rejects.toThrow("other accounts");
     expect(othersMay(home).change).toBe(true);
   });
 
@@ -139,8 +139,8 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
     mkdirSync(shared);
     icacls(shared, "/grant", "*S-1-5-32-545:(AD)");
     symlinkSync(own, `${shared}\\profile`, "junction");
-    expect(ownProfile(`${shared}\\profile`)).rejects.toThrow("other accounts");
-    expect(privateDir(`${shared}\\profile`)).rejects.toThrow("other accounts");
+    await expect(ownProfile(`${shared}\\profile`)).rejects.toThrow("other accounts");
+    await expect(privateDir(`${shared}\\profile`)).rejects.toThrow("other accounts");
     const run = (line: string) =>
       spawnSync("cmd.exe", ["/d", "/c", line], {
         encoding: "utf8",
@@ -150,8 +150,17 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
     expect(volume).toStartWith("\\\\?\\Volume{");
     run(`mklink /J ${shared}\\volume ${volume}${own.slice(3)}`);
     expect(existsSync(`${shared}\\volume`)).toBe(true);
-    expect(ownProfile(`${shared}\\volume`)).rejects.toThrow("other accounts");
+    await expect(ownProfile(`${shared}\\volume`)).rejects.toThrow("other accounts");
     expect(await ownProfile(own)).toBe(true);
+    // One that leads to a folder beside it, and one to the drive itself.
+    mkdirSync(`${shared}\\beside`);
+    expect(await ownProfile(`${shared}\\beside`)).toBe(true);
+    run(`mklink /J ${shared}\\sibling ${volume}${shared.slice(3)}\\beside`);
+    run(`mklink /J ${shared}\\drive ${volume}`);
+    for (const name of ["sibling", "drive"]) {
+      expect(existsSync(`${shared}\\${name}`), name).toBe(true);
+      await expect(ownProfile(`${shared}\\${name}`), name).rejects.toThrow("other accounts");
+    }
   });
 
   test("abuse case: a secret others could read is closed and told; one they can change is refused", async () => {
@@ -163,15 +172,15 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
     expect(told).toEqual([file]);
     expect(othersMay(file).any).toBe(false);
     icacls(file, "/grant", "*S-1-5-32-545:M");
-    expect(readJson(file)).rejects.toThrow("other accounts");
+    await expect(readJson(file)).rejects.toThrow("other accounts");
     symlinkSync(`${BASE}\\out`, `${BASE}\\led`, "junction");
-    expect(readJson(`${BASE}\\led`)).rejects.toThrow("link");
+    await expect(readJson(`${BASE}\\led`)).rejects.toThrow("link");
     expect(await readJson(`${BASE}\\nothing.json`)).toBeUndefined();
   });
 
   test("abuse case: nothing private is kept where others may change the way to it", async () => {
     for (const dir of [`${BASE}\\out\\home`, `${BASE}\\led\\home`, "C:\\dpn-acl-none\\home"]) {
-      expect(privateDir(dir), dir).rejects.toThrow("other accounts");
+      await expect(privateDir(dir), dir).rejects.toThrow("other accounts");
       expect(existsSync(dir)).toBe(false);
     }
   });
@@ -184,10 +193,10 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
     writeFileSync(`${profile}\\skills\\one`, "x");
     expect(await ownProfile(profile)).toBe(true);
     icacls(`${profile}\\skills\\one`, "/grant", "*S-1-5-32-545:M");
-    expect(ownProfile(profile)).rejects.toThrow("other accounts");
-    expect(ownEntry(`${profile}\\skills\\one`)).rejects.toThrow("other accounts");
+    await expect(ownProfile(profile)).rejects.toThrow("other accounts");
+    await expect(ownEntry(`${profile}\\skills\\one`)).rejects.toThrow("other accounts");
     await ownEntry(`${profile}\\settings.json`);
-    expect(ownProfile(`${BASE}\\out\\profile`)).rejects.toThrow("other accounts");
+    await expect(ownProfile(`${BASE}\\out\\profile`)).rejects.toThrow("other accounts");
   });
 
   test("the operator's own Claude Code folder is taken as it is", async () => {

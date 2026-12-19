@@ -144,7 +144,7 @@ async function windowsPrivateDir(dir: string): Promise<string> {
   // Closing it now would not take back what others put there, nor what they put meanwhile.
   if (others.change)
     throw new Error(
-      `${real} can be changed by other accounts; refusing to keep private files in it. Use a folder that does not exist yet.`,
+      `${real} can be changed by other accounts; refusing to keep private files in it. Use a new folder inside your own user folder.`,
     );
   if (others.any) lockDown(real, true);
   return real;

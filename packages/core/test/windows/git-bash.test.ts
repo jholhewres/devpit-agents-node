@@ -78,6 +78,6 @@ describe.skipIf(!windows)("Git for Windows", () => {
     ])
       expect(programPath(name, { PATH: `.;;src;${SYSTEM}` }), name).toBeUndefined();
     expect(programPath("whoami", { Path: `.;"${SYSTEM}\\"` })).toBe(`${SYSTEM}\\whoami.exe`);
-    expect(exec(["only-here"], { cwd: back(at.work) })).rejects.toThrow("not found");
+    await expect(exec(["only-here"], { cwd: back(at.work) })).rejects.toThrow("not found");
   });
 });
