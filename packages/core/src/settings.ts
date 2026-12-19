@@ -17,7 +17,12 @@ type Stored = z.infer<typeof stored>;
 /** What is set or found on the node only, and shown on the web. */
 export type LocalReport = Pick<
   NodeSettings,
-  "terminalInput" | "permissions" | "assistantAnswers" | "checks" | "nanobotOperations"
+  | "terminalInput"
+  | "permissions"
+  | "assistantAnswers"
+  | "assistantLevel"
+  | "checks"
+  | "nanobotOperations"
 >;
 
 /** The node's own settings, with a version the cloud tells the newer by. */

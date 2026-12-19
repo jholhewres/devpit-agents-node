@@ -5,12 +5,23 @@ import {
   PermissionError,
   PermissionPolicy,
 } from "@devpit/node-core";
-import { permissionLevel } from "@devpit/protocol";
+import { type AssistantLevel, permissionLevel } from "@devpit/protocol";
 import type { Command } from "../context.ts";
+import { answersLevel } from "../local-settings.ts";
 
 const LEVELS = permissionLevel.options.join(" | ");
-const USAGE = `Usage: devpit-node permissions [show | default LEVEL | ceiling LEVEL | assistant-answers [allow|deny]]
+const USAGE = `Usage: devpit-node permissions [show | default LEVEL | ceiling LEVEL | assistant-answers [deny|reads|chat]]
 Levels, lowest first: ${LEVELS}`;
+
+/** What each level means, its risk included, in plain words. */
+const ANSWERS: Record<AssistantLevel, string> = {
+  deny: "Only you answer permission prompts: the Assistant's answers are refused.",
+  reads:
+    "The Assistant may answer permission prompts for you in sessions of its chains: no to any, and yes only to commands that read files in the session's folder (not git). Everything else still comes to you.",
+  chat: `The Assistant may also approve what you say yes to in the chat, after the prompt showed: a file read outside the session's folder, an edit in it, tests, a commit, and the plain commands this node knows. Each yes is for one prompt.
+The risk: this computer cannot see your chat. It takes devpit Agents' word that you said yes, and a test or a commit runs code the session may have written.
+Pushes, pull requests, deploys, production, deletions, root, secrets and any command the node does not know still come to you.`,
+};
 
 export const permissionsCommand: Command = async (args, ctx) => {
   const [action, value, ...rest] = args;
@@ -20,20 +31,17 @@ export const permissionsCommand: Command = async (args, ctx) => {
   if (action === undefined || action === "show") {
     ctx.out(`default  ${current.default} (${CLI_MODE[current.default]})`);
     ctx.out(`ceiling  ${current.ceiling} (${CLI_MODE[current.ceiling]})`);
-    ctx.out(`assistant-answers  ${(await answers.allowed()) ? "allow" : "deny"}`);
+    ctx.out(`assistant-answers  ${await answers.level()}`);
     return 0;
   }
   if (action === "assistant-answers") {
-    if (rest.length || (value !== undefined && value !== "allow" && value !== "deny")) {
+    const level = value === undefined ? undefined : answersLevel(value);
+    if (rest.length || (value !== undefined && !level)) {
       ctx.err(USAGE);
       return 2;
     }
-    if (value) await answers.set(value === "allow");
-    ctx.out(
-      (await answers.allowed())
-        ? "The Assistant may answer permission prompts for you in sessions of its chains: yes or no, and yes only to reads (not git) and edits in the session's folder, outside tool and agent config (.git/, .claude/, CLAUDE.md, AGENTS.md). Tests, commits and everything else still come to you."
-        : "Only you answer permission prompts: the Assistant's answers are refused.",
-    );
+    if (level) await answers.set(level);
+    ctx.out(ANSWERS[await answers.level()]);
     return 0;
   }
   const level = permissionLevel.safeParse(value);

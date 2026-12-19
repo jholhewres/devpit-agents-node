@@ -1,4 +1,9 @@
-import { type PermissionLevel, permissionLevel } from "@devpit/protocol";
+import {
+  type AssistantLevel,
+  assistantLevel,
+  type PermissionLevel,
+  permissionLevel,
+} from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
 import { above } from "./levels.ts";
@@ -90,23 +95,26 @@ export function permissionModes(help: string): string[] {
   return modes.length ? modes : ["acceptEdits"];
 }
 
-const consent = z.object({ allowed: z.boolean() });
+/** `allowed` is what a node from before the levels reads: for it, plain reads. */
+const consent = z.object({ allowed: z.boolean(), level: assistantLevel.optional() });
 
 /**
- * The operator's consent, on the node only, to the Assistant answering
- * permission prompts on their behalf (`devpit-node permissions
- * assistant-answers allow|deny`). Off unless the file says so.
+ * How far the operator lets the Assistant approve permission prompts for them,
+ * set on the node only (`devpit-node permissions assistant-answers`): nothing,
+ * plain reads, or also what they say yes to in the chat. Nothing unless the
+ * file says so.
  */
 export class AssistantAnswers {
   constructor(private readonly path: string) {}
 
   /** Read on every answer, so `deny` applies at once. */
-  async allowed(): Promise<boolean> {
+  async level(): Promise<AssistantLevel> {
     const parsed = consent.safeParse(await readJson(this.path).catch(() => undefined));
-    return parsed.success && parsed.data.allowed;
+    return parsed.success && parsed.data.allowed ? (parsed.data.level ?? "reads") : "deny";
   }
 
-  async set(allowed: boolean): Promise<void> {
-    await writePrivateFile(this.path, `${JSON.stringify({ allowed }, null, 2)}\n`);
+  async set(level: AssistantLevel): Promise<void> {
+    const kept = { allowed: level !== "deny", level };
+    await writePrivateFile(this.path, `${JSON.stringify(kept, null, 2)}\n`);
   }
 }

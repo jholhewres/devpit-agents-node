@@ -175,7 +175,7 @@ describe("the local screen", () => {
     expect(await set("folders.add", work)).toEqual({ ok: true });
     expect(await set("permissions.ceiling", "auto")).toEqual({ ok: true });
     expect(await set("permissions.default", "ask")).toEqual({ ok: true });
-    expect(await set("assistant-answers", "allow")).toEqual({ ok: true });
+    expect(await set("assistant-answers", "chat")).toEqual({ ok: true });
     expect(await set("terminal-input", "allow")).toEqual({ ok: true });
     expect(await set("setting-sources", "user")).toEqual({ ok: true });
     expect(await set("mcp.cli-servers", "allow")).toEqual({ ok: true });
@@ -187,7 +187,7 @@ describe("the local screen", () => {
       folders: [work],
       "permissions.ceiling": "auto",
       "permissions.default": "ask",
-      "assistant-answers": true,
+      "assistant-answers": "chat",
       "terminal-input": true,
       "setting-sources": "user",
       "mcp.cli-servers": true,
@@ -528,7 +528,7 @@ describe("the local screen", () => {
     expect(lines).toEqual([]);
     expect(await set("assistant-answers", "allow")).toMatchObject({ ok: true });
     await new ChoiceLog(ctx, logger).look();
-    expect(lines.join("\n")).toMatch(/choice="?assistant-answers"? .*true/);
+    expect(lines.join("\n")).toMatch(/choice="?assistant-answers"? .*reads/);
     // One file the node refuses hides no other choice.
     lines.length = 0;
     await set("mcp.cli-servers", "allow");

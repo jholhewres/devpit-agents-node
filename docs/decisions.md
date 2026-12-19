@@ -1899,3 +1899,15 @@ ADRs in `docs/adr/`. Newest last.
   leaves that session alone. It is kept with the session, so the next node knows it.
   A stop, the operator and the limit on sessions still close it. A cloud that does
   not know the field drops it, and sessions close as before.
+
+- **2026-12-19 — The Assistant approves what the operator says yes to in the chat.**
+  Three levels, set on the node: `deny`, `reads`, `chat` (ADR-0003, amendment of the
+  same day). The file keeps `allowed` beside `level`, so an older node put back reads
+  `chat` as plain reads. What may is a list: a line that joins commands, a script and
+  an interpreter go to the operator, since a name does not say what they do. The time
+  of the operator's message comes as an age, not a date, since the two clocks may
+  differ, beside the age of the prompt, which no delay on the way can pass.
+  The security pass before the commit found test arguments, skipped words of `grep`
+  and `cat`, git above the folder and a file swapped while the prompt waited; each
+  is closed and kept as a test. A cloud that does not send it gets plain
+  reads, as before.

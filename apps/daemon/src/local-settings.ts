@@ -20,7 +20,14 @@ import {
   sourceChoice,
   TerminalInputConsent,
 } from "@devpit/node-core";
-import { type Limits, limits, type PermissionLevel, permissionLevel } from "@devpit/protocol";
+import {
+  type AssistantLevel,
+  assistantLevel,
+  type Limits,
+  limits,
+  type PermissionLevel,
+  permissionLevel,
+} from "@devpit/protocol";
 import type { CommandContext } from "./context.ts";
 import { sayExposed } from "./exposed.ts";
 
@@ -32,7 +39,7 @@ export type LocalSettings = {
   folders: string[];
   "permissions.default": PermissionLevel;
   "permissions.ceiling": PermissionLevel;
-  "assistant-answers": boolean;
+  "assistant-answers": AssistantLevel;
   "terminal-input": boolean;
   "setting-sources": "user" | "all";
   /** Claude Code's config dir; null is its own default. */
@@ -64,7 +71,7 @@ export const READERS: {
     (await new PermissionPolicy(paths.permissions).get()).default,
   "permissions.ceiling": async ({ paths }) =>
     (await new PermissionPolicy(paths.permissions).get()).ceiling,
-  "assistant-answers": ({ paths }) => new AssistantAnswers(paths.assistantAnswers).allowed(),
+  "assistant-answers": ({ paths }) => new AssistantAnswers(paths.assistantAnswers).level(),
   "terminal-input": ({ paths }) => new TerminalInputConsent(paths.terminal).allowed(),
   "setting-sources": ({ paths }) => new SettingSources(paths.sources).get(),
   "claude-profile": async ({ paths }) => (await loadConfig(paths.config)).claudeConfigDir ?? null,
@@ -98,6 +105,10 @@ export async function profileProblem({ env }: CommandContext): Promise<string | 
 export type Changed = { ok: true; note?: string } | { ok: false; reason: string };
 
 const no = (reason: string): Changed => ({ ok: false, reason });
+
+/** How far the Assistant may approve; `allow` is what plain reads were called before. */
+export const answersLevel = (value: string): AssistantLevel | undefined =>
+  value === "allow" ? "reads" : assistantLevel.safeParse(value).data;
 
 /** `allow` or `deny`, as the node's other commands say it. */
 async function consent(value: string, set: (allowed: boolean) => Promise<void>): Promise<Changed> {
@@ -163,8 +174,12 @@ const CHANGES: Record<string, Change> = {
       ...(lowers ? { note: `The default is ${level.data} too, as it cannot go past it.` } : {}),
     };
   },
-  "assistant-answers": ({ paths }, value) =>
-    consent(value, (allowed) => new AssistantAnswers(paths.assistantAnswers).set(allowed)),
+  "assistant-answers": async ({ paths }, value) => {
+    const level = answersLevel(value);
+    if (!level) return no(`The value is one of ${assistantLevel.options.join(", ")}.`);
+    await new AssistantAnswers(paths.assistantAnswers).set(level);
+    return { ok: true };
+  },
   "terminal-input": ({ paths }, value) =>
     consent(value, (allowed) => new TerminalInputConsent(paths.terminal).set(allowed)),
   "setting-sources": async ({ paths }, value) => {

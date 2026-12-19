@@ -154,7 +154,7 @@ const EN = {
   folders: ["Allowed folders", "Agents open sessions only inside these.", "/home/you/project"],
   "permissions.ceiling": ["Permission ceiling", "The most a session may do without asking. A request above it is refused."],
   "permissions.default": ["Default permission", "For sessions that name no level."],
-  "assistant-answers": ["Assistant answers for you", "It may approve plain reads and say no. Everything else still asks you."],
+  "assistant-answers": ["Assistant answers for you", "With your yes in the chat, this computer takes devpit Agents' word that you gave it: it cannot see your chat. Pushes, deploys, production, deletions and root always ask you.", { deny: "Nothing", reads: "Plain reads", chat: "Also what I approve in the chat" }],
   "terminal-input": ["Typing from the web", "The web may type in live terminals."],
   "claude-profile": ["Claude Code profile", "The folder of the Claude Code login agents use. Applies when the node starts again.", "/home/you/.claude-work"],
   "setting-sources": ["Claude Code settings", "Which settings files sessions load.", { user: "Yours only", all: "Yours and the folder's" }],
@@ -198,7 +198,7 @@ const PT = {
   folders: ["Pastas permitidas", "Os agentes só abrem sessões dentro delas.", "/home/voce/projeto"],
   "permissions.ceiling": ["Teto de permissão", "O máximo que uma sessão pode fazer sem perguntar. Um pedido acima disso é recusado."],
   "permissions.default": ["Permissão padrão", "Para sessões que não dizem o nível."],
-  "assistant-answers": ["Assistente responde por você", "Ele pode aprovar leituras simples e dizer não. O resto continua vindo para você."],
+  "assistant-answers": ["Assistente responde por você", "Com o seu sim no chat, este computador confia na palavra do devpit Agents de que você autorizou: ele não vê o seu chat. Push, deploy, produção, apagar e root sempre perguntam a você.", { deny: "Nada", reads: "Leituras simples", chat: "Também o que eu autorizar no chat" }],
   "terminal-input": ["Digitação pela web", "A web pode digitar nos terminais ao vivo."],
   "claude-profile": ["Perfil do Claude Code", "A pasta do login do Claude Code que os agentes usam. Vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
   "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração as sessões carregam.", { user: "Só as suas", all: "As suas e as da pasta" }],
@@ -269,7 +269,7 @@ async function act(path, body, done) {
 const set = (key, value) => act("/api/settings", { key, value });
 
 const LEVELS = ["read-only", "ask", "default", "auto", "full"];
-const FLAGS = ["assistant-answers", "terminal-input", "mcp.cli-servers"];
+const FLAGS = ["terminal-input", "mcp.cli-servers"];
 const LISTS = { folders: true, "mcp.origins": true, "mcp.commands": false, secrets: null };
 const ORDER = ["folders", "permissions.ceiling", "permissions.default", "assistant-answers", "terminal-input",
   "claude-profile", "setting-sources", "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets",
@@ -293,7 +293,7 @@ function row(key, value) {
     made.append(box, note);
   } else if (key.startsWith("permissions.")) {
     made.append(pick(id, value, LEVELS.map((l) => [l, l]), (v) => set(key, v)), note);
-  } else if (key === "setting-sources") {
+  } else if (key === "setting-sources" || key === "assistant-answers") {
     made.append(pick(id, value, Object.entries(extra), (v) => set(key, v)), note);
   } else if (key.startsWith("limits.")) {
     const max = key === "limits.extractions" ? 8 : 64;

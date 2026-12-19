@@ -54,7 +54,7 @@ Commands:
   permissions [show|default LEVEL|ceiling LEVEL]
                                      How far sessions may act without asking: read-only,
                                      ask, default, auto or full (both default until changed)
-  permissions assistant-answers [allow|deny]
+  permissions assistant-answers [deny|reads|chat]
                                      Whether the Assistant may answer permission prompts
                                      for you (deny by default)
   approvals [show|trust-key KEY...]  The key your approvals are signed with; trust-key

@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import {
   type AskAction,
   type AskRequest,
+  type AssistantLevel,
   DEVPIT_MCP_NAME,
   type PermissionLevel,
   PROTOCOL_MAJOR,
@@ -348,6 +349,8 @@ type Live = {
     withheld?: Withheld | undefined;
     /** It fits more than one call that waits. */
     unclear?: boolean;
+    /** Since when what it tells is what it tells now. */
+    toldAt: number;
   };
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
@@ -405,7 +408,7 @@ export type SessionsOptions = {
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
   permissions: PermissionPolicy;
   /** The operator's consent to the Assistant answering prompts for them; without it, never. */
-  assistantAnswers?: { allowed(): Promise<boolean> };
+  assistantAnswers?: { level(): Promise<AssistantLevel> };
   /** Which of the CLI's own settings sessions load; without it, only the operator's (`user`). */
   sources?: { get(): Promise<SourceChoice> };
   /** Runs `claude --help` for the permission modes the CLI offers. */
@@ -1922,7 +1925,8 @@ export class Sessions {
         // The open dialog was read from an older one, and may be this one's.
         if (s.ask?.batched && (!request || shape(request.tool) !== "read")) {
           const { id, options, parsed, seen } = s.ask;
-          s.ask = { id, options, parsed, seen, reading: unboundReading(parsed, this.maskOf(s)) };
+          const reading = unboundReading(parsed, this.maskOf(s));
+          s.ask = { id, options, parsed, seen, reading, toldAt: Date.now() };
           this.state(s, s.state, "prompt_read", parsed.question);
         }
         if (!request) return;
@@ -2160,6 +2164,7 @@ export class Sessions {
       parsed,
       reading: unboundReading(parsed, this.maskOf(s)),
       seen: s.requests.last,
+      toldAt: now,
     };
     this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
@@ -2211,7 +2216,9 @@ export class Sessions {
         sessionId: s.start.sessionId,
       });
     }
-    Object.assign(ask, taken, { call, withheld, seen: s.requests.last });
+    // Nor on their word, when any of it was left out.
+    if (!call || call.cut?.length || withheld) taken.reading.onWord = false;
+    Object.assign(ask, taken, { call, withheld, seen: s.requests.last, toldAt: Date.now() });
     return true;
   }
 
@@ -2231,6 +2238,7 @@ export class Sessions {
    */
   async answer(m: SessionAnswer): Promise<void> {
     const agent = m.by.kind === "agent";
+    const cameAt = Date.now();
     const who = {
       sessionId: m.sessionId,
       askId: m.askId,
@@ -2265,8 +2273,11 @@ export class Sessions {
     const action = ask.reading.action;
     if (!option)
       return refuse("choice_not_offered", "That prompt does not offer this answer.", action);
+    let onWord = false;
     if (agent) {
-      const why = await this.agentRefusal(s, ask, m);
+      const level = (await this.options.assistantAnswers?.level()) ?? "deny";
+      onWord = level === "chat" && m.basis?.kind === "chat";
+      const why = this.agentRefusal(s, ask, m, level, cameAt);
       if (why) return refuse("needs_operator", why, action);
     }
     if (option.grants && above(option.grants, (await this.options.permissions.get()).ceiling))
@@ -2283,7 +2294,10 @@ export class Sessions {
     this.attend(s, 10_000);
     s.requests.closeBefore(at);
     // One answer at a time, after any typing in progress.
-    const chosen = this.choose(s, ask, option.index, agent && m.choice !== "no");
+    const chosen = this.choose(s, ask, option.index, {
+      agent: agent && m.choice !== "no",
+      onWord,
+    });
     s.typing = chosen.then(
       () => undefined,
       () => undefined,
@@ -2324,20 +2338,34 @@ export class Sessions {
    * Why the node leaves an agent's answer to the operator, if it does: the
    * operator has not allowed it here, the session is not of an Assistant chain,
    * it would switch the mode, or a `yes` would allow more than the node lets an
-   * agent approve (`classifyRequest`). A `no` is taken whatever the action.
+   * agent approve (`classifyRequest`), by itself or on a message the operator
+   * wrote after the prompt showed. A `no` is taken whatever the action.
    */
-  private async agentRefusal(
+  private agentRefusal(
     s: Live,
     ask: NonNullable<Live["ask"]>,
     m: SessionAnswer,
-  ): Promise<string | undefined> {
-    if (!(await this.options.assistantAnswers?.allowed()))
+    level: AssistantLevel,
+    cameAt: number,
+  ): string | undefined {
+    if (level === "deny")
       return "The operator has not allowed the Assistant to answer permission prompts on this node.";
     if (s.start.chain !== "assistant")
       return "This session is not in a chain the Assistant started: the operator answers it.";
     if (m.choice === "yes_auto") return "Only the operator switches a session's mode.";
     if (m.choice === "no") return undefined;
     if (s.requests.approvable(ask.parsed, ask, folderOf(s))) return undefined;
+    if (level === "chat" && s.requests.onWord(ask.parsed, ask, folderOf(s))) {
+      const { kind: basis, agoMs, askAgoMs } = m.basis ?? {};
+      // By the cloud's clock, which no delay on the way here changes, and by this node's.
+      const after =
+        agoMs !== undefined &&
+        askAgoMs !== undefined &&
+        agoMs < askAgoMs &&
+        cameAt - agoMs > ask.toldAt;
+      if (basis === "chat" && after) return undefined;
+      return "Only a message the operator wrote in the chat after this prompt showed approves it.";
+    }
     const { kind, inScope, summary } = ask.reading.action;
     return `The node leaves this to the operator: ${kind}${inScope ? "" : ", outside the session's folder"} (${summary.slice(0, 200)}).`;
   }
@@ -2351,7 +2379,12 @@ export class Sessions {
    * a change of the drawing, and when it does not show whole, it is watched for
    * as long as a report may take.
    */
-  private async choose(s: Live, ask: OpenAsk, index: number, agents: boolean): Promise<boolean> {
+  private async choose(
+    s: Live,
+    ask: OpenAsk,
+    index: number,
+    by: { agent: boolean; onWord: boolean },
+  ): Promise<boolean> {
     await s.typing.catch(() => {});
     const from = Date.now();
     let drawn = ask.parsed.fingerprint;
@@ -2368,7 +2401,11 @@ export class Sessions {
         await Bun.sleep(Math.min(early, 200));
         continue;
       }
-      if (agents && !s.requests.approvable(shown, ask, folderOf(s))) return false;
+      const may =
+        !by.agent ||
+        s.requests.approvable(shown, ask, folderOf(s)) ||
+        (by.onWord && s.requests.onWord(shown, ask, folderOf(s)));
+      if (!may) return false;
       if (shown.selected === index) {
         // The moment it takes to close is not read as a new one.
         if (s.answered?.ask === ask) s.answered.at = Date.now();

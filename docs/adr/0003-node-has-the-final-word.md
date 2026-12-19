@@ -112,3 +112,38 @@ agent and one exact call, or a tool the operator pre-approved for that agent.
 The service's key is in the cloud and the cloud checks every write again, so a
 program on the node that gets hold of a process's connection token still cannot
 write unapproved.
+
+## Amendment (2026-12-19): what the operator approves in the chat
+The operator chooses on the node how far the Assistant may approve for them:
+`devpit-node permissions assistant-answers deny|reads|chat`, or the local page.
+`deny` is the default. `reads` is what `allow` was, and what a node set to
+`allow` stays at. The web shows the level and cannot change it.
+
+With `chat`, an agent's `yes` also covers, one prompt at a time:
+- a file read outside the session's folder, when it is a plain file in no
+  hidden folder nor the system's, and its name does not say it holds a secret;
+- an edit in the session's folder, outside its hidden folders and files
+  (`.git`, `.claude`, `.mcp.json`), which would allow more than that edit;
+- a test by its usual name with only files of the folder after it, a commit,
+  `git add`, `mkdir`, `touch`, and plain commands that list names or show such
+  files (no other git). This is a list of what may: a command the node does not know, or
+  cannot read whole as one plain command, goes to the operator.
+
+A push, a pull request, a deploy, production, a deletion and root stay the
+operator's alone at every level. So does a prompt shown in part, held back, or
+not bound to Claude Code's report, and a tool of a connection.
+
+Such a `yes` must rest on a chat message of the operator's written after the
+prompt showed. The cloud says how long ago it was written and how long ago it
+was told of the prompt (`basis.agoMs`, `basis.askAgoMs`); the node compares the
+two, and the first with its own clock. A file is looked at again just before
+the answer goes in. A rule never covers these calls, and
+the mode is never switched.
+
+The risk, told where it is turned on: the node cannot see the chat. At this
+level it takes the cloud's word that the operator said yes. An Assistant misled
+by what it read could claim a message about something else; what it could then
+approve is the list above. A test or a commit runs code the session may have
+written, and an edit may become such code: the node judges what the call says,
+not what that code does. This replaces, at this level only, "an edit always goes
+to the operator" and "tests and commits are not agent-approvable" above.

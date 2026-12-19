@@ -612,6 +612,7 @@ describe("run", () => {
       expect(first.settings).toMatchObject({
         permissions: { default: "default", ceiling: "default" },
         assistantAnswers: false,
+        assistantLevel: "deny",
         terminalInput: false,
       });
       const ids = first.settings.checks?.map((c) => c.id) ?? [];
@@ -619,10 +620,10 @@ describe("run", () => {
       // The cloud keeps the agents' memory: nothing of it is the computer's to check.
       expect(ids).not.toContain("memory");
       expect(cli(["permissions", "ceiling", "auto"]).code).toBe(0);
-      expect(cli(["permissions", "assistant-answers", "allow"]).code).toBe(0);
+      expect(cli(["permissions", "assistant-answers", "chat"]).code).toBe(0);
       await cloud.waitFor(
         "settings.state",
-        (m) => m.settings.permissions?.ceiling === "auto" && m.settings.assistantAnswers === true,
+        (m) => m.settings.permissions?.ceiling === "auto" && m.settings.assistantLevel === "chat",
         10_000,
       );
       // And this computer's own log keeps every choice, sent or not.
@@ -928,11 +929,14 @@ describe("permissions assistant-answers", () => {
     expect(cli(["permissions"]).out).toContain("assistant-answers  deny");
     const allow = cli(["permissions", "assistant-answers", "allow"]);
     expect(allow.code).toBe(0);
-    expect(allow.out).toContain("yes only to reads (not git) and edits in the session's folder");
-    expect(allow.out).toContain("Tests, commits and everything else still come to you");
-    expect(allow.out).not.toMatch(/yes only to[^.]*\btests?\b/);
+    expect(allow.out).toContain("yes only to commands that read files in the session's folder");
+    expect(allow.out).toContain("Everything else still comes to you");
     expect((await stat(join(home, "assistant-answers.json"))).mode & 0o777).toBe(0o600);
-    expect(cli(["permissions"]).out).toContain("assistant-answers  allow");
+    expect(cli(["permissions"]).out).toContain("assistant-answers  reads");
+    const chat = cli(["permissions", "assistant-answers", "chat"]).out;
+    expect(chat).toContain("It takes devpit Agents' word that you said yes");
+    expect(chat).toMatch(/Pushes, .*root.* still come to you/);
+    expect(cli(["permissions"]).out).toContain("assistant-answers  chat");
     expect(cli(["permissions", "assistant-answers", "deny"]).out).toContain("Only you answer");
     expect(cli(["permissions", "assistant-answers", "always"]).code).toBe(2);
     expect(cli(["permissions", "assistant-answers", "allow", "x"]).code).toBe(2);

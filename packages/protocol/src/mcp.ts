@@ -640,7 +640,7 @@ export const TOOLS = {
   }),
   session_answer: tool({
     description:
-      "Answer an open session permission prompt in your chain with yes or no and a reason, only when enabled on the node and covered by the operator's message or rule. Yes is limited to verified plain reads in the session folder. Edits, git, tests and critical actions require the operator.",
+      "Answer an open session permission prompt in your chain with yes or no and a reason, only when enabled on the node and covered by the operator's message or rule. Yes covers plain reads in the session folder and, where the node allows it, other commands, reads and edits the operator approved in the chat after the prompt showed. Pushes, deploys, production, deletions and root always require the operator.",
     args: z.object({
       sessionId: entityId,
       askId: entityId,

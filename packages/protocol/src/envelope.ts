@@ -25,6 +25,14 @@ export const protocolVersion = z.string().regex(/^\d{1,3}\.\d{1,3}$/);
 export const permissionLevel = z.enum(["read-only", "ask", "default", "auto", "full"]);
 export type PermissionLevel = z.infer<typeof permissionLevel>;
 
+/**
+ * Since 1.2: how far the operator lets the Assistant approve permission prompts
+ * for them on a node: nothing, plain reads in the session's folder, or also
+ * what they say yes to in the chat.
+ */
+export const assistantLevel = z.enum(["deny", "reads", "chat"]);
+export type AssistantLevel = z.infer<typeof assistantLevel>;
+
 /** Since 1.2: how hard the CLI thinks, as the CLI names it. */
 export const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 

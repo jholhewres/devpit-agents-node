@@ -4,6 +4,7 @@ import { newBudget } from "../canonical.ts";
 import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { inside, isSecret, readsInside, showsSecret, words } from "./guard.ts";
+import { mayOnWord } from "./word.ts";
 
 /**
  * A tool call Claude Code asked permission for, as its PermissionRequest hook
@@ -19,7 +20,12 @@ export type ToolRequest = {
 };
 
 /** What a prompt would let happen, and whether an agent may approve it for the operator. */
-export type AskReading = { action: AskAction; approvable: boolean };
+export type AskReading = {
+  action: AskAction;
+  approvable: boolean;
+  /** Not by itself, but on the operator's own word in the chat, where this computer allows that. */
+  onWord?: boolean;
+};
 
 const BASH = "Bash";
 const EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
@@ -179,16 +185,14 @@ export function classifyRequest(
     if (kind === "other" && program !== "git" && readsInside(command, cwd, folder)) kind = "read";
     const inScope = argsInside(command, cwd, folder);
     const told = tellCommand(command, mask);
-    return {
-      action: {
-        kind,
-        inScope,
-        summary: told.text === undefined ? ONLY_THERE[told.withheld] : summaryOf(told.text, mask),
-      },
-      // Nobody answers for the operator what the operator was not shown.
-      approvable:
-        kind === "read" && inScope && told.text !== undefined && !showsSecret(command, cwd, folder),
-    };
+    const summary =
+      told.text === undefined ? ONLY_THERE[told.withheld] : summaryOf(told.text, mask);
+    const action: AskAction = { kind, inScope, summary };
+    // Nobody answers for the operator what the operator was not shown.
+    const approvable =
+      kind === "read" && inScope && told.text !== undefined && !showsSecret(command, cwd, folder);
+    const onWord = !approvable && told.text !== undefined && mayOnWord(request, folder, action);
+    return { action, approvable, ...(onWord ? { onWord } : {}) };
   }
   const path = input.file_path ?? input.notebook_path ?? input.path ?? "";
   if (EDITS.has(tool) || READS.has(tool)) {
@@ -197,16 +201,13 @@ export function classifyRequest(
     // A search reaches past its path through its pattern: never cleared here.
     const search = tool === "Glob" || tool === "Grep";
     const told = mask(path, "whole") !== undefined;
-    return {
-      action: {
-        kind,
-        inScope,
-        summary: told
-          ? summaryOf(`${tool} ${path}`, mask)
-          : `${tool} of a file shown only in the session: its name may hold a secret`,
-      },
-      approvable: kind === "read" && inScope && !search && told && !isSecret(path, cwd),
-    };
+    const summary = told
+      ? summaryOf(`${tool} ${path}`, mask)
+      : `${tool} of a file shown only in the session: its name may hold a secret`;
+    const action: AskAction = { kind, inScope, summary };
+    const approvable = kind === "read" && inScope && !search && told && !isSecret(path, cwd);
+    const onWord = !approvable && told && mayOnWord(request, folder, action);
+    return { action, approvable, ...(onWord ? { onWord } : {}) };
   }
   return { action: { kind: "other", inScope: false, summary: summaryOf(tool) }, approvable: false };
 }
@@ -536,6 +537,22 @@ export class PermissionRequests {
     );
   }
 
+  /**
+   * Whether an agent may say yes to `now` on the operator's word: all that tells
+   * the request it was read from shows, none reported since could be it, and
+   * its files are still such as may be: they may have changed while it waited.
+   */
+  onWord(now: ParsedAsk, open: OpenAsk, folder: string): boolean {
+    const still = open.request && classifyRequest(open.request, folder);
+    return (
+      (still?.approvable || still?.onWord === true) &&
+      !this.lost &&
+      open.reading.onWord === true &&
+      this.whole(now, open) &&
+      !this.reports.some((report) => report.seq > open.seen && couldBe(now, report))
+    );
+  }
+
   /** The last dialog fits the newest request and another that waits too. */
   unclear = false;
 
@@ -560,7 +577,14 @@ export class PermissionRequests {
     const partly = !batched && shown === "partly";
     // An agent approves a command whose dialog shows all of it, and nothing else.
     const approvable = reading.approvable && !partly && !batched && request.tool === BASH;
-    return { request, reading: { ...reading, approvable }, partly, batched };
+    const { action } = reading;
+    const onWord = !approvable && !partly && (reading.approvable || reading.onWord === true);
+    return {
+      request,
+      reading: { action, approvable, ...(onWord ? { onWord } : {}) },
+      partly,
+      batched,
+    };
   }
 
   /**

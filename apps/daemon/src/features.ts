@@ -135,9 +135,11 @@ async function reportLocal(
   const ceilings = new Ceilings(ctx.paths.ceilings, undefined, logger);
   const choices = async () => {
     node.noteCeiling(await ceilings.get());
+    const assistantLevel = await answers.level();
     node.note({
       permissions: await permissions.get(),
-      assistantAnswers: await answers.allowed(),
+      assistantAnswers: assistantLevel !== "deny",
+      assistantLevel,
       terminalInput: await input.allowed(),
     });
   };

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   absolutePath,
+  assistantLevel,
   cliToken,
   entityId,
   instant,
@@ -82,6 +83,8 @@ export const nodeSettings = z.object({
   permissions: z.object({ default: permissionLevel, ceiling: permissionLevel }).optional(),
   /** Since 1.2: whether the Assistant may answer permission prompts; set on the node only. */
   assistantAnswers: z.boolean().optional(),
+  /** Since 1.2: how far it may approve them; set on the node only. */
+  assistantLevel: assistantLevel.optional(),
   /** Public names and content revisions only. The web cannot change this catalog. */
   nanobotOperations: z.array(nanobotOperation).max(64).optional(),
   /** Since 1.2: what the node checked of its computer beyond the CLIs, tmux and folders. */
@@ -707,7 +710,20 @@ export const sessionAnswer = message("session.answer", {
   /** For an agent's answer: the operator it answers for. */
   onBehalfOf: sender.optional(),
   /** For an agent's answer: the operator's chat message (`chat`) or pre-approval rule (`rule`) it rests on. */
-  basis: z.object({ kind: z.enum(["chat", "rule"]), ref: entityId }).optional(),
+  basis: z
+    .object({
+      kind: z.enum(["chat", "rule"]),
+      ref: entityId,
+      /**
+       * Since 1.2, for `chat`: how long before this is sent the operator wrote
+       * that message, and how long before it the cloud was first told of the
+       * prompt, in ms. The node approves nothing past plain reads unless the
+       * message came after the prompt, by these two and by its own clock.
+       */
+      agoMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      askAgoMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    })
+    .optional(),
 });
 
 export const sessionStateKind = z.enum(["starting", "busy", "idle", "waiting", "ended", "error"]);

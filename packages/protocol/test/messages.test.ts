@@ -447,7 +447,7 @@ describe("boundaries", () => {
       ...answer,
       by: { kind: "agent", id: "assistant1", name: "Assistant" },
       onBehalfOf: { kind: "operator", id: "u1" },
-      basis: { kind: "chat", ref: "msg1" },
+      basis: { kind: "chat", ref: "msg1", agoMs: 1200, askAgoMs: 5000 },
     };
     expect(decodeCloudToNode(JSON.stringify(agent))).toMatchObject({ ok: true });
     for (const basis of [
@@ -537,7 +537,8 @@ describe("boundaries", () => {
     const check = { id: "boot", ok: false, required: false, detail: "no", fix: "sudo loginctl x" };
     const local = {
       permissions: { default: "ask", ceiling: "auto" },
-      assistantAnswers: false,
+      assistantAnswers: true,
+      assistantLevel: "chat",
       checks: [check, { id: "git", ok: true, required: true }],
     };
     const decode = (more: object) =>
@@ -550,6 +551,7 @@ describe("boundaries", () => {
       { checks: [{ ...check, fix: "a\nb" }] },
       { checks: Array.from({ length: 17 }, () => check) },
       { permissions: { default: "root", ceiling: "full" } },
+      { assistantLevel: "everything" },
     ])
       expect(decode(bad)).toMatchObject({ ok: false });
   });

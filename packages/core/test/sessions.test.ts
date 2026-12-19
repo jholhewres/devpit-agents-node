@@ -8,7 +8,7 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { appendFile, mkdir, readdir, realpath, stat, symlink } from "node:fs/promises";
+import { appendFile, mkdir, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
@@ -26,7 +26,7 @@ import {
   TmuxSilent,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import type { SessionAnswer, SessionStart } from "@devpit/protocol";
+import type { AssistantLevel, SessionAnswer, SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { SettingSources } from "../src/sessions/sources.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
@@ -54,6 +54,7 @@ let logged: string[];
 let folders: string[];
 /** The operator's consent to the Assistant answering prompts, as the node reads it. */
 let answersAllowed = false;
+let answersLevel: AssistantLevel | undefined;
 let hiddenServers: string[] | undefined;
 
 beforeEach(async () => {
@@ -61,6 +62,7 @@ beforeEach(async () => {
   logged = [];
   folders = [];
   answersAllowed = false;
+  answersLevel = undefined;
   home = await tempHome("dpn-sess-");
   root = await realpath(home.home);
   work = join(root, "work", "app");
@@ -99,7 +101,9 @@ beforeEach(async () => {
     sessionsDir: paths.sessions,
     permissions: new PermissionPolicy(paths.permissions),
     sources: new SettingSources(paths.sources),
-    assistantAnswers: { allowed: async () => answersAllowed },
+    assistantAnswers: {
+      level: async () => answersLevel ?? (answersAllowed ? "reads" : "deny"),
+    },
     accountId: "acc1",
     nodeId: "n1",
     claudeBin: () => bin,
@@ -1045,6 +1049,81 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         expect(line).toContain('onBehalfOf="u1" basis="rule" basisRef="rule7"');
         expect(line).toContain('action="read" inScope=true');
       }, 40_000);
+
+      /** The operator's word, written `agoMs` ago. */
+      const word = (agoMs?: number, askAgoMs = 1000): SessionAnswer["basis"] => ({
+        kind: "chat",
+        ref: "msg1",
+        ...(agoMs === undefined ? {} : { agoMs, askAgoMs }),
+      });
+
+      test("on the operator's word in the chat, given after the prompt, a command and a read outside the folder are approved", async () => {
+        answersLevel = "chat";
+        sessionEnv.FAKE_COMMAND = "bun test";
+        cloud.send(chained());
+        const first = await asked();
+        cloud.send(byAgent(first.id, "yes", "g1", word(0)));
+        await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
+        await writeFile(join(root, "outside", "AGENTS.md"), "x");
+        sessionEnv.FAKE_COMMAND = `cat ${join(root, "outside", "AGENTS.md")}`;
+        cloud.send(chained({ id: "req2", sessionId: "s2" }));
+        const { ask } = await cloud.waitFor(
+          "session.state",
+          (m) => m.sessionId === "s2" && m.ask !== undefined,
+          10_000,
+        );
+        expect(ask?.action).toMatchObject({ inScope: false });
+        cloud.send({ ...byAgent(ask?.id ?? "", "yes", "g2", word(0)), sessionId: "s2" });
+        await until(
+          () => logged.filter((l) => l.includes("permission prompt answered")).length === 2,
+          10_000,
+        );
+      }, 60_000);
+
+      test("abuse case: no word of the operator's since the prompt, a rule, or the narrower level approves nothing more", async () => {
+        answersLevel = "chat";
+        sessionEnv.FAKE_COMMAND = "bun test";
+        cloud.send(chained());
+        const ask = await asked();
+        for (const [id, basis] of [
+          ["g1", word()],
+          ["g2", word(60_000, 70_000)],
+          ["g5", word(10, 5)],
+          ["g6", { kind: "chat", ref: "msg1", agoMs: 0 }],
+          ["g3", { kind: "rule", ref: "task1", agoMs: 0, askAgoMs: 1000 }],
+        ] as const) {
+          cloud.send(byAgent(ask.id, "yes", id, basis));
+          const refused = await cloud.waitFor("error", (m) => m.re === id);
+          expect(refused.code).toBe("needs_operator");
+          expect(refused.message).toContain("after this prompt");
+        }
+        answersLevel = "reads";
+        cloud.send(byAgent(ask.id, "yes", "g4", word(0)));
+        expect((await cloud.waitFor("error", (m) => m.re === "g4")).code).toBe("needs_operator");
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 40_000);
+
+      test("abuse case: a push is the operator's alone at every level, and so is an edit not told whole", async () => {
+        answersLevel = "chat";
+        sessionEnv.FAKE_COMMAND = "git push origin main";
+        cloud.send(chained());
+        const push = await asked();
+        cloud.send(byAgent(push.id, "yes", "g1", word(0)));
+        const refused = await cloud.waitFor("error", (m) => m.re === "g1");
+        expect(refused).toMatchObject({ code: "needs_operator" });
+        expect(refused.message).toContain("push");
+        sessionEnv.FAKE_PERMISSION = "edit";
+        sessionEnv.FAKE_CONTENT = "x".repeat(40_000);
+        cloud.send(chained({ id: "req2", sessionId: "s2" }));
+        const { ask } = await cloud.waitFor(
+          "session.state",
+          (m) => m.sessionId === "s2" && m.ask !== undefined,
+          10_000,
+        );
+        cloud.send({ ...byAgent(ask?.id ?? "", "yes", "g2", word(0)), sessionId: "s2" });
+        expect((await cloud.waitFor("error", (m) => m.re === "g2")).code).toBe("needs_operator");
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 60_000);
 
       test("abuse case: without the node's consent, or outside an Assistant chain, the operator answers", async () => {
         cloud.send(chained());
