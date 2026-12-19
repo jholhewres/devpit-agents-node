@@ -153,6 +153,18 @@ describe("where the node answered Claude Code's question", () => {
     expect(await trust.has(other, env)).toBe(false);
   });
 
+  test("a folder is taken back by another of its names", async () => {
+    const other = join(home, "code", "APP");
+    if (!existsSync(other)) await symlink(app, other);
+    await trust.add(app);
+    expect(await trust.remove(other)).toBe(true);
+    expect(await trust.list()).toEqual([]);
+    expect(await trust.has(app, env)).toBe(false);
+    await trust.add(app);
+    await trust.distrust(other);
+    expect(await trust.given(app)).toBe(false);
+  });
+
   test("abuse case: a file of its own it cannot read trusts nothing, and cannot be written over", async () => {
     await marked(app);
     await writeFile(kept(), "{", { mode: 0o600 });

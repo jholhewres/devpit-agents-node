@@ -56,6 +56,12 @@ async function marks(env: Env): Promise<(folder: string) => boolean> {
   return (folder) => trusted.has(folder);
 }
 
+/** Whether another path is `folder`, by any of its spellings. */
+function same(folder: string): (other: string) => boolean {
+  const which = identity(folder);
+  return (other) => other === folder || (which !== undefined && identity(other) === which);
+}
+
 /** Whether `main` has the repository at `root` as a worktree of its own. */
 async function ownsWorktree(main: string, root: string): Promise<boolean> {
   const kept = join(main, ".git", "worktrees");
@@ -91,16 +97,17 @@ export class FolderTrust {
   }
 
   async remove(folder: string): Promise<boolean> {
-    if (!(await this.read()).trusted.includes(folder)) return false;
+    if (!(await this.read()).trusted.some(same(folder))) return false;
     await this.distrust(folder);
     return true;
   }
 
   /** Takes the person's word on a folder back: Claude Code's mark may come from it. */
   async distrust(folder: string): Promise<void> {
+    const is = same(folder);
     await this.change((kept) => ({
       answered: [...new Set([...kept.answered, folder])],
-      trusted: kept.trusted.filter((f) => f !== folder),
+      trusted: kept.trusted.filter((f) => !is(f)),
     }));
   }
 
