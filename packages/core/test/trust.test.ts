@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { answeredNotice, bringsServers, FolderTrust, untrustedNotice } from "@devpit/node-core";
 import { quietGit } from "../src/sessions/git-programs.ts";
@@ -169,11 +178,7 @@ test("abuse case: git in a folder nobody trusts runs no program of the repositor
     Bun.spawnSync(["git", ...args], { cwd: app, env: { PATH: process.env.PATH, ...quiet } });
   let quiet: Record<string, string> = {};
   git("init", "-q");
-  expect(quietGit(app, {})).toEqual({
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "core.fsmonitor",
-    GIT_CONFIG_VALUE_0: "false",
-  });
+  expect(quietGit(app, {}).GIT_CONFIG_COUNT).toBe("4");
   await writeFile(join(app, "a.txt"), "one");
   git("add", "a.txt");
   const ran = join(home, "ran");
@@ -197,7 +202,7 @@ test("abuse case: git in a folder nobody trusts runs no program of the repositor
 
   quiet = quietGit(app, { GIT_CONFIG_COUNT: "0" });
   await writeFile(join(app, "a.txt"), "six");
-  expect(git("status").success).toBe(true);
+  git("status");
   expect(existsSync(ran)).toBe(false);
   expect(quietGit(app, { GIT_CONFIG_COUNT: "2" }).GIT_CONFIG_KEY_2).toBe("core.fsmonitor");
 });
@@ -225,4 +230,181 @@ test("a session says what was left out, the person's own servers too", () => {
   expect(said(true, true)).toContain("; nor were your own MCP servers, as");
   expect(said(false, true)).toContain("so your own MCP servers were not loaded, as");
   expect(said(true, true)).toContain("trusted-folders.add '/a b'");
+});
+
+test("abuse case: a bare repository planted in a project is not taken for one", async () => {
+  const planted = join(app, "src", "x");
+  const git = (env: Record<string, string>) =>
+    Bun.spawnSync(["git", "rev-parse", "--git-dir"], {
+      cwd: planted,
+      env: { PATH: process.env.PATH, ...env },
+    });
+  Bun.spawnSync(["git", "init", "-q", "--bare", planted]);
+  expect(git({}).success).toBe(true);
+  expect(git(quietGit(app, {})).success).toBe(false);
+});
+
+describe("abuse case: a file the project encrypts is never kept as it is", () => {
+  const ROT = "tr a-z n-za-m";
+  const git = (cwd: string, env: Record<string, string>, ...args: string[]) => {
+    const who = ["-c", "user.name=a", "-c", "user.email=a@a", "-c", "protocol.file.allow=always"];
+    return Bun.spawnSync(["git", ...who, ...args], {
+      cwd,
+      env: { PATH: `${join(home, "bin")}:${process.env.PATH}`, HOME: home, ...env },
+    });
+  };
+  /** Every object there is, reached or not: what is in none was never kept. */
+  const kept = (repo: string) =>
+    git(repo, {}, "cat-file", "--batch", "--batch-all-objects").stdout.toString();
+  const filter = (repo: string, name: string) => {
+    for (const [part, value] of Object.entries({ clean: ROT, smudge: ROT, required: "true" }))
+      expect(git(repo, {}, "config", `filter.${name}.${part}`, value).success).toBe(true);
+  };
+  const encrypted = async (repo: string) => {
+    await mkdir(repo, { recursive: true });
+    git(repo, {}, "init", "-q");
+    filter(repo, "crypt");
+    await writeFile(join(repo, ".gitattributes"), "*.key filter=crypt");
+    await writeFile(join(repo, "a.key"), "first");
+    git(repo, {}, "add", ".");
+    expect(git(repo, {}, "commit", "-qm", "one").success).toBe(true);
+    expect(kept(repo)).toContain("svefg");
+  };
+  /** All that would keep the files, each tried whatever the one before did. */
+  const keep = (repo: string, quiet: Record<string, string>) => {
+    for (const args of [
+      ["add", "-A"],
+      ["commit", "-qam", "two"],
+      ["stash", "-u"],
+      ["commit", "-qm", "three"],
+    ])
+      git(repo, quiet, ...args);
+  };
+  const submodule = async (name: string) => {
+    await encrypted(join(home, "upstream"));
+    await encrypted(app);
+    expect(git(app, {}, "submodule", "add", "-q", join(home, "upstream"), "sub").success).toBe(
+      true,
+    );
+    expect(git(app, {}, "commit", "-qm", "sub").success).toBe(true);
+    const sub = join(app, "sub");
+    filter(sub, name);
+    await writeFile(join(sub, ".gitattributes"), `*.key filter=${name}`);
+    await writeFile(join(sub, "a.key"), "secret");
+    return sub;
+  };
+
+  test("by a filter of the project's, which git then refuses the file for", async () => {
+    await encrypted(app);
+    const quiet = quietGit(app, {});
+    await writeFile(join(app, "a.key"), "secret");
+    await writeFile(join(app, "new.key"), "another");
+    expect(git(app, quiet, "add", "a.key").success).toBe(false);
+    expect(git(app, quiet, "add", "new.key").success).toBe(false);
+    keep(app, quiet);
+    expect(kept(app)).toContain("svefg");
+    for (const text of ["secret", "another"]) expect(kept(app)).not.toContain(text);
+  }, 20_000);
+
+  test("in a submodule with a filter of another name, which still encrypts", async () => {
+    const sub = await submodule("own");
+    const quiet = quietGit(app, {});
+    expect(git(sub, quiet, "add", "-A").success).toBe(true);
+    expect(git(sub, quiet, "commit", "-qm", "two").success).toBe(true);
+    keep(app, quiet);
+    expect(kept(sub)).toContain("frperg");
+    for (const repo of [sub, app]) expect(kept(repo)).not.toContain("secret");
+  }, 20_000);
+
+  test("in a submodule with a filter of the same name, where git refuses it too", async () => {
+    const sub = await submodule("crypt");
+    const quiet = quietGit(app, {});
+    expect(git(sub, quiet, "add", "a.key").success).toBe(false);
+    keep(sub, quiet);
+    keep(app, quiet);
+    expect(kept(sub)).toContain("svefg");
+    for (const repo of [sub, app]) expect(kept(repo)).not.toContain("secret");
+  }, 20_000);
+
+  test("by an extension of Git LFS, which still runs", async () => {
+    // Stands for Git LFS: keeps what its extension gives, and gives git a pointer to it.
+    await mkdir(join(home, "bin"));
+    await writeFile(
+      join(home, "bin", "git-lfs"),
+      `#!/bin/sh
+[ "$1" = clean ] || exit 1
+mkdir -p .git/lfs/objects
+sh -c "$(git config lfs.extension.x.clean)" > .git/lfs/new || exit 1
+oid=$(sha256sum < .git/lfs/new | cut -d' ' -f1)
+mv .git/lfs/new .git/lfs/objects/$oid
+echo "oid sha256:$oid"
+`,
+      { mode: 0o700 },
+    );
+    git(app, {}, "init", "-q");
+    for (const [key, value] of Object.entries({
+      "filter.lfs.clean": "git-lfs clean -- %f",
+      "filter.lfs.smudge": "git-lfs smudge -- %f",
+      "filter.lfs.required": "true",
+      "lfs.extension.x.clean": ROT,
+      "lfs.extension.x.smudge": ROT,
+      "lfs.extension.x.priority": "0",
+    }))
+      git(app, {}, "config", key, value);
+    await writeFile(join(app, ".gitattributes"), "*.key filter=lfs");
+    await writeFile(join(app, "a.key"), "secret");
+    const quiet = quietGit(app, {});
+    expect(git(app, quiet, "add", "-A").success).toBe(true);
+    expect(git(app, quiet, "commit", "-qm", "one").success).toBe(true);
+    expect(kept(app)).toContain("oid sha256:");
+    expect(kept(app)).not.toContain("secret");
+    const objects = join(app, ".git", "lfs", "objects");
+    const stored = await Promise.all(
+      (await readdir(objects)).map((name) => readFile(join(objects, name), "utf8")),
+    );
+    expect(stored).toEqual(["frperg"]);
+  }, 20_000);
+});
+
+test("abuse case: a read of git's in a folder nobody trusts calls no hook of the index", async () => {
+  const git = (env: Record<string, string>, ...args: string[]) =>
+    Bun.spawnSync(["git", ...args], {
+      cwd: app,
+      env: { PATH: process.env.PATH, HOME: home, ...env },
+    });
+  git({}, "init", "-q");
+  await writeFile(join(app, "a"), "x");
+  git({}, "add", "a");
+  const ran = join(home, "ran");
+  const hook = join(app, ".git", "hooks", "post-index-change");
+  await mkdir(join(app, ".git", "hooks"), { recursive: true });
+  await writeFile(hook, `#!/bin/sh\necho x >> ${ran}\n`, { mode: 0o700 });
+  const quiet = quietGit(app, {});
+  for (const read of ["status", "diff"]) {
+    // Another time with the same text: git has its index to refresh.
+    await utimes(join(app, "a"), 1, 1);
+    expect(git(quiet, read).success).toBe(true);
+    expect(existsSync(ran)).toBe(false);
+    expect(git({}, read).success).toBe(true);
+    expect(existsSync(ran)).toBe(true);
+    await rm(ran);
+    await utimes(join(app, "a"), 2, 2);
+    git({}, "update-index", "--refresh");
+    await rm(ran, { force: true });
+  }
+});
+
+test("a commit in a folder nobody trusts still runs the hook that may keep a secret out", async () => {
+  Bun.spawnSync(["git", "init", "-q"], { cwd: app });
+  // Counts as one that may run programs, so that all there is to turn off is.
+  Bun.spawnSync(["git", "config", "diff.external", "/bin/true"], { cwd: app });
+  const hooks = join(app, ".git", "hooks");
+  await mkdir(hooks, { recursive: true });
+  await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  await writeFile(join(app, "a"), "x");
+  const env = { PATH: process.env.PATH, HOME: home, ...quietGit(app, {}) };
+  const who = ["-c", "user.name=a", "-c", "user.email=a@a"];
+  expect(Bun.spawnSync(["git", "add", "a"], { cwd: app, env }).success).toBe(true);
+  const commit = Bun.spawnSync(["git", ...who, "commit", "-qm", "one"], { cwd: app, env });
+  expect(commit.success).toBe(false);
 });

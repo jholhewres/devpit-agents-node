@@ -3202,14 +3202,14 @@ export class Sessions {
     s.trustLeft = !(await this.mayAnswer(s));
     if (s.trustLeft || s.ending) return;
     if (key === "Enter") {
-      // It may have been answered meanwhile: an Enter now would be for what shows next.
-      if (trustKey(await this.options.tmux.screen(s.name)) !== "Enter") return;
-      s.menuAt = Date.now();
       if (s.trustNoted && s.trustAnswered !== s.trustNoted) {
         s.trustAnswered = s.trustNoted;
         // The next node may be the one that tells it.
         await this.record(s);
       }
+      // It may have been answered meanwhile: an Enter now would be for what shows next.
+      if (trustKey(await this.options.tmux.screen(s.name)) !== "Enter") return;
+      s.menuAt = Date.now();
       this.log.info("answered the folder trust menu", {
         sessionId: s.start.sessionId,
         folder: s.start.folder,

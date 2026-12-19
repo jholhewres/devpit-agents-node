@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -55,15 +56,12 @@ async function marks(env: Env): Promise<(folder: string) => boolean> {
 }
 
 /** Whether `main` has the repository at `root` as a worktree of its own. */
-function ownsWorktree(main: string, root: string): boolean {
+async function ownsWorktree(main: string, root: string): Promise<boolean> {
   const kept = join(main, ".git", "worktrees");
-  try {
-    return readdirSync(kept).some(
-      (name) => readFileSync(join(kept, name, "gitdir"), "utf8").trim() === join(root, ".git"),
-    );
-  } catch {
-    return false;
-  }
+  // Never read as it comes: the project chose the place, and a pipe there would never end.
+  for (const name of await readdir(kept).catch(() => []))
+    if ((await textOf(join(kept, name, "gitdir")))?.trim() === join(root, ".git")) return true;
+  return false;
 }
 
 /**
@@ -148,8 +146,8 @@ export class FolderTrust {
       answered: [...new Set([...kept.answered, folder, ...more])],
     }));
     // The project itself says which its main checkout is: told only when that one agrees.
-    const told = more.filter((at) => at !== main || at === root || ownsWorktree(main, root));
-    return told.at(-1) ?? folder;
+    if (main !== root && more.includes(main) && (await ownsWorktree(main, root))) return main;
+    return more.includes(root) ? root : folder;
   }
 
   /** What is written here of it or of a folder that holds it, a person's word first; undefined when nothing is. */

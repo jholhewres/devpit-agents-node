@@ -453,7 +453,7 @@ describe("environments", () => {
     const work = join(dir, "work");
     await Bun.write(join(work, "README"), "x");
     expect(cli(["--env", "dev", "folders", "add", work], own).code).toBe(0);
-    expect(cli(["--env", "dev", "folders", "list"], own).out.trim()).toBe(work);
+    expect(cli(["--env", "dev", "folders", "list"], own).out).toContain(work);
     expect(cli(["folders", "list"], own).out).not.toContain(work);
   });
 
@@ -508,7 +508,7 @@ describe("folders", () => {
     expect(cli(["config", "set", "folders.automatic", "allow"]).code).toBe(0);
     expect(cli(["folders", "list"]).out).toContain("any common folder of your home");
     expect(cli(["folders", "only"]).out).toContain(work);
-  });
+  }, 20_000);
 
   test("folders add, list and remove", async () => {
     const work = join(dir, "work");

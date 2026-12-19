@@ -177,20 +177,11 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
   }
 }
 
-/**
- * What git is given in a session of a folder nobody trusts, after the settings
- * `env` has, so that a mere `git status` of Claude Code's runs no program of the
- * repository at `root`: its watcher and, when it may have others, its content
- * filters, its hooks and what is in its submodules. Git LFS's own filters stay.
- */
-export function quietGit(
-  root: string,
-  env: Record<string, string | undefined>,
-): Record<string, string> {
-  const set: [string, string][] = [["core.fsmonitor", "false"]];
-  if (existsSync(join(root, ".git")) && mayRunPrograms(root)) {
-    set.push(["core.hooksPath", "/dev/null"], ["diff.ignoreSubmodules", "all"]);
-    const told = Bun.spawnSync(["git", ...QUIET, "config", "--show-scope", "-z", "--list"], {
+/** The content filters of the repository at `root`, of its own and not Git LFS's; none when git does not tell. */
+function ownFilters(root: string): string[] {
+  let told: string[];
+  try {
+    told = Bun.spawnSync(["git", ...QUIET, "config", "--show-scope", "-z", "--list"], {
       cwd: root,
       stdin: "ignore",
       stderr: "ignore",
@@ -199,19 +190,49 @@ export function quietGit(
     })
       .stdout.toString()
       .split("\0");
-    const filters = new Set<string>();
-    for (let i = 0; i + 1 < told.length; i += 2) {
-      if (/^(?:system|global|command)$/.test(told[i] ?? "")) continue;
-      const [key = "", ...value] = (told[i + 1] ?? "").split("\n");
-      const name = /^filter\.(.*)\.(?:clean|smudge|process)$/s.exec(key)?.[1];
-      if (name !== undefined && !inert(key, value.join("\n"))) filters.add(name);
-    }
-    for (const name of filters)
+  } catch {
+    return [];
+  }
+  const filters = new Set<string>();
+  for (let i = 0; i + 1 < told.length; i += 2) {
+    if (/^(?:system|global|command)$/.test(told[i] ?? "")) continue;
+    const [key = "", ...value] = (told[i + 1] ?? "").split("\n");
+    const name = /^filter\.(.*)\.(?:clean|smudge|process)$/s.exec(key)?.[1];
+    if (name !== undefined && !inert(key, value.join("\n"))) filters.add(name);
+  }
+  return [...filters];
+}
+
+/**
+ * What git is given in a session of a folder nobody trusts, after the settings
+ * `env` has, so that a mere `git status` or `git log` of Claude Code's does not run
+ * the programs the repository at `root` names most simply: its watcher, the one that
+ * checks signatures, those of a bare repository planted in it and, when it may have
+ * others, its content filters. Git LFS's own stay. No hook is turned off, as one may
+ * keep a secret out of a commit: `git status` and `git diff` leave the index as it is
+ * instead, so that they call none.
+ */
+export function quietGit(
+  root: string,
+  env: Record<string, string | undefined>,
+): Record<string, string> {
+  const set: [string, string][] = [
+    ["core.fsmonitor", "false"],
+    ["log.showSignature", "false"],
+    ["diff.autoRefreshIndex", "false"],
+    ["safe.bareRepository", "explicit"],
+  ];
+  if (existsSync(join(root, ".git")) && mayRunPrograms(root)) {
+    set.push(["diff.ignoreSubmodules", "all"]);
+    for (const name of ownFilters(root)) {
       for (const part of ["clean", "smudge", "process"]) set.push([`filter.${name}.${part}`, ""]);
-    for (const name of filters) set.push([`filter.${name}.required`, "false"]);
+      // Git then refuses the file: one the filter encrypts is never kept as it is.
+      set.push([`filter.${name}.required`, "true"]);
+    }
   }
   const at = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   return Object.fromEntries([
+    ["GIT_OPTIONAL_LOCKS", "0"],
     ["GIT_CONFIG_COUNT", String(at + set.length)],
     ...set.flatMap(([key, value], i) => [
       [`GIT_CONFIG_KEY_${at + i}`, key],
