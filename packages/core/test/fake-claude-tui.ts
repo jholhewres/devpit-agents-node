@@ -26,7 +26,7 @@ import { join } from "node:path";
  * (`please-work-behind` leaves a command of its own running). And
  * `please-background` ends it with a task still running; `please-wake` too, and
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
- * `please-race` works until that file is there, then ends its turn with such a
+ * `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
@@ -226,6 +226,11 @@ async function handle(text) {
       await permission();
       await hook("Stop");
     }, 50);
+    return;
+  }
+  if (text.includes("please-hold")) {
+    while (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".wake").exists())) await Bun.sleep(50);
+    await hook("Stop");
     return;
   }
   if (text.includes("please-race")) {

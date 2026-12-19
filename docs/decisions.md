@@ -1763,3 +1763,16 @@ ADRs in `docs/adr/`. Newest last.
   the screen and leaves the cursor where the pane has it. One tmux command
   pipes the pane and captures it: output is in the stream or in the snapshot,
   never in both. Supersedes "sent twice rather than lost" (2026-12-11).
+
+- **2026-12-19 — A message is taken once it is on disk, and typed once.**
+  The session's `state.json` keeps the texts the node took and has not typed,
+  and the ids of the last 200 it typed, in one atomic write with its state; it
+  goes with the session's folder. The node confirms after that write, and marks
+  a text as begun before tmux pastes it. Pasting takes the text out of tmux's
+  buffer in one go, so after a crash the buffer tells the next node whether it
+  was pasted: if not, it types it; if so, it never types it again and the
+  operator is told to look. A message that cannot be written down is refused,
+  and the session says `waiting`, not `idle`, until its file can be written:
+  the cloud would send it again at once. `session.interrupt` is not handled
+  here yet (the node does not announce `session.talk`); when it is, its id goes
+  through the same record.

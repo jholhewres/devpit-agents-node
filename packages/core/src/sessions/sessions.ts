@@ -151,6 +151,8 @@ const IDLE_MINUTES = 30;
 const JUST_TYPED_MS = 2 * MINUTE_MS;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
+/** Ids of typed messages a session remembers; the cloud sends again only the last ones. */
+const MAX_TAKEN = 200;
 /** Characters of them held for one that waits to start: a hundred of those may wait. */
 const MAX_HELD = 64_000;
 /** Whose a session is in the queue, as the cloud says. */
@@ -203,14 +205,35 @@ function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
 }
 /** What Claude Code notifies of a prompt it already drew: less than its question says. */
 const NOTICE = /^Claude (?:Code )?needs your (?:permission|approval|attention)\b/i;
+/** A text for a session, the node's from when it is on disk until it is typed. */
+type Message = {
+  /** The cloud's id for it: none for a brief. */
+  id?: string | undefined;
+  text: string;
+  /** It is being handed to tmux: from here on it may be in the CLI's input. */
+  begun?: boolean;
+  /** It could not be kept on disk, and the cloud was told so. */
+  refused?: boolean;
+};
+const savedMessage = z.object({
+  id: z.string().optional(),
+  text: z.string(),
+  begun: z.boolean().optional(),
+  /** Typed as soon as the CLI can take it, not at its next prompt. */
+  first: z.boolean().optional(),
+});
 const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
   briefed: z.boolean().optional(),
+  /** Written by older nodes, which kept no messages. */
   unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
   interrupted: sessionInterrupted.optional(),
+  messages: z.array(savedMessage).optional(),
+  taken: z.array(z.string()).optional(),
 });
+type Saved = z.infer<typeof savedState>;
 /** The session's state as the hook it last fired says, for one the node did not see. */
 const HOOK_STATE: Record<string, SessionStateKind> = {
   Stop: "idle",
@@ -303,7 +326,13 @@ type Live = {
   /** What its processes had used at the last health report. */
   sample?: Sample | undefined;
   briefed: boolean;
-  queue: string[];
+  queue: Message[];
+  /** Those being typed. */
+  going: Message[];
+  /** The ids of those typed, the oldest first. */
+  taken: string[];
+  /** The last one the cloud was told is taken. */
+  newest?: string | undefined;
   transcript?: string;
   ending: boolean;
   stopRequested: boolean;
@@ -315,11 +344,15 @@ type Live = {
   /** Text is being typed, its Enter not out yet: a node that dies then leaves it at the prompt. */
   unsent?: boolean;
   /** What could not be typed, as tmux did not answer or a prompt was on screen: typed once it can. */
-  untyped: string[];
+  untyped: Message[];
   /** It was logged that one of them waits for a prompt. */
   heldSaid?: boolean;
   /** Writes of its state file, one at a time. */
   saving: Promise<void>;
+  /** Whether the last of them worked. */
+  kept?: Promise<boolean>;
+  /** It waits only for its state file to be writable again. */
+  unkept?: boolean;
   /** States reported since this node tracked it. */
   reported?: number;
   /** The permission prompt it waits on, as read from its screen; answered from the web by its id. */
@@ -407,6 +440,8 @@ const halfTyped = (what: string) =>
 
 const NOT_SENT =
   "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
+const NOT_KEPT =
+  "This computer could not write a message down, so it was not typed. Its disk may be full.";
 const INPUT_HELD =
   "The message that was stopped is still in the session's input, so the next one waits. Send or clear it in its terminal.";
 
@@ -490,11 +525,14 @@ export class Sessions {
     // The cloud may have missed some while the node was away, or have started anew.
     node.onWelcome(() => {
       if (this.detached) return;
-      for (const s of this.live.values()) if (!s.ending && (s.reported || s.queued)) this.report(s);
+      // Each with the last message it took: its word may have been lost with the link.
+      for (const s of this.live.values())
+        if (!s.ending && (s.reported || s.queued)) this.report(s, s.newest);
     });
     node.on("session.start", (m) => this.start(m));
     node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
     node.on("session.send", (m) => this.send(m));
+    node.announce("session.send.once");
     node.on("session.answer", (m) => {
       this.answer(m).catch((error: Error) => {
         this.log.error("permission answer failed", { error: error.message });
@@ -601,6 +639,7 @@ export class Sessions {
     // Started: the folder trust menu it was watched for shows no more.
     if (s.state === "starting" && state !== "starting") s.attendUntil = 0;
     s.state = state;
+    s.unkept = false;
     if (state === "waiting") this.attend(s, WAITING_MS);
     s.question = question;
     s.reported = (s.reported ?? 0) + 1;
@@ -618,34 +657,55 @@ export class Sessions {
     return this.options.tmux.keys(s.name, ...keys);
   }
 
-  /** Kept for a node restart: an idle session fires no hook to say so again. */
-  private save(s: Live): void {
+  /**
+   * Kept for a node restart: an idle session fires no hook to say so again, and
+   * what it holds to type is the node's to deliver. Answers whether it is on disk.
+   */
+  private save(s: Live): Promise<boolean> {
+    const kept = ({ id, text, begun }: Message, first: boolean) => ({
+      ...(id ? { id } : {}),
+      text,
+      ...(begun ? { begun } : {}),
+      ...(first ? { first } : {}),
+    });
+    const messages = [
+      ...[...s.going, ...s.untyped].map((m) => kept(m, true)),
+      ...s.queue.map((m) => kept(m, false)),
+    ];
     const saved = JSON.stringify({
       state: s.state,
       briefed: s.briefed,
-      ...(s.unsent ? { unsent: true } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
       ...(s.interrupted ? { interrupted: s.interrupted } : {}),
+      ...(messages.length ? { messages } : {}),
+      ...(s.taken.length ? { taken: s.taken } : {}),
     });
-    s.saving = s.saving
-      .then(() =>
-        s.ending
-          ? undefined
-          : writePrivateFile(
-              join(this.options.sessionsDir, s.start.sessionId, "state.json"),
-              saved,
-            ),
-      )
-      .catch(() => {});
+    const path = join(this.options.sessionsDir, s.start.sessionId, "state.json");
+    s.kept = s.saving
+      .then(async () => {
+        if (s.ending) return false;
+        await writePrivateFile(path, saved);
+        return true;
+      })
+      .catch((error: Error) => {
+        this.log.warn("could not write a session's state down", {
+          sessionId: s.start.sessionId,
+          error: error.message,
+        });
+        return false;
+      });
+    s.saving = s.kept.then(() => {});
+    return s.kept;
   }
 
-  /** Sends a session's state as it stands. */
-  private report(s: Live): void {
+  /** Sends a session's state as it stands; with `re`, as the word that it took that message. */
+  private report(s: Live, re?: string): void {
     const { question } = s;
     this.options.node.send({
       v: PROTOCOL_MAJOR,
       type: "session.state",
+      ...(re ? { re } : {}),
       sessionId: s.start.sessionId,
       state: s.state,
       ...(question
@@ -815,9 +875,9 @@ export class Sessions {
         if (open) this.log.warn("session's record cannot be read; ended", { sessionId: id });
         ending.push(
           this.endLeft(id, pane, true, {
-            said: () => {
+            said: (held) => {
               // One that waited to start on a node that stopped: the cloud may count on it.
-              if (waited && !pane) ended("lost");
+              if ((waited || held) && !pane) ended("lost");
               else if (open) ended("stopped");
             },
           }),
@@ -853,13 +913,14 @@ export class Sessions {
             said: () => {
               if (!foreign) ended(open ? "stopped" : "lost");
             },
+            ...(foreign ? { foreign } : {}),
           }),
         );
         continue;
       }
       // What may go on waits for tmux to answer, and for the socket it talks through.
       if (!running || !channel) continue;
-      const last = await this.lastState(id);
+      const last = await this.lastState(id, name);
       this.live.set(id, {
         work: this.supervisor.adopt("session", id, start.data.agentId),
         start: start.data,
@@ -873,7 +934,10 @@ export class Sessions {
         background: last.background,
         interrupted: last.interrupted,
         briefed: last.briefed,
-        queue: [],
+        queue: last.queue,
+        going: [],
+        taken: last.taken,
+        newest: last.newest,
         requests: new PermissionRequests(),
         ...(transcript ? { transcript } : {}),
         // One started before levels ran at default.
@@ -883,7 +947,7 @@ export class Sessions {
         startedAt: Date.now(),
         ready: true,
         typing: Promise.resolve(),
-        untyped: [],
+        untyped: last.untyped,
         saving: Promise.resolve(),
       });
       this.unsettled.delete(id);
@@ -907,6 +971,9 @@ export class Sessions {
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, "taken_back", now.question);
       if (live.state === "starting") this.attend(live, MINUTE_MS);
+      // Its turn ended while no node ran: no hook comes to have the next one typed.
+      if (live.state === "idle" && live.briefed && live.queue.length)
+        void this.turnOver(live, live.background, "taken_back");
       // Held behind a startup menu when the node stopped: the brief still waits to go.
       if (!live.briefed) this.clock.after(1000, () => this.briefWhenReady(live).catch(() => {}));
     }
@@ -923,8 +990,9 @@ export class Sessions {
     sessionId: string,
     pane: Pane | undefined,
     revoked: boolean,
-    // `said` tells the cloud, which may open it again at once: so when all else is done.
-    then: { keep?: () => Promise<void>; said: () => void },
+    // `said` tells the cloud, which may open it again at once: so when all else is done. It is
+    // told whether the session held messages; of a `foreign` one they are not this account's.
+    then: { keep?: () => Promise<void>; said: (held: boolean) => void; foreign?: boolean },
   ): Promise<void> {
     const dir = join(this.options.sessionsDir, sessionId);
     const end = async () => {
@@ -935,9 +1003,22 @@ export class Sessions {
       this.logLeft(sessionId, done, revoked);
       await then.keep?.();
       this.held.delete(sessionId);
+      const { queue, untyped, newest } = await this.lastState(sessionId);
       await this.discard(sessionId, done, revoked);
       this.leaving.delete(sessionId);
-      then.said();
+      const left = [...untyped, ...queue];
+      if (!then.foreign) {
+        for (const message of left) this.refuseEnded(sessionId, message);
+        if (newest && !left.some((m) => m.id === newest))
+          this.options.node.send({
+            v: PROTOCOL_MAJOR,
+            type: "session.state",
+            re: newest,
+            sessionId,
+            state: "busy",
+          });
+      }
+      then.said(left.length > 0);
     };
     this.leaving.add(sessionId);
     this.unsettled.delete(sessionId);
@@ -1012,30 +1093,50 @@ export class Sessions {
    * Where a taken-back session stands: the last hook that reached no node
    * (the hook client keeps it), else the last state the node reported.
    */
-  private async lastState(id: string): Promise<{
-    state: SessionStateKind;
-    question?: string;
-    briefed: boolean;
-    background: number;
-    interrupted?: Interrupted | undefined;
-  }> {
+  private async lastState(
+    id: string,
+    pane?: string,
+  ): Promise<
+    {
+      state: SessionStateKind;
+      question?: string;
+      briefed: boolean;
+      background: number;
+      interrupted?: Interrupted | undefined;
+    } & Pick<Live, "queue" | "untyped" | "taken" | "newest">
+  > {
     const dir = join(this.options.sessionsDir, id);
-    const saved = savedState.safeParse(
+    const read = savedState.safeParse(
       await readJson(join(dir, "state.json")).catch(() => undefined),
     );
+    const saved: Saved | undefined = read.success ? read.data : undefined;
     // A brief held behind a startup menu has not gone yet; any other session has had it.
-    const briefed = !saved.success || saved.data.briefed !== false;
+    const briefed = saved?.briefed !== false;
+    const messages = saved?.messages ?? [];
+    const begun = messages.filter((m) => m.begun);
+    // While tmux holds the text, none of it reached the CLI.
+    const typed = begun.length > 0 && !(pane && (await this.options.tmux.unpasted(pane)));
+    const toType = messages.filter((m) => !(typed && m.begun));
+    const bare = ({ id, text }: Message): Message => ({ id, text });
+    const held = {
+      queue: toType.filter((m) => !m.first).map(bare),
+      untyped: toType.filter((m) => m.first).map(bare),
+      taken: [...(saved?.taken ?? []), ...(typed ? begun.flatMap(({ id }) => id ?? []) : [])].slice(
+        -MAX_TAKEN,
+      ),
+    };
+    const newest = messages.findLast((m) => m.id)?.id ?? held.taken.at(-1);
+    const rest = { briefed, ...held, newest };
     const missed = await this.missedHook(id);
-    if (missed) return { ...missed, briefed };
-    const background = (saved.success && saved.data.background) || 0;
-    if (saved.success && saved.data.unsent)
-      return { state: "waiting", question: halfTyped("The node stopped"), briefed, background };
-    if (!saved.success || saved.data.state === "error")
-      return { state: "busy", briefed, background };
-    if (saved.data.state === "starting")
-      return { state: briefed ? "busy" : "starting", briefed, background };
-    const { state, question, interrupted } = saved.data;
-    return { state, briefed, background, interrupted, ...(question ? { question } : {}) };
+    if (missed) return { ...missed, ...rest };
+    const background = saved?.background || 0;
+    if (typed || saved?.unsent)
+      return { state: "waiting", question: halfTyped("The node stopped"), background, ...rest };
+    if (!saved || saved.state === "error") return { state: "busy", background, ...rest };
+    if (saved.state === "starting")
+      return { state: briefed ? "busy" : "starting", background, ...rest };
+    const { state, question, interrupted } = saved;
+    return { state, background, interrupted, ...(question ? { question } : {}), ...rest };
   }
 
   /** The state the last hook no node took says, once: the file is removed. */
@@ -1158,6 +1259,8 @@ export class Sessions {
       background: 0,
       briefed: false,
       queue: [],
+      going: [],
+      taken: [],
       requests: new PermissionRequests(),
       ending: false,
       stopRequested: false,
@@ -1185,7 +1288,7 @@ export class Sessions {
     if (!work || "code" in now) {
       this.live.delete(start.sessionId);
       await work?.close();
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      await this.neverStarted(live);
       if ("code" in now) return this.refuse(start, now.code, now.reason);
       return this.supervisor.diskFull
         ? this.refuse(start, DISK_FULL.code, DISK_FULL.message)
@@ -1417,7 +1520,7 @@ export class Sessions {
       await work.close();
       if (token) this.options.mcp.revoke(token);
       await live.dispose?.().catch(() => {});
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      await this.neverStarted(live);
       const known =
         error instanceof McpConfigError ||
         error instanceof PermissionError ||
@@ -1427,6 +1530,36 @@ export class Sessions {
       if (!known) this.log.error("session start failed", { error: (error as Error).message });
       this.refuse(start, code, message);
     }
+  }
+
+  /** Removes what was kept of a session that did not start, and refuses what it was sent. */
+  private async neverStarted(s: Live): Promise<void> {
+    const { sessionId } = s.start;
+    // Nothing more is written in its folder.
+    s.ending = true;
+    await s.saving;
+    await rm(join(this.options.sessionsDir, sessionId), { recursive: true, force: true }).catch(
+      () => {},
+    );
+    this.refuseHeld(s);
+  }
+
+  /** Tells the cloud that a text it counted as taken was never typed: it may send it again. */
+  private refuseEnded(sessionId: string, { id }: Message): void {
+    if (!id) return;
+    this.options.node.sendError(
+      { code: "session_ended", message: "The session ended before this message was typed." },
+      id,
+      sessionId,
+    );
+  }
+
+  /** Refuses all that a session which ended still had to type. */
+  private refuseHeld(s: Live): void {
+    for (const message of [...s.going, ...s.untyped, ...s.queue])
+      if (!message.begun && !message.refused) this.refuseEnded(s.start.sessionId, message);
+    s.untyped = [];
+    s.queue = [];
   }
 
   /**
@@ -1473,7 +1606,7 @@ export class Sessions {
   private async deliverBrief(s: Live): Promise<void> {
     if (s.briefed) return;
     s.briefed = true;
-    if (!s.start.resume) return this.type(s, briefPrompt(s.start, s.brief));
+    if (!s.start.resume) return this.type(s, { text: briefPrompt(s.start, s.brief) });
     // Opened again: it had its brief in this very conversation.
     const next = s.queue.shift();
     if (next !== undefined) await this.type(s, next);
@@ -1485,8 +1618,24 @@ export class Sessions {
    * it is called. While a prompt or a menu shows the text is kept, as its Enter
    * would answer it: `again` for one that was, which goes before the others.
    */
-  private type(s: Live, text: string, again = false): Promise<void> {
-    const keep = () => (again ? s.untyped.unshift(text) : s.untyped.push(text));
+  private type(s: Live, message: Message, again = false): Promise<void> {
+    const { text } = message;
+    const settle = () => {
+      s.going = s.going.filter((m) => m !== message);
+    };
+    const keep = () => {
+      settle();
+      message.begun = false;
+      if (again) s.untyped.unshift(message);
+      else s.untyped.push(message);
+    };
+    const done = () => {
+      settle();
+      if (message.id) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
+      s.unsent = s.untyped.length > 0;
+    };
+    let pasted = false;
+    s.going.push(message);
     s.unsent = true;
     s.promptedAt = Date.now();
     s.submitted = false;
@@ -1497,37 +1646,51 @@ export class Sessions {
     s.typing = s.typing
       .catch(() => {})
       .then(async () => {
+        // Refused by the session's end, or left for the next node.
+        if (s.ending || this.detached) return;
         // Never an Enter alone: at an empty prompt it would send whatever the CLI suggests.
-        if (s.ending || !text.trim()) {
-          s.unsent = false;
+        if (!text.trim()) {
+          done();
           this.save(s);
           return;
         }
         // The one before it cleared it as it went in.
-        if (!s.unsent) {
-          s.unsent = true;
-          this.save(s);
-        }
+        s.unsent = true;
         await s.saving;
         const screen = await this.options.tmux.screen(s.name);
         if (!screen.length) throw new TmuxSilent(true);
         if (menuOn(screen)) {
           keep();
+          this.save(s);
           this.sayHeld(s);
           return;
         }
         if (!(await this.clearTakenBack(s))) {
           s.unsent = false;
-          s.queue.unshift(text);
+          settle();
+          s.queue.unshift(message);
           this.state(s, "waiting", "input_not_empty", INPUT_HELD);
           return;
         }
+        const typed = withoutMentions(text);
+        // On disk before tmux pastes it, so no node types it again.
+        const ready = async () => {
+          if (message.refused || s.ending || this.detached) return false;
+          message.begun = true;
+          const kept = await this.save(s);
+          // A brief goes in all the same: nobody would send it again.
+          if ((kept || !message.id) && !s.ending && !this.detached) return true;
+          message.begun = false;
+          if (!s.ending && !this.detached) this.refuseUnkept(s, message);
+          else await this.save(s);
+          return false;
+        };
         this.log.debug("the node types a message", {
           sessionId: s.start.sessionId,
           length: text.length,
         });
-        const typed = withoutMentions(text);
-        await this.options.tmux.paste(s.name, typed);
+        if (!(await this.options.tmux.paste(s.name, typed, ready))) return;
+        pasted = true;
         await Bun.sleep(150);
         const after = await this.options.tmux.screen(s.name);
         if (!after.length) throw new TmuxSilent(false);
@@ -1535,30 +1698,73 @@ export class Sessions {
           this.log.warn("a prompt came up while a message was typed; it was not sent", {
             sessionId: s.start.sessionId,
           });
-          s.unsent = s.untyped.length > 0;
+          done();
           this.state(s, "waiting", "prompt_over_message", halfTyped("A prompt came up"));
+          return;
+        }
+        if (s.ending) {
+          message.begun = false;
           return;
         }
         await this.press(s, "Enter");
         if (!s.submitted) s.typed = typed;
         s.heldSaid = false;
-        s.unsent = s.untyped.length > 0;
+        done();
         this.save(s);
       });
     return s.typing.catch((error: Error) => {
       this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message });
-      const silent = error instanceof TmuxSilent;
-      // Kept as unsent only while it waits for tmux: said here, a later node does not say it again.
-      s.unsent = silent && error.untouched;
-      if (s.ending || !silent) return this.save(s);
-      if (error.untouched) keep();
+      const untouched = error instanceof TmuxSilent ? error.untouched : !pasted;
+      if (s.ending) {
+        if (untouched) message.begun = false;
+        return;
+      }
+      if (untouched) {
+        keep();
+        this.save(s);
+        return;
+      }
       // tmux may still type it, so it is not typed twice: the operator sees how it stands.
-      else this.state(s, "waiting", "tmux_silent", halfTyped("tmux stopped answering"));
+      done();
+      this.state(s, "waiting", "tmux_silent", halfTyped("tmux stopped answering"));
     });
   }
 
+  /** A message that could not be kept on disk is the cloud's still: it is refused, never typed. */
+  private refuseUnkept(s: Live, message: Message): void {
+    if (message.refused) return;
+    message.refused = true;
+    const direct = s.going.includes(message);
+    const others = (list: Message[]) => list.filter((m) => m !== message);
+    s.going = others(s.going);
+    s.untyped = others(s.untyped);
+    s.queue = others(s.queue);
+    this.options.node.sendError(
+      { code: "not_kept", message: NOT_KEPT },
+      message.id,
+      s.start.sessionId,
+    );
+    if (!direct) return;
+    s.unsent = s.untyped.length > 0;
+    // Not idle: the cloud would send it again at once, and again.
+    this.state(s, "waiting", "message_not_kept", NOT_KEPT);
+    s.unkept = true;
+  }
+
   async send(message: SessionSend): Promise<void> {
+    // The next node takes it, when the cloud sends it again.
+    if (this.detached) return;
+    const { id } = message;
     const s = this.live.get(message.sessionId);
+    const pending = () => [...(s ? [...s.going, ...s.untyped, ...s.queue] : [])];
+    const holds = () => pending().some((m) => m.id === id) || s?.taken.includes(id ?? "");
+    if (s && id && holds()) {
+      await s.saving;
+      // Once more only its word; its session's end refuses one not typed.
+      if (holds() && !(s.ending && pending().some((m) => m.id === id && !m.begun)))
+        this.report(s, id);
+      return;
+    }
     // One that is closing takes nothing more: the cloud opens it again for this message.
     if (!s || s.ending) {
       this.options.node.sendError(
@@ -1577,19 +1783,27 @@ export class Sessions {
       );
       return;
     }
-    const text = typedText(message.kind, message.text, message.from);
-    if (s.state === "idle" && s.briefed && s.ready) await this.type(s, text);
-    else if (
-      s.queue.length >= MAX_QUEUE ||
-      (s.queued && s.queue.join("").length + text.length > MAX_HELD)
-    ) {
+    const taken: Message = { id, text: typedText(message.kind, message.text, message.from) };
+    const held = s.queue.reduce((sum, m) => sum + m.text.length, taken.text.length);
+    if (s.state === "idle" && s.briefed && s.ready) void this.type(s, taken);
+    else if (s.queue.length >= MAX_QUEUE || (s.queued && held > MAX_HELD)) {
       this.log.warn("session queue full; message refused", { sessionId: s.start.sessionId });
       this.options.node.sendError(
         { code: "queue_full", message: "The session already holds the most messages it may." },
         message.id,
         message.sessionId,
       );
-    } else s.queue.push(text);
+      return;
+    } else {
+      s.queue.push(taken);
+      this.save(s);
+    }
+    const kept = await s.kept;
+    // Without an id nothing can be said of it: it stays held while this node lives.
+    if (!id || s.ending || taken.refused) return;
+    if (!kept) return this.refuseUnkept(s, taken);
+    s.newest = id;
+    this.report(s, id);
   }
 
   private async hook(
@@ -2420,6 +2634,8 @@ export class Sessions {
   private async lookAt(s: Live, pane: Pane): Promise<void> {
     if (pane.pid !== undefined && s.root?.pid !== pane.pid) await this.know(s, pane);
     await this.typeHeld(s);
+    if (s.unkept && (await this.save(s)) && s.unkept)
+      return this.turnOver(s, s.background, "kept_again");
     if (s.state === "idle") return this.closeIdle(s);
     if (s.state !== "busy" && s.state !== "waiting") return;
     const now = Date.now();
@@ -2551,12 +2767,22 @@ export class Sessions {
     this.logLeft(s.start.sessionId, closed, how.revoked === true);
     await this.keepClosed(s.start, s.transcript);
     await s.dispose?.().catch(() => {});
+    // What was being typed is settled by now, unless tmux is stuck.
+    await atMost(
+      2000,
+      s.typing.catch(() => {}),
+    );
+    await s.saving;
     // Before the cloud hears: it may open the session again at once, in this very folder.
     await this.discard(s.start.sessionId, closed, how.revoked === true);
     await rm(join(this.endedDir, s.start.sessionId), { force: true }).catch(() => {});
     this.live.delete(s.start.sessionId);
     await s.work?.close();
     for (const listener of this.endedListeners) listener(s.start.sessionId);
+    this.refuseHeld(s);
+    // Away from the cloud, the word of the last one typed may have been lost with the link.
+    if (s.newest && s.taken.includes(s.newest) && !this.options.node.connection.online)
+      this.report(s, s.newest);
     this.options.node.send({
       v: PROTOCOL_MAJOR,
       type: "session.ended",
@@ -2598,6 +2824,10 @@ export class Sessions {
     for (const id of this.live.keys()) this.supervisor.leave("session", id);
     // One half closed would be taken back as open.
     await Promise.allSettled(this.closing);
+    // Nor is one half typed left for the next node, unless tmux is stuck.
+    const typing = [...this.live.values()].map((s) => s.typing.catch(() => {}));
+    await atMost(2000, Promise.all(typing));
+    await Promise.all([...this.live.values()].map((s) => s.saving));
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);
     this.channel.close();
   }

@@ -223,13 +223,17 @@ export class Tmux {
     return Math.max(0, ...result.stdout.split("\n").map((line) => Number(line) * 1000 || 0));
   }
 
-  /** Pastes text into the pane through a buffer (bracketed when the app asks for it). */
-  async paste(name: string, text: string): Promise<void> {
+  /**
+   * Pastes text into the pane through a buffer (bracketed when the app asks for it).
+   * `ready` is asked once tmux holds the text: with false nothing is pasted, and it answers false.
+   */
+  async paste(name: string, text: string, ready?: () => Promise<boolean>): Promise<boolean> {
     const buffer = `${name}-in`;
     const loaded = await this.tmux("type", ["load-buffer", "-b", buffer, "-"], text);
     // The text goes with its sender: a tmux that wakes up later has nothing to paste.
     if (loaded.timedOut) throw new TmuxSilent(true);
     if (loaded.code !== 0) throw new Error("tmux load-buffer failed");
+    if (ready && !(await ready())) return false;
     // -r keeps each LF: tmux would turn it into CR, an Enter that submits the line on its
     // own whenever the CLI has not turned on bracketed paste yet. LF is a newline in the input.
     const result = await this.tmux("type", [
@@ -244,6 +248,13 @@ export class Tmux {
     ]);
     if (result.timedOut) throw new TmuxSilent(false);
     if (result.code !== 0) throw new Error("tmux paste-buffer failed");
+    return true;
+  }
+
+  /** Whether tmux still holds a text for the pane: pasting it takes it away, in one go. */
+  async unpasted(name: string): Promise<boolean> {
+    const held = await this.tmux("type", ["show-buffer", "-b", `${name}-in`]);
+    return !held.timedOut && held.code === 0;
   }
 
   async keys(name: string, ...keys: string[]): Promise<void> {

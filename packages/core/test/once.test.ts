@@ -1,0 +1,338 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type Credentials,
+  DevpitNode,
+  forwardThrough,
+  McpServer,
+  nodePaths,
+  SecretStore,
+  Sessions,
+  Tmux,
+  tmuxSocketFor,
+} from "@devpit/node-core";
+import type { SessionStart } from "@devpit/protocol";
+import { PermissionPolicy } from "../src/sessions/permissions.ts";
+import { fakeClaudeTui } from "./fake-claude-tui.ts";
+import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
+import { tempHome } from "./helpers.ts";
+
+const hasTmux = Bun.which("tmux") !== null;
+const daemonMain = new URL("../../../apps/daemon/src/main.ts", import.meta.url).pathname;
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let root: string;
+let work: string;
+let cloud: FakeCloud;
+let node: DevpitNode;
+let mcp: McpServer;
+let tmux: Tmux;
+let sessions: Sessions;
+let newSessions: () => Sessions;
+
+beforeEach(async () => {
+  if (!hasTmux) return;
+  home = await tempHome("dpn-once-");
+  root = await realpath(home.home);
+  work = join(root, "work", "app");
+  await mkdir(work, { recursive: true });
+  const bin = await fakeClaudeTui(join(root, "bin"));
+  cloud = new FakeCloud({ capabilities: ["queue"] });
+  const paths = nodePaths(join(root, "node"));
+  const credentials: Credentials = {
+    nodeId: "n1",
+    accountId: "acc1",
+    token: "t".repeat(43),
+    cloud: cloud.url,
+    pairedAt: "x",
+  };
+  node = new DevpitNode({
+    paths,
+    credentials,
+    url: cloud.url,
+    version: "0.1.0",
+    os: "linux",
+    arch: "x64",
+    defaultName: "studio",
+    detect: async () => ({ clis: [], tmux: { installed: true } }),
+    backoff: { baseMs: 20, maxMs: 50 },
+  });
+  await node.allowList.add(work);
+  mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
+  mcp.start();
+  tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
+  newSessions = () =>
+    new Sessions({
+      node,
+      mcp,
+      tmux,
+      secrets: new SecretStore(paths.secrets),
+      sessionsDir: paths.sessions,
+      permissions: new PermissionPolicy(paths.permissions),
+      accountId: "acc1",
+      nodeId: "n1",
+      claudeBin: () => bin,
+      hookCommand: [process.execPath, daemonMain, "hook"],
+      proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        FAKE_CLAUDE_LOG: join(root, "claude"),
+        FAKE_PROMPT: "1",
+      },
+      pollMs: 50,
+      briefFallbackMs: 5000,
+      closeMs: 1000,
+    });
+  sessions = newSessions();
+  await node.start();
+  await until(() => node.connection.online);
+});
+
+afterEach(async () => {
+  if (!hasTmux) return;
+  for (const name of await tmux.list()) await tmux.kill(name);
+  await sessions.detach();
+  mcp.stop();
+  await node.stop();
+  cloud.stop();
+  await home.cleanup();
+});
+
+function start(overrides: Partial<SessionStart> = {}): SessionStart {
+  return {
+    v: 1,
+    type: "session.start",
+    id: "req1",
+    sessionId: "s1",
+    agentId: "tech1",
+    taskId: "task1",
+    folder: work,
+    cli: "claude",
+    purpose: "task",
+    brief: "Fix the failing test",
+    mcp: { servers: [], loadCliServers: false },
+    limits: { idleMinutes: null },
+    ...overrides,
+  };
+}
+
+const lastState = () => cloud.messages("session.state").findLast((m) => m.sessionId === "s1");
+const confirmed = (id: string) => cloud.messages("session.state").filter((m) => m.re === id);
+const refused = (id: string) => cloud.messages("error").filter((m) => m.re === id);
+const say = (id: string, text: string, sessionId = "s1") =>
+  cloud.send({ v: 1, type: "session.send", id, sessionId, kind: "operator", text });
+const shown = async () => (await tmux.capture("dp-s1", 200)).join("\n");
+const times = async (text: string) => (await shown()).split(`GOT<<${text}>>`).length - 1;
+const stateFile = () => join(root, "node", "sessions", "s1", "state.json");
+
+async function open(overrides: Partial<SessionStart> = {}): Promise<void> {
+  cloud.send(start(overrides));
+  await until(() => lastState()?.state === "idle", 15_000);
+  await eventually(async () => (await tmux.screen("dp-s1")).some((l) => /^❯\s*$/.test(l)), 5000);
+}
+
+/** Another node over the same home, the one before it gone. */
+async function restart(): Promise<void> {
+  await sessions.detach();
+  sessions = newSessions();
+  await sessions.restore();
+}
+
+async function reconnect(): Promise<void> {
+  const before = cloud.messages("hello").length;
+  cloud.dropAll();
+  await until(() => cloud.messages("hello").length > before && node.connection.online);
+}
+
+/** A session whose turn runs until the test lets it end. */
+async function working(): Promise<() => Promise<unknown>> {
+  await open();
+  say("turn", "please-hold");
+  await eventually(async () => (await shown()).includes("GOT<<please-hold>>"), 10_000);
+  return () => Bun.write(join(root, "claude.wake"), "1");
+}
+
+describe.if(hasTmux)("a message is taken once, and said to be", () => {
+  test("the node says in its hello that it does so", () => {
+    expect(cloud.messages("hello")[0]?.capabilities).toContain("session.send.once");
+  });
+
+  test("the same id twice, before and after the link drops, is typed once and confirmed each time", async () => {
+    await open();
+    say("m1", "only once");
+    say("m1", "only once");
+    await until(() => confirmed("m1").length === 2, 10_000);
+    expect(confirmed("m1")[0]?.state).toBe("busy");
+    await eventually(async () => (await times("only once")) === 1, 10_000);
+    await until(() => lastState()?.state === "idle", 10_000);
+    await reconnect();
+    // Each welcome tells the last one taken again: its word may have been lost with the link.
+    await until(() => confirmed("m1").length === 3);
+    say("m1", "only once");
+    await until(() => confirmed("m1").length === 4);
+    expect(confirmed("m1").at(-1)?.state).toBe("idle");
+    await restart();
+    const before = confirmed("m1").length;
+    say("m1", "only once");
+    await until(() => confirmed("m1").length > before);
+    await sleep(600);
+    expect(await times("only once")).toBe(1);
+    expect(cloud.messages("error")).toEqual([]);
+  }, 60_000);
+
+  test("what waits its turn is confirmed, outlives a restart, and is typed once, in order", async () => {
+    const end = await working();
+    say("m1", "first");
+    say("m2", "second");
+    await until(() => confirmed("m2").length === 1);
+    expect(confirmed("m1")).toHaveLength(1);
+    await restart();
+    expect(await shown()).not.toContain("first");
+    say("m1", "first");
+    await until(() => confirmed("m1").length > 1);
+    await end();
+    await eventually(async () => (await times("second")) === 1, 20_000);
+    await until(() => lastState()?.state === "idle", 10_000);
+    expect(await times("first")).toBe(1);
+    expect((await shown()).indexOf("first")).toBeLessThan((await shown()).indexOf("second"));
+  }, 60_000);
+
+  test("a node that dies once the id is on disk, before it types: the next one types it, once", async () => {
+    await open();
+    const real = tmux.screen.bind(tmux);
+    const screen = spyOn(tmux, "screen").mockImplementation(() => new Promise(() => {}));
+    say("m1", "cut off");
+    await until(() => confirmed("m1").length === 1);
+    const kept = await Bun.file(stateFile()).json();
+    expect(kept.messages).toMatchObject([{ id: "m1", text: "cut off" }]);
+    await sessions.detach();
+    screen.mockImplementation(real);
+    sessions = newSessions();
+    await sessions.restore();
+    await eventually(async () => (await times("cut off")) === 1, 15_000);
+    await until(() => lastState()?.state === "idle", 10_000);
+    say("m1", "cut off");
+    await sleep(600);
+    expect(await times("cut off")).toBe(1);
+    screen.mockRestore();
+  }, 60_000);
+
+  test("a node that dies as it hands the text to tmux: typed by the next one only if tmux still holds it", async () => {
+    await open();
+    // Dies once tmux holds the text and the node wrote down that it types it.
+    const paste = spyOn(tmux, "paste").mockImplementation(async (name, text, ready) => {
+      await Bun.$`tmux -L ${tmuxSocketFor(join(root, "node"))} set-buffer -b ${`${name}-in`} ${text}`;
+      await ready?.();
+      return new Promise<boolean>(() => {});
+    });
+    say("m1", "in between");
+    await eventually(
+      async () => (await Bun.file(stateFile()).json()).messages?.[0]?.begun === true,
+      10_000,
+    );
+    await sessions.detach();
+    paste.mockRestore();
+    sessions = newSessions();
+    await sessions.restore();
+    await eventually(async () => (await times("in between")) === 1, 15_000);
+    await until(() => lastState()?.state === "idle", 10_000);
+    expect(cloud.messages("session.state").some((m) => m.state === "waiting")).toBe(false);
+  }, 60_000);
+
+  test("a refused id is not one that was taken: it goes in when it comes again", async () => {
+    const end = await working();
+    for (let i = 0; i < 32; i++) say(`q${i}`, `m${i}`);
+    say("late", "the late one");
+    await until(() => refused("late").length === 1);
+    expect(refused("late")[0]).toMatchObject({ code: "queue_full", subject: "s1" });
+    expect(confirmed("late")).toEqual([]);
+    await end();
+    await eventually(async () => (await times("m0")) === 1, 20_000);
+    say("late", "the late one");
+    await until(() => confirmed("late").length === 1);
+    expect(refused("late")).toHaveLength(1);
+  }, 60_000);
+
+  test("a message that cannot be kept on disk is refused, not typed", async () => {
+    await open();
+    const files = await import("../src/files.ts");
+    const write = spyOn(files, "writePrivateFile").mockRejectedValue(new Error("ENOSPC"));
+    try {
+      say("m1", "no room");
+      await until(() => refused("m1").length === 1, 10_000);
+    } finally {
+      write.mockRestore();
+    }
+    expect(refused("m1")[0]?.code).toBe("not_kept");
+    expect(confirmed("m1")).toEqual([]);
+    await sleep(500);
+    expect(await shown()).not.toContain("no room");
+    // Said to be at its prompt again once the disk takes it, so the cloud sends it again.
+    await until(() => lastState()?.state === "idle", 10_000);
+    say("m1", "no room");
+    await eventually(async () => (await shown()).includes("no room"), 10_000);
+  }, 40_000);
+
+  test("a session that ends with a text it did not type refuses it, then says it ended", async () => {
+    await working();
+    say("m1", "never typed");
+    await until(() => confirmed("m1").length === 1);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(refused("m1")).toMatchObject([{ code: "session_ended", subject: "s1" }]);
+    expect(refused("turn")).toEqual([]);
+    const order = cloud.received.map((r) => r.message);
+    expect(order.findIndex((m) => m.type === "error" && m.re === "m1")).toBeLessThan(
+      order.findIndex((m) => m.type === "session.ended"),
+    );
+    expect(await Bun.file(stateFile()).exists()).toBe(false);
+  }, 40_000);
+
+  test("so does the next node, for a session that ended while none ran", async () => {
+    await working();
+    say("m1", "never typed");
+    await until(() => confirmed("m1").length === 1);
+    await sessions.detach();
+    await tmux.kill("dp-s1");
+    sessions = newSessions();
+    await sessions.restore();
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(refused("m1")).toMatchObject([{ code: "session_ended", subject: "s1" }]);
+    expect(refused("turn")).toEqual([]);
+  }, 40_000);
+
+  test("and for one that waited to start when its node stopped", async () => {
+    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 1 } } });
+    await open();
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.queued !== undefined);
+    say("m1", "for later", "s2");
+    await until(() => confirmed("m1").length === 1);
+    await restart();
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s2", 10_000);
+    expect(refused("m1")).toMatchObject([{ code: "session_ended", subject: "s2" }]);
+  }, 40_000);
+
+  test("the ids it keeps have a limit, and go with the session", async () => {
+    await open();
+    const path = stateFile();
+    const kept = await Bun.file(path).json();
+    const taken = Array.from({ length: 200 }, (_, i) => `old${i}`);
+    await sessions.detach();
+    await Bun.write(path, JSON.stringify({ ...kept, taken }));
+    sessions = newSessions();
+    await sessions.restore();
+    say("m1", "one more");
+    await eventually(async () => (await times("one more")) === 1, 10_000);
+    await until(() => lastState()?.state === "idle", 10_000);
+    await eventually(async () => (await Bun.file(path).json()).taken.includes("m1"));
+    const now = (await Bun.file(path).json()).taken as string[];
+    expect(now).toHaveLength(200);
+    expect(now[0]).toBe("old1");
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(await Bun.file(path).exists()).toBe(false);
+  }, 40_000);
+});
