@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { release } from "node:os";
+import { homedir, release } from "node:os";
+import { join } from "node:path";
 import { cloudEndpoint, detect, exec, isAlive, readRuntimeState } from "@devpit/node-core";
 import type { NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
@@ -29,6 +30,8 @@ const hasSystemd = () => existsSync("/run/systemd/system");
 
 /** The command that installs a package here, by the package manager found. */
 function installCommand(ctx: CommandContext, name: string): string {
+  // A Mac has no other, and may not have this one yet.
+  if (managerOf(ctx) === "launchd") return `brew install ${name}`;
   for (const [manager, line] of [
     ["apt-get", "sudo apt-get install -y"],
     ["dnf", "sudo dnf install -y"],
@@ -71,7 +74,9 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
     ];
   const state = await serviceState(ctx);
   if (manager === "launchd") {
-    const fix = `${self} service install`;
+    // Typed in a Terminal, whose PATH on a new Mac has no ~/.local/bin.
+    const there = existsSync(join(ctx.env.HOME || homedir(), ".local/bin/devpit-node"));
+    const fix = `${there ? "~/.local/bin/" : ""}${self} service install`;
     if (!state)
       return [
         {
