@@ -252,7 +252,9 @@ when the session commits: one may be what keeps a secret out. Not closed, and a 
 of the repository's may run there: a submodule that asks to be looked into, with a
 filter of its own, an extension of Git LFS, and a filter git did not list in time or
 whose name is not UTF-8. None of them keeps a file unencrypted, as those filters are
-left as they are.
+left as they are. Git LFS's is one: the node changes nothing of it, so it does what it
+does in the person's own terminal. That was tested with a stand-in for `git-lfs`, not
+with the program itself.
 
 Measured on 2.1.353, opened with `--setting-sources user --strict-mcp-config` and
 answered yes: the person's own hook ran; the project's hook, its MCP server and its
