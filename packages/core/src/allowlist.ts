@@ -1,10 +1,11 @@
 import { statSync, watch } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { absolutePath } from "@devpit/protocol";
 import { z } from "zod";
-import { resolveOrWhy, tryCanonical, within } from "./canonical.ts";
+import { isRoot, resolveOrWhy, tryCanonical, within } from "./canonical.ts";
 import { readJson, writePrivateFile } from "./files.ts";
+import { windows } from "./windows/path.ts";
 
 export { canonical, tryCanonical, within } from "./canonical.ts";
 
@@ -64,8 +65,8 @@ export class AllowList {
 
   /** Why an already resolved folder may not be on the list, if it may not. */
   private refusal(real: string): string | undefined {
-    if (real === sep) return "The filesystem root cannot be allowed.";
-    if (!absolutePath.safeParse(real).success || resolve(real) !== real) {
+    if (isRoot(real)) return "The filesystem root cannot be allowed.";
+    if (!absolutePath.safeParse(real).success || (!windows && resolve(real) !== real)) {
       return `Not a plain absolute path: ${real}`;
     }
     const home = tryCanonical(this.home) ?? this.home;

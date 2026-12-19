@@ -1,26 +1,33 @@
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, relative, sep } from "node:path";
+import { relative } from "node:path";
 import type { AskAction } from "@devpit/protocol";
-import { tryCanonical } from "../canonical.ts";
+import { from, namesIn, tryCanonical } from "../canonical.ts";
+import { windows } from "../windows/path.ts";
 import { inside, isSecret, readsInside, repositoryOf, showsSecret, words } from "./guard.ts";
 import type { Scan } from "./secret-names.ts";
 
 /** The system's own state and settings, a process's secrets and passwords among them. */
-const SYSTEM = /^\/(?:private\/)?(?:proc|sys|dev|run|etc|root)(?:\/|$)/i;
+const SYSTEM = windows
+  ? /^[A-Z]:\/(?:Windows|Program Files[^/]*|ProgramData|Recovery|PerfLogs|\$[^/]*|System Volume Information)(?:\/|$)/i
+  : /^\/(?:private\/)?(?:proc|sys|dev|run|etc|root)(?:\/|$)/i;
 /** Tells names, never what is in a file. */
 const LISTS = new Set(["ls", "stat", "file", "du", "find", "tree"]);
 /** Reads the files it is given. */
 const SHOWS = new Set(["cat", "head", "tail", "wc", "grep"]);
 
-const dotted = (path: string) => path.split(sep).some((part) => /^\.(?!\.?$)/.test(part));
-/** macOS keeps in `Library` what others keep in a hidden folder; a project's own may have that name. */
-const hidden = (path: string) =>
-  dotted(path) || path.split(sep).some((part) => /^library$/i.test(part));
+const dotted = (path: string) => namesIn(path).some((part) => /^\.(?!\.?$)/.test(part));
+/**
+ * macOS keeps in `Library` what others keep in a hidden folder, and Windows in
+ * `AppData`; a project's own may have that name.
+ */
+const KEPT = windows ? /^(?:library|appdata)$/i : /^library$/i;
+const hidden = (path: string) => dotted(path) || namesIn(path).some((part) => KEPT.test(part));
 
 /** A macOS `Library`, the system's or a person's: what is written there may run at the next login. */
 const LIBRARY = /^(?:\/Users\/[^/]+)?\/Library(?:\/(?!(?:Mobile Documents|CloudStorage)\/)|$)/i;
 const inLibrary = (real: string) => {
+  if (windows) return namesIn(real).some((part) => /^appdata$/i.test(part));
   const home = homedir();
   return (
     LIBRARY.test(real) || (real.startsWith(`${home}/`) && LIBRARY.test(real.slice(home.length)))
@@ -29,7 +36,7 @@ const inLibrary = (real: string) => {
 
 /** A plain file outside the folder, in no hidden folder: those keep logins under any name. */
 function readable(path: string, cwd: string): boolean {
-  const real = tryCanonical(isAbsolute(path) ? path : `${cwd}/${path}`);
+  const real = tryCanonical(from(cwd, path));
   return (
     real !== undefined &&
     inside(path, cwd, "/") &&
@@ -46,7 +53,7 @@ function readable(path: string, cwd: string): boolean {
  * happen, nor another name of some file.
  */
 function editable(path: string, cwd: string, folder: string): boolean {
-  const real = tryCanonical(isAbsolute(path) ? path : `${cwd}/${path}`);
+  const real = tryCanonical(from(cwd, path));
   const root = tryCanonical(folder);
   if (!real || !root || !inside(path, cwd, folder) || isSecret(path, cwd)) return false;
   const found = lstatSync(real, { throwIfNoEntry: false });
@@ -59,7 +66,7 @@ function editable(path: string, cwd: string, folder: string): boolean {
 
 /** A file or folder `mkdir` or `touch` may make: in the folder, and none of its hidden ones. */
 function makes(path: string, cwd: string, folder: string): boolean {
-  const real = tryCanonical(isAbsolute(path) ? path : `${cwd}/${path}`);
+  const real = tryCanonical(from(cwd, path));
   const root = tryCanonical(folder);
   return (
     !!real &&
@@ -87,8 +94,7 @@ function tests(argv: string[], cwd: string, folder: string): boolean {
       (argv[0] === "go" && arg === "./...") ||
       (/^[^-:][^=:]*$/.test(arg) &&
         inside(arg, cwd, folder) &&
-        lstatSync(isAbsolute(arg) ? arg : `${cwd}/${arg}`, { throwIfNoEntry: false }) !==
-          undefined),
+        lstatSync(from(cwd, arg), { throwIfNoEntry: false }) !== undefined),
   );
 }
 
@@ -159,7 +165,7 @@ function known(
   return (
     LISTS.has(name) &&
     args.every((arg) => {
-      const real = tryCanonical(isAbsolute(arg) ? arg : `${cwd}/${arg}`);
+      const real = tryCanonical(from(cwd, arg));
       return real !== undefined && !SYSTEM.test(real);
     })
   );

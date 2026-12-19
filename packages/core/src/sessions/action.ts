@@ -1,6 +1,6 @@
 import { basename, isAbsolute, join } from "node:path";
 import type { AskAction, SessionAsk } from "@devpit/protocol";
-import { newBudget } from "../canonical.ts";
+import { namesIn, newBudget } from "../canonical.ts";
 import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
 import { mayRunPrograms } from "./git-programs.ts";
@@ -166,7 +166,7 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
     // A flag's value is a path too; one attached without `=` is not read apart.
     return a.includes("=")
       ? inside(a.slice(a.indexOf("=") + 1), cwd, folder, budget)
-      : !a.includes("/");
+      : namesIn(a).length === 1;
   });
 }
 

@@ -19,4 +19,12 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - run: bun test packages/protocol/test packages/core/test/windows
+      - name: Another account of the computer
+        shell: pwsh
+        run: |
+          $pass = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | % { [char]$_ }) + "aA1!"
+          echo "::add-mask::$pass"
+          New-LocalUser -Name dpnother -Password (ConvertTo-SecureString $pass -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member dpnother
+          "DPN_OTHER=dpnother", "DPN_OTHER_PASS=$pass" >> $env:GITHUB_ENV
+      - run: bun test packages/protocol/test/paths.test.ts packages/core/test/windows

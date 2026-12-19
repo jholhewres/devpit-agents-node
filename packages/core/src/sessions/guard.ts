@@ -1,8 +1,9 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { dirname, isAbsolute, join as joined, normalize, resolve } from "node:path";
 import type { PermissionLevel } from "@devpit/protocol";
 import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
-import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
+import { type Budget, from, namesIn, newBudget, tryCanonical, within } from "../canonical.ts";
+import { windows } from "../windows/path.ts";
 import { mayRunPrograms } from "./git-programs.ts";
 import { above, asLevel, switched } from "./levels.ts";
 import { partsOf } from "./line.ts";
@@ -49,6 +50,9 @@ export type GuardInput = {
   /** Whether git may run a program of the repository at this folder; by default git is asked. */
   mayRun?: (root: string) => boolean;
 };
+
+/** Built-in tools no session gets: the guard reads Bash, and PowerShell is another language. */
+export const DENIED_TOOLS: readonly string[] = windows ? ["PowerShell"] : [];
 
 const READS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
 const EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
@@ -180,6 +184,9 @@ const READ_ONLY: Record<string, Flags> = {
   },
 };
 
+// On Windows these may be the system's own programs of the same name, which show or write other things.
+if (windows) for (const name of ["find", "sort", "tree"]) delete READ_ONLY[name];
+
 /** Those that tell names, sizes and the like, and never what is in a file. */
 const NAMES_ONLY = new Set(
   "ls pwd tree stat file du echo which basename dirname realpath find wc".split(" "),
@@ -274,7 +281,8 @@ const ODD = /[\p{Cc}\p{Cf}\p{Z}]/u;
 /** Anything that chains, substitutes, redirects or expands: such a command is never read-only here. */
 const SHELL = /[;&|`$<>(){}\\~\n\r*?[\]!#]/;
 
-const from = (cwd: string, path: string) => (isAbsolute(path) ? path : `${cwd}/${path}`);
+/** Joined as a canonical path is, which on Windows has no `\\`. */
+const join = (...names: string[]) => (windows ? names.join("/") : joined(...names));
 
 const PLAIN: GuardDecision = {
   decision: "allow",
@@ -381,18 +389,27 @@ function repositoryInside(cwd: string, folder: string): string | undefined {
 
 /** The folder part of a glob pattern: its segments before the first one with a wildcard. */
 function globBase(pattern: string): string {
-  const segments = pattern.split("/");
+  const segments = namesIn(pattern);
   const fixed = segments.findIndex((s) => /[*?[{]/.test(s));
   const base = (fixed < 0 ? segments : segments.slice(0, fixed)).join("/");
   return base || (pattern.startsWith("/") ? "/" : ".");
 }
 
 /**
+ * On Windows a drive may be named where a wildcard hides it (`{C:,x}/`), and a
+ * `\\` before one is a separator to some and takes its meaning away for others.
+ */
+const leavesDrive = (pattern: string) =>
+  /^[\\/]|\\[*?[\]{}!,\\]|[{,]\s*\\|\.\.\\/.test(pattern) ||
+  pattern.replace(/^[A-Za-z]:(?=[\\/])/, "").includes(":");
+
+/**
  * Whether a glob pattern may lead out of its base: a way up anywhere, or braces
  * and brackets that could spell one (`.{.,x}`) or a path from the root.
  */
 const leavesBase = (pattern: string) =>
-  pattern.split("/").includes("..") ||
+  namesIn(pattern).includes("..") ||
+  (windows && leavesDrive(pattern)) ||
   (/[{[]/.test(pattern) &&
     /[/{,]\.\.(?:$|[/},])|[{,]\s*[/~]|(?:^|[/{,[])\.[.{}[\],]|[{,][,}]/.test(pattern));
 
@@ -564,6 +581,8 @@ export type Placed = { command: string; places: string[] };
 /** Folders one command of a line may run in, before it is asked about. */
 const MAX_PLACES = 4;
 
+const CD_PLAIN = windows ? /^(?:\/|\.(?:\/|$)|[A-Za-z]:[\\/])/ : /^(?:\/|\.(?:\/|$))/;
+
 /** The folder a `cd` of a line leads to from `cwd`, when that does not depend on the shell's settings. */
 function moved(
   args: string[],
@@ -572,8 +591,7 @@ function moved(
 ): string | undefined {
   const [path = "", ...more] = args;
   // Any other name may be looked up in `CDPATH`, and `..` goes back the way the shell came.
-  if (more.length || !/^(?:\/|\.(?:\/|$))/.test(path) || path.split("/").includes(".."))
-    return undefined;
+  if (more.length || !CD_PLAIN.test(path) || namesIn(path).includes("..")) return undefined;
   const real = inside(path, cwd, folder) ? tryCanonical(from(cwd, path)) : undefined;
   return real !== undefined && kindOf(real) === "folder" ? real : undefined;
 }
@@ -613,6 +631,9 @@ export function commandsOf(
   }
   return out.length ? out : undefined;
 }
+
+/** `/c/a` is `C:/a` to Git Bash, and may be `C:/c/a` to a tool that is given it. */
+const rootless = (path: string) => windows && /^[\\/]/.test(path);
 
 /** What a command is judged by, besides its words. */
 type Where = Pick<GuardInput, "folder" | "mayRun"> & { folders: readonly string[] };
@@ -697,6 +718,12 @@ function guardLine(line: string, cwd: string, where: Where): GuardDecision | und
  */
 export function guard(input: GuardInput): GuardDecision | undefined {
   const { level, folder, tool, toolInput, cwd } = input;
+  if (DENIED_TOOLS.includes(tool))
+    return {
+      decision: "deny",
+      rule: "tool",
+      reason: `devpit Agents: ${tool} is off on this computer. Use Bash.`,
+    };
   if (!GUARDED.includes(level)) return undefined;
   const folders = [folder, ...(level === "read-only" ? [] : (input.folders ?? []))];
   const text = (key: string) =>
@@ -735,6 +762,7 @@ export function guard(input: GuardInput): GuardDecision | undefined {
       paths.push(base, ...(under === undefined || isAbsolute(base) ? [] : [`${under}/${base}`]));
     }
     if (!paths.length) paths.push(".");
+    if (paths.some(rootless)) return outside(tool);
     if (!paths.every((p) => inside(p, cwd, folders))) return outside(tool);
     const here = paths.every((p) => inside(p, cwd, folder));
     const names = tool === "Glob" || tool === "LS";
@@ -757,7 +785,9 @@ export function guard(input: GuardInput): GuardDecision | undefined {
         reason: `devpit Agents: the agent's level asks before ${tool}.`,
       };
     const path = text("file_path") ?? text("notebook_path");
-    return path !== undefined && inside(path, cwd, folder) ? undefined : outside(tool);
+    return path !== undefined && !rootless(path) && inside(path, cwd, folder)
+      ? undefined
+      : outside(tool);
   }
   if (tool === "Bash") {
     return guardLine(text("command") ?? "", cwd, { folder, folders, mayRun: input.mayRun });
