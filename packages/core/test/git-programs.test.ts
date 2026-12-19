@@ -173,6 +173,89 @@ describe("a git that reads, in a repository that may name a program", () => {
     expect(asks(["git status"])).toEqual(["ask"]);
   });
 
+  test("abuse case: a submodule whose name is no UTF-8 is not passed over", async () => {
+    const at = Buffer.concat([Buffer.from(`${folder}/sub`), Buffer.from([0xff])]);
+    await mkdir(at);
+    await mkdir(Buffer.concat([at, Buffer.from("/.git")]));
+    expect(asks(["git status"])).toEqual([undefined]);
+    const entry = Buffer.concat([
+      Buffer.from(`160000 ${"1".repeat(40)} 0\tsub`),
+      Buffer.from([0xff, 0]),
+    ]);
+    const ran = Bun.spawnSync(["git", "update-index", "-z", "--index-info"], {
+      cwd: folder,
+      env: env(),
+      stdin: entry,
+    });
+    expect(ran.success).toBe(true);
+    expect(asks(["git status"])).toEqual(["ask"]);
+  });
+
+  test("abuse case: a `.git` that leads out through a link and a `..` is not the one beside it", async () => {
+    const other = join(root, "other");
+    await repository(other);
+    git(other, "worktree", "add", "-q", join(root, "tree"));
+    const asked = (at: string) =>
+      guard({
+        level: "read-only",
+        folder: at,
+        tool: "Bash",
+        toolInput: { command: "git log -p" },
+        cwd: at,
+      })?.decision;
+    /** What git opens is `other`; what a path tidied first names is made here. */
+    const decoy = async (at: string) => {
+      await put(join(at, "HEAD"), "ref: refs/heads/main\n");
+      for (const name of ["objects", "refs"]) await mkdir(join(at, name), { recursive: true });
+    };
+    const sub = join(root, "as-sub");
+    await decoy(join(sub, "d"));
+    await put(join(sub, "d/config"), `[core]\n\tworktree = ${sub}\n`);
+    await symlink(join(other, ".git/objects"), join(sub, "d/link"));
+    await put(join(sub, ".git"), "gitdir: d/link/..\n");
+    expect(asked(sub)).toBe("ask");
+
+    const tree = join(root, "as-tree");
+    await put(join(tree, "worktrees/tree/gitdir"), `${join(tree, ".git")}\n`);
+    await put(join(tree, "worktrees/tree/commondir"), "../..\n");
+    await symlink(join(other, ".git/objects"), join(tree, "link"));
+    await put(join(tree, ".git"), "gitdir: link/../worktrees/tree\n");
+    expect(asked(tree)).toBe("ask");
+  });
+
+  test("abuse case: a repository's own files that lead out of it are asked about", async () => {
+    const outside = join(root, "outside.txt");
+    await put(outside, "WORD1! WORD2!\n");
+    git(folder, "config", "core.attributesFile", outside);
+    expect(asks()).toEqual(["ask", "ask", "ask", "ask"]);
+    git(folder, "config", "--unset", "core.attributesFile");
+    for (const name of [
+      "info/grafts",
+      "info/attributes",
+      "objects/info/alternates",
+      "objects/aa",
+      "refs/heads/x",
+      "rebase-merge/done",
+    ]) {
+      const path = join(folder, ".git", name);
+      await mkdir(dirname(path), { recursive: true });
+      await symlink(outside, path);
+      expect({ name, asked: asks(["git status"]) }).toEqual({ name, asked: ["ask"] });
+      await rm(path);
+    }
+    // Objects of another repository, with no link.
+    await put(
+      join(folder, ".git/objects/info/alternates"),
+      `${join(root, "other/.git/objects")}\n`,
+    );
+    expect(asks(["git log -p"])).toEqual(["ask"]);
+    await writeFile(join(folder, ".git/objects/info/alternates"), "");
+    expect(asks(["git log -p"])).toEqual([undefined]);
+    // A hook that is a link runs in no read.
+    await symlink(outside, join(folder, ".git/hooks/pre-commit"));
+    expect(asks()).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
   test("the reason says why, without the repository's words", () => {
     git(folder, "config", "diff.external", "./secret-program");
     const { reason, rule } = decided("git diff") ?? {};

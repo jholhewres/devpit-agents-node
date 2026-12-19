@@ -275,11 +275,18 @@ const isRepository = (git: string) =>
   ["objects", "refs"].every((name) => kindOf(join(git, name)) === "folder") &&
   kindOf(join(git, "commondir")) === undefined;
 
+/** Where a path in one of git's files leads: nowhere when a `..` after a link makes it two places. */
+function leads(base: string, path: string): string | undefined {
+  const full = from(base, path);
+  const real = tryCanonical(full);
+  return real === tryCanonical(normalize(full)) ? real : undefined;
+}
+
 /** Where the config of a submodule's repository says its files are, when it says so once and plainly. */
 function filesOf(git: string): string | undefined {
   const said = [...told(join(git, "config")).matchAll(/^\s*worktree\s*=\s*(.*?)\s*$/gim)];
   const path = said.length === 1 ? said[0]?.[1] : undefined;
-  return path && !/["\\;#]/.test(path) ? tryCanonical(resolve(git, path)) : undefined;
+  return path && !/["\\;#]/.test(path) ? leads(git, path) : undefined;
 }
 
 /**
@@ -299,12 +306,12 @@ function repositoryInside(cwd: string, folder: string): string | undefined {
       if (kind) {
         // A worktree's is in its repository's `worktrees`, and names the `.git` it is of.
         const led = /^gitdir: (.+)$/.exec(told(git))?.[1];
-        const own = led && tryCanonical(resolve(at, led));
+        const own = led && leads(at, led);
         // A submodule's is in the repository it is of, and its config names this folder.
         if (own && isRepository(own)) return filesOf(own) === at ? at : undefined;
         const common = own && /^(.+)\/worktrees\/[^/]+$/.exec(own)?.[1];
         const says = (name: string) =>
-          own && told(join(own, name)) && tryCanonical(resolve(own, told(join(own, name))));
+          own && told(join(own, name)) && leads(own, told(join(own, name)));
         return common !== undefined && says("commondir") === common && says("gitdir") === git
           ? at
           : undefined;

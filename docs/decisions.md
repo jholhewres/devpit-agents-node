@@ -1829,3 +1829,12 @@ ADRs in `docs/adr/`. Newest last.
   `.gitattributes` that is a link, so its reads ask. Checked on Claude Code 2.1.353:
   its Grep tells nothing of an ignore file that is a link, and it refuses an Edit
   with a field too many after the hook.
+
+- **2026-12-19 — A git read is asked about when the repository's own files lead out.**
+  Found by attacking the two changes above. Git follows a link before a `..`, so a
+  `.git` whose path means two places is none. A link among a repository's own
+  files, objects borrowed from another (`alternates`, as `git clone --reference`
+  writes) and `core.attributesFile` show words or all of what is elsewhere: each
+  asks. So does a submodule whose name is no UTF-8, which would be passed over.
+  Hooks that are links do not. Of 460 repositories here, five more ask, all of
+  them with borrowed objects.

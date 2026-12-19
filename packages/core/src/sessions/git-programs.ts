@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { canonical } from "../canonical.ts";
 
@@ -13,7 +13,7 @@ const INERT_SECTIONS = new Set(
   ),
 );
 const INERT: Record<string, string> = {
-  core: "abbrev askpass autocrlf attributesfile bare bigfilethreshold checkstat commentchar commitgraph compression editor eol excludesfile filemode filesreflocktimeout fsync fsyncmethod fsyncobjectfiles hidedotfiles hookspath ignorecase ignorestat logallrefupdates longpaths loosecompression multipackindex notesref packedrefstimeout precomposeunicode preloadindex protecthfs protectntfs quotepath repositoryformatversion safecrlf sharedrepository sparsecheckout sparsecheckoutcone splitindex sshcommand symlinks trustctime untrackedcache usereplacerefs warnambiguousrefs whitespace",
+  core: "abbrev askpass autocrlf bare bigfilethreshold checkstat commentchar commitgraph compression editor eol excludesfile filemode filesreflocktimeout fsync fsyncmethod fsyncobjectfiles hidedotfiles hookspath ignorecase ignorestat logallrefupdates longpaths loosecompression multipackindex notesref packedrefstimeout precomposeunicode preloadindex protecthfs protectntfs quotepath repositoryformatversion safecrlf sharedrepository sparsecheckout sparsecheckoutcone splitindex sshcommand symlinks trustctime untrackedcache usereplacerefs warnambiguousrefs whitespace",
   diff: "algorithm colormoved colormovedws context dirstat ignoresubmodules indentheuristic interhunkcontext mnemonicprefix noprefix renamelimit renames statgraphwidth suppressblankempty tool wordregex wserrorhighlight",
   "diff.*": "algorithm binary cachetextconv funcname wordregex xfuncname",
   extensions: "noop objectformat refstorage relativeworktrees worktreeconfig",
@@ -59,6 +59,33 @@ function inert(key: string, value: string | undefined): boolean {
   return known?.split(" ").includes(name) ?? false;
 }
 
+/** Files of a repository's own looked at for one command: more than any has outside its objects. */
+const MAX_FILES = 50_000;
+/** No read shows what is in these: a hook is asked of apart, and the others are repositories or Git LFS's. */
+const NOT_SHOWN = new Set(["hooks", "modules", "worktrees", "lfs"]);
+
+/**
+ * Whether a repository's own files lead to another place, by a link or by the
+ * objects it borrows: git shows words of what is there, or all of it.
+ */
+function leadsOut(git: string, budget: { files: number }, top = true): boolean {
+  return readdirSync(git, { withFileTypes: true }).some((entry) => {
+    if (top && NOT_SHOWN.has(entry.name)) return false;
+    if (--budget.files < 0 || entry.isSymbolicLink()) return true;
+    if (!entry.isDirectory()) return false;
+    const path = join(git, entry.name);
+    if (!top || entry.name !== "objects") return leadsOut(path, budget, false);
+    // There may be very many, and git reads no words in one: their folders are enough.
+    return (
+      readdirSync(path, { withFileTypes: true }).some((one) => one.isSymbolicLink()) ||
+      ["alternates", "http-alternates"].some((name) => {
+        const found = lstatSync(join(path, "info", name), { throwIfNoEntry: false });
+        return found !== undefined && !(found.isFile() && found.size === 0);
+      })
+    );
+  });
+}
+
 /** Repositories looked into for one command, submodules included, and for how long in all. */
 const MAX_REPOSITORIES = 16;
 const GIT_MS = 3000;
@@ -70,11 +97,12 @@ const QUIET = ["--no-pager", "-c", "core.fsmonitor=false"];
  * Whether a plain read by git in the repository at `root` may run a program the
  * repository names: in its own config and what that includes, as a hook of the
  * index it refreshes, or in a submodule, which git looks into with a git of its
- * own. The operator's own config, theirs to write, is not looked at. True too
+ * own; or may show what its own files lead to elsewhere. The operator's own config, theirs to write, is not looked at. True too
  * when it cannot be told.
  */
 export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean {
   let left = MAX_REPOSITORIES;
+  const budget = { files: MAX_FILES };
   const git = (cwd: string, ...args: string[]): string => {
     const ms = end - Date.now();
     if (ms <= 0) throw new Error("git took too long");
@@ -101,18 +129,24 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
       if (!inert(key, cut < 0 ? undefined : entry.slice(cut + 1))) return true;
     }
     const hook = ["--git-path", "hooks/post-index-change"];
-    const [files = "", path = "", ...more] = git(
+    const [files = "", path = "", own = "", common = "", ...more] = git(
       at,
       "rev-parse",
       "--path-format=absolute",
       "--show-toplevel",
       ...hook,
+      "--absolute-git-dir",
+      "--git-common-dir",
     ).split("\n");
     if (more.join("") || canonical(files) !== canonical(at)) return true;
     if (lstatSync(path, { throwIfNoEntry: false })) return true;
-    return git(at, "ls-files", "--stage", "-z")
+    if ([...new Set([own, common])].some((dir) => leadsOut(dir, budget))) return true;
+    const subs = git(at, "ls-files", "--stage", "-z")
       .split("\0")
-      .filter((entry) => entry.startsWith("160000 "))
+      .filter((entry) => entry.startsWith("160000 "));
+    // A name that is no UTF-8 is not the one read here.
+    if (subs.some((entry) => entry.includes("\uFFFD"))) return true;
+    return subs
       .map((entry) => join(at, entry.slice(entry.indexOf("\t") + 1)))
       .some((sub) => lstatSync(join(sub, ".git"), { throwIfNoEntry: false }) && runs(sub));
   };
