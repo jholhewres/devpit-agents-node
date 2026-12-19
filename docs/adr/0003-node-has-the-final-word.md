@@ -180,8 +180,8 @@ nor another spelling leads there:
 - the home itself, and anything outside it, another account's home and the
   system's folders included;
 - any folder under a hidden name, at any depth (`.ssh`, `.config`, `.claude`);
-- where programs keep their data in the home: `Library` on a Mac, `AppData` on
-  Windows, `snap` on Linux (a browser installed that way has its cookies there);
+- where programs keep their data in the home: `Library` on a Mac, `AppData` and
+  `scoop` on Windows, `snap` on Linux (a browser installed that way has its cookies there);
 - the node's own folder and those of the Claude Code profiles it knows, and one that
   holds any of them.
 
@@ -250,11 +250,16 @@ is. Until the person trusts the folder and the session opens again, `git status`
 diff` and a checkout that meet such a file fail too. The hooks of a commit still run
 when the session commits: one may be what keeps a secret out. Not closed, and a program
 of the repository's may run there: a submodule that asks to be looked into, with a
-filter of its own, an extension of Git LFS, and a filter git did not list in time or
-whose name is not UTF-8. None of them keeps a file unencrypted, as those filters are
+filter of its own, an extension of Git LFS, and a filter whose name is not UTF-8. When
+git does not tell all the repository's settings, no session opens there, and the person
+is told to look at its `.git/config`. None of them keeps a file unencrypted, as those filters are
 left as they are. Git LFS's is one: the node changes nothing of it, so it does what it
 does in the person's own terminal. That was tested with a stand-in for `git-lfs`, not
 with the program itself.
+
+On Windows (0.3.19) a session opens only where the folder's git files name places on the
+drives of this computer. Elsewhere it is refused, and the person is told which file to
+look at. The address of a remote or of a submodule may be anywhere.
 
 Measured on 2.1.353, opened with `--setting-sources user --strict-mcp-config` and
 answered yes: the person's own hook ran; the project's hook, its MCP server and its
