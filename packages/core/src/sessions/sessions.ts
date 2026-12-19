@@ -2033,11 +2033,17 @@ export class Sessions {
         await Bun.sleep(150);
         let after = await this.options.tmux.screen(s.name);
         // A busy CLI shows it later: what a long one looks like must be known before its Enter.
-        // With no box on the screen, where there was one, it is drawing it again.
-        const awaited = (shown?: string) => shown === "" || (shown === undefined && s.boxed);
-        for (let i = 0; i < 30 && mayFold(typed) && awaited(inputText(after)); i++) {
+        for (let i = 0; i < 30 && mayFold(typed) && !s.ending; i++) {
+          const shown = inputText(after);
+          if (shown !== undefined) s.boxed = true;
+          // With no box, where there was one or soon after the start, it is drawing it.
+          if (shown || (shown === undefined && !s.boxed && i >= 5)) break;
           await Bun.sleep(100);
           after = await this.options.tmux.screen(s.name);
+        }
+        if (s.ending) {
+          message.begun = undefined;
+          return;
         }
         message.fold = foldOf(after, typed);
         if (!after.length) throw new TmuxSilent(false);
@@ -2046,10 +2052,6 @@ export class Sessions {
             sessionId: s.start.sessionId,
           });
           return this.leave(s, message, "prompt_over_message", halfTyped("A prompt came up"));
-        }
-        if (s.ending) {
-          message.begun = undefined;
-          return;
         }
         // The next node knows it by this too.
         if (message.fold) await this.save(s);

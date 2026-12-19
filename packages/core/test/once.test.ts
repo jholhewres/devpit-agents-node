@@ -298,6 +298,28 @@ describe.if(hasTmux)("a message is taken once, and said to be", () => {
     expect(await Bun.file(stateFile()).exists()).toBe(false);
   }, 40_000);
 
+  test("so it does for one it had typed and not sent, its screen gone", async () => {
+    env.FAKE_BOX = "1";
+    await open();
+    const real = tmux.paste.bind(tmux);
+    let pasted = false;
+    const paste = spyOn(tmux, "paste").mockImplementation(async (...args) => {
+      const done = await real(...args);
+      pasted = true;
+      return done;
+    });
+    const read = tmux.screen.bind(tmux);
+    const screen = spyOn(tmux, "screen").mockImplementation(async (name) =>
+      pasted ? [] : read(name),
+    );
+    say("m1", "one\ntwo\nthree\nfour");
+    await until(() => pasted, 10_000);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    expect(refused("m1")).toMatchObject([{ code: "session_ended", subject: "s1" }]);
+    for (const spy of [paste, screen]) spy.mockRestore();
+  }, 40_000);
+
   test("so does the next node, for a session that ended while none ran", async () => {
     await working();
     say("m1", "never typed");

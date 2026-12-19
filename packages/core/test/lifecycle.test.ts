@@ -837,6 +837,26 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     for (const spy of [pasted, screen]) spy.mockRestore();
   }, 30_000);
 
+  test("so is a brief that goes in before the CLI first draws its box", async () => {
+    Object.assign(env, { FAKE_FOLD: "1", FAKE_BOX: "1" });
+    const paste = tmux.paste.bind(tmux);
+    const read = tmux.screen.bind(tmux);
+    let drawnAt = Number.POSITIVE_INFINITY;
+    const pasted = spyOn(tmux, "paste").mockImplementation(async (...args) => {
+      const done = await paste(...args);
+      drawnAt = Date.now() + 400;
+      return done;
+    });
+    const screen = spyOn(tmux, "screen").mockImplementation(async (name) =>
+      Date.now() < drawnAt ? (await read(name)).slice(0, 1) : read(name),
+    );
+    cloud.send(start({ brief: "please-lose one\ntwo\nthree\nfour" }));
+    await until(() => lastState() === "idle", 15_000);
+    expect(await Bun.file(join(root, "claude.got")).text()).toContain("three\\nfour");
+    expect(states().map((m) => m.state)).not.toContain("waiting");
+    for (const spy of [pasted, screen]) spy.mockRestore();
+  }, 30_000);
+
   test.each([
     ["added to", "-l", " x", "please-lose"],
     ["cleared", "C-c", "", "please-lose"],
