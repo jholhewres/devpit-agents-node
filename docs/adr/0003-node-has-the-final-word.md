@@ -123,7 +123,8 @@ With `chat`, an agent's `yes` also covers, one prompt at a time:
 - a file read outside the session's folder, when it is a plain file in no
   hidden folder nor the system's, and its name does not say it holds a secret;
 - an edit in the session's folder, outside its hidden folders and files
-  (`.git`, `.claude`, `.mcp.json`), which would allow more than that edit;
+  (`.git`, `.claude`, `.mcp.json`) and outside macOS's `Library`, which would allow
+  more than that edit;
 - a test by its usual name with only files of the folder after it, a commit,
   `git add`, `mkdir`, `touch`, and plain commands that list names or show such
   files (no other git, and none of a repository that starts above the folder). This is a list of what may: a command the node does not know, or

@@ -1,4 +1,5 @@
 import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
 import { tryCanonical } from "../canonical.ts";
@@ -16,6 +17,15 @@ const dotted = (path: string) => path.split(sep).some((part) => /^\.(?!\.?$)/.te
 /** macOS keeps in `Library` what others keep in a hidden folder; a project's own may have that name. */
 const hidden = (path: string) =>
   dotted(path) || path.split(sep).some((part) => /^library$/i.test(part));
+
+/** A macOS `Library`, the system's or a person's: what is written there may run at the next login. */
+const LIBRARY = /^(?:\/Users\/[^/]+)?\/Library(?:\/(?!(?:Mobile Documents|CloudStorage)\/)|$)/i;
+const inLibrary = (real: string) => {
+  const home = homedir();
+  return (
+    LIBRARY.test(real) || (real.startsWith(`${home}/`) && LIBRARY.test(real.slice(home.length)))
+  );
+};
 
 /** A plain file outside the folder, in no hidden folder: those keep logins under any name. */
 function readable(path: string, cwd: string): boolean {
@@ -40,14 +50,24 @@ function editable(path: string, cwd: string, folder: string): boolean {
   const root = tryCanonical(folder);
   if (!real || !root || !inside(path, cwd, folder) || isSecret(path, cwd)) return false;
   const found = lstatSync(real, { throwIfNoEntry: false });
-  return !dotted(relative(root, real)) && (!found || (found.isFile() && found.nlink === 1));
+  return (
+    !dotted(relative(root, real)) &&
+    !inLibrary(real) &&
+    (!found || (found.isFile() && found.nlink === 1))
+  );
 }
 
 /** A file or folder `mkdir` or `touch` may make: in the folder, and none of its hidden ones. */
 function makes(path: string, cwd: string, folder: string): boolean {
   const real = tryCanonical(isAbsolute(path) ? path : `${cwd}/${path}`);
   const root = tryCanonical(folder);
-  return !!real && !!root && inside(path, cwd, folder) && !dotted(relative(root, real));
+  return (
+    !!real &&
+    !!root &&
+    inside(path, cwd, folder) &&
+    !dotted(relative(root, real)) &&
+    !inLibrary(real)
+  );
 }
 
 /** Tests and checks by their name alone; a script of another name may do anything. */
@@ -94,6 +114,8 @@ function showsReadable(name: string, args: string[], cwd: string): boolean {
   let pattern = name !== "grep";
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
+    // What it is given, and a file's name to some programs.
+    if (arg === "-") return false;
     // After the first word that is no flag some programs take it for another one.
     if ((files.length || (name === "grep" && pattern)) && arg.startsWith("-")) return false;
     if (name === "grep" && arg.startsWith("-")) {

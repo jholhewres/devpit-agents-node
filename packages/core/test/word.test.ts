@@ -249,8 +249,21 @@ describe("what an agent may approve on the operator's word in the chat", () => {
       "ls /ETC/ssl",
       `cat ${root}/other/AGENTS.md -n`,
       `grep x -h ${root}/other/AGENTS.md`,
+      `cat - -n ${root}/other/AGENTS.md`,
     ])
       expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: false });
+  });
+
+  test("abuse case: a macOS `Library` is not written to, also from a session that holds it", () => {
+    const may = (path: string, at: string) =>
+      [file("Write", path), bash(`touch '${path}'`)]
+        .map((asked) => ({ ...asked, cwd: at }))
+        .map((request) => classifyRequest(request, at).onWord === true);
+    for (const at of ["/Users/me", "/Users/me/Library", "/Users/me/Library/LaunchAgents"])
+      for (const home of ["/Users/me/Library", "/Users/me/library"])
+        expect(may(`${home}/LaunchAgents/x.plist`, at)).toEqual([false, false]);
+    expect(may("/Library/LaunchDaemons/x.plist", "/Library")).toEqual([false, false]);
+    expect(may(join(folder, "src/library/a.ts"), folder)).toEqual([true, true]);
   });
 
   test("abuse case: what may hold a secret, and what a hidden folder keeps, stays the operator's", () => {
