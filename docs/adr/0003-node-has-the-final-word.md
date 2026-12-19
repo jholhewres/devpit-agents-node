@@ -150,3 +150,17 @@ approve is the list above. A test or a commit runs code the session may have
 written, and an edit may become such code: the node judges what the call says,
 not what that code does. This replaces, at this level only, "an edit always goes
 to the operator" and "tests and commits are not agent-approvable" above.
+
+## Amendment (2026-12-19): sessions the Assistant did not start
+With `chat`, an agent may also answer in a session outside an Assistant chain, one
+the operator or another agent opened. There every answer, a `no` and a plain read
+included, rests on a chat message of the operator's written after the prompt showed,
+checked as above. A rule never answers there, and `yes_auto` is never taken.
+What a `yes` may cover is the same list: a push, a pull request, a deploy,
+production, a deletion, root, a secret, a hidden folder, a connection's tool and a
+prompt shown in part stay the operator's alone.
+
+With `deny` and `reads` such a session is still the operator's alone, and nothing
+changes in an Assistant chain. This replaces, with `chat` only, "never one the operator
+opened" above. The risk is the one `chat` already has, now in more sessions: the node
+takes the cloud's word for what the operator wrote. The text of the option says so.
