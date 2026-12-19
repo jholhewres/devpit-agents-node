@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.13
+
+- A session no longer stops to ask about a line of several plain reads, such as
+  `cd app && git log | head`. Each command in it must be one that would not ask
+  alone; a line with anything else asks, as before.
+- You can let the Assistant approve what you say yes to in the chat: a file read
+  outside the folder, an edit, a test, a commit and other plain commands. It is
+  off until you run `devpit-node permissions assistant-answers chat` on this
+  computer, and works once devpit Agents supports it. Pushes, pull requests,
+  deploys, production, deletions and root are always asked of you. What `allow`
+  was before is now called `reads`, and stays as you set it.
+- The node tells devpit Agents when a session's conversation was summarized to
+  make room, so it can tell the session again what it needs.
+
 ## 0.3.12
 
 - A message sent to a session is confirmed only once it is saved on this
