@@ -143,10 +143,12 @@ export async function copyProject(
   const problem = await repositoryProblem(folder);
   if (problem) throw new SpecialistRefused(problem.code, problem.message);
   const git = async (cwd: string, ...args: string[]) => {
-    const done = await run(
-      ["git", "-c", NO_HOOKS, "-c", "core.fsmonitor=false", ...args],
-      { cwd, env: { ...env, ...GIT_ENV }, timeoutMs: GIT_MS, maxBytes: 64 * 1024 * 1024 },
-    );
+    const done = await run(["git", "-c", NO_HOOKS, "-c", "core.fsmonitor=false", ...args], {
+      cwd,
+      env: { ...env, ...GIT_ENV },
+      timeoutMs: GIT_MS,
+      maxBytes: 64 * 1024 * 1024,
+    });
     return done;
   };
   const must = async (cwd: string, ...args: string[]) => {
