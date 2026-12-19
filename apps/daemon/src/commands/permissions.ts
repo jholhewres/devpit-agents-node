@@ -18,7 +18,8 @@ const ANSWERS: Record<AssistantLevel, string> = {
   deny: "Only you answer permission prompts: the Assistant's answers are refused.",
   reads:
     "The Assistant may answer permission prompts for you in sessions of its chains: no to any, and yes only to commands that read files in the session's folder (not git). Everything else still comes to you.",
-  chat: `The Assistant may also approve what you say yes to in the chat, after the prompt showed: a file read outside the session's folder, an edit in it, tests, a commit, and the plain commands this node knows. Each yes is for one prompt.
+  chat: `The Assistant may also approve what you say yes to in the chat, after the prompt showed: a file read outside the session's folder, an edit in it, tests, a commit, and the plain commands this node knows. One message may answer several prompts that showed before it.
+In sessions it did not start, yours and other agents', it answers only so, a no included.
 The risk: this computer cannot see your chat. It takes devpit Agents' word that you said yes, and a test or a commit runs code the session may have written.
 Pushes, pull requests, deploys, production, deletions, root, secrets and any command the node does not know still come to you.`,
 };

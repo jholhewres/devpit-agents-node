@@ -1223,6 +1223,80 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         expect(await chose().catch(() => "none")).toBe("none");
       }, 60_000);
 
+      /** A session the Assistant did not start. */
+      const others = () => start({ brief: "please-permission" });
+
+      test("in a session the Assistant did not start, the operator's word in the chat answers", async () => {
+        answersLevel = "chat";
+        sessionEnv.FAKE_COMMAND = "bun test";
+        cloud.send(others());
+        const ask = await asked();
+        cloud.send(byAgent(ask.id, "yes", "g1", word(0)));
+        await applied("g1");
+      }, 40_000);
+
+      test("in a session the Assistant did not start, the operator's no in the chat is taken", async () => {
+        answersLevel = "chat";
+        cloud.send(others());
+        const ask = await asked();
+        cloud.send(byAgent(ask.id, "no", "g1", word(0)));
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+      }, 40_000);
+
+      test("abuse case: there, nothing else answers: not a rule, an older word, nor another level", async () => {
+        answersLevel = "chat";
+        cloud.send(others());
+        // A plain read, which the Assistant may approve by itself in its own chains.
+        const ask = await asked();
+        expect(ask.action).toMatchObject({ kind: "read", inScope: true });
+        const refused = async (id: string, choice: SessionAnswer["choice"], basis: object) => {
+          cloud.send(byAgent(ask.id, choice, id, basis as SessionAnswer["basis"]));
+          const error = await cloud.waitFor("error", (m) => m.re === id);
+          expect({ id, code: error.code }).toEqual({ id, code: "needs_operator" });
+        };
+        for (const choice of ["yes", "no"] as const) {
+          await refused(`${choice}1`, choice, { kind: "rule", ref: "r", agoMs: 0, askAgoMs: 1000 });
+          await refused(`${choice}2`, choice, { kind: "chat", ref: "msg1" });
+          await refused(`${choice}3`, choice, {
+            kind: "chat",
+            ref: "msg1",
+            agoMs: 10,
+            askAgoMs: 5,
+          });
+          await refused(`${choice}4`, choice, word(60_000, 70_000) as object);
+        }
+        for (const level of ["reads", "deny"] as const) {
+          answersLevel = level;
+          await refused(`${level}-yes`, "yes", word(0) as object);
+          await refused(`${level}-no`, "no", word(0) as object);
+        }
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 40_000);
+
+      test("abuse case: there too, only the operator switches the mode", async () => {
+        answersLevel = "chat";
+        sessionEnv.FAKE_PERMISSION = "edit";
+        cloud.send(others());
+        const ask = await asked();
+        expect(ask.options).toContain("yes_auto");
+        cloud.send(byAgent(ask.id, "yes_auto", "g1", word(0)));
+        const error = await cloud.waitFor("error", (m) => m.re === "g1");
+        expect(error.code).toBe("needs_operator");
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 40_000);
+
+      test("abuse case: there too, a push is the operator's alone", async () => {
+        answersLevel = "chat";
+        sessionEnv.FAKE_COMMAND = "git push origin main";
+        cloud.send(others());
+        const ask = await asked();
+        cloud.send(byAgent(ask.id, "yes", "g1", word(0)));
+        const error = await cloud.waitFor("error", (m) => m.re === "g1");
+        expect(error.code).toBe("needs_operator");
+        expect(error.message).toContain("push");
+        expect(await chose().catch(() => "none")).toBe("none");
+      }, 40_000);
+
       test("abuse case: without the node's consent, or outside an Assistant chain, the operator answers", async () => {
         cloud.send(chained());
         const first = await asked();

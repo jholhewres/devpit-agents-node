@@ -2459,10 +2459,11 @@ export class Sessions {
 
   /**
    * Why the node leaves an agent's answer to the operator, if it does: the
-   * operator has not allowed it here, the session is not of an Assistant chain,
-   * it would switch the mode, or a `yes` would allow more than the node lets an
-   * agent approve (`classifyRequest`), by itself or on a message the operator
-   * wrote after the prompt showed. A `no` is taken whatever the action.
+   * operator has not allowed it here, it would switch the mode, or a `yes` would
+   * allow more than the node lets an agent approve (`classifyRequest`), by itself
+   * or on a message the operator wrote after the prompt showed. A `no` is taken
+   * whatever the action. In a session of no Assistant chain, every answer rests
+   * on such a message, at the level `chat` alone.
    */
   private agentRefusal(
     s: Live,
@@ -2473,20 +2474,24 @@ export class Sessions {
   ): string | undefined {
     if (level === "deny")
       return "The operator has not allowed the Assistant to answer permission prompts on this node.";
-    if (s.start.chain !== "assistant")
+    const { kind: basis, agoMs, askAgoMs } = m.basis ?? {};
+    // By the cloud's clock, which no delay on the way here changes, and by this node's.
+    const after =
+      basis === "chat" &&
+      agoMs !== undefined &&
+      askAgoMs !== undefined &&
+      agoMs < askAgoMs &&
+      cameAt - agoMs > ask.toldAt;
+    const others = s.start.chain !== "assistant";
+    if (others && level !== "chat")
       return "This session is not in a chain the Assistant started: the operator answers it.";
     if (m.choice === "yes_auto") return "Only the operator switches a session's mode.";
+    if (others && !after)
+      return "In a session the Assistant did not start, only a message the operator wrote in the chat after this prompt showed answers it.";
     if (m.choice === "no") return undefined;
     if (s.requests.approvable(ask.parsed, ask, folderOf(s))) return undefined;
     if (level === "chat" && s.requests.onWord(ask.parsed, ask, folderOf(s))) {
-      const { kind: basis, agoMs, askAgoMs } = m.basis ?? {};
-      // By the cloud's clock, which no delay on the way here changes, and by this node's.
-      const after =
-        agoMs !== undefined &&
-        askAgoMs !== undefined &&
-        agoMs < askAgoMs &&
-        cameAt - agoMs > ask.toldAt;
-      if (basis === "chat" && after) return undefined;
+      if (after) return undefined;
       return "Only a message the operator wrote in the chat after this prompt showed approves it.";
     }
     const { kind, inScope, summary } = ask.reading.action;
