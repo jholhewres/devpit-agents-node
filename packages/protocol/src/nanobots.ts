@@ -93,7 +93,8 @@ export const nanobotStart = message("nanobot.start", {
   nanobot: z.object({ id: entityId, name: label(128) }),
   /** Since 1.2, the CLI that runs it: Claude Code when not said. Another only to a node whose `engine` for it has `nanobots`. */
   cli: cliName.optional(),
-  model: cliToken,
+  /** Left out only with another `cli` than Claude Code: that one's own default. */
+  model: cliToken.optional(),
   /** The operator's own words. */
   instruction: text(4000),
   /** What each item of the result holds. */

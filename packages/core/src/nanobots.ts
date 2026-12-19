@@ -206,6 +206,15 @@ export class Nanobots {
       const refused = agentRefusal(agent, order, this.options.agents !== undefined);
       if (refused) return this.done(order, asked, refused);
     }
+    const { cli = "claude" } = order;
+    if (cli !== "claude")
+      return this.done(
+        order,
+        asked,
+        fails("cli_unsupported", `${cli} is not supported on this node yet.`),
+      );
+    if (!order.model && !order.operation)
+      return this.done(order, asked, fails("no_model", "The order names no model."));
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
@@ -353,7 +362,7 @@ export class Nanobots {
     await writePrivateFile(promptPath, nanobotPrompt(order, told));
     const cmd = nanobotArgs({
       bin,
-      model: order.model,
+      model: order.model ?? "",
       mcpPath,
       promptPath,
       ...(tools ? { tools: { names: tools.names, settingsPath } } : {}),
@@ -495,7 +504,7 @@ export class Nanobots {
       const whole = mission ? [DEVPIT_MCP_NAME, ...connections] : servers;
       const cmd = agentRunArgs({
         bin,
-        model: order.model,
+        model: order.model ?? "",
         configPath,
         promptPath,
         servers: whole,

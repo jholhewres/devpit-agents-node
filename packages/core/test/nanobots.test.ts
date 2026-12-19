@@ -146,6 +146,15 @@ describe("a NanoBot's run", () => {
     expect(await read("prompt")).toContain('"amount": How much, with its currency');
   });
 
+  test("one for another CLI, or for Claude Code with no model, is refused", async () => {
+    cloud.send({ ...order(), cli: "codex" });
+    expect((await done()).error?.code).toBe("cli_unsupported");
+    const { model: _, ...rest } = order();
+    cloud.send({ ...rest, runId: "run2" });
+    expect((await done(2)).error?.code).toBe("no_model");
+    expect(await runs()).toBe(0);
+  });
+
   test("its numbers go to the log, and nothing of the job or of the items", async () => {
     cloud.send(order());
     await done();

@@ -124,7 +124,11 @@ and until then none offers `chat_search`.
   the person's own, kept on their computer: a ChatGPT login does not count, and
   nothing of the key leaves the node.
 - `turn.start` names the CLI in `agent.cli`, `nanobot.start` in `cli`. A
-  `cliSessionId` goes only to the CLI it came from.
+  `cliSessionId` goes only to the CLI it came from. `nanobot.start` may leave `model`
+  out for another CLI than Claude Code, which then uses its own default.
+- A turn that waits for a place changes CLI in three steps: `turn.cancel`, its
+  `turn.done` with `cancelled`, and only then `turn.start` again, with the same
+  `turnId` if wanted. Sent before that answer, the second start is not taken.
 - The first turn after a change of CLI brings `carried`: up to 8,000 characters of
   what was said last, given as data. `outside` says whether that conversation read
   from outside; absent counts as true. The rest is found with `chat_search`.
