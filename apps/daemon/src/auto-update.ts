@@ -45,7 +45,7 @@ const rollout = z.object({
   version: z.string().regex(VERSION_PATTERN),
   /** Of a hundred computers, how many take it; none while it is held back. */
   percent: z.number().int().min(0).max(100),
-  /** Grows with each one signed: an older one put back says nothing. */
+  /** When it was signed, in seconds: an older one put back says nothing. */
   serial: z.number().int().min(1),
 });
 
@@ -72,6 +72,9 @@ const writeState = (paths: NodePaths, state: Stored) =>
 const MAX_TRIES = 2;
 const AGAIN_MS = 24 * 60 * 60_000;
 
+/** How far a computer's clock may be behind. */
+const AHEAD_S = 60 * 60;
+
 /** From 0 to 99, always the same for one computer and version. */
 export const placeOf = (seed: string, version: string): number =>
   createHash("sha256").update(`${seed} ${version}`).digest().readUInt32BE(0) % 100;
@@ -97,6 +100,8 @@ export async function offered(
   if (at < 0 || !signedFor(ROLLOUT, new TextEncoder().encode(said), signature, options.keys))
     throw new Error("The rollout's signature is not the project's.");
   const { version, percent, serial } = rollout.parse(JSON.parse(said));
+  // One from far ahead would have every later one refused, the one that mends a leaked key too.
+  if (serial > now / 1000 + AHEAD_S) throw new Error("The rollout is dated in the future.");
   return alone(paths.updateState, async () => {
     const state = await readState(paths);
     if (serial < state.serial) throw new Error("The rollout is older than one already seen.");

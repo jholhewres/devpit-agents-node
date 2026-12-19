@@ -26,10 +26,50 @@ those tags. Keep a copy of the key outside GitHub: without it no installed
 node takes another release. Without the secret the workflow stops before it
 publishes anything.
 
-To change the key, add the new public half after the old one, with a comma, in
-`install/node.sh` and as a second entry in `signature.ts`. Release that version
-signed with the old key. Sign the next ones with the new, and take the old out
-once the nodes have updated.
+### The reserve key
+
+Nodes should trust two keys: the one in GitHub, and a reserve nobody uses until
+the first is lost or leaks. Without it, losing the key leaves every installed node
+with no way to update but by hand. The reserve is made where it will be kept, apart
+from the first, and only its public half comes here:
+
+```
+ssh-keygen -t ed25519 -C devpit-node-reserve -f devpit-node-reserve
+cut -d ' ' -f 1,2 devpit-node-reserve.pub
+```
+
+The line the second command prints goes into `RELEASE_KEYS`, as a second entry in
+`apps/daemon/src/signature.ts` and after a comma in `install/node.sh`. A test fails
+when the two differ. The reserve rescues only the nodes that run a version with it,
+so it goes in before the first signed release: the release workflow stops
+without two keys. A reserve with a passphrase is
+signed with on its own computer, or has it taken out (`ssh-keygen -p`) before it
+becomes the secret.
+
+### When the key is lost
+
+1. Put the reserve in the secret `RELEASE_SIGNING_KEY`.
+2. Have a new reserve made, and publish a release that trusts those two.
+
+Nodes take it as any other: they trust the reserve already.
+
+### When the key leaks
+
+Who has it still needs to change the release's files on GitHub, or to come between
+a computer and GitHub. Until a node updates, it goes on trusting the leaked key.
+
+1. Take back the GitHub access that leaked with it, and put the reserve in the secret.
+2. Publish a release that trusts the reserve and a new one, and no more the leaked key.
+3. Let it out to all at once (`percent=100`), and once more two hours later: one
+   signed with the leaked key may be dated up to an hour ahead, and win over yours
+   until then. Tell the operators of servers, whose
+   nodes do not update themselves.
+
+### From a version before signatures
+
+Those versions look only at the checksums, whose files kept their names and format.
+So they take the first signed release as any other, when `devpit-node update` is run
+by hand: none of them updates itself. From then on a node refuses what is not signed.
 
 ## Letting it out
 
