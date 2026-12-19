@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CloudToNode,
@@ -21,7 +21,7 @@ import { exec as defaultExec, type Exec } from "../exec.ts";
 import { privateDir, readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
-import { rootOf } from "../processes.ts";
+import { nameOf, rootOf } from "../processes.ts";
 import { freeNow } from "../resources.ts";
 import type { Supervisor, Work } from "../supervisor.ts";
 import { childEnv } from "../turns.ts";
@@ -37,7 +37,10 @@ import type { SpecialistStore } from "./store.ts";
 const MOST_DISK = 2 * 1024 ** 3;
 const LEAST_FREE = 1024 ** 3;
 const DISK_MS = 1000;
-const MOST_ENTRIES = 300_000;
+const WEIGH_MS = 20_000;
+const REMOVE_MS = 5 * 60_000;
+/** Looks in a row that find a folder closed before the run is ended: a test may close one for a moment. */
+const CLOSED_LOOKS = 3;
 /** Reports kept, newest first. */
 const KEPT_REPORTS = 20;
 const DONE = "done.json";
@@ -82,47 +85,35 @@ type Run = {
   /** Its click was used: how it ends is kept, and it is not run again. */
   begun?: boolean;
   work?: Work;
-  stopped?: "cancelled" | "timeout" | "disk" | "specialist_withdrawn" | "closing";
+  stopped?: "cancelled" | "timeout" | "disk" | "disk_hidden" | "specialist_withdrawn" | "closing";
   weighing?: boolean;
+  /** Looks in a row that found a folder closed. */
+  closed?: number;
   /** Its own folder, once it has one. */
   dir?: string;
   /** The devflow processes it started: their containers are named after them. */
   pids: number[];
 };
 
-/** Whether what a folder holds takes more than `most` bytes of the disk, or is too much to count. */
-async function heavier(dir: string, most: number): Promise<boolean> {
-  let bytes = 0;
-  let entries = 0;
-  let hidden = false;
-  const goneOr = (error: NodeJS.ErrnoException) => {
-    // One a test closed to others may hold anything.
-    if (error.code !== "ENOENT") hidden = true;
-    return [];
-  };
-  const folders = [dir];
-  for (let at = folders.pop(); at !== undefined; at = folders.pop())
-    for (const entry of await readdir(at, { withFileTypes: true }).catch(goneOr)) {
-      if (++entries > MOST_ENTRIES) return true;
-      const path = join(at, entry.name);
-      if (entry.isDirectory()) folders.push(path);
-      else bytes += ((await lstat(path).catch(() => undefined))?.blocks ?? 0) * 512;
-      if (bytes > most) return true;
-    }
-  return hidden;
+/** The system's own programs: they go where a path is too long or a name is no text. */
+const TOOLS = { PATH: "/usr/bin:/bin", LC_ALL: "C" };
+
+/** Whether what a folder holds takes more of the disk than `most`, or is closed to its owner. */
+async function weight(dir: string, most: number, run: Exec): Promise<"fits" | "over" | "hidden"> {
+  const du = await run(["du", "-sk", "--", dir], { env: TOOLS, timeoutMs: WEIGH_MS });
+  // Too much to count in that time is too much.
+  if (du.timedOut || du.truncated || Number.parseInt(du.stdout, 10) * 1024 > most) return "over";
+  // What is gone while it is counted is said too, and is no matter.
+  return /Permission denied$/m.test(du.stderr) ? "hidden" : "fits";
 }
 
-/** Deletes a folder, those closed to their own owner too. */
-async function removeAll(dir: string): Promise<void> {
-  const open = async (at: string): Promise<void> => {
-    await chmod(at, 0o700).catch(() => {});
-    for (const entry of await readdir(at, { withFileTypes: true }).catch(() => []))
-      if (entry.isDirectory()) await open(join(at, entry.name));
-  };
-  await rm(dir, { recursive: true, force: true }).catch(async () => {
-    if ((await lstat(dir).catch(() => undefined))?.isDirectory()) await open(dir);
-    await rm(dir, { recursive: true, force: true });
-  });
+/** Deletes a folder, what was closed to its owner in it too. Links are never followed. */
+async function removeAll(dir: string, run: Exec): Promise<void> {
+  const plain = await rm(dir, { recursive: true, force: true }).catch((error: Error) => error);
+  if (!plain) return;
+  await run(["chmod", "-R", "u+rwx", "--", dir], { env: TOOLS, timeoutMs: REMOVE_MS });
+  const { code } = await run(["rm", "-rf", "--", dir], { env: TOOLS, timeoutMs: REMOVE_MS });
+  if (code !== 0) throw plain;
 }
 
 const refusal = (error: unknown): { code: string; message: string } | undefined =>
@@ -133,6 +124,7 @@ const missing = (code: string, message: string): SpecialistMissing => ({ code, m
 const STOPS = {
   timeout: "It took longer than this Specialist may.",
   disk: "It used more of the disk than a Specialist may.",
+  disk_hidden: "A test closed a folder, so what it wrote could not be measured.",
   specialist_withdrawn: "devpit withdrew this version while it ran.",
 };
 
@@ -182,30 +174,30 @@ export class Specialists {
       const dir = join(runDir, name);
       if ([...this.runs.values()].some((run) => run.dir === dir)) continue;
       const pids = await readJson(join(dir, PIDS)).catch(() => undefined);
-      // One that runs is another program's: the node's own were ended before.
-      const gone = (pid: unknown): pid is number =>
-        Number.isSafeInteger(pid) && !rootOf(Number(pid));
-      await this.clear(dir, Array.isArray(pids) ? pids.filter(gone) : []);
+      const left = Array.isArray(pids) ? pids.filter((pid) => Number.isSafeInteger(pid)) : [];
+      // The operator's own devflow may have the pid now, and names its containers the same.
+      const theirs = left.some((pid) => rootOf(pid) && ["", "devflow"].includes(nameOf(pid)));
+      if (theirs) this.cleanLater();
+      else await this.clear(dir, left);
     }
   }
 
-  /** Ends a run's containers and its copy. While Docker does not answer, whose they are is kept. */
+  /**
+   * Ends a run's containers, then deletes its copy. While Docker does not answer
+   * nothing is deleted: a test that still runs could lead it out of the copy.
+   */
   private async clear(dir: string, pids: number[]): Promise<void> {
-    let swept = true;
-    // One that does not answer is not asked again for the others.
-    for (const pid of pids) swept = swept && (await this.options.sandboxes.sweep(pid));
-    try {
-      for (const name of await readdir(dir).catch(() => []))
-        if (swept || name !== PIDS) await removeAll(join(dir, name));
-      if (swept) await removeAll(dir);
-    } catch (error) {
-      this.log.error("could not delete a specialist's copy", {
-        dir,
-        error: (error as Error).message,
-      });
-    }
-    if (swept) return;
-    this.log.warn("a specialist's containers may still run: Docker does not answer");
+    for (const pid of pids)
+      if (!(await this.options.sandboxes.sweep(pid))) {
+        this.log.warn("a specialist's containers may still run: Docker does not answer");
+        return this.cleanLater();
+      }
+    await removeAll(dir, this.exec).catch((error: Error) =>
+      this.log.error("could not delete a specialist's copy", { dir, error: error.message }),
+    );
+  }
+
+  private cleanLater(): void {
     this.again ??= this.options.clock.after(AGAIN_MS, () => {
       this.again = undefined;
       if (!this.closed) void this.clean().catch(() => {});
@@ -219,11 +211,11 @@ export class Specialists {
     run.weighing = true;
     try {
       const { diskBytes = LEAST_FREE } = await freeNow(dir);
-      if (
-        diskBytes < LEAST_FREE ||
-        (await heavier(join(dir, "cache"), this.options.mostDisk ?? MOST_DISK))
-      )
-        await this.stop(runId, "disk");
+      const most = this.options.mostDisk ?? MOST_DISK;
+      const found = await weight(join(dir, "cache"), most, this.exec);
+      run.closed = found === "hidden" ? (run.closed ?? 0) + 1 : 0;
+      if (diskBytes < LEAST_FREE || found === "over") await this.stop(runId, "disk");
+      else if (run.closed >= CLOSED_LOOKS) await this.stop(runId, "disk_hidden");
     } finally {
       run.weighing = false;
     }

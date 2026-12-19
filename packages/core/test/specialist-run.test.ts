@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { appendFile, mkdir, readdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { minisigned } from "@devpit/node-core";
+import { minisigned, Sandboxes } from "@devpit/node-core";
 import { programs } from "../src/specialists/attack.ts";
 import { copyProject } from "../src/specialists/project.ts";
 import { fakeBin } from "./fake-bin.ts";
@@ -21,7 +21,7 @@ PATH=$FAKE_DIR/sys
 [ "$1" = doctor ] && { [ -f "$FAKE_DIR/unproven" ] && { echo "--  no canary runs"; exit 0; }; echo "ok  the attack is ready here: yes"; exit 0; }
 cp "$root/.devflow/devflow.yaml" "$FAKE_DIR/settings"
 [ -f "$FAKE_DIR/fill" ] && { mkdir -p "$XDG_CACHE_HOME/tree"; dd if=/dev/zero of="$XDG_CACHE_HOME/tree/big" bs=1M count=20 2>/dev/null; }
-[ -f "$FAKE_DIR/closed" ] && { mkdir -p "$XDG_CACHE_HOME/a/b"; echo x > "$XDG_CACHE_HOME/a/b/c"; chmod 0 "$XDG_CACHE_HOME/a"; }
+[ -f "$FAKE_DIR/hide" ] && (mkdir -p "$XDG_CACHE_HOME"; cd "$XDG_CACHE_HOME"; . "$FAKE_DIR/hide")
 [ -f "$FAKE_DIR/hang" ] && { echo $$ > "$FAKE_DIR/pid"; sleep 60 & wait; }
 vault=$XDG_CACHE_HOME/devflow/vault/r1; mkdir -p "$vault"
 cp "$FAKE_DIR/report" "$vault/attack.json"
@@ -62,7 +62,7 @@ beforeEach(async () => {
   await fakeBin(at("bin"), "docker", DOCKER);
   // The system's programs but its Docker, if it has one.
   await mkdir(at("sys"));
-  for (const name of "sh git tar gzip env cat chmod cp dd mkdir grep sleep".split(" "))
+  for (const name of "sh git tar gzip env cat chmod cp dd mv mkdir grep sleep".split(" "))
     await symlink(Bun.which(name) ?? name, join(at("sys"), name));
   const all = ["confirmed", "refuted", "not_run", "tried"].map(hole);
   await writeFile(at("report"), JSON.stringify({ hypotheses: all }));
@@ -349,11 +349,34 @@ describe("running", () => {
     expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
   });
 
-  test("a folder a test closed hides nothing, and goes with the copy", async () => {
-    await Promise.all([writeFile(at("closed"), ""), writeFile(at("hang"), "")]);
-    const done = await (await bench.start("r1"))();
-    expect(done).toMatchObject({ status: "error", error: { code: "disk" } });
-    expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+  const BIG = "dd if=/dev/zero of=big bs=1M count=20 2>/dev/null";
+  const hiding: [string, string, string][] = [
+    ["in a closed folder", `mkdir a; (cd a; ${BIG}); chmod 0 a`, "disk_hidden"],
+    ["in a folder that only lists", `mkdir a; (cd a; ${BIG}); chmod 444 a`, "disk_hidden"],
+    [
+      "in a closed folder whose name is no text",
+      `n=$(printf 'a\\377'); mkdir "$n"; (cd "$n"; ${BIG}); chmod 0 "$n"`,
+      "disk_hidden",
+    ],
+    ["under a name that is no text", `n=$(printf 'a\\377'); mkdir "$n"; cd "$n"; ${BIG}`, "disk"],
+    [
+      "deeper than a path may be long",
+      // In two halves, as no one path may name it whole.
+      `n=$(printf '%0200d' 1); p=$n; i=0; while [ $i -lt 11 ]; do p=$p/$n; i=$((i+1)); done; mkdir -p a/$p b/$p/z; (cd b/$p/z; ${BIG}); chmod 0 b/$p/z; mv b a/$p/`,
+      "disk_hidden",
+    ],
+  ];
+  for (const [where, script, code] of hiding)
+    test(`what a test writes ${where} is found, and deleted with the copy`, async () => {
+      await Promise.all([writeFile(at("hide"), script), writeFile(at("hang"), "")]);
+      const done = await (await bench.start("r1"))();
+      expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+      expect(done).toMatchObject({ status: "error", error: { code } });
+    }, 30_000);
+
+  test("a test that closes a folder for a moment does not end the run", async () => {
+    await writeFile(at("hide"), "mkdir a; chmod 0 a; sleep 1.5; chmod 700 a");
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
   });
 
   test("devflow finds no other program, and nothing of Cargo's of the person's", async () => {
@@ -377,17 +400,41 @@ describe("running", () => {
     expect(log[1]).toBe("rm --force devflow-exploit-1-2");
   });
 
-  test("while Docker does not answer, whose containers they are is kept for the next node", async () => {
+  test("while Docker does not answer nothing of the run is touched, and the next node ends it", async () => {
     await writeFile(at("ps-off"), "");
     expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
     const asked = (await read("docker.log")).split("\n").filter((line) => line.startsWith("ps"));
     expect(asked).toHaveLength(1);
+    // A container that may still run could lead what deletes its copy elsewhere.
     const [left = ""] = await readdir(bench.runDir);
-    expect(await readdir(join(bench.runDir, left))).toEqual(["pids.json"]);
+    expect(await readdir(join(bench.runDir, left))).toContain("project");
     await rm(at("ps-off"));
     await bench.specialists.clean();
     expect(await readdir(bench.runDir)).toEqual([]);
   }, 30_000);
+
+  test("a Docker that does not delete is not asked again and again", async () => {
+    const calls: string[] = [];
+    const sandboxes = new Sandboxes({
+      env: { PATH: at("bin") },
+      exec: async (cmd) => {
+        calls.push(cmd[1] ?? "");
+        const answer = { stderr: "", timedOut: cmd[1] === "rm" };
+        return { ...answer, code: cmd[1] === "rm" ? -1 : 0, stdout: `${"ab".repeat(32)}\n` };
+      },
+    });
+    expect(await sandboxes.sweep(1)).toBe(false);
+    expect(calls).toEqual(["ps", "rm"]);
+  });
+
+  test("a pid that is another program's now does not hide the containers left under it", async () => {
+    const left = join(bench.runDir, "old");
+    await mkdir(left, { recursive: true });
+    await writeFile(join(left, "pids.json"), `[${process.pid}]`, { mode: 0o600 });
+    await bench.specialists.clean();
+    expect(await read("docker.log")).toContain(`devflow-exploit-${process.pid}-`);
+    expect(await readdir(bench.runDir)).toEqual([]);
+  });
 
   test("a stopped run stops copying", async () => {
     const copied = copyProject(

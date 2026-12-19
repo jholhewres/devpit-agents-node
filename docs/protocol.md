@@ -296,7 +296,8 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
   `specialist_unknown_key`, `specialist_withdrawn`, `specialist_missing`,
   `permission_mode_refused`, `folder_not_allowed`, `outside_scope`, `platform`,
   `download_altered`, `download_failed`, `tool_failed`. A run also ends with
-  `timeout`, `disk` (it used too much of it), `interrupted` (the node stopped) or
+  `timeout`, `disk` (it used too much of it), `disk_hidden` (a test closed a folder,
+  so it could not be measured), `interrupted` (the node stopped) or
   `attack_failed`.
 
 ## Memory (since 1.2)

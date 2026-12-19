@@ -97,7 +97,9 @@ export class Sandboxes {
       const ids = await look();
       if (!ids) return false;
       clean = ids.length === 0;
-      if (ids.length) await this.run(["docker", "rm", "--force", ...ids], SWEEP_MS);
+      if (!ids.length) continue;
+      const removed = await this.run(["docker", "rm", "--force", ...ids], SWEEP_MS);
+      if (!removed || removed.timedOut) return false;
     }
     return clean;
   }
