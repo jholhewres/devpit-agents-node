@@ -10,6 +10,7 @@ import { ways } from "./place.ts";
 const ROOT = join(import.meta.dir, "../../../..");
 const HERE = "packages/core/test/windows";
 const PROTOCOL = "packages/protocol/test/paths.test.ts";
+const TRUST = "packages/core/test/trust.test.ts";
 
 type Case = {
   /** What is taken out. */
@@ -156,6 +157,46 @@ const CASES: Case[] = [
     ],
   },
   {
+    without: "taking the git that looks for a project's filters by its full path",
+    test: "commands.test.ts",
+    fails: ["nor when the project's filters are looked for, to turn them off"],
+    edits: [
+      [
+        "sessions/git-programs.ts",
+        "told = Bun.spawnSync([program, ...QUIET",
+        'told = Bun.spawnSync(["git", ...QUIET',
+      ],
+    ],
+  },
+  {
+    without: "turning a project's filters off",
+    test: TRUST,
+    fails: ["nor is the project's filter run, whatever its name: crypt"],
+    edits: [
+      [
+        "sessions/git-programs.ts",
+        'for (const part of ["clean", "smudge", "process"]) set.push([`filter.$' +
+          "{name}.$" +
+          '{part}`, ""]);',
+        "",
+      ],
+    ],
+  },
+  {
+    without: "having git refuse a file whose filter is off",
+    test: TRUST,
+    fails: ["nor is the project's filter run, whatever its name: crypt"],
+    edits: [
+      ["sessions/git-programs.ts", "set.push([`filter.$" + '{name}.required`, "true"]);', ""],
+    ],
+  },
+  {
+    without: "keeping Git Bash from rewriting a filter's name",
+    test: TRUST,
+    fails: ["nor is the project's filter run, whatever its name: crypt:/own"],
+    edits: [["sessions/git-programs.ts", '[["MSYS2_ENV_CONV_EXCL", "GIT_CONFIG_"]]', "[]"]],
+  },
+  {
     without: "the second name Git for Windows runs a repository's program by",
     test: "commands.test.ts",
     fails: ["by its name with .exe too"],
@@ -294,7 +335,7 @@ const CASES: Case[] = [
 ];
 
 const sourceOf = (file: string) => join(ROOT, "packages/core/src", file);
-const testOf = (file: string) => (file === PROTOCOL ? PROTOCOL : `${HERE}/${file}`);
+const testOf = (file: string) => (file.includes("/") ? file : `${HERE}/${file}`);
 const literal = (text: string) => text.replace(/[.*+?^$()[\]{}|\\]/g, "\\$&");
 
 /** Every file a case changes, as it was and as it is without its protection. */

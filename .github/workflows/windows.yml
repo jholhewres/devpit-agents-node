@@ -52,6 +52,9 @@ jobs:
       - name: Paths, commands and private files
         if: success() || failure()
         run: bun test packages/protocol/test/paths.test.ts packages/core/test/windows
+      - name: What a project encrypts
+        if: success() || failure()
+        run: bun test packages/core/test/trust.test.ts -t "never kept as it is"
       - name: A session's terminal
         if: success() || failure()
         run: bun test packages/core/test/hosted.test.ts

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PermissionLevel } from "@devpit/protocol";
-import { mayRunPrograms } from "../../src/sessions/git-programs.ts";
+import { mayRunPrograms, quietGit } from "../../src/sessions/git-programs.ts";
 import { guard } from "../../src/sessions/guard.ts";
 import { mayOnWord } from "../../src/sessions/word.ts";
 import { programPath } from "../../src/windows/programs.ts";
@@ -126,6 +126,20 @@ describe.skipIf(!windows)("commands, on Windows", () => {
       process.chdir(before);
     }
     expect(existsSync(ran)).toBe(false);
+  });
+
+  test("abuse case: nor when the project's filters are looked for, to turn them off", () => {
+    git("init", "-q");
+    git("config", "filter.own.clean", "cat");
+    copyFileSync("C:\\Windows\\System32\\whoami.exe", join(at.work, "git.exe"));
+    const before = process.cwd();
+    process.chdir(at.work);
+    try {
+      expect(Object.values(quietGit(at.work, {}))).toContain("filter.own.clean");
+    } finally {
+      process.chdir(before);
+      git("config", "--remove-section", "filter.own");
+    }
   });
 
   test("abuse case: a hook of the repository's is asked about by its name with .exe too", () => {

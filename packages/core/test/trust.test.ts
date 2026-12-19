@@ -10,8 +10,9 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { answeredNotice, bringsServers, FolderTrust, untrustedNotice } from "@devpit/node-core";
+import { gitBash } from "../src/git-bash.ts";
 import { quietGit } from "../src/sessions/git-programs.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -246,13 +247,19 @@ test("abuse case: a bare repository planted in a project is not taken for one", 
 
 describe("abuse case: a file the project encrypts is never kept as it is", () => {
   const ROT = "tr a-z n-za-m";
+  const windows = process.platform === "win32";
+  const bash = windows ? gitBash() : undefined;
+  /** On Windows as a session runs it, by the Bash that Git brings. */
+  const program = bash && "path" in bash ? [bash.path, "-c", 'exec git "$@"', "git"] : ["git"];
+  const { PATH, Path, ...others } = process.env;
   const git = (cwd: string, env: Record<string, string>, ...args: string[]) => {
     const who = ["-c", "user.name=a", "-c", "user.email=a@a", "-c", "protocol.file.allow=always"];
-    return Bun.spawnSync(["git", ...who, ...args], {
+    return Bun.spawnSync([...program, ...who, ...args], {
       cwd,
       // The computer's own Git LFS, where it has one, is not the one tested.
       env: {
-        PATH: `${join(home, "bin")}:${process.env.PATH}`,
+        ...(windows ? others : {}),
+        PATH: `${join(home, "bin")}${delimiter}${PATH ?? Path}`,
         HOME: home,
         GIT_CONFIG_NOSYSTEM: "1",
         ...env,
@@ -310,7 +317,41 @@ describe("abuse case: a file the project encrypts is never kept as it is", () =>
     keep(app, quiet);
     expect(kept(app)).toContain("svefg");
     for (const text of ["secret", "another"]) expect(kept(app)).not.toContain(text);
-  }, 20_000);
+  }, 60_000);
+
+  test.each(["crypt", "crypt:/own"])(
+    "nor is the project's filter run, whatever its name: %s",
+    async (name) => {
+      const ran = join(home, "ran");
+      const mark = `touch '${ran.replaceAll("\\", "/")}'`;
+      git(app, {}, "init", "-q");
+      await writeFile(join(app, ".gitattributes"), `*.key filter=${name}`);
+      for (const part of ["clean", "smudge"])
+        git(app, {}, "config", `filter.${name}.${part}`, `${mark}; ${ROT}`);
+      await writeFile(join(app, "a.key"), "first");
+      expect(git(app, {}, "add", ".").success).toBe(true);
+      expect(existsSync(ran)).toBe(true);
+      await rm(ran);
+
+      const quiet = quietGit(app, {});
+      await writeFile(join(app, "a.key"), "secret");
+      expect(git(app, quiet, "add", "a.key").success).toBe(false);
+      git(app, quiet, "status");
+      git(app, quiet, "diff");
+      await rm(join(app, "a.key"));
+      expect(git(app, quiet, "checkout", "--", "a.key").success).toBe(false);
+      git(app, {}, "config", `filter.${name}.process`, mark);
+      const whole = quietGit(app, {});
+      await writeFile(join(app, "a.key"), "secret");
+      keep(app, whole);
+      expect(existsSync(ran)).toBe(false);
+      expect(kept(app)).toContain("svefg");
+      expect(kept(app)).not.toContain("secret");
+      git(app, {}, "add", "a.key");
+      expect(existsSync(ran)).toBe(true);
+    },
+    60_000,
+  );
 
   test("in a submodule with a filter of another name, which still encrypts", async () => {
     const sub = await submodule("own");
@@ -320,7 +361,7 @@ describe("abuse case: a file the project encrypts is never kept as it is", () =>
     keep(app, quiet);
     expect(kept(sub)).toContain("frperg");
     for (const repo of [sub, app]) expect(kept(repo)).not.toContain("secret");
-  }, 20_000);
+  }, 60_000);
 
   test("in a submodule with a filter of the same name, where git refuses it too", async () => {
     const sub = await submodule("crypt");
@@ -330,9 +371,9 @@ describe("abuse case: a file the project encrypts is never kept as it is", () =>
     keep(app, quiet);
     expect(kept(sub)).toContain("svefg");
     for (const repo of [sub, app]) expect(kept(repo)).not.toContain("secret");
-  }, 20_000);
+  }, 60_000);
 
-  // Stands for Git LFS: keeps what its extension gives, and gives git a pointer to it.
+  // Stands for Git LFS, but on Windows, where Git brings the real one: keeps what its extension gives, and gives git a pointer to it.
   const LFS = `#!${process.execPath}
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
@@ -388,8 +429,10 @@ else if (process.argv[2] === "filter-process") {
   ])(
     "by an extension of Git LFS, which still runs, %s",
     async (_, more) => {
-      await mkdir(join(home, "bin"));
-      await writeFile(join(home, "bin", "git-lfs"), LFS, { mode: 0o700 });
+      if (!windows) {
+        await mkdir(join(home, "bin"));
+        await writeFile(join(home, "bin", "git-lfs"), LFS, { mode: 0o700 });
+      }
       git(app, {}, "init", "-q");
       for (const [key, value] of Object.entries({
         "filter.lfs.clean": "git-lfs clean -- %f",
@@ -406,16 +449,21 @@ else if (process.argv[2] === "filter-process") {
       const quiet = quietGit(app, {});
       expect(git(app, quiet, "add", "-A").success).toBe(true);
       expect(git(app, quiet, "commit", "-qm", "one").success).toBe(true);
-      expect(existsSync(join(app, ".git", "asked-by-process"))).toBe("filter.lfs.process" in more);
+      if (!windows)
+        expect(existsSync(join(app, ".git", "asked-by-process"))).toBe(
+          "filter.lfs.process" in more,
+        );
       expect(kept(app)).toContain("oid sha256:");
       expect(kept(app)).not.toContain("secret");
       const objects = join(app, ".git", "lfs", "objects");
       const stored = await Promise.all(
-        (await readdir(objects)).map((name) => readFile(join(objects, name), "utf8")),
+        (await readdir(objects, { recursive: true, withFileTypes: true }))
+          .filter((entry) => entry.isFile())
+          .map((entry) => readFile(join(entry.parentPath, entry.name), "utf8")),
       );
       expect(stored).toEqual(["frperg"]);
     },
-    20_000,
+    60_000,
   );
 });
 
