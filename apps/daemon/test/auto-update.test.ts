@@ -96,6 +96,8 @@ describe("what is let out to this computer", () => {
     await expect(offer()).rejects.toThrow("older than one already seen");
     await writeFile(join(from, "ROLLOUT"), old.replace('"serial":5', '"serial":9'));
     await expect(offer()).rejects.toThrow("signature");
+    await rollout(100, Math.round(Date.now() / 1000) + 9 * 24 * 60 * 60);
+    await expect(offer()).rejects.toThrow("in the future");
     const other = await newKey(dir, "other");
     await rollout(100, 9, NEW, other.file);
     await expect(offer()).rejects.toThrow("signature");
