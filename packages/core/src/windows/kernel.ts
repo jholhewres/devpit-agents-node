@@ -19,6 +19,9 @@ const open = () =>
     AssignProcessToJobObject: { args: ["u64", "u64"], returns: "i32" },
     QueryFullProcessImageNameW: { args: ["u64", "u32", "ptr", "ptr"], returns: "i32" },
     TerminateJobObject: { args: ["u64", "u32"], returns: "i32" },
+    CreateMutexW: { args: ["ptr", "i32", "ptr"], returns: "u64" },
+    WaitForSingleObject: { args: ["u64", "u32"], returns: "u32" },
+    ReleaseMutex: { args: ["u64"], returns: "i32" },
     CloseHandle: { args: ["u64"], returns: "i32" },
   }).symbols;
 const kernel = () => {
@@ -170,4 +173,26 @@ export class Job {
   close(): void {
     kernel().CloseHandle(this.handle);
   }
+}
+
+/** Waited for and had: free, or left by a process that ended while it held it. */
+const HAD = [0, 0x80];
+
+/**
+ * Holds a name until let go of, or until this process ends, however it ends;
+ * undefined while another process holds it.
+ */
+export function holdName(name: string): (() => void) | undefined {
+  const k = kernel();
+  const text = new Uint16Array([...`Local\\${name}\0`].map((c) => c.charCodeAt(0)));
+  const handle = k.CreateMutexW(null, 0, ptr(text));
+  if (!handle) return undefined;
+  if (!HAD.includes(k.WaitForSingleObject(handle, 0))) {
+    k.CloseHandle(handle);
+    return undefined;
+  }
+  return () => {
+    k.ReleaseMutex(handle);
+    k.CloseHandle(handle);
+  };
 }

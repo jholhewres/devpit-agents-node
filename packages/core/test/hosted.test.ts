@@ -26,6 +26,7 @@ process.stdin.on("data", (data) => {
   if (said === "exit") process.exit(3);
   if (said === "width") return void process.stdout.write("WIDTH " + process.stdout.columns + "\\r\\n");
   if (said === "long") return void process.stdout.write("\\x1b[31m" + "x".repeat(250) + "\\x1b[m\\r\\n");
+  if (said === "rule") return void process.stdout.write("\u2500".repeat(process.stdout.columns) + "\\r\\n Do you want to proceed?\\r\\n");
   if (said === "child") {
     const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 600000)"], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
     child.unref();
@@ -69,7 +70,10 @@ test("a session is typed in, read and resized, and outlives the node that opened
   // Bracketed, as its program asked, and whole.
   await shows("dp-a", "GOT <olá|mundo →>");
   await panes.bytes("dp-a", new TextEncoder().encode("long\r"));
-  await shows("dp-a", "x".repeat(250));
+  await eventually(
+    async () => (await panes.capture("dp-a", 100)).join("").includes("x".repeat(250)),
+    15_000,
+  );
   expect((await panes.capture("dp-a", 5, true)).join("\n")).toContain("\u001b[38;5;1mx");
   const before = (await panes.panesOf("dp-a"))?.[0];
 
@@ -79,8 +83,11 @@ test("a session is typed in, read and resized, and outlives the node that opened
   await panes.resize("dp-a", 80, 24);
   await panes.bytes("dp-a", new TextEncoder().encode("width\r"));
   await shows("dp-a", "WIDTH 80");
-  // Wrapped rows come as one.
-  expect((await panes.screen("dp-a")).length).toBeLessThanOrEqual(24);
+  expect((await panes.screen("dp-a")).length).toBe(24);
+  // What stands under a row as wide as the screen is a row of its own.
+  await panes.bytes("dp-a", new TextEncoder().encode("rule\r"));
+  await shows("dp-a", "Do you want to proceed?");
+  expect(await panes.screen("dp-a")).toContain(" Do you want to proceed?");
 }, 60_000);
 
 test("a stream gets the screen as it was and then what is written, each once", async () => {
