@@ -27,7 +27,7 @@ export type PairOptions = {
   paths: NodePaths;
   name: string;
   version: string;
-  os: "linux" | "darwin";
+  os: "linux" | "darwin" | "windows";
   arch: "x64" | "arm64";
   /** Shows the operator the code to approve. Never given the poll secret. */
   onCode: (code: PairingCode) => void;

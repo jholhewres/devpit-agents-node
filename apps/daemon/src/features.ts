@@ -25,10 +25,12 @@ import {
   Meter,
   NanobotOperations,
   Nanobots,
+  onlyOurs,
   outsideScope,
   PermissionPolicy,
   type ProcessIdentity,
   ProjectAccounts,
+  panesOf,
   projectInScope,
   RanTurns,
   Repositories,
@@ -48,11 +50,9 @@ import {
   specialistPlatformOf,
   TerminalInputConsent,
   Terminals,
-  Tmux,
   ToolRefresh,
   Turns,
   textOutcome,
-  tmuxSocketFor,
   tryCanonical,
   turnOf,
   watchChanges,
@@ -70,7 +70,7 @@ import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
 import { warnExposed } from "./exposed.ts";
-import { selfCommand } from "./install.ts";
+import { pinnedCommand } from "./install.ts";
 import { IDLE, type Instance, type Problem } from "./instance.ts";
 import { newestOnly } from "./newest.ts";
 import { peopleOf } from "./people.ts";
@@ -142,6 +142,7 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
  * of their files, and how often this computer is checked.
  */
 const CHOICES_MS = 60_000;
+const LOOK_AGAIN_MS = 20_000;
 const CHECKS_MS = 5 * 60_000;
 const FIRST_SERVERS_MS = 5000;
 
@@ -301,8 +302,12 @@ export async function features(
 
   const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
   const commands = new McpCommands(ctx.paths.mcpCommands);
-  const claudeBin = () =>
-    ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
+  const claudeBin = () => {
+    if (ctx.config.claude) return ctx.config.claude;
+    const path = node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
+    // Found a while ago: who may change it is asked again at each use.
+    return path && process.platform === "win32" && !onlyOurs(path) ? undefined : path;
+  };
   const cliServers = new CliServers({ bin: claudeBin, env: childEnv(ctx.env), logger });
   const profiles = new ClaudeProfiles({
     path: ctx.paths.config,
@@ -311,6 +316,19 @@ export async function features(
     logger,
   });
   node.announce("cli_profiles");
+  // There the node starts with the account, often before Claude Code is installed or logged in to.
+  let looking = false;
+  const lookAgain = clock.every(LOOK_AGAIN_MS, () => {
+    if (process.platform !== "win32" || looking) return;
+    if (node.detection.clis.some((c) => c.name === "claude" && c.loggedIn)) return;
+    looking = true;
+    void node
+      .lookAgain()
+      .catch(() => {})
+      .finally(() => {
+        looking = false;
+      });
+  });
   const sources = new SettingSources(ctx.paths.sources);
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
@@ -458,11 +476,11 @@ export async function features(
   node.announce("repo");
   const repositories = new Repositories({ node, env: ctx.env, logger });
 
-  const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+  const tmux = panesOf(ctx.paths.home, pinnedCommand("session-host"));
   tmux.onSilence = (silent) =>
     silent
-      ? logger.warn("tmux does not answer: what is asked of it fails until it does")
-      : logger.info("tmux answers again");
+      ? logger.warn("a terminal does not answer: what is asked of it fails until it does")
+      : logger.info("the terminals answer again");
   const sessions = new Sessions({
     node,
     toolRefresh,
@@ -487,8 +505,8 @@ export async function features(
     accountId: credentials.accountId,
     nodeId: credentials.nodeId,
     claudeBin,
-    hookCommand: selfCommand("hook"),
-    proxyCommand: selfCommand("mcp-proxy"),
+    hookCommand: pinnedCommand("hook"),
+    proxyCommand: pinnedCommand("mcp-proxy"),
     onFolder: (folder) => void repositories.seen(folder),
     logger,
     env: ctx.env,
@@ -552,6 +570,7 @@ export async function features(
     : undefined;
 
   const quiet = () => {
+    lookAgain.cancel();
     updates?.stop();
     stopReporting();
     stopServers();

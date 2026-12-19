@@ -1,5 +1,6 @@
 import type { SpecialistMissing, SpecialistRuntime } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "../exec.ts";
+import { programOf } from "../windows/programs.ts";
 import { SpecialistRefused } from "./signed.ts";
 
 const PULL_MS = 20 * 60_000;
@@ -27,7 +28,7 @@ export class Sandboxes {
   }
 
   private which(name: string): boolean {
-    return Bun.which(name, { PATH: this.options.env.PATH ?? "" }) !== null;
+    return programOf(name, this.options.env) !== undefined;
   }
 
   /** Docker on this very computer: one elsewhere would be sent the code. */

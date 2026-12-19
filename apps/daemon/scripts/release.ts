@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { RELEASE } from "../src/signature.ts";
@@ -17,13 +18,15 @@ const { values } = parseArgs({
     out: { type: "string" },
     /** In place of package.json's, to test an update. */
     version: { type: "string", default: pkg.version },
+    /** A folder of files made elsewhere, as Windows' are: part of the release as they are. */
+    with: { type: "string" },
     /** Signs the checksums; CI does it apart, where no dependency's code ran (release.yml). */
     sign: { type: "string" },
     /** In place of the project's keys, in the binaries and the installer (build.ts). */
     keys: { type: "string" },
   },
 });
-const root = new URL("../../../", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const out = resolve(values.out ?? join(root, "dist", "release"));
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
@@ -72,6 +75,11 @@ for (const [from, file] of [
   await chmod(join(out, file), 0o755);
   files.push(file);
 }
+if (values.with)
+  for (const file of await readdir(values.with)) {
+    await copyFile(join(values.with, file), join(out, file));
+    files.push(file);
+  }
 const pack = Bun.spawnSync(
   [
     process.execPath,

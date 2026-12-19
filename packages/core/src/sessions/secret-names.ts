@@ -1,5 +1,6 @@
 import { type Dirent, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { namesIn } from "../canonical.ts";
 
 /** Files that hold passwords, keys or tokens by what their tool keeps in them. */
 const FILES =
@@ -24,7 +25,7 @@ export const secretName = (path: string): boolean =>
   named(path) || (/[^\0-\x7f]/.test(path) && named(path.normalize("NFKC").toUpperCase()));
 
 function named(path: string): boolean {
-  const names = path.split("/").filter(Boolean);
+  const names = namesIn(path).filter(Boolean);
   const file = names.pop() ?? "";
   if (CODE.test(file)) return false;
   return (

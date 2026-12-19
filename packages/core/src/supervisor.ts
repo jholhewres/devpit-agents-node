@@ -15,6 +15,7 @@ import {
 } from "./processes.ts";
 import { type Ask, type Entry, type Room, StartQueue, type WorkKind } from "./queue.ts";
 import { DISK_FULL, type Resources, type Shortage } from "./resources.ts";
+import { endTree, Job } from "./windows/kernel.ts";
 
 const recorded = z.object({
   boot: z.string(),
@@ -36,6 +37,12 @@ const KEEPS_ONE_FROM: Record<WorkKind, number> = {
 };
 /** How often what waits for memory, a calmer computer or a higher limit is looked at. */
 const LOOK_MS = 5000;
+
+/**
+ * How a program starts so that all it starts can be ended with it. On Windows
+ * a detached one has no console, and each of its own would open a window.
+ */
+const APART = process.platform === "win32" ? { windowsHide: true } : ({ detached: true } as const);
 
 type SpawnOptions = {
   cwd: string;
@@ -61,6 +68,8 @@ export class Work {
   /** Its first process: a group's leader, or a pane's. */
   root: Root | undefined;
   private ending: Promise<void> | undefined;
+  /** On Windows, which has no process groups: what holds all it starts, however the node ends. */
+  private job: Job | undefined;
 
   constructor(
     readonly kind: WorkKind,
@@ -77,7 +86,7 @@ export class Work {
   async spawn(cmd: string[], options: SpawnOptions) {
     const proc = Bun.spawn(cmd, {
       ...options,
-      detached: true,
+      ...APART,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -91,7 +100,7 @@ export class Work {
     const proc = Bun.spawn([executable], {
       cwd,
       env: { PATH: "/usr/bin:/bin" },
-      detached: true,
+      ...APART,
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
@@ -101,6 +110,14 @@ export class Work {
   }
 
   private async track(pid: number): Promise<void> {
+    if (process.platform === "win32") {
+      this.job?.close();
+      this.job = Job.make();
+      if (!this.job.add(pid) && rootOf(pid)) {
+        endTree(pid);
+        throw new Error("what it starts cannot be held together");
+      }
+    }
     // One that ended already left no group to look after.
     this.root = rootOf(pid);
     this.ending = undefined;
@@ -117,12 +134,15 @@ export class Work {
     const { root } = this;
     if (!root) return Promise.resolve();
     this.ending ??= this.supervisor.endGroup(root, `${this.kind} ${this.id}`);
+    this.job?.end();
     return this.ending;
   }
 
   /** It is over: what its group left running is ended, and its place is free. */
   async close(): Promise<void> {
     if (this.kind !== "session") await this.stop();
+    this.job?.close();
+    this.job = undefined;
     this.supervisor.forget(this);
   }
 }

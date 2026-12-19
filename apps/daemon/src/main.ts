@@ -36,6 +36,12 @@ async function main(args: string[]): Promise<number> {
     process.stdout.write(JSON.stringify(await tryAttempts(JSON.parse(event ?? "{}"))));
     return 0;
   }
+  if (command === "session-host") {
+    // Holds one session's terminal where there is no tmux; the node starts it.
+    const { runSessionHost } = await import("@devpit/node-core/host");
+    await runSessionHost(Bun.stdin.stream());
+    return 0;
+  }
   return (await import("./cli.ts")).cli(args);
 }
 

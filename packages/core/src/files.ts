@@ -13,7 +13,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { foldersOn } from "./canonical.ts";
 import { exec } from "./exec.ts";
+import { lockDown, makePrivate, type Others, othersMay } from "./windows/acl.ts";
+import { windows } from "./windows/path.ts";
 
 const MAX_LINKS = 40;
 
@@ -96,12 +99,72 @@ async function resolveSafely(
   return { real: current, missing: [] };
 }
 
+/** What other accounts may do to a file of Windows; undefined when there is none. */
+async function othersAt(path: string): Promise<Others | undefined> {
+  const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  return found ? othersMay(path) : undefined;
+}
+
+/**
+ * On Windows, the real path of a folder or a file, once no folder on the way
+ * can be changed by another account, nor the missing part be made by one.
+ */
+async function onlyOursOnTheWay(path: string): Promise<{ real: string; others?: Others }> {
+  const { real, folders, linked } = foldersOn(path);
+  const others = await othersAt(real);
+  // The last one looked in is where a missing name would be made.
+  const last = others ? undefined : folders.at(-1);
+  for (const folder of folders) {
+    const may = othersMay(folder);
+    // A link where others may make one may be theirs, to lead elsewhere later.
+    if (may.own || may.replace || (may.fill && (folder === last || linked.has(folder))))
+      throw new Error(
+        `${folder} can be changed by other accounts${linked.has(folder) ? " and holds a link" : ""}; refusing to use ${path}.`,
+      );
+  }
+  return others ? { real, others } : { real };
+}
+
+async function windowsPrivateDir(dir: string): Promise<string> {
+  const { real, others } = await onlyOursOnTheWay(dir);
+  if (!others) {
+    const made: string[] = [];
+    for (let at = real; !(await othersAt(at)); at = dirname(at)) made.unshift(at);
+    for (const folder of made)
+      if (!makePrivate(folder) && (await othersAt(folder))?.any !== false)
+        throw new Error(`Cannot make ${folder} for this account alone.`);
+    return real;
+  }
+  if (!(await lstat(real)).isDirectory()) throw new Error(`${real} is not a folder`);
+  if (others.own)
+    throw new Error(`${dir} belongs to another account; refusing to keep private files in it.`);
+  // Closing it now would not take back what others put there, nor what they put meanwhile.
+  if (others.change)
+    throw new Error(
+      `${real} can be changed by other accounts; refusing to keep private files in it. Use a new folder inside your own user folder.`,
+    );
+  if (others.any) lockDown(real, true);
+  return real;
+}
+
+/** `checkEntry` on Windows. */
+async function windowsEntry(path: string): Promise<boolean> {
+  const { real, others } = await onlyOursOnTheWay(path);
+  if (others?.own || others?.change)
+    throw new Error(`${real} can be changed by other accounts (see its permissions in Windows).`);
+  return others !== undefined;
+}
+
 /**
  * Makes a folder ready for private files and answers its real path: every
  * folder on the way must be safe from other accounts, the folder itself must
  * be this account's, and it is tightened to 0700. Checks come before any change.
  */
 export async function privateDir(dir: string): Promise<string> {
+  if (windows) return windowsPrivateDir(dir);
   if (!process.getuid) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     return dir;
@@ -177,6 +240,15 @@ const PROFILE_FOLDERS = [
  * nobody else could. Nothing is changed.
  */
 export async function ownProfile(dir: string): Promise<boolean> {
+  if (windows) {
+    if (!(await windowsEntry(dir))) return false;
+    for (const name of new Set([...PROFILE_ENTRIES, ...(await readdir(dir))]))
+      await windowsEntry(`${dir}/${name}`);
+    for (const name of PROFILE_FOLDERS)
+      for (const entry of await readdir(`${dir}/${name}`).catch(() => []))
+        await windowsEntry(`${dir}/${name}/${entry}`);
+    return true;
+  }
   if (!process.getuid) return true;
   const uid = process.getuid();
   const own = await privateGroup(uid);
@@ -203,6 +275,10 @@ export async function ownProfile(dir: string): Promise<boolean> {
 
 /** Refuses a file or folder another account could change, wherever its links lead; a missing one is fine. */
 export async function ownEntry(path: string): Promise<void> {
+  if (windows) {
+    await windowsEntry(path);
+    return;
+  }
   if (!process.getuid) return;
   const uid = process.getuid();
   await checkEntry(path, uid, await privateGroup(uid));
@@ -267,6 +343,17 @@ export async function writePrivateFile(path: string, data: string): Promise<void
   await rename(tmp, target);
 }
 
+/** `readJson`'s checks of who may use the file, on Windows. */
+async function closeToOthers(path: string, exposed?: (path: string) => void): Promise<void> {
+  const { real, others } = await onlyOursOnTheWay(path);
+  if (!others) throw new Error(`${path} is gone`);
+  if (others.own || others.change)
+    throw new Error(`${path} can be changed by other accounts; refusing to read it`);
+  if (!exposed || !others.any) return;
+  lockDown(real);
+  exposed(path);
+}
+
 /**
  * Reads a JSON file of the node's own; one another account owns or can write
  * is refused. One that holds a secret (`exposed` is given) and that others can
@@ -279,6 +366,9 @@ export async function readJson(
 ): Promise<unknown | undefined> {
   let text: string;
   try {
+    // Windows opens no file with a mark against links, so the name is looked at first.
+    if (windows && (await lstat(path)).isSymbolicLink())
+      throw new Error(`${path} is a symbolic link; refusing to read it`);
     // One open, no symlink: the file checked is the file read.
     // Non-blocking, so a FIFO planted in the home cannot hang the open.
     const handle = await open(
@@ -293,6 +383,7 @@ export async function readJson(
           `${path} can be changed by other accounts; refusing to read it (chmod 600 ${path})`,
         );
       }
+      if (windows) await closeToOthers(path, exposed);
       if (exposed && process.getuid && info.mode & 0o077) {
         await handle.chmod(0o600).catch(() => {
           throw new Error(`${path} can be read by other accounts; refusing it (chmod 600 ${path})`);

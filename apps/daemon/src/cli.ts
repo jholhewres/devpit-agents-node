@@ -4,6 +4,7 @@ import { configCommand } from "./commands/config.ts";
 import { diagnoseCommand } from "./commands/diagnose.ts";
 import { doctorCommand } from "./commands/doctor.ts";
 import { foldersCommand } from "./commands/folders.ts";
+import { loginCommand } from "./commands/login.ts";
 import { mcpCommand } from "./commands/mcp.ts";
 import { pairCommand, unpairCommand } from "./commands/pair.ts";
 import { permissionsCommand } from "./commands/permissions.ts";
@@ -35,6 +36,7 @@ Commands:
   run [--debug]                      Run the node in the foreground
   status [--json]                    Paired, running and connected
   doctor                             Check everything the node needs, with how to fix it
+  login [--check]                    Claude Code's own login, in this terminal
   diagnose [on [MINUTES]|off]        A closer log of what the sessions and the node do, for
                                      a while (30 minutes), without restarting the service;
                                      never what was typed, shown or run
@@ -45,7 +47,8 @@ Commands:
                                      or a login agent on a Mac),
                                      or with sudo a server's, under its own account
                                      (--user NAME for an existing one). It starts with
-                                     the computer: config set autostart off
+                                     the computer: config set autostart off. On Windows
+                                     (install, uninstall, status) from each logon on
   update [--check] [--from DIR|URL [--unsigned]] [--force] [--no-rollback]
                                      Install the latest release and restart the service;
                                      goes back by itself when the new one does not come up.
@@ -94,6 +97,7 @@ const COMMANDS: Record<string, Command> = {
   run: runCommand,
   status: statusCommand,
   doctor: doctorCommand,
+  login: loginCommand,
   diagnose: diagnoseCommand,
   folders: foldersCommand,
   service: serviceCommand,

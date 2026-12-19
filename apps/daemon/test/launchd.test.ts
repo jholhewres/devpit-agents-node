@@ -131,7 +131,7 @@ test("an update finds whose service it is, and a restart is over once it started
   if (!state) throw new Error("no service");
   expect(state).toMatchObject({ scope: "user", active: "active", atBoot: true, restarts: 0 });
   // Its home has what XML writes another way.
-  expect(serviceFile(ctx, state, "prod")).toEqual({ binary: process.execPath, home });
+  expect(await serviceFile(ctx, state, "prod")).toEqual({ binary: process.execPath, home });
   expect(await restartService(ctx, state, "prod")).toBe(true);
   // Asked to end as a stop does, never killed outright.
   expect(await asked()).toContain(`kill SIGTERM ${gui}/${label}`);

@@ -14,6 +14,7 @@ import {
 import type { AllowList } from "./allowlist.ts";
 import { digestOf } from "./approvals.ts";
 import { loginRefused } from "./claude/login-refused.ts";
+import { claudeMissing } from "./claude/missing.ts";
 import {
   agentRunArgs,
   agentRunInput,
@@ -340,7 +341,7 @@ export class Nanobots {
   private async reason(run: Run, work: Work, dir: string): Promise<Ended> {
     const { order } = run;
     const bin = this.options.claudeBin();
-    if (!bin) return fails("cli_missing", "Claude Code is not installed on this node.");
+    if (!bin) return fails("cli_missing", claudeMissing());
     const { tools } = run;
     if (tools) {
       if (!this.options.tools)
@@ -425,7 +426,7 @@ export class Nanobots {
     const deps = this.options.agents;
     if (!deps) return fails("no_agent_runs", AGENT_RUNS_OFF);
     const bin = this.options.claudeBin();
-    if (!bin) return fails("cli_missing", "Claude Code is not installed on this node.");
+    if (!bin) return fails("cli_missing", claudeMissing());
     const { mission } = agent;
     const profile = { ...agent.mcp, loadCliServers: false };
     let files = "";

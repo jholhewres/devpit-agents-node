@@ -1,0 +1,145 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { canonical } from "../../src/canonical.ts";
+import { exec } from "../../src/exec.ts";
+import { GIT_MISSING, gitBash, guarded } from "../../src/git-bash.ts";
+import type { DevpitNode } from "../../src/node.ts";
+import { Repositories } from "../../src/repo.ts";
+import { childEnv, claudeTurnArgs } from "../../src/turns.ts";
+import { programOf, programPath } from "../../src/windows/programs.ts";
+import { back, type Place, place, windows } from "./place.ts";
+
+describe.skipIf(!windows)("Git for Windows", () => {
+  let at: Place;
+  beforeAll(() => {
+    at = place();
+  });
+  afterAll(() => at.drop());
+  const SYSTEM = "C:\\Windows\\System32";
+
+  test("its Bash is found, and is the one that runs", () => {
+    const found = gitBash();
+    if ("missing" in found) throw new Error(found.missing);
+    expect(found.path).toEndWith("\\bin\\bash.exe");
+    const said = spawnSync(found.path, ["-c", "uname -o; type -p cat"], { encoding: "utf8" });
+    expect(said.stdout).toContain("Msys");
+    expect(said.stdout).toContain("/usr/bin/cat");
+  });
+
+  test("abuse case: without it there is none, whatever bash there is besides", () => {
+    const bare = { PATH: SYSTEM, ProgramFiles: back(at.root), LOCALAPPDATA: back(at.root) };
+    expect(gitBash(bare)).toEqual({ missing: GIT_MISSING });
+    const fake = join(at.root, "fake", "bin");
+    mkdirSync(fake, { recursive: true });
+    copyFileSync(`${SYSTEM}\\whoami.exe`, join(fake, "bash.exe"));
+    expect(gitBash({ ...bare, CLAUDE_CODE_GIT_BASH_PATH: join(fake, "bash.exe") })).toEqual({
+      missing: GIT_MISSING,
+    });
+    expect(gitBash({ ...bare, CLAUDE_CODE_GIT_BASH_PATH: `${SYSTEM}\\bash.exe` })).toEqual({
+      missing: GIT_MISSING,
+    });
+  });
+
+  test("abuse case: a CLI gets that Bash and no PowerShell, whatever the environment said", () => {
+    const env = childEnv({
+      ...process.env,
+      claude_code_shell: `${SYSTEM}\\bash.exe`,
+      CLAUDE_CODE_USE_POWERSHELL_TOOL: "1",
+      BASH_ENV: "C:\\x",
+    });
+    expect(env.CLAUDE_CODE_GIT_BASH_PATH).toEndWith("\\bin\\bash.exe");
+    expect(env.CLAUDE_CODE_USE_POWERSHELL_TOOL).toBe("0");
+    expect(env.NoDefaultCurrentDirectoryInExePath).toBe("1");
+    expect(env.PATH).toBeString();
+    expect(
+      Object.entries(env).filter(([key]) => key.toUpperCase() === "CLAUDE_CODE_SHELL"),
+    ).toEqual([["CLAUDE_CODE_SHELL", ""]]);
+    expect(env).not.toHaveProperty("BASH_ENV");
+    const args = claudeTurnArgs({
+      bin: "claude",
+      configPath: "x",
+      strict: true,
+      allowedServers: [],
+      promptPath: "x",
+    });
+    expect(args[args.indexOf("--disallowedTools") + 1]).toBe("PowerShell");
+  });
+
+  test("abuse case: a program is never taken from the folder it runs in", async () => {
+    copyFileSync(`${SYSTEM}\\whoami.exe`, join(at.work, "git.exe"));
+    writeFileSync(join(at.work, "only-here.exe"), "x");
+    const ran = await exec(["git", "--version"], { cwd: back(at.work) });
+    expect(ran.stdout).toStartWith("git version");
+    for (const name of [
+      "only-here",
+      ".\\only-here",
+      "..\\x",
+      "\\\\localhost\\c$\\x.exe",
+      "C:x.exe",
+    ])
+      expect(programPath(name, { PATH: `.;;src;${SYSTEM}` }), name).toBeUndefined();
+    expect(programPath("whoami", { Path: `.;"${SYSTEM}\\"` })).toBe(`${SYSTEM}\\whoami.exe`);
+    await expect(exec(["only-here"], { cwd: back(at.work) })).rejects.toThrow("not found");
+  });
+
+  const other = process.env.DPN_OTHER;
+  test.if(other !== undefined)(
+    "abuse case: a program in a folder another account writes in is not run",
+    async () => {
+      const open = join(at.root, "open");
+      for (const dir of ["cmd", "bin", "usr\\bin"]) mkdirSync(join(open, dir), { recursive: true });
+      const files = ["cmd\\git.exe", "cmd\\gh.exe", "cmd\\find.exe", "bin\\bash.exe"];
+      for (const file of [...files, "usr\\bin\\msys-2.0.dll"])
+        copyFileSync(`${SYSTEM}\\whoami.exe`, join(open, file));
+      const given = spawnSync("icacls.exe", [open, "/grant", `${other}:(OI)(CI)M`, "/t"]);
+      expect(given.status).toBe(0);
+      const only = { PATH: back(join(open, "cmd")), ProgramFiles: "", ProgramW6432: "" };
+      for (const name of ["git", "gh", "find"]) {
+        expect(programPath(name, only), name).toBeUndefined();
+        expect(programOf(name, only), name).toBeUndefined();
+      }
+      await expect(exec(["git", "--version"], { env: only })).rejects.toThrow("not found");
+      expect(gitBash(only)).toHaveProperty("refused", back(open));
+      // Before the good one, it neither runs nor hides it.
+      const { PATH = "" } = process.env;
+      const first = { ...childEnv(process.env), PATH: `${only.PATH};${PATH}` };
+      expect(programPath("git", first)).toBe(programPath("git") as string);
+      expect(gitBash(first)).toEqual(gitBash());
+      // As the state of a repository is read.
+      const ran: string[] = [];
+      const allowList = {
+        list: () => [at.other],
+        check: (path: string) => ({ ok: true, path: canonical(path) }),
+        ceiling: () => dirname(at.other),
+      };
+      const repositories = new Repositories({
+        node: { on() {}, allowList } as unknown as DevpitNode,
+        env: first,
+        exec: (cmd, options) => {
+          ran.push(cmd[0] ?? "");
+          return exec(cmd, options);
+        },
+      });
+      const { status } = spawnSync(programPath("git") as string, ["init", "-q", back(at.other)]);
+      expect(status).toBe(0);
+      await repositories.read(at.other);
+      expect(ran.some((program) => program.endsWith("\\usr\\bin\\find.exe"))).toBe(true);
+      for (const program of ran) expect(program.toLowerCase()).not.toContain("\\open\\");
+    },
+  );
+
+  test("abuse case: a guard that is not there, fails or hangs blocks the call", () => {
+    const found = gitBash();
+    if ("missing" in found) throw new Error(found.missing);
+    const ended = (command: string) =>
+      spawnSync(found.path, ["-c", `cd / && ${guarded(command, 2)}`]).status;
+    expect(ended("'C:/not/there/devpit-node.exe' hook PreToolUse")).toBe(2);
+    expect(ended("/usr/bin/false")).toBe(2);
+    expect(ended("/usr/bin/sleep 30")).toBe(2);
+    // One that hangs and is a program of Windows, as the node is.
+    expect(ended("'C:/Windows/System32/PING.EXE' -n 30 127.0.0.1")).toBe(2);
+    expect(ended("/usr/bin/true")).toBe(0);
+  }, 60_000);
+});

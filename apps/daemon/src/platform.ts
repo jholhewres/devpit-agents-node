@@ -1,9 +1,10 @@
 import { arch, hostname, platform } from "node:os";
 
-export function nodeOs(): "linux" | "darwin" {
+export function nodeOs(): "linux" | "darwin" | "windows" {
   const p = platform();
   if (p === "linux" || p === "darwin") return p;
-  throw new Error(`Unsupported platform: ${p} (use Linux, macOS or WSL)`);
+  if (p === "win32") return "windows";
+  throw new Error(`Unsupported platform: ${p} (use Linux, macOS or Windows)`);
 }
 
 export function nodeArch(): "x64" | "arm64" {

@@ -76,6 +76,14 @@ Those versions look only at the checksums, whose files kept their names and form
 So they take the first signed release as any other, when `devpit-node update` is run
 by hand: none of them updates itself. From then on a node refuses what is not signed.
 
+## Windows
+
+`release.yml` builds Windows' two files on a Windows computer: the binary an
+update takes (`devpit-node-windows-x64.exe`) and the installer a person
+downloads (`devpit-agents-setup.exe`, from `install/windows/setup.iss` with Inno
+Setup 6). Both are in the signed `SHA256SUMS`. Neither has a certificate of
+Windows' own, so SmartScreen warns whoever opens the installer.
+
 ## Letting it out
 
 A new release reaches only who runs `devpit-node update` or installs it. The

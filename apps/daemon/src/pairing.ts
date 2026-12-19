@@ -11,18 +11,18 @@ import {
   type PairResult,
   pair,
   paneRoot,
+  panesOf,
   privateDir,
   resolveCloud,
   revokeToken,
   SettingsStore,
-  Tmux,
-  tmuxSocketFor,
   type Unpaired,
   unpair,
 } from "@devpit/node-core";
 import { readStatus } from "./commands/status.ts";
 import type { CommandContext } from "./context.ts";
 import { sayExposed } from "./exposed.ts";
+import { pinnedCommand } from "./install.ts";
 import { defaultName, nodeArch, nodeOs } from "./platform.ts";
 import { VERSION } from "./version.ts";
 
@@ -44,8 +44,8 @@ export type Paired =
 type EndedSessions = { sessions: number; unsure: number; still?: string };
 
 /** Ends this node's sessions: they belong to the pairing that opened them. */
-async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
-  const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
+export async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
+  const tmux = panesOf(ctx.paths.home, pinnedCommand("session-host"));
   const panes = (await tmux.panes()) ?? new Map<string, never>();
   // Those with a folder too: tmux may not answer, or have lost one that still runs.
   const folders = (await readdir(ctx.paths.sessions).catch(() => [])).filter(isSessionId);

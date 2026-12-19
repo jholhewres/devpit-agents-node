@@ -18,6 +18,7 @@ import { tryCanonical } from "./canonical.ts";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { loginRefused } from "./claude/login-refused.ts";
 import { withoutMentions } from "./claude/mentions.ts";
+import { claudeMissing } from "./claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
@@ -25,6 +26,7 @@ import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import { type Alarm, Clock } from "./clock.ts";
+import { gitBash, windowsEnv } from "./git-bash.ts";
 import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -42,9 +44,11 @@ import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
+import { DENIED_TOOLS } from "./sessions/guard.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
+import { windows } from "./windows/path.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** How long text deltas are joined before one turn.event carries them. */
@@ -116,7 +120,7 @@ export function childEnv(
     if (key.startsWith("DEVPIT_NODE_") || key === "DEVPIT_AGENTS_ENV") continue;
     out[key] = value;
   }
-  return { ...out, ...WITH_HOOKS };
+  return { ...(windows ? windowsEnv(out) : out), ...WITH_HOOKS };
 }
 
 /** With built-ins off, the CLI cannot discover deferred MCP tools. Load their schemas up front. */
@@ -297,6 +301,7 @@ export function claudeTurnArgs(input: {
     "--append-system-prompt-file",
     input.promptPath,
   ];
+  if (DENIED_TOOLS.length) args.push("--disallowedTools", DENIED_TOOLS.join(","));
   if (input.model) args.push("--model", input.model);
   if (input.resume) args.push("--resume", input.resume);
   return args;
@@ -492,10 +497,17 @@ export class Turns {
       return;
     }
     const missing = {
-      error: { code: "cli_missing", message: "Claude Code is not installed on this node." },
+      error: { code: "cli_missing", message: claudeMissing() },
     };
     if (!this.options.claudeBin()) {
       this.done(turnId, "error", started, missing);
+      return;
+    }
+    const bash = windows ? gitBash(this.options.env) : undefined;
+    if (bash && "missing" in bash) {
+      this.done(turnId, "error", started, {
+        error: { code: "git_missing", message: bash.missing },
+      });
       return;
     }
     const priority = turnPriority(message);

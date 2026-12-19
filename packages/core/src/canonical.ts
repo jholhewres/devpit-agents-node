@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readlinkSync, statfsSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
+import { windows, windowsCanonical, windowsFrom } from "./windows/path.ts";
 
 const MAX_LINKS = 40;
 /** Names that may still be looked at, for one path or for several judged together. */
@@ -7,11 +8,22 @@ export type Budget = { names: number };
 /** Far more than any real path has, its links' own names included. */
 export const newBudget = (): Budget => ({ names: 4096 });
 
+/** Whether a canonical path is another, or inside it; `/` holds every path, on Windows every drive. */
 export function within(child: string, parent: string): boolean {
-  if (child === parent) return true;
-  const base = parent.endsWith(sep) ? parent : parent + sep;
+  if (child === parent || parent === "/") return true;
+  const base = parent.endsWith("/") ? parent : `${parent}/`;
   return child.startsWith(base);
 }
+
+/** The names of a path, in either of the ways Windows writes one. */
+export const namesIn = (path: string) => path.split(windows ? /[\\/]/ : "/");
+
+/** Whether a canonical path is all of a disk. */
+export const isRoot = (path: string) => path === "/" || (windows && /^[A-Z]:\/$/.test(path));
+
+/** A path as a program in `cwd` takes it, not resolved. */
+export const from = (cwd: string, path: string) =>
+  windows ? windowsFrom(cwd, path) : isAbsolute(path) ? path : `${cwd}/${path}`;
 
 const parts = (path: string) => path.split("/").filter((part) => part && part !== ".");
 
@@ -45,8 +57,10 @@ function longName(folder: string, name: string): string {
  * reached so far. The part past the first missing name is kept as written.
  * Throws past 40 links or the budget of names, and on a `..` after a missing name: the kernel could
  * resolve that only once the name exists, through links not known now.
+ * On Windows the answer is `C:/Users/ana/work`, and any path that is not plain throws.
  */
 export function canonical(path: string, budget = newBudget()): string {
+  if (windows) return windowsCanonical(path, budget, MAX_LINKS);
   const pending = parts(isAbsolute(path) ? path : `${process.cwd()}/${path}`);
   let real: string = sep;
   let missing = false;
@@ -100,4 +114,18 @@ export function resolveOrWhy(path: string, budget?: Budget): { real: string } | 
 export function tryCanonical(path: string, budget?: Budget): string | undefined {
   const result = resolveOrWhy(path, budget);
   return "real" in result ? result.real : undefined;
+}
+
+/**
+ * On Windows, a path resolved, every folder a name of it was looked up in, and
+ * which of them held a link it goes through.
+ */
+export function foldersOn(path: string): { real: string; folders: string[]; linked: Set<string> } {
+  const folders = new Set<string>();
+  const linked = new Set<string>();
+  const real = windowsCanonical(path, newBudget(), MAX_LINKS, (folder, link) => {
+    folders.add(folder);
+    if (link) linked.add(folder);
+  });
+  return { real, folders: [...folders], linked };
 }

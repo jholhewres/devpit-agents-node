@@ -17,13 +17,13 @@ import {
   McpCommands,
   McpServer,
   nodePaths,
+  PaneSilent,
   SecretStore,
   Sessions,
   streamLogger,
   TERMINAL_CHUNK_BYTES,
   Terminals,
   Tmux,
-  TmuxSilent,
   tmuxSocketFor,
 } from "@devpit/node-core";
 import type { AssistantLevel, SessionAnswer, SessionStart } from "@devpit/protocol";
@@ -557,7 +557,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     test("an Enter tmux did not confirm is not told as a refusal", async () => {
       cloud.send(start({ brief: "please-permission" }));
       const ask = await asked();
-      const keys = spyOn(tmux, "keys").mockRejectedValue(new TmuxSilent(false));
+      const keys = spyOn(tmux, "keys").mockRejectedValue(new PaneSilent(false));
       cloud.send(answer(ask.id, "yes"));
       const error = await cloud.waitFor("error", (m) => m.re === "a1", 10_000);
       expect(error.code).toBe("ask_closed");
@@ -2997,7 +2997,7 @@ describe.if(hasTmux)("abuse cases", () => {
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
     cloud.send({ v: 1, type: "terminal.open", streamId: "sk", sessionId: "s1" });
     await cloud.waitFor("terminal.output", (m) => m.streamId === "sk");
-    const bytes = spyOn(tmux, "bytes").mockRejectedValue(new TmuxSilent(false));
+    const bytes = spyOn(tmux, "bytes").mockRejectedValue(new PaneSilent(false));
     cloud.send({ v: 1, type: "terminal.input", id: "k1", streamId: "sk", data: "eA==" });
     expect((await cloud.waitFor("error", (m) => m.re === "k1")).code).toBe("not_typed");
     bytes.mockRestore();

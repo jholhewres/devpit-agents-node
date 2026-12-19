@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import type { SpecialistMissing } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "../exec.ts";
+import { NO_HOOKS } from "../windows/programs.ts";
 import { SpecialistRefused } from "./signed.ts";
 
 const GIT_MS = 2 * 60_000;
@@ -30,7 +31,7 @@ export const SAFE_GIT = [
   "git",
   "--no-replace-objects",
   "-c",
-  "core.hooksPath=/dev/null",
+  NO_HOOKS,
   "-c",
   "core.fsmonitor=false",
 ];

@@ -1,22 +1,13 @@
 import { Database } from "bun:sqlite";
-import {
-  appendFile,
-  chmod,
-  mkdtemp,
-  readdir,
-  readlink,
-  rename,
-  rm,
-  symlink,
-} from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
 import { AutoUpdateConsent, autoSource, NOTHING, noteFailed, offered } from "../auto-update.ts";
 import { awake } from "../awake.ts";
 import type { Command, CommandContext } from "../context.ts";
-import { isCompiled, type Layout, layoutOf } from "../install.ts";
+import { inUse, isCompiled, type Layout, layoutOf, use } from "../install.ts";
 import { nodeArch, nodeOs } from "../platform.ts";
 import { assetName, compareVersions, latestRelease, releaseSource, stage } from "../release.ts";
 import { VERSION } from "../version.ts";
@@ -38,19 +29,6 @@ const STEADY_MS = 10_000;
 
 type Running = { which: NodeEnv; state: ServiceState; before: StatusReport | undefined };
 
-/** The version `current` points at. */
-async function inUse(layout: Layout): Promise<string | undefined> {
-  return readlink(layout.current).then(basename, () => undefined);
-}
-
-/** Points `current` at a version, in one rename. */
-async function use(layout: Layout, version: string): Promise<void> {
-  const link = join(layout.root, `.current-${process.pid}`);
-  await rm(link, { force: true });
-  await symlink(join("versions", version), link);
-  await rename(link, layout.current);
-}
-
 /** The node's own `status --json`, asked as the account and home its service has. */
 async function report(
   ctx: CommandContext,
@@ -58,7 +36,7 @@ async function report(
   which: NodeEnv,
   state: ServiceState,
 ): Promise<StatusReport | undefined> {
-  const { home } = serviceFile(ctx, state, which);
+  const { home } = await serviceFile(ctx, state, which);
   let env: Record<string, string | undefined> = {
     ...ctx.env,
     DEVPIT_AGENTS_ENV: undefined,
@@ -153,7 +131,10 @@ async function record(layout: Layout, line: string): Promise<void> {
 async function prune(layout: Layout, keep: (string | undefined)[]): Promise<void> {
   for (const name of await readdir(layout.versions)) {
     if (!keep.includes(name))
-      await rm(join(layout.versions, name), { recursive: true, force: true });
+      // On Windows one an open session still runs from stays until the next update.
+      await rm(join(layout.versions, name), { recursive: true, force: true }).catch((error) => {
+        if (process.platform !== "win32") throw error;
+      });
   }
 }
 
@@ -197,7 +178,7 @@ async function putInUse(
   if (services.every((s) => s.state.scope === "user"))
     await noteFailed(ctx.paths, version).catch(() => {});
   const still = await switchTo(ctx, layout, services, before);
-  await rm(join(layout.versions, version), { recursive: true, force: true });
+  await rm(join(layout.versions, version), { recursive: true, force: true }).catch(() => {});
   await record(layout, `${what}: undone: ${bad.join(", ")}`);
   ctx.err(
     still.length

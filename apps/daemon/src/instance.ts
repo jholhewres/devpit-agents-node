@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { lstat, unlink } from "node:fs/promises";
 import { connect, createServer, type Server } from "node:net";
 import { join } from "node:path";
+import { holdName } from "@devpit/node-core";
 
 /** Unix socket paths are capped near 108 bytes; past this, the pid check stands in. */
 const MAX_SOCKET_PATH = 100;
@@ -119,8 +121,16 @@ export async function holdInstance(home: string): Promise<Instance | "held" | "u
   if (!path) return "unsupported";
   let problems: () => readonly string[] = () => [];
   const tell = () => problems();
+  let letGo: (() => void) | undefined;
+  if (process.platform === "win32") {
+    // There a dead node's socket may still answer, held open by what it started: a name tells instead.
+    const id = createHash("sha256").update(home.toLowerCase()).digest("hex").slice(0, 32);
+    letGo = holdName(`devpit-node-${id}`);
+    if (!letGo) return "held";
+    await unlink(path).catch(() => {});
+  }
   let bound = await listen(path, tell);
-  if ("error" in bound && bound.error.code === "EADDRINUSE") {
+  if (!letGo && "error" in bound && bound.error.code === "EADDRINUSE") {
     const dead = await fileAt(path);
     if (await instanceAlive(path)) return "held";
     // Left by a node that died: nobody listens on it, unless another start just put its own there.
@@ -146,6 +156,7 @@ export async function holdInstance(home: string): Promise<Instance | "held" | "u
     release: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await unlink(path).catch(() => {});
+      letGo?.();
     },
   };
 }

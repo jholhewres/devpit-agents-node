@@ -5,8 +5,10 @@ import {
   type McpServer as ProfileServer,
 } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
+import { gitBash } from "../git-bash.ts";
 import type { SecretStore } from "../secrets.ts";
 import { originOf, SECRET_NAME } from "../secrets.ts";
+import { windows } from "../windows/path.ts";
 import { commandLine, type McpCommands, runnableCommand } from "./commands.ts";
 
 /** Why a process could not be given its MCP config. Messages name secrets, never their values. */
@@ -148,7 +150,7 @@ async function toClaude(
   // .npmrc, a relative PATH entry), and a relative argument such as `.` reaches nothing.
   return {
     type: "stdio",
-    command: "/bin/sh",
+    command: shell(),
     args: [
       "-c",
       // A session's own devpit variables are for its proxy, never for another server.
@@ -158,8 +160,20 @@ async function toClaude(
       server.command,
       ...server.args,
     ],
-    env: await resolveRecord(server.env, secrets),
+    env: {
+      ...(await resolveRecord(server.env, secrets)),
+      // Git Bash would rewrite an argument that looks like a path of its own.
+      ...(windows ? { MSYS2_ARG_CONV_EXCL: "*" } : {}),
+    },
   };
+}
+
+/** What starts a stdio server in its folder: on Windows, the Bash that Git brings. */
+function shell(): string {
+  if (!windows) return "/bin/sh";
+  const bash = gitBash();
+  if ("missing" in bash) throw new McpConfigError(bash.missing, "mcp_not_allowed");
+  return bash.path;
 }
 
 /**

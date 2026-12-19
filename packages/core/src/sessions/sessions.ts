@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { constants, existsSync, type FSWatcher, watch as watchFolder } from "node:fs";
 import { mkdir, open, readdir, rm, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   type AskAction,
   type AskRequest,
@@ -23,9 +23,10 @@ import {
   sessionStart as sessionStartSchema,
 } from "@devpit/protocol";
 import { z } from "zod";
-import { canonical, tryCanonical } from "../allowlist.ts";
+import { canonical, tryCanonical, within } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
+import { claudeMissing } from "../claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
 import {
   accountNotice,
@@ -49,6 +50,7 @@ import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
+import { gitBash, guarded, shellEnv } from "../git-bash.ts";
 import { type LogFields, type Logger, silentLogger } from "../logger.ts";
 import { type Mask, masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
@@ -71,6 +73,7 @@ import { inScope, outsideScope, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
+import { windows } from "../windows/path.ts";
 import {
   type OpenAsk,
   PermissionRequests,
@@ -101,9 +104,10 @@ import {
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { quietGit } from "./git-programs.ts";
-import { GUARDED, guard, summary } from "./guard.ts";
+import { DENIED_TOOLS, GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
+import { type Pane, PaneSilent, type Panes } from "./panes.ts";
 import {
   above,
   CLI_MODE,
@@ -113,7 +117,6 @@ import {
 } from "./permissions.ts";
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
-import { type Pane, type Tmux, TmuxSilent } from "./tmux.ts";
 import { interruptedAt, lastReplies, wasPrompted } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -479,7 +482,8 @@ export type SessionsOptions = {
   mcp: McpServer;
   /** The memory the cloud keeps, told what a session's conversation read. */
   cloudMemory?: Pick<CloudMemory, "marking">;
-  tmux: Tmux;
+  /** The terminals they run in. */
+  tmux: Panes;
   secrets: SecretStore;
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
@@ -544,6 +548,18 @@ const CLOSE_MS = 3000;
 const unguarded = (s: Live) => !s.hooked && GUARDED.includes(s.level ?? "default");
 
 const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
+
+/**
+ * Claude Code starts the node's proxy in the repository; it runs from `/`
+ * instead. On Windows it starts there, with no shell between them: the
+ * compiled node loads nothing of the folder it is in (`build.ts`).
+ */
+function fromRoot(command: string[]): { command: string; args: string[] } {
+  const [program = "", ...args] = command;
+  return windows
+    ? { command: program, args }
+    : { command: "/bin/sh", args: ["-c", 'cd / && exec "$0" "$@"', ...command] };
+}
 
 const halfTyped = (what: string) =>
   `${what} while a message was typed into this session. It may be at its prompt, not sent: look at its terminal.`;
@@ -867,7 +883,9 @@ export class Sessions {
         reason: `${start.cli} is not supported on this node yet.`,
       };
     const bin = this.options.claudeBin();
-    if (!bin) return { code: "cli_missing", reason: "Claude Code is not installed on this node." };
+    if (!bin) return { code: "cli_missing", reason: claudeMissing() };
+    const bash = windows ? gitBash(this.options.env) : undefined;
+    if (bash && "missing" in bash) return { code: "git_missing", reason: bash.missing };
     if (start.purpose === "task" && !start.brief)
       return { code: "no_brief", reason: "A task session needs a brief." };
     return { folder: folder.path, bin };
@@ -1570,9 +1588,7 @@ export class Sessions {
           socket: channel.path,
           server: (token, connection) => ({
             type: "stdio",
-            // Claude Code starts it in the repository; it runs from `/` instead.
-            command: "/bin/sh",
-            args: ["-c", 'cd / && exec "$0" "$@"', ...proxy, ...(connection ? [connection] : [])],
+            ...fromRoot([...proxy, ...(connection ? [connection] : [])]),
             env: { DEVPIT_NODE_SOCKET: channel.path, DEVPIT_SESSION_TOKEN: token },
           }),
         },
@@ -1586,7 +1602,8 @@ export class Sessions {
       live.dispose = prepared.dispose;
       if (await abandoned(false)) return;
       // From `/`, never the repository: a runtime there could load the repository's files.
-      const hook = `cd / && ${this.options.hookCommand.map(shellQuote).join(" ")}`;
+      const program = this.options.hookCommand.map(shellQuote).join(" ");
+      const hook = `cd / && ${program}`;
       const hooks = Object.fromEntries(
         (["SessionStart", "Stop", "StopFailure", "Notification", "UserPromptSubmit"] as const).map(
           (event) => [
@@ -1614,8 +1631,9 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `${hook} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}`,
-                  timeout: 10,
+                  command: `cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}`)}`,
+                  // Past `guarded`'s own limit: late counts as a yes here.
+                  timeout: windows ? 60 : 10,
                 },
               ],
             },
@@ -1697,7 +1715,12 @@ export class Sessions {
             promptSuggestionEnabled: false,
             ...(sources === "user" ? { enableAllProjectMcpServers: false } : {}),
             ...held?.pins,
-            env: { ...held?.pins.env, ...NO_SUGGESTION, ...WITH_HOOKS },
+            env: {
+              ...held?.pins.env,
+              ...NO_SUGGESTION,
+              ...(windows ? shellEnv(login.env) : {}),
+              ...WITH_HOOKS,
+            },
             hooks,
             ...own.settings,
           },
@@ -1740,6 +1763,7 @@ export class Sessions {
         // an approval itself; another server's ask the person, as Bash does.
         "--allowedTools",
         [DEVPIT_MCP_NAME, ...connected].map((server) => `mcp__${server}`).join(","),
+        ...(DENIED_TOOLS.length ? ["--disallowedTools", DENIED_TOOLS.join(",")] : []),
         "--append-system-prompt",
         sessionSystemPrompt(start, boundToProject(start, identity)),
         ...(start.model ? ["--model", start.model] : []),
@@ -1757,43 +1781,15 @@ export class Sessions {
         DEVPIT_SESSION_TOKEN: prepared.token,
         [SESSION_DIR]: dir,
       };
-      // Values never go on a command line, which other local accounts can read:
-      // a private file holds them, and the wrapper loads and removes it.
-      const envFile = join(dir, "env.sh");
-      await writePrivateFile(
-        envFile,
-        Object.entries(env)
-          .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
-          .map(([k, v]) => `export ${k}=${shellQuote(v)}\n`)
-          .join(""),
-      );
-      // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
-      // `env -i` drops what the long-lived tmux server inherited: the CLI gets env.sh and the terminal type only.
-      const exitFile = join(this.endedDir, start.sessionId);
-      // One that was opened before under this id left its own.
-      await rm(exitFile, { force: true });
-      const inner =
-        '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"';
-      const wrapper = [
-        "sh",
-        "-c",
-        'exec env -i TERM="$TERM" "$@"',
-        "sh",
-        // From its start, so this shell is known as the session's too.
-        `${SESSION_DIR}=${dir}`,
-        "/bin/sh",
-        "-c",
-        inner,
-        exitFile,
-        envFile,
-      ];
       // Much may have gone by since it was decided.
       if (!Bun.deepEquals(await untrusted(), live.untrusted)) throw new TrustChanged();
-      await this.options.tmux.newSession({
+      await this.options.tmux.launch({
         name,
         cwd: folder,
-        env: {},
-        command: [...wrapper, ...inFolder(command)],
+        env,
+        command: inFolder(command),
+        dir,
+        exitFile: join(this.endedDir, start.sessionId),
       });
       // Known from now on, so it can be ended whatever becomes of tmux.
       await this.know(live, (await this.options.tmux.panesOf(name))?.[0]);
@@ -1987,7 +1983,7 @@ export class Sessions {
         const from = await this.keysOver(s);
         const typedOver = () => this.leave(s, message, "typed_over_message", TYPED_OVER);
         const screen = await this.options.tmux.screen(s.name);
-        if (!screen.length) throw new TmuxSilent(true);
+        if (!screen.length) throw new PaneSilent(true);
         if (inputText(screen) !== undefined) s.boxed = true;
         if (menuOn(screen)) {
           keep();
@@ -2046,7 +2042,7 @@ export class Sessions {
           return;
         }
         message.fold = foldOf(after, typed);
-        if (!after.length) throw new TmuxSilent(false);
+        if (!after.length) throw new PaneSilent(false);
         if (parseAsk(after) || (menuOn(after) && !inputShows(after, typed, message.fold))) {
           this.log.warn("a prompt came up while a message was typed; it was not sent", {
             sessionId: s.start.sessionId,
@@ -2066,7 +2062,7 @@ export class Sessions {
       });
     return s.typing.catch((error: Error) => {
       this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message });
-      const untouched = error instanceof TmuxSilent ? error.untouched : !pasted;
+      const untouched = error instanceof PaneSilent ? error.untouched : !pasted;
       if (s.ending) {
         if (untouched) message.begun = undefined;
         return;
@@ -2878,7 +2874,7 @@ export class Sessions {
     );
     let unsure = false;
     const taken = await chosen.catch((error: Error) => {
-      unsure = error instanceof TmuxSilent;
+      unsure = error instanceof PaneSilent;
       this.log.warn(
         unsure
           ? "a permission prompt may have been answered: tmux did not say"
@@ -3182,7 +3178,7 @@ export class Sessions {
     if (login?.apart && root !== join(tryCanonical(login.configDir) ?? "", "projects"))
       return undefined;
     const full = tryCanonical(path);
-    return root && full?.endsWith(".jsonl") && full.startsWith(root + sep) ? full : undefined;
+    return root && full?.endsWith(".jsonl") && within(full, root) ? full : undefined;
   }
 
   private async replies(s: Live, limit: number): Promise<string[]> {
@@ -3706,8 +3702,4 @@ export class Sessions {
     this.channel.close();
     this.peopleChannel?.close();
   }
-}
-
-function within(child: string, parent: string): boolean {
-  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 }
