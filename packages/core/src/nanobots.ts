@@ -31,6 +31,7 @@ import {
 } from "./claude/profiles.ts";
 import type { CliServers } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
+import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import type { Clock } from "./clock.ts";
 import { writePrivateFile } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
@@ -796,7 +797,10 @@ function cliFiles(run: ToolRun, tools: RunTools) {
   const hook = { type: "http", url: urls.search, headers, timeout: 10 };
   return {
     servers: { [RUN_SERVER]: { type: "http", url: urls.mcp, headers } },
-    settings: { hooks: { PreToolUse: [{ matcher: CLI_SEARCH, hooks: [hook] }] } },
+    settings: {
+      env: WITH_HOOKS,
+      hooks: { PreToolUse: [{ matcher: CLI_SEARCH, hooks: [hook] }] },
+    },
   };
 }
 

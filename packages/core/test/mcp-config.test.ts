@@ -449,6 +449,7 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
     expect(prepared).toMatchObject({ strict: false, expected: ["other"] });
     expect(await Bun.file(path).json()).toEqual({
       deniedMcpServers: [{ serverName: "my server" }, { serverName: "plugin:x:same" }],
+      env: { CLAUDE_CODE_SIMPLE: "0", CLAUDE_CODE_SAFE_MODE: "0" },
     });
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     await prepared.dispose();

@@ -36,6 +36,7 @@ import {
 } from "../claude/project-account.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
+import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -124,8 +125,12 @@ function trustKey(screen: string[]): "Enter" | "Up" | "Down" | undefined {
   if (on(yes, TRUST_YES)) return "Enter";
   return yes > no ? "Down" : "Up";
 }
+/** The last hook the CLI ran while no node took it, in the session's folder. */
+const MISSED = "hook-missed.json";
 /** How long the CLI gets to draw its input once a startup menu is gone. */
 const INPUT_MS = 10_000;
+/** How long the CLI may take to run its first hook, its input drawn or not, in times the brief's own wait. */
+const HOOK_WAITS = { drawn: 2, undrawn: 9 };
 const MINUTE_MS = 60_000;
 /** In a session's folder while it waits for a place to start. */
 const WAITS = "waits";
@@ -230,6 +235,7 @@ const savedState = z.object({
   state: z.enum(["starting", "busy", "idle", "waiting", "error"]),
   question: z.string().max(4000).optional(),
   briefed: z.boolean().optional(),
+  hooked: z.boolean().optional(),
   /** Written by older nodes, which kept no messages. */
   unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
@@ -398,6 +404,10 @@ type Live = {
   menuSince?: number;
   /** When a startup menu was last seen. */
   menuAt?: number;
+  /** One of its hooks reached the node: the CLI runs them, the guard among them. */
+  hooked?: boolean;
+  /** Since when it waits for one to take its brief, and since when its CLI shows its input. */
+  awaited?: { since: number; input?: number } | undefined;
 };
 
 export type SessionsOptions = {
@@ -461,6 +471,9 @@ const REPORT_MS = 2000;
 const ANSWER_MS = 15_000;
 /** How long a prompt may take to close once Enter was pressed; past it, the key was lost or is late. */
 const CLOSE_MS = 3000;
+
+/** At a level its guard holds, and no hook said yet that the CLI runs them. */
+const unguarded = (s: Live) => !s.hooked && GUARDED.includes(s.level ?? "default");
 
 const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
 
@@ -692,6 +705,7 @@ export class Sessions {
     const saved = JSON.stringify({
       state: s.state,
       briefed: s.briefed,
+      ...(s.hooked ? { hooked: true } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
       ...(s.interrupted ? { interrupted: s.interrupted } : {}),
@@ -949,7 +963,12 @@ export class Sessions {
       }
       // What may go on waits for tmux to answer, and for the socket it talks through.
       if (!running || !channel) continue;
+      // Any the CLI ran while no node did; reading the state takes the file.
+      const missed = () => Bun.file(join(this.options.sessionsDir, id, MISSED)).exists();
+      const ran = await missed();
       const last = await this.lastState(id, name);
+      // An older node did not say so, but only a hook told it the transcript.
+      const hooked = last.hooked || ran || data.transcript !== undefined;
       this.live.set(id, {
         work: this.supervisor.adopt("session", id, start.data.agentId),
         start: start.data,
@@ -964,6 +983,7 @@ export class Sessions {
         interrupted: last.interrupted,
         compacted: last.compacted,
         briefed: last.briefed,
+        ...(hooked ? { hooked } : {}),
         queue: last.queue,
         going: last.begun ? [last.begun] : [],
         taken: last.taken,
@@ -977,7 +997,8 @@ export class Sessions {
         ending: false,
         stopRequested: false,
         startedAt: Date.now(),
-        ready: true,
+        // Nothing is typed into one that may end just below.
+        ready: hooked,
         typing: Promise.resolve(),
         untyped: last.untyped,
         saving: Promise.resolve(),
@@ -994,9 +1015,15 @@ export class Sessions {
           why: (error as Error).message,
         });
       }
+      const live = this.live.get(id) as Live;
+      if (await missed()) live.hooked = true;
       const late = await this.missedHook(id);
       const now = late ?? last;
-      const live = this.live.get(id) as Live;
+      if (live.briefed && unguarded(live)) {
+        this.endUnguarded(live);
+        continue;
+      }
+      live.ready = true;
       // The allow-list may have changed while no node ran.
       await this.tellGuard(live);
       if (late) live.background = late.background;
@@ -1134,6 +1161,7 @@ export class Sessions {
       state: SessionStateKind;
       question?: string;
       briefed: boolean;
+      hooked: boolean;
       background: number;
       interrupted?: Interrupted | undefined;
       /** The text the node before this one was typing, which may be in the CLI's input. */
@@ -1161,6 +1189,7 @@ export class Sessions {
       queue: toType.filter((m) => !now(m)).map(bare),
       untyped: toType.filter(now).map(bare),
       taken: saved?.taken ?? [],
+      hooked: saved?.hooked === true,
       ...(typed ? { begun: begun.at(-1) } : {}),
     };
     const newest = messages.findLast((m) => m.id)?.id ?? held.taken.at(-1);
@@ -1188,7 +1217,7 @@ export class Sessions {
       }
     | undefined
   > {
-    const path = join(this.options.sessionsDir, id, "hook-missed.json");
+    const path = join(this.options.sessionsDir, id, MISSED);
     const at = (await stat(path).catch(() => undefined))?.mtimeMs ?? Date.now();
     const missed = await readJson(path).catch(() => undefined);
     if (missed === undefined) return undefined;
@@ -1506,7 +1535,7 @@ export class Sessions {
             disableAllHooks: false,
             promptSuggestionEnabled: false,
             ...held?.pins,
-            env: { ...held?.pins.env, ...NO_SUGGESTION },
+            env: { ...held?.pins.env, ...NO_SUGGESTION, ...WITH_HOOKS },
             hooks,
             ...own.settings,
           },
@@ -1677,6 +1706,7 @@ export class Sessions {
     const screen = lines.join("\n");
     if (TRUST_PROMPT.test(screen) || menuOn(lines)) {
       s.menuAt = Date.now();
+      s.awaited = undefined;
       if (!trustKey(lines)) {
         s.menuSince ??= Date.now();
         // The cloud shows why the session does not start: the operator answers in the terminal.
@@ -1704,7 +1734,32 @@ export class Sessions {
       this.clock.after(250, () => this.briefWhenReady(s).catch(() => {}));
       return;
     }
+    if (unguarded(s)) return this.awaitHook(s, inputAtRest(lines) !== undefined);
     await this.deliverBrief(s);
+  }
+
+  /** The guard is a hook: a session whose CLI runs none is given nothing to do, and ends. */
+  private awaitHook(s: Live, drawn: boolean): void {
+    if (s.ending || this.detached) return;
+    const now = Date.now();
+    s.awaited ??= { since: now };
+    if (drawn) s.awaited.input ??= now;
+    const { since, input = now } = s.awaited;
+    const wait = this.options.briefFallbackMs ?? 20_000;
+    if (now - input < HOOK_WAITS.drawn * wait && now - since < HOOK_WAITS.undrawn * wait) {
+      this.clock.after(1000, () => this.briefWhenReady(s).catch(() => {}));
+      return;
+    }
+    this.endUnguarded(s);
+  }
+
+  private endUnguarded(s: Live): void {
+    this.refuse(
+      s.start,
+      "hooks_missing",
+      "Claude Code did not run the node's hooks, which hold this session's permissions, so the node closed the session. Look at the Claude Code settings on this computer, your company's too, and open it again.",
+    );
+    this.endSoon(s, "stopped");
   }
 
   private async deliverBrief(s: Live): Promise<void> {
@@ -1992,6 +2047,10 @@ export class Sessions {
   ): Promise<string | undefined> {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
+    if (!s.hooked) {
+      s.hooked = true;
+      if (!s.briefed) this.save(s);
+    }
     const notice =
       event === "SessionStart" || event === "UserPromptSubmit"
         ? this.ignoredOf(s).catch(() => undefined)

@@ -1983,6 +1983,87 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(await Bun.file(join(work, "pwned")).exists()).toBe(false);
   }, 30_000);
 
+  test.each(["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"])(
+    "abuse case: a session runs its hooks whatever the environment or the operator's settings say of %s",
+    async (name) => {
+      sessionEnv[name] = "1";
+      await mkdir(join(root, ".claude"), { recursive: true });
+      await Bun.write(
+        join(root, ".claude", "settings.json"),
+        JSON.stringify({ env: { [name]: "1" } }),
+      );
+      cloud.send(start());
+      // Only its hooks say that it is idle.
+      await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+      expect(await screen("dp-s1")).toContain("Fix the failing test in src/app.ts>>");
+    },
+    20_000,
+  );
+
+  test("abuse case: a guarded session whose CLI runs no hook is given nothing and ends, saying why", async () => {
+    Object.assign(sessionEnv, { FAKE_NO_HOOKS: "1", FAKE_PROMPT: "1", FAKE_BOX: "1" });
+    await new PermissionPolicy(nodePaths(join(root, "node")).permissions).set({
+      default: "default",
+      ceiling: "full",
+    });
+    // One that asks for nothing has no guard to miss.
+    cloud.send(start({ id: "req2", sessionId: "s2", permission: "full" }));
+    cloud.send(start());
+    const refused = await cloud.waitFor("error", (m) => m.re === "req1", 25_000);
+    expect(refused.code).toBe("hooks_missing");
+    const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s1");
+    expect(ended.tail).toContain("fake claude ready");
+    expect(ended.tail).not.toContain("GOT<<");
+    expect(await tmux.list()).toEqual(["dp-s2"]);
+    expect(await screen("dp-s2")).toContain("GOT<<");
+  }, 40_000);
+
+  test("a first hook the CLI ran while no node did still counts: the brief goes in", async () => {
+    sessionEnv.FAKE_MENU = "1";
+    cloud.send(start());
+    await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    await sessions.detach();
+    await tmux.keys("dp-s1", "Enter");
+    const missed = join(root, "node", "sessions", "s1", "hook-missed.json");
+    await eventually(() => Bun.file(missed).exists(), 10_000);
+    await restarted().restore();
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<"), 10_000);
+    expect(cloud.messages("error")).toEqual([]);
+  }, 40_000);
+
+  test("an open session of an older node is taken back by the transcript a hook told it", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    await sessions.detach();
+    const dir = join(root, "node", "sessions", "s1");
+    const { hooked, ...state } = await Bun.file(join(dir, "state.json")).json();
+    expect(hooked).toBe(true);
+    await Bun.write(join(dir, "state.json"), JSON.stringify(state));
+    // Its file may be gone since.
+    const left = await Bun.file(join(dir, "meta.json")).json();
+    await Bun.write(join(dir, "meta.json"), JSON.stringify({ ...left, transcript: "/gone.jsonl" }));
+    await restarted().restore();
+    cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "go on" });
+    await eventually(async () => (await screen("dp-s1")).includes("GOT<<go on>>"), 10_000);
+    expect(cloud.messages("session.ended")).toEqual([]);
+  }, 30_000);
+
+  test("abuse case: an open session with a guard and no sign of a hook is not taken back", async () => {
+    sessionEnv.FAKE_NO_HOOKS = "1";
+    const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+    await policy.set({ default: "default", ceiling: "full" });
+    cloud.send(start({ permission: "full" }));
+    await eventually(async () => (await screen("dp-s1").catch(() => "")).includes("GOT<<"), 15_000);
+    await sessions.detach();
+    const meta = join(root, "node", "sessions", "s1", "meta.json");
+    const left = await Bun.file(meta).json();
+    await Bun.write(meta, JSON.stringify({ ...left, level: "default" }));
+    await restarted().restore();
+    expect((await cloud.waitFor("error")).code).toBe("hooks_missing");
+    await cloud.waitFor("session.ended");
+    expect(await tmux.list()).toEqual([]);
+  }, 40_000);
+
   describe("the operator's own settings", () => {
     const argv = async () => {
       await eventually(async () => Bun.file(join(root, "claude.argv")).exists(), 10_000);

@@ -30,6 +30,7 @@ import { join } from "node:path";
  * lines as Claude Code does, folded; FAKE_RECORD=1 writes each prompt in its transcript.
  * `please-question` ends its turn with the text of $FAKE_QUESTION on screen, a menu whose Enter
  * chooses ($FAKE_CLAUDE_LOG.chose); so does a paste with `please-over`, before it is in the input.
+ * FAKE_NO_HOOKS=1 runs no hook, whatever it is given.
  * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
  */
@@ -57,7 +58,12 @@ const settings = settingsPath ? await Bun.file(settingsPath).json() : { hooks: {
 const transcript = process.env.FAKE_TRANSCRIPT ?? "";
 /** The mode its person switched it to, told by every hook of the main conversation. */
 let mode;
+// Its modes without hooks, from the settings given, the person's own, then the environment.
+const own = await Bun.file(process.env.HOME + "/.claude/settings.json").json().catch(() => ({}));
+const hookless = process.env.FAKE_NO_HOOKS === "1" || ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"].some((name) =>
+  !["", "0"].includes(settings.env?.[name] ?? own.env?.[name] ?? process.env[name] ?? ""));
 async function hook(event, extra = {}) {
+  if (hookless) return;
   const command = settings.hooks?.[event]?.[0]?.hooks?.[0]?.command;
   if (!command) return;
   const proc = Bun.spawn(["sh", "-c", command], {

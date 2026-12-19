@@ -17,6 +17,8 @@
   stop it at once, run `devpit-node unpair` on it.
 - A session in a folder inside a git repository starts with Claude Code 2.1.353,
   which asks there whether you trust the repository.
+- A session starts work only once Claude Code runs the node's permission checks;
+  if it does not, the session closes and says why.
 
 ## 0.3.15
 

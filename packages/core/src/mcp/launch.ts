@@ -2,6 +2,7 @@ import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConnectionServer, McpProfile } from "@devpit/protocol";
 import { type CliServers, type OwnLoaded, ownServers } from "../claude/servers.ts";
+import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -205,7 +206,8 @@ export async function prepareMcp(input: {
     try {
       await writeMcpConfig(configPath, config);
       if (promptPath) await writePrivateFile(promptPath, input.systemPrompt ?? "");
-      if (settingsPath) await writePrivateFile(settingsPath, JSON.stringify(own.settings));
+      if (settingsPath)
+        await writePrivateFile(settingsPath, JSON.stringify({ ...own.settings, env: WITH_HOOKS }));
     } catch (error) {
       await remove();
       throw error;

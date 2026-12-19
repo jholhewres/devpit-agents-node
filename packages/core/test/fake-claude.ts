@@ -16,6 +16,7 @@ export function fakeClaude(dir: string): Promise<string> {
 printf '%s\\n' "$@" > "$log.argv"
 printf '%s\n' "$*" >> "$log.calls"
 [ "$1" = "auth" ] || printf '%s' "\${CLAUDE_CONFIG_DIR:-}" > "$log.dir"
+[ "$1" = "-p" ] && printf '%s %s' "\${CLAUDE_CODE_SIMPLE:-}" "\${CLAUDE_CODE_SAFE_MODE:-}" > "$log.modes"
 resume=""
 prev=""; for a in "$@"; do
   [ "$prev" = "--resume" ] && resume="$a"

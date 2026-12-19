@@ -19,6 +19,7 @@ import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts"
 import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
+import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -91,7 +92,10 @@ async function lastBytes(stream: ReadableStream<Uint8Array>, max: number): Promi
   return new TextDecoder().decode(Buffer.concat(chunks)).slice(-max);
 }
 
-/** Environment a CLI process inherits, minus what would make it think it runs inside another. */
+/**
+ * Environment a CLI process inherits, minus what would make it think it runs
+ * inside another, and with its hooks on.
+ */
 export function childEnv(
   env: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
@@ -102,7 +106,7 @@ export function childEnv(
     if (key.startsWith("DEVPIT_NODE_") || key === "DEVPIT_AGENTS_ENV") continue;
     out[key] = value;
   }
-  return out;
+  return { ...out, ...WITH_HOOKS };
 }
 
 /** With built-ins off, the CLI cannot discover deferred MCP tools. Load their schemas up front. */
@@ -249,7 +253,8 @@ export function claudeTurnArgs(input: {
     "--mcp-config",
     input.configPath,
     ...(input.strict ? ["--strict-mcp-config"] : []),
-    ...(input.settingsPath ? ["--settings", input.settingsPath] : []),
+    "--settings",
+    input.settingsPath ?? JSON.stringify({ env: WITH_HOOKS }),
     "--setting-sources",
     settingSources(input.sources ?? "user"),
     // No built-in tools: Read, Grep and the like run unasked in the working folder.

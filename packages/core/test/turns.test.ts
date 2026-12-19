@@ -39,6 +39,7 @@ let ran: RanTurns;
 let bin: string;
 let mode = "ok";
 let missing = "";
+let inherited: Record<string, string> = {};
 let configDir: string | undefined;
 let session = "cli-sess-1";
 let timeoutMs: number | undefined;
@@ -55,6 +56,7 @@ const testEnv = () => ({
   FAKE_CLAUDE_MODE: mode,
   FAKE_CLAUDE_MISSING: missing,
   FAKE_CLAUDE_SESSION: session,
+  ...inherited,
   ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
 });
 
@@ -89,6 +91,7 @@ beforeEach(async () => {
   mcp.start();
   mode = "ok";
   missing = "";
+  inherited = {};
   configDir = undefined;
   session = "cli-sess-1";
   timeoutMs = undefined;
@@ -495,6 +498,18 @@ exec sleep 30`,
     await cloud.waitFor("turn.done", (d) => d.turnId === "turn1");
   });
 
+  test("abuse case: a turn's CLI runs with its hooks, whatever the node's environment says", async () => {
+    inherited = { CLAUDE_CODE_SIMPLE: "1", CLAUDE_CODE_SAFE_MODE: "1" };
+    cloud.send(start());
+    await cloud.waitFor("turn.done");
+    expect(await Bun.file(join(home.home, "claude.modes")).text()).toBe("0 0");
+    // The operator's settings outrank the environment, and what the node passes outranks them.
+    const argv = (await Bun.file(join(home.home, "claude.argv")).text()).split("\n");
+    expect(JSON.parse(argv[argv.indexOf("--settings") + 1] ?? "")).toEqual({
+      env: { CLAUDE_CODE_SIMPLE: "0", CLAUDE_CODE_SAFE_MODE: "0" },
+    });
+  });
+
   test("turn arguments load the operator's settings, and with `all` the folder's", () => {
     const base = {
       bin: "claude",
@@ -519,6 +534,7 @@ exec sleep 30`,
     expect(argv).not.toContain("--strict-mcp-config");
     expect(JSON.parse(await read("settings"))).toEqual({
       deniedMcpServers: [{ serverName: "my server" }, { serverName: "plugin:docs:same" }],
+      env: { CLAUDE_CODE_SIMPLE: "0", CLAUDE_CODE_SAFE_MODE: "0" },
     });
     // Loaded is not allowed: the operator's own rules say what runs unasked.
     expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__devpit");
