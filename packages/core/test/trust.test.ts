@@ -146,9 +146,9 @@ describe("where the node answered Claude Code's question", () => {
 
   test("abuse case: another name of the same folder is the same folder", async () => {
     await trust.answering(app, env);
-    // As on a disk that tells no `A` from `a`: two names, one folder.
+    // Two names, one folder, as a disk that tells no `A` from `a` has by itself.
     const other = join(home, "code", "APP");
-    await symlink(app, other);
+    if (!existsSync(other)) await symlink(app, other);
     await marked(other);
     expect(await trust.has(other, env)).toBe(false);
   });

@@ -40,7 +40,8 @@ beforeEach(async () => {
     os: "linux",
     arch: "x64",
     defaultName: "studio",
-    home: "/home/op",
+    // Not in `/home`, which a Mac leads elsewhere.
+    home: "/srv/op",
     logger,
     detect: async () => ({
       clis: [{ name: "claude", installed: true, version: "2.1.345", loggedIn: true }],
@@ -68,7 +69,7 @@ describe("settings", () => {
       arch: "x64",
       nodeVersion: "0.1.0",
       tmux: { installed: true, version: "3.4" },
-      allowList: { folders: ["/home/op"], signed: false, mode: "auto" },
+      allowList: { folders: ["/srv/op"], signed: false, mode: "auto" },
       limits: { maxSessions: 8, maxTurns: 4 },
     });
     const types = cloud.received.map((r) => r.message.type);
@@ -119,7 +120,7 @@ describe("abuse cases", () => {
     expect(cloud.messages("settings.state").length).toBe(1);
     expect(node.settings.version).toBe(0);
     expect(node.snapshot()).toMatchObject({ name: "studio", limits: { maxTurns: 4 } });
-    expect(node.allowList.list()).toEqual(["/home/op"]);
+    expect(node.allowList.list()).toEqual(["/srv/op"]);
     expect(await Bun.file(nodePaths(home.home).allowlist).exists()).toBe(false);
     expect(await Bun.file(join(home.home, "settings.json")).exists()).toBe(false);
   });
