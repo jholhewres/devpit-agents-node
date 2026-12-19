@@ -411,6 +411,8 @@ type Live = {
   left?: Left[] | undefined;
   /** The input holds words that are somebody's to send, or to clear. */
   held?: boolean;
+  /** Its CLI was seen to draw its input in a box. */
+  boxed?: boolean;
   /** A prompt went in: from then on what its input holds is somebody's. */
   entered?: boolean;
   /** The last one the cloud was told is taken. */
@@ -1986,6 +1988,7 @@ export class Sessions {
         const typedOver = () => this.leave(s, message, "typed_over_message", TYPED_OVER);
         const screen = await this.options.tmux.screen(s.name);
         if (!screen.length) throw new TmuxSilent(true);
+        if (inputText(screen) !== undefined) s.boxed = true;
         if (menuOn(screen)) {
           keep();
           this.save(s);
@@ -2030,9 +2033,9 @@ export class Sessions {
         await Bun.sleep(150);
         let after = await this.options.tmux.screen(s.name);
         // A busy CLI shows it later: what a long one looks like must be known before its Enter.
-        // With no box on the screen it may be drawing it again.
-        for (let i = 0; i < 30 && mayFold(typed) && !inputText(after); i++) {
-          if (i >= 5 && inputText(after) === undefined) break;
+        // With no box on the screen, where there was one, it is drawing it again.
+        const awaited = (shown?: string) => shown === "" || (shown === undefined && s.boxed);
+        for (let i = 0; i < 30 && mayFold(typed) && awaited(inputText(after)); i++) {
           await Bun.sleep(100);
           after = await this.options.tmux.screen(s.name);
         }

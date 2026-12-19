@@ -821,17 +821,17 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     await open();
     const paste = tmux.paste.bind(tmux);
     const read = tmux.screen.bind(tmux);
-    let early = 0;
+    let drawnAt = 0;
     const pasted = spyOn(tmux, "paste").mockImplementation(async (...args) => {
       const done = await paste(...args);
-      early = 2;
+      drawnAt = Date.now() + 1500;
       return done;
     });
     const screen = spyOn(tmux, "screen").mockImplementation(async (name) =>
-      early-- > 0 ? ["GOT<<the one before>>"] : read(name),
+      Date.now() < drawnAt ? (await read(name)).slice(0, 1) : read(name),
     );
     send("please-lose one\ntwo\nthree\nfour");
-    await shows("four>>");
+    await took("please-lose one\ntwo\nthree\nfour");
     await until(() => lastState() === "idle", 10_000);
     expect(states().map((m) => m.state)).not.toContain("waiting");
     for (const spy of [pasted, screen]) spy.mockRestore();
