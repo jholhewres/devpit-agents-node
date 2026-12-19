@@ -458,6 +458,7 @@ describe("running", () => {
   });
 
   const BIG = "dd if=/dev/zero of=big bs=1M count=20 2>/dev/null";
+  const mac = process.platform === "darwin";
   const hiding: [string, string, string][] = [
     ["in a closed folder", `mkdir a; (cd a; ${BIG}); chmod 0 a`, "disk_hidden"],
     ["in a folder that only lists", `mkdir a; (cd a; ${BIG}); chmod 444 a`, "disk_hidden"],
@@ -469,18 +470,23 @@ describe("running", () => {
     ["under a name that is no text", `n=$(printf 'a\\377'); mkdir "$n"; cd "$n"; ${BIG}`, "disk"],
     [
       "deeper than a path may be long",
-      // In two halves, as no one path may name it whole.
-      `n=$(printf '%0200d' 1); p=$n; i=0; while [ $i -lt 11 ]; do p=$p/$n; i=$((i+1)); done; mkdir -p a/$p b/$p/z; (cd b/$p/z; ${BIG}); chmod 0 b/$p/z; mv b a/$p/`,
+      // In two halves, as no one path may name it whole: 1024 on a Mac, 4096 on Linux.
+      `n=$(printf '%0200d' 1); p=$n; i=0; while [ $i -lt ${mac ? 3 : 11} ]; do p=$p/$n; i=$((i+1)); done; mkdir -p a/$p b/$p/z; (cd b/$p/z; ${BIG}); chmod 0 b/$p/z; mv b a/$p/`,
       "disk_hidden",
     ],
   ];
+  // A Mac's disk takes no name that is no text.
   for (const [where, script, code] of hiding)
-    test(`what a test writes ${where} is found, and deleted with the copy`, async () => {
-      await Promise.all([writeFile(at("hide"), script), writeFile(at("hang"), "")]);
-      const done = await (await bench.start("r1"))();
-      expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
-      expect(done).toMatchObject({ status: "error", error: { code } });
-    }, 30_000);
+    test.skipIf(mac && where.includes("no text"))(
+      `what a test writes ${where} is found, and deleted with the copy`,
+      async () => {
+        await Promise.all([writeFile(at("hide"), script), writeFile(at("hang"), "")]);
+        const done = await (await bench.start("r1"))();
+        expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+        expect(done).toMatchObject({ status: "error", error: { code } });
+      },
+      30_000,
+    );
 
   test("a test that closes a folder for a moment does not end the run", async () => {
     await writeFile(at("hide"), "mkdir a; chmod 0 a; sleep 1.5; chmod 700 a");

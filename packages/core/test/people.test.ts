@@ -69,9 +69,11 @@ describe("what one person's process sees", () => {
   });
 
   test("a home that is on the PATH is not shown for its programs", () => {
-    const args = bubblewrap("bwrap", { ...view([]), read: ["/home/owner", "/home/owner/bin"] });
-    expect(args).toContain("/home/owner/bin");
-    expect(args).not.toContain("/home/owner");
+    // Not in `/home`, which a Mac leads elsewhere.
+    const home = "/srv/owner";
+    const args = bubblewrap("bwrap", { ...view([]), hidden: [home], read: [home, `${home}/bin`] });
+    expect(args).toContain(`${home}/bin`);
+    expect(args).not.toContain(home);
   });
 
   test("a folder that holds programs of the computer's is not one to work in", () => {
