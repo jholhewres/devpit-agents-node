@@ -92,7 +92,8 @@ Each computer draws its own place and keeps it for that version, so a larger
 share includes the smaller one. Holding a release back stops the computers that
 have not taken it yet. One that has keeps it: publish a newer release to fix it.
 A rollout does not tell Linux from macOS, and a release runs its tests on Linux
-alone: open one only once main's CI is green on both Macs.
+alone: open one only once main's CI is green on both Macs. Linux waits too. What is
+new on a Mac is announced (README, changelog, the release's notes) only then.
 
 ## A build of your own
 

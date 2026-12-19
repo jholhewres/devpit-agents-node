@@ -201,17 +201,16 @@ the project's, or that changed since.
 
 ## Requirements
 
-- Linux (x64 or arm64), macOS (Apple silicon or Intel), or Windows through WSL2.
-- systemd, for the service on Linux. On a Mac it is launchd's.
-- tmux and git. The installer adds them on a server; on a Mac,
-  `brew install tmux git`.
+- Linux (x64 or arm64), or Windows through WSL2.
+- systemd, for the service.
+- tmux and git. The installer adds them on a server.
 - Claude Code, logged in with your own account (`claude auth login`). The node
   only asks `claude auth status` whether you are logged in; it never reads your
   credentials.
 
 ## Install
 
-One command, on Linux, on a Mac and inside WSL2. It takes the build for your computer from
+One command, on Linux and inside WSL2. It takes the build for your computer from
 the latest release and installs it only when it matches the release's checksum.
 Run it again to repair an install.
 
@@ -228,20 +227,6 @@ The node goes in `~/.local`, as a systemd service of your own account. The
 installer turns lingering on, so it starts with the computer, before you log
 in. If your system does not let it, it prints the `sudo loginctl
 enable-linger` line to run.
-
-### Mac
-
-The same commands, in a Terminal and without `sudo`. The node goes in `~/.local`,
-as a login agent of your own account: it starts when you log in, not before, and
-its log is `~/Library/Logs/devpit-node.log`. macOS may ask once whether the node
-may open Documents, Desktop or Downloads; a folder elsewhere, such as `~/code`,
-needs no permission.
-
-Apple has not notarized the program. The command above brings it with `curl`, which
-does not mark it as downloaded, so macOS should open it without a word. One you
-download with a browser is marked, and macOS may refuse it: run it once, then
-choose Open Anyway for it in System Settings > Privacy & Security. Do not turn
-Gatekeeper off for the whole computer.
 
 ### Linux server, without a desktop
 
