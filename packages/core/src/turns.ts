@@ -27,6 +27,7 @@ import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
+import { OutsideMarks } from "./memory/outside.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
 import type { Ask } from "./queue.ts";
@@ -302,6 +303,8 @@ export class Turns {
   private readonly log: Logger;
   private readonly clock: Clock;
   private readonly supervisor: Supervisor;
+  /** Conversations known to have read from outside, whatever their file says. */
+  private readonly outside: OutsideMarks;
   private readonly ran: RanTurns;
 
   constructor(private readonly options: TurnsOptions) {
@@ -311,6 +314,8 @@ export class Turns {
     this.supervisor =
       options.supervisor ??
       new Supervisor({ limit: () => options.node.settings.limits.maxTurns, logger: this.log });
+    // No agent's id has a dot.
+    this.outside = new OutsideMarks(join(options.conversationsDir, "outside.list.json"));
     options.node.on("turn.start", (m) => this.start(m));
     options.node.on("turn.cancel", (m) => this.cancel(m.turnId));
     options.node.count("turns", () => this.supervisor.count("turn"));
@@ -654,6 +659,12 @@ export class Turns {
       const sources = (await this.options.sources?.get()) ?? "user";
       // The CLI conversation ids this turn's runs reported, whatever their end.
       const seen: string[] = [];
+      const markOutside = (...ids: string[]) =>
+        this.outside.mark(ids).catch((error: Error) =>
+          this.log.warn("could not write down what a conversation read", {
+            error: error.message,
+          }),
+        );
       /** One run of the CLI: resuming `resumeId` when given. */
       const attempt = async (resumeId: string | undefined) => {
         const cmd = claudeTurnArgs({
@@ -674,6 +685,10 @@ export class Turns {
             : resumeId
               ? await this.outsideOf(configDir, resumeId)
               : false;
+        // The file may lag behind what its process did.
+        if (resumeId && running.outside === false)
+          running.outside = await this.outside.of(resumeId);
+        if (resumeId && running.outside) await markOutside(resumeId);
         const halted = () => running.cancelled || running.lost || running.timedOut;
         // Before its CLI starts: one that cannot be written down starts nothing.
         if (!halted() && !(await this.ran.began(turnId)) && !halted()) throw new NotRecorded();
@@ -711,7 +726,10 @@ export class Turns {
               deltaTimer ??= setTimeout(flushDelta, DELTA_FLUSH_MS);
             } else if (item.kind === "event") {
               flushDelta();
-              if (item.event.kind === "init") seen.push(item.event.cliSessionId);
+              if (item.event.kind === "init") {
+                seen.push(item.event.cliSessionId);
+                if (running.outside) await markOutside(item.event.cliSessionId);
+              }
               sendEvent(item.event);
             } else if (item.kind === "result") {
               // A turn the node stopped stays stopped, whatever the CLI reports after.
@@ -776,6 +794,7 @@ export class Turns {
         const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
         // Every id the cloud may store from this run, except one the CLI could not find.
         if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
+        if (running.outside) await markOutside(...seen);
         return { code, tail, result, stopped, streamed };
       };
       const file =
