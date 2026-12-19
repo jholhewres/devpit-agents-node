@@ -152,3 +152,12 @@ describe("abuse cases", () => {
     expect(JSON.stringify(parsed)).not.toContain("SECRET");
   });
 });
+
+test("a hello may name the turns its node still has; one that does not is as before", () => {
+  const hello = handshake.nodeToCloud.hello;
+  const read = (extra: object) => decodeNodeToCloud(JSON.stringify({ ...hello, ...extra }));
+  expect(read({ turns: ["turn1"] })).toMatchObject({ ok: true, message: { turns: ["turn1"] } });
+  expect(read({})).toMatchObject({ ok: true });
+  expect(read({ turns: ["not an id!"] }).ok).toBe(false);
+  expect(read({ turns: Array(257).fill("turn1") }).ok).toBe(false);
+});

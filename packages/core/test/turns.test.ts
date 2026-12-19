@@ -23,7 +23,7 @@ import {
   turnSystemPrompt,
   writePrivateFile,
 } from "@devpit/node-core";
-import { mcpProfile, type TurnStart } from "@devpit/protocol";
+import { mcpProfile, TURN_KEEP, type TurnStart } from "@devpit/protocol";
 import { ToolRefresh } from "../src/claude/tool-refresh.ts";
 import * as files from "../src/files.ts";
 import { fakeBin } from "./fake-bin.ts";
@@ -49,6 +49,8 @@ let logged: string[];
 let marker: Marker | undefined;
 let hiddenServers: string[] | undefined;
 let minuteMs: number | undefined;
+let keptMs: number | undefined;
+let refusing = false;
 let profile: { profile: string; configDir: string } | undefined;
 
 const testEnv = () => ({
@@ -70,6 +72,11 @@ beforeEach(async () => {
   cloud = new FakeCloud({
     get capabilities() {
       return capabilities;
+    },
+    get onHello() {
+      return refusing
+        ? () => ({ v: 1 as const, type: "refused" as const, reason: "revoked" as const })
+        : undefined;
     },
   });
   const paths = nodePaths(join(home.home, "node"));
@@ -100,6 +107,8 @@ beforeEach(async () => {
   timeoutMs = undefined;
   hiddenServers = ["plugin:docs:same"];
   minuteMs = undefined;
+  keptMs = undefined;
+  refusing = false;
   profile = undefined;
   ran = new RanTurns(paths.ranTurns);
   turns = new Turns({
@@ -131,6 +140,9 @@ beforeEach(async () => {
     },
     get timeoutMs() {
       return timeoutMs;
+    },
+    get keptMs() {
+      return keptMs;
     },
     get minuteMs() {
       return minuteMs;
@@ -1303,4 +1315,127 @@ describe("a turn whose memory the cloud keeps (since 1.2)", () => {
     );
     expect(await marker?.(identity("turn4"))).toEqual({});
   });
+});
+
+describe("a turn whose connection drops, with a cloud that waits for it", () => {
+  const runs = async () =>
+    (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n").length;
+  const back = async () => {
+    const before = cloud.connections;
+    cloud.dropAll();
+    await until(() => cloud.connections > before && node.connection.online, 10_000);
+  };
+  const answers = () => cloud.messages("turn.done").filter((m) => m.turnId === "turn1");
+  const named = () => cloud.messages("hello").at(-1)?.turns;
+
+  beforeEach(async () => {
+    capabilities = ["queue", TURN_KEEP];
+    await back();
+  });
+
+  test("goes on, is named in the next hello, and its answer arrives after it", async () => {
+    mode = "tool";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "tool_use");
+    await back();
+    expect(named()).toEqual(["turn1"]);
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok", result: "done" });
+    expect(await runs()).toBe(1);
+  }, 20_000);
+
+  test("one that ended is said again, and when it is sent again, and never runs twice", async () => {
+    cloud.send(start());
+    await cloud.waitFor("turn.done");
+    await back();
+    expect(named()).toEqual(["turn1"]);
+    await until(() => answers().length === 2);
+    cloud.send(start());
+    await until(() => answers().length === 3);
+    expect(answers().map((m) => m.status)).toEqual(["ok", "ok", "ok"]);
+    expect(await runs()).toBe(1);
+  }, 20_000);
+
+  test("cancelled in the cloud meanwhile, it stops once it is back", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    await back();
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "cancelled" });
+    expect(turns.count).toBe(0);
+    // Not said again: the cloud may have started it anew.
+    await back();
+    expect(named()).toBeUndefined();
+    await sleep(200);
+    expect(answers()).toHaveLength(1);
+  }, 20_000);
+
+  test("dropped while a cancel stops it, it is neither named nor said to have ended", async () => {
+    mode = "deaf";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    await sleep(100);
+    expect(turns.count).toBe(1);
+    await back();
+    expect(named()).toBeUndefined();
+    await until(() => turns.count === 0, 15_000);
+    await sleep(200);
+    expect(answers()).toEqual([]);
+  }, 30_000);
+
+  test("two drops in a row lose nothing", async () => {
+    mode = "tool";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "tool_use");
+    await back();
+    await back();
+    expect(named()).toEqual(["turn1"]);
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok", result: "done" });
+    expect(await runs()).toBe(1);
+  }, 20_000);
+
+  test("away for too long, it is stopped and no longer named", async () => {
+    mode = "sleep";
+    keptMs = 10;
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    await back();
+    await until(() => turns.count === 0);
+    expect(named()).toBeUndefined();
+    expect(answers()).toEqual([]);
+    expect(ran.get("turn1")).toEqual({ end: "stopped" });
+  }, 20_000);
+
+  test("back to a cloud that does not wait, it is stopped without a word", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    capabilities = ["queue"];
+    await back();
+    await until(() => turns.count === 0);
+    expect(answers()).toEqual([]);
+  }, 20_000);
+
+  test("refused by the cloud as it comes back, it is stopped at once", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    refusing = true;
+    cloud.dropAll();
+    await until(() => node.connection.current.kind === "refused", 10_000);
+    await until(() => turns.count === 0);
+    expect(answers()).toEqual([]);
+  }, 20_000);
+
+  test("a refusal is not said again: the cloud may have sent that turn since", async () => {
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    cloud.send(start({ turnId: "turn2" }));
+    const refused = await cloud.waitFor("turn.done", (m) => m.turnId === "turn2");
+    expect(refused.error?.code).toBe("busy");
+    await back();
+    expect(named()).toEqual(["turn1"]);
+  }, 20_000);
 });

@@ -4,6 +4,7 @@ import { fakeBin } from "./fake-bin.ts";
  * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
  * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, tool (one call that takes a second), garbage, fail, nomcp, burst,
  * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool),
+ * deaf (as sleep, but only a kill ends it),
  * compact (compacts its conversation, then reads mail for a second) or early (exits before reading its input).
  * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
  * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
@@ -70,6 +71,7 @@ fi
 echo '{"type":"system","subtype":"init","session_id":"'"\${FAKE_CLAUDE_SESSION:-cli-sess-1}"'","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
 case "$mode" in
   sleep) echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30;;
+  deaf) trap '' TERM; echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30; sleep 30;;
   tool)
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__devpit__agents_list","input":{}}]}}'
     sleep 1

@@ -7,6 +7,8 @@ import {
   type MemoryCaller,
   type NodeToCloud,
   PROTOCOL_MAJOR,
+  TURN_KEEP,
+  TURN_KEPT_SEC,
   type TurnDone,
   type TurnEvent,
   type TurnStart,
@@ -21,6 +23,7 @@ import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import { type Alarm, Clock } from "./clock.ts";
+import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
@@ -45,6 +48,10 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const DELTA_FLUSH_MS = 100;
 /** The protocol's ceiling for one text_delta. */
 const MAX_DELTA = 64_000;
+/** Longer than the cloud waits for a turn whose computer is away. */
+const KEPT_ENDS_MS = TURN_KEPT_SEC * 1000 + 5 * 60_000;
+/** How long a connection being made has to come through before turns away too long are stopped. */
+const BACK_MS = 1_000;
 /** How much of the CLI's stderr is kept for the log. */
 const STDERR_TAIL = 4096;
 
@@ -145,6 +152,8 @@ export type TurnsOptions = {
   ran?: RanTurns;
   clock?: Clock;
   timeoutMs?: number;
+  /** How long turns go on without a connection to a cloud that waits for them. */
+  keptMs?: number;
   /** How long a minute of a limit lasts (tests). */
   minuteMs?: number;
   env?: Record<string, string | undefined>;
@@ -193,7 +202,7 @@ type Running = {
   /** When its CLI last wrote anything, and its tool calls with no result yet. */
   heardAt: number;
   openTools: Set<string>;
-  /** The connection it started on dropped: the cloud has failed it, so nothing more is sent. */
+  /** Its connection dropped and the cloud waits for it no more: nothing more is sent. */
   lost?: boolean;
   /**
    * Whether its CLI conversation read the web, a service or a NanoBot's result,
@@ -312,6 +321,11 @@ export class Turns {
   /** Conversations known to have read from outside, whatever their file says. */
   private readonly outside: OutsideMarks;
   private readonly ran: RanTurns;
+  /** How the last turns ended, to say again: what went out as a connection dropped may be lost. */
+  private readonly kept = new KeptEnds(KEPT_ENDS_MS);
+  private away: Alarm | undefined;
+  /** What was said from here on may not have reached the cloud: its connection dropped. */
+  private unsureSince = 0;
 
   constructor(private readonly options: TurnsOptions) {
     this.log = options.logger ?? silentLogger;
@@ -325,9 +339,12 @@ export class Turns {
     options.node.on("turn.start", (m) => this.start(m));
     options.node.on("turn.cancel", (m) => this.cancel(m.turnId));
     options.node.count("turns", () => this.supervisor.count("turn"));
-    // A turn belongs to the connection it started on: when that drops, the cloud
-    // fails it as node_lost, so its CLI is stopped and nothing more is sent about it.
-    options.node.onDisconnect(() => this.loseAll());
+    options.node.holdTurns(() => [
+      ...this.kept.unsure(this.unsureSince),
+      ...[...this.running].filter(([, r]) => r.work && !r.lost).map(([turnId]) => turnId),
+    ]);
+    options.node.onDisconnect(() => this.disconnected());
+    options.node.onWelcome(() => this.welcomed());
     options.cloudMemory?.marking(async (identity) => this.marksOf(identity));
   }
 
@@ -350,12 +367,13 @@ export class Turns {
   }
 
   /** Ends a turn: what is said of it from now on is how it ended. */
-  private done(turnId: string, ...how: Told) {
+  private done(turnId: string, ...how: Told): TurnDone {
     this.ran.ended(turnId, how[0]);
-    this.tell(turnId, ...how);
+    return this.tell(turnId, ...how);
   }
 
-  private tell(turnId: string, ...[status, started, extra = {}]: Told) {
+  /** Says how a turn ended; answers what was said. */
+  private tell(turnId: string, ...[status, started, extra = {}]: Told): TurnDone {
     const durationMs = Math.max(0, Date.now() - started);
     this.log.info("turn ended", {
       turnId,
@@ -363,7 +381,7 @@ export class Turns {
       durationMs,
       ...(extra.error ? { error: extra.error.code } : {}),
     });
-    const sent = this.send({
+    const said: TurnDone = {
       v: PROTOCOL_MAJOR,
       type: "turn.done",
       turnId,
@@ -379,25 +397,33 @@ export class Turns {
         ? { error: { code: extra.error.code, message: oneLine(extra.error.message) } }
         : {}),
       durationMs,
-    });
+    };
+    if (this.send(said)) return said;
     // The cloud still learns the turn ended, so the agent is not left waiting.
-    if (!sent)
-      this.send({
-        v: PROTOCOL_MAJOR,
-        type: "turn.done",
-        turnId,
-        status: "error",
-        error: {
-          code: "node_error",
-          message: "The turn ended with a result the node could not send.",
-        },
-        durationMs,
-      });
+    const instead: TurnDone = {
+      v: PROTOCOL_MAJOR,
+      type: "turn.done",
+      turnId,
+      status: "error",
+      error: {
+        code: "node_error",
+        message: "The turn ended with a result the node could not send.",
+      },
+      durationMs,
+    };
+    this.send(instead);
+    return instead;
   }
 
   async start(message: TurnStart): Promise<void> {
     let started = Date.now();
     const { turnId, agent } = message;
+    // Sent again because the cloud did not hear how it ended.
+    const ended = this.kept.repeat(turnId);
+    if (ended) {
+      this.send(ended);
+      return;
+    }
     if (!ID.test(agent.id) || !ID.test(turnId)) {
       this.done(turnId, "error", started, {
         error: { code: "invalid_id", message: "Invalid agent or turn id." },
@@ -405,10 +431,10 @@ export class Turns {
       return;
     }
     const held = this.running.get(turnId);
-    if (held && !held.lost) return;
+    if (held && !held.lost && !held.cancelled) return;
     const before = this.ran.get(turnId);
     if (held || before) {
-      // `held`: its connection dropped, and it is still being stopped.
+      // `held`: cancelled, or its connection dropped, and it is still being stopped.
       const error = before
         ? alreadyRan(held ? "stopped" : (before.end ?? "unknown"))
         : { code: "busy", message: "The node is still letting go of this turn." };
@@ -437,11 +463,16 @@ export class Turns {
     const missing = {
       error: { code: "cli_missing", message: "Claude Code is not installed on this node." },
     };
-    if (!this.options.claudeBin()) return this.done(turnId, "error", started, missing);
+    if (!this.options.claudeBin()) {
+      this.done(turnId, "error", started, missing);
+      return;
+    }
     const priority = turnPriority(message);
     const taken = this.heldBy(agent, priority);
-    if (taken)
-      return this.done(turnId, "error", started, { error: { code: "busy", message: taken } });
+    if (taken) {
+      this.done(turnId, "error", started, { error: { code: "busy", message: taken } });
+      return;
+    }
 
     const running: Running = {
       agentId: agent.id,
@@ -457,6 +488,8 @@ export class Turns {
     const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
     const sendEvent = (full: TurnEvent) => {
       if (running.lost || running.cancelled) return;
+      // Away, only whole texts are kept to send: pieces would push the rest out of the queue.
+      if (full.kind === "text_delta" && !this.options.node.connection.online) return;
       // Only a cloud that keeps the memory knows the event, and tells the conversation again.
       if (full.kind === "compacted" && !this.options.node.cloudCan(MEMORY_CLOUD)) return;
       const event = quietly(full);
@@ -493,8 +526,14 @@ export class Turns {
       await work?.close();
       this.running.delete(turnId);
       if (lost) return;
-      if (cancelled) return this.done(turnId, "cancelled", started);
-      if (work) return this.done(turnId, "error", started, missing);
+      if (cancelled) {
+        this.done(turnId, "cancelled", started);
+        return;
+      }
+      if (work) {
+        this.done(turnId, "error", started, missing);
+        return;
+      }
       const error = passed
         ? { code: "limit", message: "The operator's own message to this agent goes first." }
         : this.supervisor.refusal(ask);
@@ -504,7 +543,8 @@ export class Turns {
         agentId: agent.id,
         ...(passed ? { reason: "operator_first" } : this.supervisor.refusalFields(ask)),
       });
-      return this.done(turnId, "error", started, { error });
+      this.done(turnId, "error", started, { error });
+      return;
     }
     running.work = work;
     running.heardAt = started;
@@ -922,10 +962,11 @@ export class Turns {
       // A cancellation during cleanup still wins over a late answer. Keep only metadata.
       if (!lost && running.cancelled) {
         const { cliSessionId, usage, restarted } = finish?.[2] ?? {};
+        // Not kept: who cancelled it knows, and may send it again if it never started.
         this.done(turnId, "cancelled", started, { cliSessionId, usage, restarted, cliProfile });
       } else if (!lost && finish) {
         const [status, since, extra] = finish;
-        this.done(turnId, status, since, { ...extra, cliProfile });
+        this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile }));
       }
     }
   }
@@ -959,8 +1000,53 @@ export class Turns {
     this.stop(running);
   }
 
-  private loseAll(): void {
+  /**
+   * A turn goes on without its connection while the cloud waits for it. One that has no place
+   * yet is let go: the cloud sends it again; so is one being cancelled, whose end would come
+   * after it was sent again. To a cloud that does not wait, or with no
+   * connection to come back, every turn is lost.
+   */
+  private disconnected(): void {
+    const { node } = this.options;
+    if (!node.cloudCan(TURN_KEEP) || node.connection.current.kind !== "offline") {
+      this.lose();
+      return;
+    }
+    this.lose((running) => !running.work || running.cancelled === true);
+    if (this.running.size)
+      this.log.info("connection lost: turns go on without it", { turns: this.count });
+    this.unsureSince = node.connection.unsureSince;
+    this.away?.cancel();
+    this.away = this.clock.after(this.options.keptMs ?? TURN_KEPT_SEC * 1000, () =>
+      this.awayTooLong(),
+    );
+  }
+
+  private awayTooLong(): void {
+    if (this.options.node.connection.current.kind !== "connecting") {
+      this.lose();
+      return;
+    }
+    // Its hello may have just named them: the cloud would wait for turns that are gone.
+    this.away = this.clock.after(BACK_MS, () => this.awayTooLong());
+  }
+
+  /** Back: says again how the last turns ended, which the cloud takes once. */
+  private welcomed(): void {
+    this.away?.cancel();
+    this.away = undefined;
+    if (this.options.node.cloudCan(TURN_KEEP)) {
+      for (const ended of this.kept.again(this.unsureSince)) this.send(ended);
+      return;
+    }
+    // Another cloud than the one that was to wait: it has failed them.
+    this.lose();
+    this.kept.clear();
+  }
+
+  private lose(which: (running: Running) => boolean = () => true): void {
     for (const [turnId, running] of this.running) {
+      if (running.lost || !which(running)) continue;
       this.log.warn("connection lost: stopping a turn", { turnId, waiting: !running.work });
       running.lost = true;
       this.supervisor.leave("turn", turnId);
@@ -976,6 +1062,7 @@ export class Turns {
 
   /** Ends every turn; their CLIs and all they started are gone when this settles. */
   async stopAll(): Promise<void> {
+    this.away?.cancel();
     const all = [...this.running];
     for (const [turnId, running] of all) {
       running.cancelled = true;

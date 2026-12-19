@@ -2,6 +2,7 @@ import {
   type CloudToNode,
   type ErrorInfo,
   type Limits,
+  MAX_HELD_TURNS,
   type McpState,
   type NodeSettings,
   type NodeToCloud,
@@ -93,6 +94,7 @@ export class DevpitNode {
         protocol: PROTOCOL_VERSION,
         node: { version: options.version, os: options.os, arch: options.arch },
         capabilities: this.capabilities(),
+        ...this.holding(),
       }),
       onOnline: (welcome) => {
         this.cloudKnows = new Set(welcome.capabilities);
@@ -104,7 +106,8 @@ export class DevpitNode {
       onState: (state) => {
         const was = this.lastState.kind;
         this.lastState = state;
-        if (was === "online" && state.kind !== "online") {
+        const refused = state.kind === "refused" && was !== "refused";
+        if ((was === "online" && state.kind !== "online") || refused) {
           for (const listener of this.disconnectListeners) listener();
         }
         this.persistState(state);
@@ -178,7 +181,7 @@ export class DevpitNode {
     this.features.set(capability, when);
   }
 
-  /** Calls back each time a welcomed connection is lost. */
+  /** Calls back each time a welcomed connection is lost, and when the cloud refuses to have it back. */
   onDisconnect(listener: () => void): void {
     this.disconnectListeners.push(listener);
   }
@@ -283,6 +286,17 @@ export class DevpitNode {
   }
 
   private cloudKnows: ReadonlySet<string> = new Set();
+  private heldTurns: () => string[] = () => [];
+
+  /** Has each `hello` name the turns this node has, the newest last. */
+  holdTurns(get: () => string[]): void {
+    this.heldTurns = get;
+  }
+
+  private holding(): { turns?: string[] } {
+    const turns = this.heldTurns().slice(-MAX_HELD_TURNS);
+    return turns.length ? { turns } : {};
+  }
 
   /** Whether the cloud, as it last said, understands something this version's messages added. */
   cloudCan(capability: string): boolean {

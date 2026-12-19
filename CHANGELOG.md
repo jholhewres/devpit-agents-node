@@ -14,6 +14,8 @@
 - The log says why there was no room for a session or a turn, with the figures.
 - `devpit-node update` leaves alone a service that runs something else through a
   systemd drop-in.
+- A turn goes on when the connection to devpit Agents drops, for up to 10 minutes,
+  and its answer arrives once the computer is back.
 
 ## 0.3.16
 

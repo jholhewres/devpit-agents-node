@@ -2,6 +2,16 @@ import { z } from "zod";
 import { approvalKey } from "./approvals.ts";
 import { entityId, label, message, protocolVersion } from "./envelope.ts";
 
+/**
+ * Since 1.2, in `hello.capabilities` and `welcome.capabilities`: a turn outlives the
+ * connection it runs on. Without it on either side, a turn ends with its connection.
+ */
+export const TURN_KEEP = "turn.keep";
+/** How long a node goes on with its turns while away; the cloud waits a little longer for it. */
+export const TURN_KEPT_SEC = 600;
+/** The most turns a `hello` names. */
+export const MAX_HELD_TURNS = 256;
+
 export const nodeOs = z.enum(["linux", "darwin", "windows"]);
 export const nodeArch = z.enum(["x64", "arm64"]);
 
@@ -19,6 +29,12 @@ export const hello = message("hello", {
     arch: nodeArch,
   }),
   capabilities,
+  /**
+   * Since 1.2, with `turn.keep`: the turns still running here, and those that ended lately,
+   * whose `turn.done` goes out again after `welcome`. The cloud's other running turns on this
+   * node are lost, and one named here that ended in the cloud is answered with `turn.cancel`.
+   */
+  turns: z.array(entityId).max(MAX_HELD_TURNS).optional(),
 });
 
 /** Cloud → node: the connection is accepted. */

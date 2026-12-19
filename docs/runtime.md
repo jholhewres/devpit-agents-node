@@ -205,8 +205,8 @@ within each:
   MCP approvals are checked when an entry leaves the queue, as if it had just
   arrived.
 - A lost connection drops queued turns without a word: the cloud puts them back
-  in its own queue and sends them again under the same id. Running ones are
-  ended, as today. Queued sessions stay, and so do NanoBots: a run belongs to no
+  in its own queue and sends them again under the same id. Running ones go on
+  where both sides know `turn.keep` (docs/protocol.md), and end where not. Queued sessions stay, and so do NanoBots: a run belongs to no
   connection, and the cloud asks for it again on the next.
 - No NanoBot starts while turns have every place. At most 20 wait; the cloud is
   told of their end alone, never that they wait.

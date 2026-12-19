@@ -57,7 +57,7 @@ import {
   turnOf,
   watchChanges,
 } from "@devpit/node-core";
-import { MEMORY_CLOUD, MEMORY_SUMMARIZE, SPECIALISTS } from "@devpit/protocol";
+import { MEMORY_CLOUD, MEMORY_SUMMARIZE, SPECIALISTS, TURN_KEEP } from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
@@ -377,7 +377,10 @@ export async function features(
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
   // The cloud lets a turn wait only for a node that can say whether it ran here.
-  if (await ran.load()) node.announce("turn.once");
+  if (await ran.load()) {
+    node.announce("turn.once");
+    node.announce(TURN_KEEP);
+  }
   const toolRefresh = new ToolRefresh(ctx.paths.toolRefresh, logger);
   const turns = new Turns({
     node,

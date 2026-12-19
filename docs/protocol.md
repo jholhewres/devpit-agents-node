@@ -373,6 +373,22 @@ Refused with `disk_full`: anything that asks to start, or waits to, while the
 computer has no room to write its files. It is an end like any other error.
 `devpit-node status` names what the computer is short of.
 
+**A turn outlives its connection** (since 1.2, `turn.keep` in `hello` and in
+`welcome.capabilities`). Without it on either side, a dropped connection ends the
+turns that run, and the cloud fails them as `node_lost`. With it:
+
+- What runs goes on for `TURN_KEPT_SEC` (10 minutes) without a connection. Past
+  it, or when the node restarts, it ends and never runs again.
+- `hello.turns` names the turns that still run and those whose end the cloud may not
+  have heard. After `welcome` the node says the end of these again; the cloud takes
+  the first and ignores the rest. A refusal (`busy`, `limit`) or a cancelled end is
+  never said again.
+- The cloud goes on with the turns named, those it had put back in its queue too, fails its other running ones on that
+  node, and answers one it ended meanwhile with `turn.cancel`.
+- `turn.start` of a turn that ended here lately is answered with that end, in
+  place of `already_ran`.
+- While away, `text_delta` is not kept to be sent, and tools the cloud answers fail.
+
 ## Pairing (ADR-0011)
 
 A device grant over HTTPS JSON, in the style of devpit.app's `device_grants`

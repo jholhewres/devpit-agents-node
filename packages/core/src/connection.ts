@@ -21,7 +21,7 @@ export type ConnectionState =
   | { kind: "refused"; reason: RefusedReason; message?: string }
   | { kind: "stopped" };
 
-export type HelloPayload = Pick<Hello, "protocol" | "node" | "capabilities">;
+export type HelloPayload = Pick<Hello, "protocol" | "node" | "capabilities" | "turns">;
 
 type Outgoing = NodeToCloud;
 type Pending = {
@@ -90,6 +90,7 @@ export class Connection {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private deadTimer: ReturnType<typeof setTimeout> | undefined;
   private heartbeatMs = 30_000;
+  private lastHeard = 0;
   private readonly log: Logger;
 
   constructor(private readonly options: ConnectionOptions) {
@@ -100,6 +101,14 @@ export class Connection {
 
   get current(): ConnectionState {
     return this.state;
+  }
+
+  /**
+   * From when what was said may not have been read: the cloud gives a link up after some
+   * heartbeats with no answer, and meanwhile its own pings may still arrive.
+   */
+  get unsureSince(): number {
+    return this.lastHeard - 4 * this.heartbeatMs;
   }
 
   /** Welcomed and able to send now: a socket already closing is not online. */
@@ -269,6 +278,7 @@ export class Connection {
         return;
       }
       const message = decoded.message;
+      this.lastHeard = Date.now();
       // Before welcome only the welcome deadline counts; a ping cannot stretch it.
       if (welcomed) this.armDeadTimer(this.deadAfterMs());
       switch (message.type) {

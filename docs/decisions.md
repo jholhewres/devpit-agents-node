@@ -341,8 +341,9 @@ ADRs in `docs/adr/`. Newest last.
   (`busy` otherwise), at most `maxTurns` in all.
   - Text deltas are joined and sent at most once per 100 ms (64 KB at most
     per event), so a long answer cannot flood the cloud's queue.
-  - A lost connection stops every running turn: the cloud fails them as
-    `node_lost`, so nothing more is sent about them.
+  - A lost connection stops every running turn, unless the cloud waits for them
+    (`turn.keep`, 2026-12-19): it fails them as `node_lost`, so nothing more is
+    sent about them.
   - Each turn logs its start and its end (status, duration, error code).
   - Input the cloud marks as delegated by another agent is framed as relayed
     work in a nonce-fenced block; report, peer and schedule text is data.
