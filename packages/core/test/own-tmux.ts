@@ -1,5 +1,5 @@
 import { afterAll } from "bun:test";
-import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +12,8 @@ import { join } from "node:path";
 const PREFIX = "dpn-tmux-";
 
 function remove(folder: string): void {
+  // With --rerun-each, each run ends here.
+  if (!existsSync(folder)) return;
   for (const uid of readdirSync(folder))
     for (const socket of readdirSync(join(folder, uid)))
       Bun.spawnSync(["tmux", "-S", join(folder, uid, socket), "kill-server"], {
