@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { AllowList } from "@devpit/node-core";
+import { AllowList, FolderTrust, tryCanonical } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 
 const USAGE = "Usage: devpit-node folders <list | auto | only | add PATH | remove PATH>";
@@ -11,6 +11,11 @@ export const foldersCommand: Command = async (args, ctx) => {
   const [action, folder] = args;
   const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
   await list.load();
+  // What opens more is for the person at this computer, not for what runs in a session.
+  if (ctx.env.DEVPIT_SESSION_ID && (action === "add" || action === "auto")) {
+    ctx.err("Run this in a terminal of your own, not in a session.");
+    return 1;
+  }
   const only = () => {
     ctx.out("Sessions open only in these folders, and in those inside them:");
     for (const f of list.listed()) ctx.out(f);
@@ -47,6 +52,7 @@ export const foldersCommand: Command = async (args, ctx) => {
         return 1;
       }
       ctx.out(`Allowed: ${result.path}`);
+      ctx.out("Sessions in it load its own settings, hooks and MCP servers.");
       if (list.automatic)
         ctx.out(
           "Your common folders stay open too. For only those you list: devpit-node folders only",
@@ -57,6 +63,10 @@ export const foldersCommand: Command = async (args, ctx) => {
     case "rm": {
       if (!folder) break;
       const removed = await list.remove(folder);
+      if (removed)
+        await new FolderTrust(ctx.paths.trustedFolders).distrust(
+          tryCanonical(folder) ?? resolve(folder),
+        );
       if (removed) ctx.out(`Removed: ${folder}`);
       // Said, not left to be found out: it is open with or without the list.
       if (list.automatic && list.check(resolve(folder)).ok) {

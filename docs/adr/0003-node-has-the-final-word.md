@@ -231,3 +231,15 @@ writes down first that the answer was its own, and answers nothing when it canno
 mark never counts for it, in the folder or inside it. But Claude Code, opened there later
 by the person, no longer asks, and runs what the project brings. The session's line says
 so. The mark is not taken back, as Claude Code writes that file at the same time.
+
+The node writes down its answer in listed and trusted folders too, so taking a folder
+off takes its trust with it. What it cannot tell: in a folder taken off the list before
+0.3.16 the node had answered without a note, so that mark reads as the person's; so do
+all its marks once `trusted-folders.json` is deleted, and those another node of the
+same account left. In a folder nobody trusts git is told not to run the program the
+repository's own config may name for `git status` (`core.fsmonitor`).
+
+Measured on 2.1.353, opened with `--setting-sources user --strict-mcp-config` and
+answered yes: the person's own hook ran; the project's hook, its MCP server and its
+git program did not. Whether its `CLAUDE.md` is read was not settled: it is text, and
+the session's line says only that it may not be.

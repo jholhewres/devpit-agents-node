@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bringsServers, FolderTrust } from "@devpit/node-core";
+import { bringsServers, FolderTrust, quietGit, untrustedNotice } from "@devpit/node-core";
 import { tempHome } from "./helpers.ts";
 
 let tmp: Awaited<ReturnType<typeof tempHome>>;
@@ -114,6 +114,32 @@ describe("where the node answered Claude Code's question", () => {
     expect(await trust.has(app, env)).toBe(false);
   });
 
+  test("abuse case: what a person took back does not come back by Claude Code's mark", async () => {
+    // Answered by the node while the person trusted it, or had it listed before.
+    await trust.add(app);
+    await marked(app);
+    await trust.remove(app);
+    expect(await trust.has(app, env)).toBe(false);
+    await marked(join(home, "other", "sub"));
+    await trust.distrust(join(home, "other"));
+    expect(await trust.has(join(home, "other", "sub"), env)).toBe(false);
+  });
+
+  test("a folder trusted here counts for those in it, also where the node answered", async () => {
+    await trust.answering(app, env);
+    await trust.add(join(home, "code"));
+    expect(await trust.has(app, env)).toBe(true);
+  });
+
+  test("abuse case: another name of the same folder is the same folder", async () => {
+    await trust.answering(app, env);
+    // As on a disk that tells no `A` from `a`: two names, one folder.
+    const other = join(home, "code", "APP");
+    await symlink(app, other);
+    await marked(other);
+    expect(await trust.has(other, env)).toBe(false);
+  });
+
   test("abuse case: a file of its own it cannot read trusts nothing, and cannot be written over", async () => {
     await marked(app);
     await writeFile(kept(), "{", { mode: 0o600 });
@@ -133,4 +159,21 @@ test("a project's MCP servers are seen from any folder of it", async () => {
   expect(bringsServers(join(app, "src"))).toBe(false);
   await writeFile(join(app, ".mcp.json"), "{}");
   expect(bringsServers(join(app, "src"))).toBe(true);
+});
+
+test("git is told to run no program of the repository's, after what it was told already", () => {
+  expect(quietGit({})).toMatchObject({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_VALUE_0: "false" });
+  expect(quietGit({ GIT_CONFIG_COUNT: "2" })).toEqual({
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_2: "core.fsmonitor",
+    GIT_CONFIG_VALUE_2: "false",
+  });
+});
+
+test("a session says what was left out, the person's own servers too", () => {
+  const said = (tell: boolean, noServers: boolean) => untrustedNotice("/a b", { tell, noServers });
+  expect(said(true, false)).toContain("CLAUDE.md may not be. To trust it");
+  expect(said(true, true)).toContain("; nor were your own MCP servers, as");
+  expect(said(false, true)).toContain("so your own MCP servers were not loaded, as");
+  expect(said(true, true)).toContain("trusted-folders.add '/a b'");
 });

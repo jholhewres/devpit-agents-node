@@ -162,24 +162,34 @@ async function ceiling(
     : { ok: true };
 }
 
+/** What opens or trusts more is for the person at this computer, not for what runs in a session. */
+const IN_SESSION = "Run this in a terminal of your own, not in a session.";
+
 type Change = (ctx: CommandContext, value: string) => Promise<Changed>;
 
 const CHANGES: Record<string, Change> = {
-  "folders.add": async ({ paths }, value) => {
+  "folders.add": async ({ paths, env }, value) => {
+    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
     // The screen has no folder of its own to be relative to.
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const list = new AllowList(paths.allowlist, paths.home);
     await list.load();
     const added = await list.add(value);
-    return added.ok ? { ok: true } : no(added.reason);
+    return added.ok
+      ? { ok: true, note: "Sessions in it load its own settings, hooks and MCP servers." }
+      : no(added.reason);
   },
   "folders.remove": async ({ paths }, value) => {
     const list = new AllowList(paths.allowlist, paths.home);
     await list.load();
-    return (await list.remove(value)) ? { ok: true } : no("That folder is not in the list.");
+    if (!(await list.remove(value))) return no("That folder is not in the list.");
+    await new FolderTrust(paths.trustedFolders).distrust(tryCanonical(value) ?? value);
+    return { ok: true };
   },
-  "folders.automatic": ({ paths }, value) =>
-    consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
+  "folders.automatic": async ({ paths, env }, value) =>
+    env.DEVPIT_SESSION_ID && value === "allow"
+      ? no(IN_SESSION)
+      : consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
   "permissions.default": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
     if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
@@ -218,7 +228,7 @@ const CHANGES: Record<string, Change> = {
   },
   "project-accounts.add": async ({ paths, env }, value) => {
     // The person at this computer accepts it, not what runs in a session.
-    if (env.DEVPIT_SESSION_ID) return no("Run this in a terminal of your own, not in a session.");
+    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const folder = tryCanonical(value);
     if (!folder) return no(`The folder does not exist: ${value}`);
@@ -236,7 +246,7 @@ const CHANGES: Record<string, Change> = {
       : no("That folder was not accepted."),
   "trusted-folders.add": async ({ paths, env }, value) => {
     // The person at this computer says it, not what runs in a session.
-    if (env.DEVPIT_SESSION_ID) return no("Run this in a terminal of your own, not in a session.");
+    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const folder = tryCanonical(value);
     if (!folder) return no(`The folder does not exist: ${value}`);

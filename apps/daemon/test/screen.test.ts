@@ -174,7 +174,7 @@ describe("the local screen", () => {
     await mkdir(work);
     expect((await state()).settings["folders.automatic"]).toBe(true);
     expect(await set("folders.automatic", "deny")).toEqual({ ok: true });
-    expect(await set("folders.add", work)).toEqual({ ok: true });
+    expect(await set("folders.add", work)).toMatchObject({ ok: true });
     expect(await set("permissions.ceiling", "auto")).toEqual({ ok: true });
     expect(await set("permissions.default", "ask")).toEqual({ ok: true });
     expect(await set("assistant-answers", "chat")).toEqual({ ok: true });

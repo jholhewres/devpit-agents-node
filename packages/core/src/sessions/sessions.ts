@@ -36,7 +36,13 @@ import {
 } from "../claude/project-account.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
-import { bringsServers, type FolderTrust, untrustedNotice } from "../claude/trust.ts";
+import {
+  bringsServers,
+  type FolderTrust,
+  quietGit,
+  TrustChanged,
+  untrustedNotice,
+} from "../claude/trust.ts";
 import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
@@ -301,6 +307,8 @@ type Live = {
   untrusted?: { tell: boolean; noServers: boolean } | undefined;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
+  /** It is written down that the node answers it. */
+  trustNoted?: boolean;
   /** What its operator was last told of its project's settings. */
   accountTold?: string;
   start: SessionStart;
@@ -1484,11 +1492,12 @@ export class Sessions {
         });
       const chosen = (await this.options.sources?.get()) ?? "user";
       // A folder that opened by itself is nobody's word that what it brings may run.
-      if (
-        !this.options.node.allowList.chosen(folder) &&
-        !(await this.options.trust?.has(folder, login.env))
-      )
-        live.untrusted = { tell: chosen === "all", noServers: bringsServers(folder) };
+      const untrusted = async () =>
+        this.options.node.allowList.chosen(folder) ||
+        (await this.options.trust?.has(folder, login.env))
+          ? undefined
+          : { tell: chosen === "all", noServers: bringsServers(folder) };
+      live.untrusted = await untrusted();
       const asked = live.untrusted ? "user" : chosen;
       // Only a folder whose own settings are loaded can change the account they run with.
       const held =
@@ -1603,6 +1612,7 @@ export class Sessions {
         ...childEnv(login.env),
         ...NO_SUGGESTION,
         ...(resume ? RESUME_WHOLE : {}),
+        ...(live.untrusted ? quietGit(login.env) : {}),
         DEVPIT_NODE_SOCKET: this.channel.path,
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
@@ -1638,6 +1648,8 @@ export class Sessions {
         exitFile,
         envFile,
       ];
+      // Much may have gone by since it was decided.
+      if (!Bun.deepEquals(await untrusted(), live.untrusted)) throw new TrustChanged();
       await this.options.tmux.newSession({
         name,
         cwd: folder,
@@ -1675,6 +1687,7 @@ export class Sessions {
         error instanceof PermissionError ||
         error instanceof ProfileUnavailable ||
         error instanceof ProjectAccountConflict ||
+        error instanceof TrustChanged ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
       const message = known ? error.message : "The node could not start the session.";
@@ -2085,10 +2098,11 @@ export class Sessions {
 
   /** What to tell in a session of its project's settings, once each time they change. */
   private async ignoredOf(s: Live): Promise<string | undefined> {
-    if (!s.account && !s.untrusted?.tell) return;
+    const left = s.untrusted;
+    if (!s.account && !left?.tell && !left?.noServers) return;
     const told = s.account
       ? await accountNotice(folderOf(s), this.accountsFor(s), s.account)
-      : untrustedNotice(folderOf(s), s.untrusted?.noServers ?? false);
+      : left && untrustedNotice(folderOf(s), left);
     if (told === s.accountTold) return;
     if (told) s.accountTold = told;
     else delete s.accountTold;
@@ -3159,17 +3173,18 @@ export class Sessions {
 
   /**
    * Answers the CLI's trust menu (ADR-0003): for a folder the operator listed or
-   * trusts, and for one where nothing of the project's is loaded, once it is written
-   * down that nobody said yes. Any other is theirs to answer.
+   * trusts, and for one where nothing of the project's is loaded. Always once it is
+   * written down, so that the mark it leaves is never taken for their word. Any other
+   * menu is theirs to answer, and no key is pressed in it.
    */
   private async trustFolder(s: Live): Promise<void> {
     const screen = await this.options.tmux.screen(s.name);
     // Its menu starts on "No, exit": confirm only once the selection is on "Yes".
     const key = trustKey(screen);
     if (s.ending || !key) return;
+    s.trustLeft = !(await this.mayAnswer(s));
+    if (s.trustLeft || s.ending) return;
     if (key === "Enter") {
-      s.trustLeft = !(await this.mayAnswer(s));
-      if (s.trustLeft || s.ending) return;
       // It may have been answered meanwhile: an Enter now would be for what shows next.
       if (trustKey(await this.options.tmux.screen(s.name)) !== "Enter") return;
       s.menuAt = Date.now();
@@ -3185,13 +3200,15 @@ export class Sessions {
     const folder = folderOf(s);
     const { node, trust } = this.options;
     try {
-      if (node.allowList.chosen(folder) || (await trust?.given(folder))) return true;
-      if (!trust || !s.untrusted) return false;
+      const theirs = node.allowList.chosen(folder) || (await trust?.given(folder));
+      if (!theirs && !(trust && s.untrusted)) return false;
+      if (!trust || s.trustNoted) return true;
       const named = s.login && s.login.profile !== DEFAULT_PROFILE;
       await trust.answering(
         folder,
         named ? { CLAUDE_CONFIG_DIR: s.login?.configDir } : (this.options.env ?? process.env),
       );
+      s.trustNoted = true;
       return true;
     } catch (error) {
       this.log.warn("left the folder trust menu to the operator", {

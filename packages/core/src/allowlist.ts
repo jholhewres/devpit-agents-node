@@ -21,7 +21,8 @@ const stored = z.object({
 });
 type Stored = { folders: string[]; automatic: boolean };
 
-const identity = (path: string): string | undefined => {
+/** The folder itself, whatever it is called; undefined when it is not there. */
+export const identity = (path: string): string | undefined => {
   try {
     const { dev, ino } = statSync(path, { bigint: true });
     return `${dev}:${ino}`;
@@ -120,19 +121,25 @@ export class AllowList {
 
   /** Reads the file; returns the entries it refused (written by hand, not by `folders add`). */
   async load(): Promise<string[]> {
+    return this.reload(false);
+  }
+
+  /** `kept`: there was a file, so none is no list of nobody's, but one that is gone. */
+  private async reload(kept: boolean): Promise<string[]> {
     // Taken before the read: a write after it is a change `watch` picks up.
     this.loaded = this.fingerprint();
-    const kept = await this.readStored();
-    const entries = kept.folders;
-    this.base = JSON.stringify(kept);
-    this.open = kept.automatic;
+    const now = await this.readStored(kept);
+    const entries = now.folders;
+    this.base = JSON.stringify(now);
+    this.open = now.automatic;
     // An entry written by hand gets the same refusals as `folders add`, minus existence.
     this.folders = entries.filter((f) => this.refusal(f) === undefined);
     return entries.filter((f) => !this.folders.includes(f));
   }
 
-  private async readStored(): Promise<Stored> {
+  private async readStored(kept = false): Promise<Stored> {
     const data = await readJson(this.path);
+    if (data === undefined && kept) throw new Error(`The allow-list is gone: ${this.path}`);
     if (data === undefined) return { folders: [], automatic: true };
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid allow-list at ${this.path}`);
@@ -344,15 +351,15 @@ export class AllowList {
     const reload = () => {
       chain = chain
         .then(async () => {
-          const had = seen !== NO_FILE;
+          const kept = gone || seen !== NO_FILE;
           seen = this.fingerprint();
           const before = this.list();
           let refused: string[] = [];
           try {
-            gone = seen === NO_FILE && (had || gone);
-            if (gone) throw new Error(`The allow-list is gone: ${this.path}`);
-            refused = await this.load();
+            refused = await this.reload(kept);
+            gone = false;
           } catch (error) {
+            gone = kept;
             // Only a failed read empties the list; a failing callback below does not.
             this.folders = [];
             this.open = false;

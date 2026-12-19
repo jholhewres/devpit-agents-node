@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { alone } from "../alone.ts";
+import { identity } from "../allowlist.ts";
 import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -77,12 +78,17 @@ export class FolderTrust {
   }
 
   async remove(folder: string): Promise<boolean> {
-    let was = false;
-    await this.change((kept) => {
-      was = kept.trusted.includes(folder);
-      return { ...kept, trusted: kept.trusted.filter((f) => f !== folder) };
-    });
-    return was;
+    if (!(await this.read()).trusted.includes(folder)) return false;
+    await this.distrust(folder);
+    return true;
+  }
+
+  /** Takes the person's word on a folder back: Claude Code's mark may come from it. */
+  async distrust(folder: string): Promise<void> {
+    await this.change((kept) => ({
+      answered: [...new Set([...kept.answered, folder])],
+      trusted: kept.trusted.filter((f) => f !== folder),
+    }));
   }
 
   /** Whether a person trusted it here, or a folder it is in. */
@@ -93,10 +99,11 @@ export class FolderTrust {
   /** Whether a person trusts `folder`, with the Claude Code that runs with `env`. */
   async has(folder: string, env: Env): Promise<boolean> {
     try {
+      // Read before what is written here: a mark made meanwhile is not seen.
+      const marked = await marks(env);
       const said = await this.said(folder);
       if (said !== undefined) return said;
       const { root } = await repositoryRoots(folder);
-      const marked = await marks(env);
       const home = tryCanonical(this.home) ?? this.home;
       // Never the home nor what holds it: trusted, they would open every project. And
       // none above the project's repository: Claude Code asks for each repository.
@@ -126,14 +133,15 @@ export class FolderTrust {
     }));
   }
 
-  /** What is written here of the nearest folder that holds it; undefined when nothing is. */
+  /** What is written here of it or of a folder that holds it, a person's word first; undefined when nothing is. */
   private async said(folder: string): Promise<boolean | undefined> {
     const { answered, trusted } = await this.read();
-    for (const at of upFrom(folder)) {
-      if (trusted.includes(at)) return true;
-      if (answered.includes(at)) return false;
-    }
-    return undefined;
+    const up = [...upFrom(folder)];
+    if (up.some((at) => trusted.includes(at))) return true;
+    if (up.some((at) => answered.includes(at))) return false;
+    // By any of its spellings: a Mac's disk tells no `A` from `a`.
+    const which = new Set(answered.map(identity).filter((id) => id !== undefined));
+    return up.some((at) => which.has(identity(at) ?? "")) ? false : undefined;
   }
 
   private async read(): Promise<Stored> {
@@ -142,9 +150,10 @@ export class FolderTrust {
   }
 
   private async change(to: (kept: Stored) => Stored): Promise<void> {
-    await alone(this.path, async () =>
-      writePrivateFile(this.path, `${JSON.stringify(to(await this.read()), null, 2)}\n`),
-    );
+    await alone(this.path, async () => {
+      const next = to(await this.read());
+      await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
+    });
   }
 }
 
@@ -155,8 +164,38 @@ export class FolderTrust {
 export const bringsServers = (folder: string): boolean =>
   [...upFrom(folder)].some((at) => existsSync(join(at, ".mcp.json")));
 
+/**
+ * Settings for git in a session of a folder nobody trusts, after those `env` has:
+ * the repository's own config may name a program that a mere `git status` runs.
+ */
+export function quietGit(env: Env): Record<string, string> {
+  const at = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
+  return {
+    GIT_CONFIG_COUNT: String(at + 1),
+    [`GIT_CONFIG_KEY_${at}`]: "core.fsmonitor",
+    [`GIT_CONFIG_VALUE_${at}`]: "false",
+  };
+}
+
+/** The folder's trust, its list or its MCP servers changed while its session was opening. */
+export class TrustChanged extends Error {
+  readonly code = "trust_changed";
+  constructor() {
+    super("What this folder may load changed while the session was opening. Open it again.");
+  }
+}
+
 /** What a session says when its project's own was left out. */
-export const untrustedNotice = (folder: string, noServers: boolean): string =>
-  `devpit: nobody said that this folder is trusted, so its own settings, hooks, MCP servers and CLAUDE.md were not loaded${
-    noServers ? ", nor your own MCP servers, as Claude Code cannot leave out only the project's" : ""
+export const untrustedNotice = (
+  folder: string,
+  { tell, noServers }: { tell: boolean; noServers: boolean },
+): string =>
+  `devpit: nobody said that this folder is trusted, so ${
+    tell
+      ? "its own settings, hooks and MCP servers were not loaded, and its CLAUDE.md may not be"
+      : ""
+  }${tell && noServers ? "; nor were " : ""}${
+    noServers
+      ? `your own MCP servers${tell ? "" : " were not loaded"}, as Claude Code cannot leave out only the project's`
+      : ""
   }. To trust it, run on this computer and open the session again: devpit-node config set trusted-folders.add ${shellQuote(folder)} — Claude Code, opened here by you, no longer asks about this folder.`;
