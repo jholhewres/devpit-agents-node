@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.11
+
+- A session in a new folder no longer stops at Claude Code's "Trust this
+  folder?" question: the node answers it for a folder you allowed, as it did
+  with the earlier wording. Every other startup menu is still yours to answer.
+- A task typed into a session as Claude Code was still starting could stay in its
+  input, not sent. The node now waits for the input, and presses Enter once more
+  only while the input holds exactly what it typed.
+- A live terminal opened on a menu redraws it in place.
+
 ## 0.3.10
 
 - NanoBot missions combine a single objective with a specialist's procedure,
