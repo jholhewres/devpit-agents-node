@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { postHook } from "../src/sessions/hook-client.ts";
+import { postBarred, postHook } from "../src/sessions/hook-client.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -39,6 +39,16 @@ const request = (input: Record<string, unknown>, extra: Record<string, unknown> 
     cwd: "/w",
     ...extra,
   });
+
+test("what the guard held back goes to the node as a tool, a rule and a decision", async () => {
+  received = [];
+  const barred = { tool: "Bash", rule: "command", decision: "ask" } as const;
+  await postBarred(env, barred);
+  expect(received).toEqual([{ path: "/hooks/s1/PreToolUse", body: barred }]);
+  // Started by hand, with no node to tell.
+  await postBarred({}, barred);
+  expect(received).toHaveLength(1);
+});
 
 describe("a session's PermissionRequest hook", () => {
   test("sends the node the tool, its folder, the fields it classifies by, and all of it to be read", async () => {

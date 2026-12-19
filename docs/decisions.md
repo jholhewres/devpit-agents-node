@@ -1788,3 +1788,21 @@ ADRs in `docs/adr/`. Newest last.
   status` asks the running node over `node.sock` what is wrong, since a full
   disk keeps `state.json` from being written too. A home whose path is too long
   for a socket has the log alone.
+
+- **2026-12-19 — A git read is unasked only where no repository program runs.**
+  `git status`, `log`, `show`, `diff`, `ls-files` and `rev-parse` run what a
+  repository's config names: an external diff, a textconv, a filter, a file
+  monitor, a signing program. So before one passes, the guard has git list the
+  config, with no monitor, and lets through only settings known to name no
+  program, an include's and a worktree's too; a setting it does not know asks.
+  It also asks for a `post-index-change` hook, which a plain `git status` runs,
+  and for the same in each submodule, up to 16. Git LFS's own filters pass as
+  Git LFS writes them. The operator's global config is theirs and is not looked
+  at. Supersedes "the guard leaves git reads to the CLI" (2026-12-11). The config
+  may still change between the check and the read. A git that comes to be asked
+  about is told as `other`, no longer as a read; the node itself runs no git for
+  that, so a slow repository cannot hold it.
+  What the guard asks about or denies is in the node's log: session, tool, rule
+  and decision, never what the call was given, once a minute for each kind and
+  32 kinds at most in that time. It is told over the session's own socket; with
+  no node listening, the call is decided all the same.

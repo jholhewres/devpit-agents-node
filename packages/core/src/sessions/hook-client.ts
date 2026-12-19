@@ -1,5 +1,6 @@
 import { isAbsolute, join } from "node:path";
 import { writePrivateFile } from "../files.ts";
+import type { Barred } from "./guard.ts";
 
 /** The fields of a tool call's input the node classifies a permission request by. */
 const REQUEST_FIELDS = ["command", "file_path", "notebook_path", "path", "pattern"];
@@ -59,17 +60,8 @@ export async function postHook(
   event: string,
   input: string,
 ): Promise<void> {
-  // The node's private socket: a hook never sends the token over TCP.
-  const socket = env.DEVPIT_NODE_SOCKET ?? "";
-  const id = env.DEVPIT_SESSION_ID ?? "";
-  const token = env.DEVPIT_SESSION_TOKEN ?? "";
-  if (
-    !isAbsolute(socket) ||
-    !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
-    !token ||
-    !/^[A-Za-z]{1,32}$/.test(event)
-  )
-    return;
+  const to = nodeOf(env);
+  if (!to || !/^[A-Za-z]{1,32}$/.test(event)) return;
   let body: Record<string, unknown> = {};
   try {
     const data = JSON.parse(input.slice(0, 1_000_000)) as Record<string, unknown>;
@@ -90,20 +82,46 @@ export async function postHook(
   } catch {
     body = {};
   }
+  if (await post(to, event, body, 5000)) return;
+  // A missed request is stale by the time a node reads it: its prompt reads as `other`.
+  if (event !== "PermissionRequest") await keepMissed(env.DEVPIT_SESSION_DIR, event, body);
+}
+
+/** Tells the node's log what the session's guard held back. The call waits for it a moment at most. */
+export async function postBarred(
+  env: Record<string, string | undefined>,
+  barred: Barred,
+): Promise<void> {
+  const to = nodeOf(env);
+  if (to) await post(to, "PreToolUse", barred, 1000);
+}
+
+type Node = { socket: string; id: string; token: string };
+
+/** The node a session's hooks tell, on its private socket: the token never goes over TCP. */
+function nodeOf(env: Record<string, string | undefined>): Node | undefined {
+  const socket = env.DEVPIT_NODE_SOCKET ?? "";
+  const id = env.DEVPIT_SESSION_ID ?? "";
+  const token = env.DEVPIT_SESSION_TOKEN ?? "";
+  return isAbsolute(socket) && /^[A-Za-z0-9_-]{1,128}$/.test(id) && token
+    ? { socket, id, token }
+    : undefined;
+}
+
+/** False when no node took it: it may be restarting, and the session goes on. */
+async function post({ socket, id, token }: Node, event: string, body: object, ms: number) {
   try {
     const response = await fetch(`http://localhost/hooks/${id}/${event}`, {
       unix: socket,
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(ms),
     });
-    if (response.ok) return;
+    return response.ok;
   } catch {
-    // The node may be restarting; the session goes on.
+    return false;
   }
-  // A missed request is stale by the time a node reads it: its prompt reads as `other`.
-  if (event !== "PermissionRequest") await keepMissed(env.DEVPIT_SESSION_DIR, event, body);
 }
 
 /** The last hook no node took, for the node that takes the session back after a restart. */

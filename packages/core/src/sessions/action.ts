@@ -163,9 +163,10 @@ export function classifyRequest(
   if (tool === BASH) {
     const command = input.command ?? "";
     let kind = commandKind(command);
-    if (kind === "other" && readsInside(command, cwd, folder)) kind = "read";
-    const inScope = argsInside(command, cwd, folder);
     const program = words(command)?.[0];
+    // A git that came to be asked about may run what its repository names.
+    if (kind === "other" && program !== "git" && readsInside(command, cwd, folder)) kind = "read";
+    const inScope = argsInside(command, cwd, folder);
     const told = tellCommand(command, mask);
     return {
       action: {
@@ -178,11 +179,7 @@ export function classifyRequest(
       },
       // Nobody answers for the operator what the operator was not shown.
       approvable:
-        kind === "read" &&
-        inScope &&
-        program !== "git" &&
-        told.text !== undefined &&
-        !showsSecret(command, cwd, folder),
+        kind === "read" && inScope && told.text !== undefined && !showsSecret(command, cwd, folder),
     };
   }
   const path = input.file_path ?? input.notebook_path ?? input.path ?? "";

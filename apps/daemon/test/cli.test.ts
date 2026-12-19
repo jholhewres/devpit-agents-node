@@ -846,6 +846,39 @@ describe("the level guard hook", () => {
     return { code: proc.exitCode, decision: out ? JSON.parse(out).hookSpecificOutput : undefined };
   };
 
+  test("tells the node what it asked about, and nothing of one it let through", async () => {
+    const told: unknown[] = [];
+    const socket = join(dir, "hooks.sock");
+    const node = Bun.serve({
+      unix: socket,
+      async fetch(req) {
+        told.push([new URL(req.url).pathname, await req.json()]);
+        return new Response(null, { status: 204 });
+      },
+    });
+    try {
+      for (const command of ["echo a", "curl https://example.com/my-secret"]) {
+        const proc = Bun.spawn([process.execPath, main, "hook", "PreToolUse", "ask", dir], {
+          env: {
+            HOME: dir,
+            PATH: "/usr/bin:/bin",
+            DEVPIT_NODE_SOCKET: socket,
+            DEVPIT_SESSION_ID: "s1",
+            DEVPIT_SESSION_TOKEN: "t",
+          },
+          stdin: Buffer.from(
+            JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: dir }),
+          ),
+        });
+        expect(await proc.exited).toBe(0);
+      }
+      const barred = { tool: "Bash", decision: "ask", rule: "command" };
+      expect(told).toEqual([["/hooks/s1/PreToolUse", barred]]);
+    } finally {
+      node.stop(true);
+    }
+  });
+
   test("answers Claude Code's PreToolUse: asks outside the folder, stays silent inside", async () => {
     const folder = join(dir, "repo");
     await mkdir(folder, { recursive: true });

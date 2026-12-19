@@ -81,7 +81,7 @@ import {
   worksBehind,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn } from "./closed.ts";
-import { GUARDED, guard } from "./guard.ts";
+import { GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import {
@@ -153,6 +153,9 @@ const JUST_TYPED_MS = 2 * MINUTE_MS;
 const FIND_MS = 3000;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
+/** One call the guard holds back is logged this often, and so many kinds of them in that time. */
+const BARRED_MS = MINUTE_MS;
+const MAX_BARRED = 32;
 /** Ids of typed messages a session remembers; the cloud sends again only the last ones. */
 const MAX_TAKEN = 200;
 /** Characters of them held for one that waits to start: a hundred of those may wait. */
@@ -369,6 +372,8 @@ type Live = {
   requests: PermissionRequests;
   /** When the open dialog was last seen on screen. */
   askSeenAt?: number;
+  /** What its guard held back of late, by tool and rule: when it was logged, and how often since. */
+  barred?: Map<string, { at: number; more: number }>;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { ask: OpenAsk; at: number };
   /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
@@ -1877,6 +1882,7 @@ export class Sessions {
   ): Promise<void> {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
+    if (event === "PreToolUse") return this.logBarred(s, body);
     this.log.debug("the CLI reported", {
       sessionId: s.start.sessionId,
       event,
@@ -1948,6 +1954,34 @@ export class Sessions {
         return;
       }
     }
+  }
+
+  /** Logs a call the session's guard asked about or denied: its tool and the rule, nothing it was given. */
+  private logBarred(s: Live, body: Record<string, unknown>): void {
+    const { tool, rule, decision } = body;
+    if (typeof tool !== "string" || typeof rule !== "string" || !/^[a-z_]{1,40}$/.test(rule))
+      return;
+    if (decision !== "ask" && decision !== "deny") return;
+    const now = Date.now();
+    s.barred ??= new Map();
+    const key = `${decision} ${rule} ${summary(tool)}`;
+    const before = s.barred.get(key);
+    if (before && now - before.at < BARRED_MS) {
+      before.more++;
+      return;
+    }
+    if (!before && s.barred.size >= MAX_BARRED) {
+      for (const [kind, { at }] of s.barred) if (now - at >= BARRED_MS) s.barred.delete(kind);
+      if (s.barred.size >= MAX_BARRED) return;
+    }
+    s.barred.set(key, { at: now, more: 0 });
+    this.log.info("the guard held a call back", {
+      sessionId: s.start.sessionId,
+      tool: summary(tool),
+      rule,
+      decision,
+      ...(before?.more ? { moreBefore: before.more } : {}),
+    });
   }
 
   /** Its turn ended: what waited is typed, one at a time, and with nothing left it is idle. */
@@ -2143,6 +2177,8 @@ export class Sessions {
           toolInput: request.input,
           cwd: request.cwd,
           connections: (s.start.connections ?? []).map((c) => c.name),
+          // It was asked about, so it may; the node does not wait for a git of its own.
+          mayRun: () => true,
         })
       : undefined;
     const call = callOf(request, {

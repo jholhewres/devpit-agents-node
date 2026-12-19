@@ -103,7 +103,7 @@ describe("what a permission request would let happen", () => {
     });
     // git reads the repository's config, which can name programs it runs (core.fsmonitor).
     expect(read(bash("git status"))).toMatchObject({
-      action: { kind: "read", inScope: true },
+      action: { kind: "other", inScope: true, summary: "git status" },
       approvable: false,
     });
   });

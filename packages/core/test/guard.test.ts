@@ -239,6 +239,9 @@ describe("the level guard", () => {
     await writeFile(join(own, "gitdir"), `${join(tree, ".git")}\n`);
     expect(read(tree, tree)).toBe("ask");
     await writeFile(join(own, "commondir"), "../..\n");
+    // Nor is one git itself cannot read.
+    expect(read(tree, tree)).toBe("ask");
+    await writeFile(join(own, "HEAD"), "ref: refs/heads/tree\n");
     expect(read(tree, tree)).toBeUndefined();
     await writeFile(join(own, "commondir"), "/elsewhere/.git\n");
     expect(read(tree, tree)).toBe("ask");

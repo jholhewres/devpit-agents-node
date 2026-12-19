@@ -1329,6 +1329,43 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await tmux.list()).toEqual([]);
   }, 30_000);
 
+  test("the log says what the guard held back, once a minute each, and nothing it was given", async () => {
+    cloud.send(start());
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    const { token } = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const tell = async (body: Record<string, unknown>) => {
+      const { status } = await fetch("http://localhost/hooks/s1/PreToolUse", {
+        unix: sessions.channel.path,
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(status).toBe(204);
+    };
+    const held = () => logged.filter((line) => line.includes("the guard held a call back"));
+    const bash = { tool: "Bash", rule: "command", decision: "ask", tool_input: "cat my-secret" };
+    for (let i = 0; i < 5; i++) await tell(bash);
+    expect(held()).toHaveLength(1);
+    expect(held()[0]).toEndWith('sessionId="s1" tool="Bash" rule="command" decision="ask"');
+    await tell({ tool: "Read", rule: "secret", decision: "deny" });
+    expect(held()).toHaveLength(2);
+    // Only what it knows how to say.
+    await tell({ tool: "Bash", rule: "cat /etc/passwd", decision: "ask" });
+    await tell({ tool: "Bash", rule: "command", decision: "my-secret" });
+    expect(held()).toHaveLength(2);
+    // However many tools a session makes up.
+    for (let i = 0; i < 60; i++) await tell({ ...bash, tool: `mcp__s__t${i}` });
+    expect(held().length).toBeLessThanOrEqual(32);
+    const now = spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    try {
+      await tell(bash);
+    } finally {
+      now.mockRestore();
+    }
+    expect(held().at(-1)).toContain("moreBefore=4");
+    expect(logged.join("\n")).not.toContain("my-secret");
+  }, 30_000);
+
   test("its guard reads in the allowed folders inside its agent's scope, as they are now", async () => {
     const [near, far] = [join(root, "near"), join(root, "far")];
     for (const folder of [near, far]) {

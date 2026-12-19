@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type { PermissionLevel } from "@devpit/protocol";
 import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
 import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
+import { mayRunPrograms } from "./git-programs.ts";
 import { above, asLevel, switched } from "./levels.ts";
 import { secretGlob, secretName, secretWithin } from "./secret-names.ts";
 
@@ -44,6 +45,8 @@ export type GuardInput = {
   cwd: string;
   /** The session's connections servers: the node itself holds their calls to an approval. */
   connections?: string[];
+  /** Whether git may run a program of the repository at this folder; by default git is asked. */
+  mayRun?: (root: string) => boolean;
 };
 
 const READS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
@@ -267,24 +270,24 @@ const told = (path: string) =>
     : "";
 
 /**
- * Whether the repository git would find from `cwd` is one a `.git` makes inside
- * `folder`, or a worktree there. In one that starts above it, git shows files
+ * The top of the repository git would find from `cwd`, when it is one a `.git`
+ * makes inside `folder`, or a worktree there. In one that starts above it, git shows files
  * of the rest; and git takes any folder that looks like one for a repository,
  * with the programs its `config` names, which a clone can bring. A `.git` that
  * git would pass over, or that leads to another repository, is none.
  */
-function repositoryInside(cwd: string, folder: string): boolean {
+function repositoryInside(cwd: string, folder: string): string | undefined {
   try {
     let at = tryCanonical(cwd);
     for (; at !== undefined && within(at, folder); at = dirname(at)) {
       const git = join(at, ".git");
       const kind = kindOf(git);
       if (kind === "folder")
-        return (
-          /^(?:ref: refs\/.+|[0-9a-f]{40,64})$/.test(told(join(git, "HEAD"))) &&
+        return /^(?:ref: refs\/.+|[0-9a-f]{40,64})$/.test(told(join(git, "HEAD"))) &&
           ["objects", "refs"].every((name) => kindOf(join(git, name)) === "folder") &&
           kindOf(join(git, "commondir")) === undefined
-        );
+          ? at
+          : undefined;
       if (kind) {
         // A worktree's is in its repository's `worktrees`, and names the `.git` it is of.
         const led = /^gitdir: (.+)$/.exec(told(git))?.[1];
@@ -292,14 +295,16 @@ function repositoryInside(cwd: string, folder: string): boolean {
         const common = own && /^(.+)\/worktrees\/[^/]+$/.exec(own)?.[1];
         const says = (name: string) =>
           own && told(join(own, name)) && tryCanonical(resolve(own, told(join(own, name))));
-        return common !== undefined && says("commondir") === common && says("gitdir") === git;
+        return common !== undefined && says("commondir") === common && says("gitdir") === git
+          ? at
+          : undefined;
       }
-      if (kindOf(join(at, "HEAD")) || at === dirname(at)) return false;
+      if (kindOf(join(at, "HEAD")) || at === dirname(at)) return undefined;
     }
   } catch {
     // Not to be read: git may still read it.
   }
-  return false;
+  return undefined;
 }
 
 /** The folder part of a glob pattern: its segments before the first one with a wildcard. */
@@ -502,7 +507,11 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   }
   if (EDITS.has(tool)) {
     if (level === "read-only")
-      return { decision: "deny", reason: "devpit Agents: this agent's level is read-only." };
+      return {
+        decision: "deny",
+        rule: "edit",
+        reason: "devpit Agents: this agent's level is read-only.",
+      };
     if (level === "ask")
       return {
         decision: "ask",
@@ -515,6 +524,15 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   if (tool === "Bash") {
     const command = text("command") ?? "";
     const here = readsInside(command, cwd, folder);
+    // Git runs what its repository names, which the command does not say.
+    const repository = here && words(command)?.[0] === "git" && repositoryInside(cwd, folder);
+    if (repository && (input.mayRun ?? mayRunPrograms)(repository))
+      return {
+        decision: "ask",
+        rule: "command",
+        reason:
+          "devpit Agents: git may run a program that this repository's settings name, so the agent's level asks.",
+      };
     if (!here && !readsInside(command, cwd, folders))
       return {
         decision: "ask",
@@ -535,7 +553,7 @@ export function guard(input: GuardInput): GuardDecision | undefined {
 }
 
 /** A tool's name for a reason line: short, with no control character. */
-const summary = (tool: string) => tool.replace(/[^\w.:-]/g, "").slice(0, 64) || "this";
+export const summary = (tool: string) => tool.replace(/[^\w.:-]/g, "").slice(0, 64) || "this";
 
 /** What the node keeps for a session's guard, in a file of its own. */
 type Kept = {
@@ -591,6 +609,20 @@ export function guardHook(
   stdin: string,
   rest: string[] = [],
 ): { hookSpecificOutput: Record<string, string> } | undefined {
+  return guardCall(level, folder, stdin, rest)?.answer;
+}
+
+/** What the guard held back, for the node's log: never what the call was given. */
+export type Barred = { tool: string; decision: "ask" | "deny"; rule: string };
+
+/** `guardHook`'s answer, with what the node is told of one it asks about or denies. */
+export function guardCall(
+  level: string,
+  folder: string,
+  stdin: string,
+  rest: string[] = [],
+): { answer: { hookSpecificOutput: Record<string, string> }; barred?: Barred } | undefined {
+  let tool = "";
   let decided: GuardDecision | undefined;
   const file = /^--folders=(.+)$/s.exec(rest[0] ?? "")?.[1];
   const connections = file === undefined ? rest : rest.slice(1);
@@ -605,6 +637,7 @@ export function guardHook(
     const known = GUARDED.find((l) => l === level);
     const root = isAbsolute(folder) ? tryCanonical(folder) : undefined;
     if (!known || !root || typeof body.tool_name !== "string") throw new Error("unreadable");
+    tool = body.tool_name;
     const kept = file === undefined ? { folders: [] } : keptIn(file);
     decided = guard({
       level: levelOf(known, kept, body),
@@ -622,11 +655,15 @@ export function guardHook(
     decided = { decision: "ask", reason: "devpit Agents could not read this call, so it asks." };
   }
   if (!decided) return undefined;
+  const { decision, reason, rule = "unreadable" } = decided;
   return {
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: decided.decision,
-      permissionDecisionReason: decided.reason,
+    answer: {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: decision,
+        permissionDecisionReason: reason,
+      },
     },
+    ...(decision === "allow" ? {} : { barred: { tool: summary(tool), decision, rule } }),
   };
 }
