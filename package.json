@@ -14,7 +14,8 @@
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit -p .",
     "build": "bun run apps/daemon/scripts/build.ts",
-    "release": "bun run apps/daemon/scripts/release.ts"
+    "release": "bun run apps/daemon/scripts/release.ts",
+    "specialist": "bun run apps/daemon/scripts/specialist.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

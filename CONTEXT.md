@@ -33,6 +33,7 @@ docs; the ones under "Avoid" mean the same thing and must not be used.
 | **Company** | A group of projects (the operator's employer or a client), with its own memories shared by its projects. |
 | **MCP profile** | A set of extra MCP servers attached to the account, an agent type, an agent or a session template. |
 | **Feature** | An optional capability switched on per account, agent or project, such as devflow. |
+| **Specialist** | A ready-made agent devpit makes, signs and maintains, that runs on the operator's computer (ADR-0012). The node runs only what devpit signed and the operator approved. |
 
 ## Avoid
 

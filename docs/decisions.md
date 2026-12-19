@@ -1990,3 +1990,13 @@ ADRs in `docs/adr/`. Newest last.
     The agents' memory was still listed as only here; the cloud has kept it since 0.3.4.
   - A failed pairing now says when the cloud could not be reached (`unreachable`),
     which was told as a refusal.
+
+- **2026-12-19 — Specialists are packages devpit signs (ADR-0012).**
+  The node checks a package with a public key of its own build, at install and at every
+  use, and the operator's click, signed by the cloud, is needed to install and to run.
+  - Nothing is announced to the cloud until a Specialist can run: today's cloud sees no
+    change.
+  - Going back needs no state of its own: a run names its version, and the last three
+    installed are kept.
+  - The signing key was made on the maintainer's computer with `bun run specialist key`,
+    which refuses a folder inside a repository and never prints the private half.

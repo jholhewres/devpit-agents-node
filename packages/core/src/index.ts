@@ -1,6 +1,7 @@
 export * from "./allowlist.ts";
 export * from "./alone.ts";
 export * from "./approvals.ts";
+export { canonical } from "./canonical.ts";
 export * from "./ceilings.ts";
 export * from "./claude/conversations.ts";
 export * from "./claude/mentions.ts";
@@ -61,6 +62,9 @@ export * from "./sessions/text.ts";
 export * from "./sessions/tmux.ts";
 export * from "./sessions/transcript.ts";
 export * from "./settings.ts";
+export * from "./specialists/admission.ts";
+export * from "./specialists/signed.ts";
+export * from "./specialists/store.ts";
 export * from "./state.ts";
 export * from "./supervisor.ts";
 export * from "./turns.ts";

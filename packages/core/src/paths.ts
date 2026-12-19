@@ -38,6 +38,8 @@ export type NodePaths = {
   approvalKeys: string;
   approvals: string;
   memory: string;
+  /** Signed Specialists, what they have installed and their reports. */
+  specialists: string;
   run: string;
   /** What the node runs, for the one after it should this one die. */
   owned: string;
@@ -91,6 +93,7 @@ export function nodePaths(home: string): NodePaths {
     approvalKeys: join(home, "approval-keys.json"),
     approvals: join(home, "approvals.json"),
     memory: join(home, "memory"),
+    specialists: join(home, "specialists"),
     run: join(home, "run"),
     owned: join(home, "run", "owned.json"),
   };

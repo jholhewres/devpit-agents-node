@@ -7,6 +7,7 @@ export * from "./messages.ts";
 export * from "./nanobots.ts";
 export * from "./pairing.ts";
 export * from "./placement.ts";
+export * from "./specialists.ts";
 export * from "./summaries.ts";
 export * from "./version.ts";
 export * from "./wire.ts";

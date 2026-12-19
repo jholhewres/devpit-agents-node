@@ -1,0 +1,150 @@
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type ApprovalKey,
+  type SignedSpecialistPackage,
+  type SignedSpecialistWithdrawals,
+  type SpecialistPackage,
+  specialistId,
+  specialistVersion,
+} from "@devpit/protocol";
+import { alone } from "../alone.ts";
+import { digestOf } from "../approvals.ts";
+import { readJson, writePrivateFile } from "../files.ts";
+import { readPackage, readWithdrawals, SPECIALIST_KEYS, SpecialistRefused } from "./signed.ts";
+
+/** Versions kept of each Specialist: the one in use and those to go back to. */
+const KEPT = 3;
+
+const newestFirst = (a: string, b: string): number => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) {
+    const d = (y?.[i] ?? 0) - (x?.[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+};
+
+/**
+ * The Specialists installed on this computer, each as devpit signed it, and the
+ * newest list of withdrawn versions seen. Both are checked again at every read.
+ */
+export class SpecialistStore {
+  private readonly packages: string;
+  private readonly listPath: string;
+
+  constructor(
+    dir: string,
+    /** Another one only in tests. */
+    private readonly keys: readonly ApprovalKey[] = SPECIALIST_KEYS,
+  ) {
+    this.packages = join(dir, "packages");
+    this.listPath = join(dir, "withdrawals.json");
+  }
+
+  /** The list held; undefined before the first. Throws when the file is not as devpit signed it. */
+  private async held(): Promise<SignedSpecialistWithdrawals["withdrawals"] | undefined> {
+    const data = await readJson(this.listPath);
+    return data === undefined ? undefined : readWithdrawals(this.keys, data).withdrawals;
+  }
+
+  /** Keeps a newer list and drops what it withdraws. False when this one or a newer is held. */
+  async withdraw(data: unknown): Promise<boolean> {
+    const signed = readWithdrawals(this.keys, data);
+    return alone(this.listPath, async () => {
+      const now = await this.held();
+      if (now && now.number >= signed.withdrawals.number) return false;
+      await writePrivateFile(this.listPath, `${JSON.stringify(signed)}\n`);
+      for (const { id, version } of signed.withdrawals.versions)
+        await rm(this.pathOf(id, version), { force: true });
+      return true;
+    });
+  }
+
+  private pathOf(id: string, version: string): string {
+    // Both become a path: nothing that did not pass its pattern does.
+    return join(this.packages, specialistId.parse(id), `${specialistVersion.parse(version)}.json`);
+  }
+
+  /** Refuses a withdrawn version, and one signed knowing of a list this node has not seen. */
+  private async standing(pkg: SpecialistPackage): Promise<void> {
+    const list = await this.held();
+    if (!list || list.number < pkg.withdrawals)
+      throw new SpecialistRefused(
+        "specialist_list_missing",
+        "This node has not received the list of withdrawn versions this one needs.",
+      );
+    if (list.versions.some((v) => v.id === pkg.id && v.version === pkg.version))
+      throw new SpecialistRefused(
+        "specialist_withdrawn",
+        `Version ${pkg.version} was withdrawn by devpit and does not run.`,
+      );
+  }
+
+  /** The package, once it is devpit's and not withdrawn; nothing is kept. */
+  async check(data: unknown): Promise<{ signed: SignedSpecialistPackage; digest: string }> {
+    const signed = readPackage(this.keys, data);
+    await this.standing(signed.package);
+    const digest = digestOf(signed.package);
+    const there = await readJson(this.pathOf(signed.package.id, signed.package.version));
+    if (there !== undefined && digestOf(readPackage(this.keys, there).package) !== digest)
+      throw new SpecialistRefused(
+        "specialist_changed",
+        "Another package with this same version is installed: a version never changes.",
+      );
+    return { signed, digest };
+  }
+
+  /** Keeps a package for use, and only the newest few beside it. */
+  async add(data: unknown): Promise<SpecialistPackage> {
+    const { signed } = await this.check(data);
+    const { id, version } = signed.package;
+    await writePrivateFile(this.pathOf(id, version), `${JSON.stringify(signed)}\n`);
+    const others = (await this.versions(id)).filter((v) => v !== version);
+    for (const old of others.slice(KEPT - 1)) await rm(this.pathOf(id, old), { force: true });
+    return signed.package;
+  }
+
+  private async versions(id: string): Promise<string[]> {
+    const files = await readdir(join(this.packages, id)).catch(() => []);
+    return files
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => f.slice(0, -".json".length))
+      .filter((v) => specialistVersion.safeParse(v).success)
+      .sort(newestFirst);
+  }
+
+  /** An installed version, checked again as it is on disk now. */
+  async get(id: string, version: string): Promise<SpecialistPackage> {
+    const data = await readJson(this.pathOf(id, version));
+    if (data === undefined) {
+      const list = await this.held();
+      if (list?.versions.some((v) => v.id === id && v.version === version))
+        throw new SpecialistRefused(
+          "specialist_withdrawn",
+          `Version ${version} was withdrawn by devpit and does not run.`,
+        );
+      throw new SpecialistRefused(
+        "specialist_missing",
+        `Version ${version} is not installed on this computer.`,
+      );
+    }
+    const { package: pkg } = readPackage(this.keys, data);
+    if (pkg.id !== id || pkg.version !== version)
+      throw new SpecialistRefused("specialist_invalid", "The file is another Specialist's.");
+    await this.standing(pkg);
+    return pkg;
+  }
+
+  /** What may run here now, newest first; what does not pass its checks is left out. */
+  async list(): Promise<SpecialistPackage[]> {
+    const found: SpecialistPackage[] = [];
+    const ids = await readdir(this.packages).catch(() => []);
+    for (const id of ids.filter((i) => specialistId.safeParse(i).success).sort())
+      for (const version of await this.versions(id)) {
+        const pkg = await this.get(id, version).catch(() => undefined);
+        if (pkg) found.push(pkg);
+      }
+    return found;
+  }
+}

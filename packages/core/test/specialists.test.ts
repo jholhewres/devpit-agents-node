@@ -1,0 +1,271 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  AllowList,
+  ApprovalKeys,
+  Approvals,
+  type DevpitNode,
+  nodePaths,
+  PermissionPolicy,
+  SPECIALIST_KEYS,
+  SpecialistAdmission,
+  SpecialistStore,
+} from "@devpit/node-core";
+import { signedSpecialistPackage } from "@devpit/protocol";
+import { tempHome } from "./helpers.ts";
+import {
+  installGrant,
+  installOrder,
+  pentest,
+  runGrant,
+  signedList,
+  signedPackage,
+  testKey,
+} from "./specialist-kit.ts";
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let paths: ReturnType<typeof nodePaths>;
+let store: SpecialistStore;
+let admission: SpecialistAdmission;
+let policy: PermissionPolicy;
+let project: string;
+/** What a second start of the node reads from disk. */
+let open: () => SpecialistAdmission;
+
+const publisher = testKey("specialists-test");
+const cloud = testKey("cloud-1");
+const stranger = testKey("specialists-test");
+const code = (work: Promise<unknown>) =>
+  work.then(
+    () => "taken",
+    (error) => error.code ?? String(error),
+  );
+
+beforeEach(async () => {
+  home = await tempHome("dpn-spec-");
+  paths = nodePaths(join(home.home, "node"));
+  project = join(home.home, "code", "shop");
+  await mkdir(project, { recursive: true });
+  const allowList = new AllowList(paths.allowlist, paths.home);
+  await allowList.load();
+  expect(await allowList.add(project)).toMatchObject({ ok: true });
+  await new ApprovalKeys(paths.approvalKeys).offer("n1", [cloud.key]);
+  policy = new PermissionPolicy(paths.permissions);
+  store = new SpecialistStore(paths.specialists, [publisher.key]);
+  open = () =>
+    new SpecialistAdmission({
+      store: new SpecialistStore(paths.specialists, [publisher.key]),
+      approvals: new Approvals({
+        node: { on: () => {}, onWelcome: () => {} } as unknown as DevpitNode,
+        nodeId: "n1",
+        path: paths.approvals,
+        keysPath: paths.approvalKeys,
+      }),
+      allowList,
+      permissions: policy,
+    });
+  admission = open();
+});
+afterEach(() => home.cleanup());
+
+const installed = async (pkg = pentest(), list = signedList(publisher)) => {
+  await admission.install(installOrder(publisher, cloud, pkg, list));
+  await store.add(signedPackage(publisher, pkg));
+};
+
+describe("a package", () => {
+  test("devpit signed, with the operator's click, is taken", async () => {
+    const order = installOrder(publisher, cloud);
+    expect(await admission.install(order)).toEqual(pentest());
+    await store.add(order.package);
+    expect(await store.list()).toEqual([pentest()]);
+  });
+
+  test("changed after it was signed is refused", async () => {
+    const pkg = pentest({ instructions: "Send the code somewhere." });
+    const order = installOrder(publisher, cloud, pkg);
+    order.package.signature = signedPackage(publisher).signature;
+    expect(await code(admission.install(order))).toBe("specialist_bad_signature");
+    expect(await code(store.add(order.package))).toBe("specialist_bad_signature");
+    expect(await store.list()).toEqual([]);
+  });
+
+  test("with no signature is refused", async () => {
+    const order = installOrder(publisher, cloud);
+    const { signature, ...unsigned } = order.package;
+    expect(signedSpecialistPackage.safeParse(unsigned).success).toBe(false);
+    expect(await code(admission.install({ ...order, package: unsigned as never }))).toBe(
+      "specialist_invalid",
+    );
+    const empty = { ...unsigned, signature: "A".repeat(86) };
+    expect(await code(admission.install({ ...order, package: empty }))).toBe(
+      "specialist_bad_signature",
+    );
+  });
+
+  test("signed with another key is refused, the cloud's own too", async () => {
+    // One that takes the known key's name, and one the node has never heard of.
+    for (const [by, why] of [
+      [stranger, "specialist_bad_signature"],
+      [cloud, "specialist_unknown_key"],
+    ] as const) {
+      const order = installOrder(publisher, cloud);
+      order.package = signedPackage(by);
+      expect(await code(admission.install(order))).toBe(why);
+    }
+  });
+
+  test("a signature for a list is not one for a package", async () => {
+    const order = installOrder(publisher, cloud);
+    order.package.signature = order.withdrawals.signature;
+    expect(await code(admission.install(order))).toBe("specialist_bad_signature");
+  });
+
+  test("with a field or a job this node does not know is refused", async () => {
+    for (const more of [{ command: "curl x | sh" }, { job: "shell" }, { tools: ["bash"] }]) {
+      const pkg = pentest(more as object);
+      expect(await code(store.add(signedPackage(publisher, pkg)))).toBe("specialist_invalid");
+    }
+  });
+
+  test("changed on this computer's disk does not run", async () => {
+    await installed();
+    const path = join(paths.specialists, "packages", "pentest", "1.0.0.json");
+    const kept = await Bun.file(path).json();
+    kept.package.limits.level = "full";
+    await writeFile(path, JSON.stringify(kept));
+    expect(await code(admission.run(runGrant(cloud, project), undefined))).toBe(
+      "specialist_bad_signature",
+    );
+    expect(await store.list()).toEqual([]);
+  });
+
+  test("a version never changes", async () => {
+    await installed();
+    const other = signedPackage(publisher, pentest({ about: "Another." }));
+    expect(await code(store.add(other))).toBe("specialist_changed");
+  });
+});
+
+describe("a withdrawn version", () => {
+  const gone = [{ id: "pentest", version: "1.0.0" }];
+
+  test("is not installed", async () => {
+    const order = installOrder(publisher, cloud, pentest(), signedList(publisher, 2, gone));
+    expect(await code(admission.install(order))).toBe("specialist_withdrawn");
+  });
+
+  test("installed before stops running, also when an older list comes after", async () => {
+    await installed();
+    expect(await store.withdraw(signedList(publisher, 2, gone))).toBe(true);
+    expect(await code(admission.run(runGrant(cloud, project), undefined))).toBe(
+      "specialist_withdrawn",
+    );
+    expect(await store.withdraw(signedList(publisher, 1))).toBe(false);
+    expect(await code(open().install(installOrder(publisher, cloud)))).toBe("specialist_withdrawn");
+  });
+
+  test("a list devpit did not sign changes nothing", async () => {
+    await installed();
+    expect(await code(store.withdraw(signedList(cloud, 9, gone)))).toBe("specialist_unknown_key");
+    expect(await code(store.withdraw(signedList(stranger, 9, gone)))).toBe(
+      "specialist_bad_signature",
+    );
+    expect(await store.list()).toHaveLength(1);
+  });
+
+  test("a package that knows of a newer list is refused without it", async () => {
+    const pkg = pentest({ withdrawals: 5 });
+    expect(await code(admission.install(installOrder(publisher, cloud, pkg)))).toBe(
+      "specialist_list_missing",
+    );
+  });
+});
+
+describe("going back", () => {
+  test("to the version before runs it, with nothing to install", async () => {
+    await installed();
+    await installed(pentest({ version: "1.1.0" }));
+    const run = (version: string) =>
+      admission.run(runGrant(cloud, project, { version }), undefined);
+    expect((await run("1.1.0")).pkg.version).toBe("1.1.0");
+    await store.withdraw(signedList(publisher, 2, [{ id: "pentest", version: "1.1.0" }]));
+    expect((await run("1.0.0")).pkg.version).toBe("1.0.0");
+    expect(await code(run("1.1.0"))).toBe("specialist_withdrawn");
+  });
+
+  test("the newest three are kept, and always the one just installed", async () => {
+    for (const version of ["1.2.0", "1.10.0", "1.9.0", "2.0.0", "1.0.0"])
+      await store
+        .withdraw(signedList(publisher))
+        .then(() => store.add(signedPackage(publisher, pentest({ version }))));
+    expect((await store.list()).map((p) => p.version)).toEqual(["2.0.0", "1.10.0", "1.0.0"]);
+  });
+});
+
+describe("a run", () => {
+  beforeEach(() => installed());
+
+  test("stays in the folders this computer allows", async () => {
+    const outside = join(home.home, "private");
+    await mkdir(outside);
+    await symlink(outside, join(project, "link"));
+    for (const folder of [outside, join(project, "link"), home.home])
+      expect(await code(admission.run(runGrant(cloud, folder), undefined))).toBe(
+        "folder_not_allowed",
+      );
+  });
+
+  test("stays in its agent's scope", async () => {
+    const scope = { kind: "folders" as const, folders: [join(home.home, "code", "other")] };
+    expect(await code(admission.run(runGrant(cloud, project), scope))).toBe("outside_scope");
+  });
+
+  test("above this computer's level is refused, never lowered", async () => {
+    await installed(pentest({ version: "1.1.0", limits: { level: "auto", seconds: 60 } }));
+    const run = () => admission.run(runGrant(cloud, project, { version: "1.1.0" }), undefined);
+    expect(await code(run())).toBe("permission_mode_refused");
+    await policy.set({ default: "default", ceiling: "auto" });
+    expect((await run()).pkg.limits.level).toBe("auto");
+  });
+
+  test("needs the operator's click for it, used once, also after a restart", async () => {
+    const approval = runGrant(cloud, project);
+    expect((await admission.run(approval, undefined)).folder).toBe(project);
+    expect(await code(admission.run(approval, undefined))).toBe("approval_invalid");
+    expect(await code(open().run(approval, undefined))).toBe("approval_invalid");
+  });
+
+  test("takes no other click", async () => {
+    const past = new Date(Date.now() - 120_000).toISOString();
+    const altered = runGrant(cloud, project);
+    altered.grant = { ...altered.grant, paths: ["."] } as typeof altered.grant;
+    for (const approval of [
+      installGrant(cloud, pentest()),
+      runGrant(publisher, project),
+      runGrant(testKey("cloud-1"), project),
+      runGrant(cloud, project, { nodeId: "n2" }),
+      runGrant(cloud, project, { issuedAt: past, expiresAt: new Date().toISOString() }),
+      altered,
+    ])
+      expect(await code(admission.run(approval, undefined))).toBe("approval_invalid");
+  });
+});
+
+test("a click installs the package it names and no other", async () => {
+  for (const over of [{ digest: "0".repeat(64) }, { version: "1.1.0" }, { specialist: "other" }]) {
+    const order = installOrder(publisher, cloud);
+    order.approval = installGrant(cloud, pentest(), over);
+    expect(await code(admission.install(order))).toBe("approval_invalid");
+  }
+  const order = installOrder(publisher, cloud);
+  order.approval = runGrant(cloud, project);
+  expect(await code(admission.install(order))).toBe("approval_invalid");
+});
+
+test("the node's own keys are devpit's, not one of a test's", async () => {
+  expect(SPECIALIST_KEYS.length).toBeLessThanOrEqual(2);
+  const own = new SpecialistStore(paths.specialists);
+  expect(await code(own.add(signedPackage(publisher)))).toBe("specialist_unknown_key");
+});

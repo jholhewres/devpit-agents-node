@@ -11,9 +11,10 @@ import {
   CONNECTIONS_NAME,
   canonicalJson,
   entityId,
-  type NanobotOperationGrant,
   type NanobotStart,
   PROTOCOL_MAJOR,
+  type SignedSpecialistGrant,
+  SPECIALIST_GRANT_MS,
 } from "@devpit/protocol";
 import { z } from "zod";
 import { alone } from "./alone.ts";
@@ -104,16 +105,12 @@ export class ApprovalKeys {
   }
 }
 
-/** Whether `signature` over the grant is that public key's. */
-function signedBy(
-  publicKey: string,
-  grant: ApprovalGrant | NanobotOperationGrant,
-  signature: string,
-): boolean {
+/** Whether `signature` over `what`, which says its own `kind`, is that public key's. */
+export function signedBy(publicKey: string, what: { kind: string }, signature: string): boolean {
   try {
     return verify(
       null,
-      Buffer.from(canonicalJson(grant), "utf8"),
+      Buffer.from(canonicalJson(what), "utf8"),
       createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: publicKey }, format: "jwk" }),
       Buffer.from(signature, "base64url"),
     );
@@ -294,6 +291,30 @@ export class Approvals {
       const { held, spent } = await this.read();
       if (Object.hasOwn(spent, id) || Object.keys(spent).length >= MAX_SPENT) return false;
       await this.save({ held, spent: { ...spent, [id]: now + 75 * 60_000 } });
+      return true;
+    });
+  }
+
+  /** Uses the operator's click for a Specialist, once and on disk; false when it is not good here. */
+  claimSpecialist({ grant, keyId, signature }: SignedSpecialistGrant): Promise<boolean> {
+    return this.next(async () => {
+      const key = (await this.trusted()).find((k) => k.id === keyId);
+      if (
+        !key ||
+        grant.nodeId !== this.options.nodeId ||
+        !signedBy(key.publicKey, grant, signature)
+      )
+        return false;
+      const now = Date.now();
+      const issued = Date.parse(grant.issuedAt);
+      const expires = Date.parse(grant.expiresAt);
+      if (!(issued <= now + SKEW_MS && now < expires && expires - issued <= SPECIALIST_GRANT_MS))
+        return false;
+      // ":" cannot occur in another grant's id.
+      const id = `specialist:${grant.id}`;
+      const { held, spent } = await this.read();
+      if (Object.hasOwn(spent, id) || Object.keys(spent).length >= MAX_SPENT) return false;
+      await this.save({ held, spent: { ...spent, [id]: expires } });
       return true;
     });
   }
