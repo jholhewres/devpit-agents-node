@@ -73,6 +73,7 @@ import {
   type CloseOptions,
   closeSurely,
   inputAtRest,
+  inputShows,
   keepRoot,
   paneRoot,
   RECORD,
@@ -100,7 +101,24 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const isSessionId = (name: string): boolean => ID.test(name);
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
-const TRUST_PROMPT = /trust the files in this folder|one you trust|Do you trust/i;
+const TRUST_PROMPT =
+  /trust the files in this folder|one you trust|Do you trust|^\s*Trust this folder\?\s*$/im;
+/** The two options of the folder trust menu, alone on their lines, and the one selected. */
+const TRUST_YES = /^\s*(\u276f)?\s*(?:\d\.\s*)?Yes, I trust this folder\s*$/;
+const TRUST_NO = /^\s*(\u276f)?\s*(?:\d\.\s*)?No, exit\s*$/;
+/** The key that brings the folder trust menu to its Yes, or confirms it there; undefined for any other screen. */
+function trustKey(screen: string[]): "Enter" | "Up" | "Down" | undefined {
+  if (!TRUST_PROMPT.test(screen.join("\n"))) return undefined;
+  const yes = screen.findLastIndex((line) => TRUST_YES.test(line));
+  const no = screen.findLastIndex((line) => TRUST_NO.test(line));
+  if (yes < 0 || no < 0) return undefined;
+  const on = (at: number, option: RegExp) => option.exec(screen[at] ?? "")?.[1] !== undefined;
+  if (on(yes, TRUST_YES) === on(no, TRUST_NO)) return undefined;
+  if (on(yes, TRUST_YES)) return "Enter";
+  return yes > no ? "Down" : "Up";
+}
+/** How long the CLI gets to draw its input once a startup menu is gone. */
+const INPUT_MS = 10_000;
 /** A Claude Code select menu: Enter would choose its highlighted option. */
 const MENU = /enter to confirm/i;
 /** Whether a screen shows a choice, whose footer is the last there is: any Enter would make it. */
@@ -269,6 +287,8 @@ type Live = {
   promptedAt?: number;
   /** Whether the CLI said it took the last one typed; not known of one typed under another node. */
   submitted?: boolean;
+  /** That text as it was typed, until its Enter was sent a second time. */
+  typed?: string | undefined;
   /** When the web last pressed what may stop a turn: Esc, Ctrl-C, or anything at a prompt. */
   pressedAt?: number;
   /** When a prompt was last answered No from the web, and by whom. */
@@ -320,6 +340,8 @@ type Live = {
   askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
   menuSince?: number;
+  /** When a startup menu was last seen. */
+  menuAt?: number;
 };
 
 export type SessionsOptions = {
@@ -1414,9 +1436,11 @@ export class Sessions {
    */
   private async briefWhenReady(s: Live): Promise<void> {
     if (s.briefed || s.ending || this.detached) return;
-    const screen = (await this.options.tmux.screen(s.name)).join("\n");
+    const lines = await this.options.tmux.screen(s.name);
+    const screen = lines.join("\n");
     if (TRUST_PROMPT.test(screen) || MENU.test(screen)) {
-      if (!TRUST_PROMPT.test(screen)) {
+      s.menuAt = Date.now();
+      if (!trustKey(lines)) {
         s.menuSince ??= Date.now();
         // The cloud shows why the session does not start: the operator answers in the terminal.
         if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
@@ -1432,6 +1456,15 @@ export class Sessions {
       this.clock.after(open < MINUTE_MS ? 1000 : 5000, () =>
         this.briefWhenReady(s).catch(() => {}),
       );
+      return;
+    }
+    // Typed before the CLI has drawn its input, the text gets there and its Enter is lost.
+    if (
+      s.menuAt !== undefined &&
+      Date.now() - s.menuAt < INPUT_MS &&
+      inputAtRest(lines) === undefined
+    ) {
+      this.clock.after(250, () => this.briefWhenReady(s).catch(() => {}));
       return;
     }
     await this.deliverBrief(s);
@@ -1457,6 +1490,7 @@ export class Sessions {
     s.unsent = true;
     s.promptedAt = Date.now();
     s.submitted = false;
+    s.typed = undefined;
     if (s.state !== "busy") this.state(s, "busy", "message_typed");
     else this.save(s);
     // One that failed does not keep the next ones from being typed.
@@ -1492,7 +1526,8 @@ export class Sessions {
           sessionId: s.start.sessionId,
           length: text.length,
         });
-        await this.options.tmux.paste(s.name, withoutMentions(text));
+        const typed = withoutMentions(text);
+        await this.options.tmux.paste(s.name, typed);
         await Bun.sleep(150);
         const after = await this.options.tmux.screen(s.name);
         if (!after.length) throw new TmuxSilent(false);
@@ -1505,6 +1540,7 @@ export class Sessions {
           return;
         }
         await this.press(s, "Enter");
+        if (!s.submitted) s.typed = typed;
         s.heldSaid = false;
         s.unsent = s.untyped.length > 0;
         this.save(s);
@@ -1583,6 +1619,7 @@ export class Sessions {
       case "UserPromptSubmit":
         s.promptedAt = Date.now();
         s.submitted = true;
+        s.typed = undefined;
         s.takenBack = undefined;
         s.background = 0;
         s.ask = undefined;
@@ -1677,6 +1714,7 @@ export class Sessions {
       noted: noted !== undefined && noted > prompted,
       pressed: pressed > prompted,
     });
+    if (Math.max(pressed, s.keyAt ?? 0) <= prompted && this.sendAgain(s, screen)) return;
     let at: number | undefined;
     if (noted !== undefined && noted > prompted) at = noted;
     else if (input && pressed > prompted) {
@@ -1701,6 +1739,24 @@ export class Sessions {
       worksBehind(screen) ? 1 : 0,
       at === undefined ? "at_rest" : "interrupted",
     );
+  }
+
+  /**
+   * Presses Enter once more for a text the node typed whose Enter was lost:
+   * only once, and only while the input shows that text and nothing else.
+   */
+  private sendAgain(s: Live, screen: string[]): boolean {
+    if (s.typed === undefined || !inputShows(screen, s.typed)) return false;
+    s.typed = undefined;
+    // Looked at again even if the screen does not change.
+    s.stillAt = undefined;
+    this.log.info("a message was still in the session's input; its Enter is sent again", {
+      sessionId: s.start.sessionId,
+    });
+    s.typing = this.press(s, "Enter").catch((error: Error) =>
+      this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message }),
+    );
+    return true;
   }
 
   /**
@@ -2450,16 +2506,17 @@ export class Sessions {
   /** Answers the CLI's trust menu: the operator allowed this folder on the node. */
   private async trustFolder(s: Live): Promise<void> {
     const screen = await this.options.tmux.screen(s.name);
-    if (s.ending || !TRUST_PROMPT.test(screen.join("\n"))) return;
     // Its menu starts on "No, exit": confirm only once the selection is on "Yes".
-    const selected = screen.findLast((line) => line.includes("\u276f"));
-    const yes = selected !== undefined && /\byes\b/i.test(selected) && /trust/i.test(selected);
-    if (yes)
+    const key = trustKey(screen);
+    if (s.ending || !key) return;
+    if (key === "Enter") {
+      s.menuAt = Date.now();
       this.log.info("answered the folder trust menu for an allowed folder", {
         sessionId: s.start.sessionId,
         folder: s.start.folder,
       });
-    await this.press(s, yes ? "Enter" : "Down");
+    }
+    await this.press(s, key);
   }
 
   /** Ends a session once; its CLI and all it started are gone when this settles. */

@@ -685,11 +685,47 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
 
   test("a message that did not go in is said to wait at the prompt", async () => {
     await open();
-    send("please-lose");
+    const keys = spyOn(tmux, "keys");
+    send("please-lose-always");
     await until(() => lastState() === "waiting", 10_000);
     expect(states().at(-1)?.question).toContain("did not go in");
-    expect((await tmux.screen("dp-s1")).join("\n")).toContain("❯ please-lose");
+    expect((await tmux.screen("dp-s1")).join("\n")).toContain("❯ please-lose-always");
+    // Its own, and once more.
+    expect(keys.mock.calls).toEqual([
+      ["dp-s1", "Enter"],
+      ["dp-s1", "Enter"],
+    ]);
+    keys.mockRestore();
   }, 30_000);
+
+  test("a message whose Enter was lost is sent again while the input holds just that", async () => {
+    await open();
+    send(`please-lose ${"a long line of words ".repeat(14)}\n\n  indented`);
+    await shows("  indented>>");
+    expect(states().map((m) => m.state)).not.toContain("waiting");
+  }, 30_000);
+
+  test.each([
+    ["added to", "-l", " x"],
+    ["cleared", "C-c", ""],
+  ])(
+    "abuse case: an input its person %s is never sent by the node",
+    async (_, key, text) => {
+      await open();
+      send("please-lose");
+      await eventually(
+        async () => (await tmux.screen("dp-s1")).some((line) => line.startsWith("────")),
+        5000,
+      );
+      await tmux.keys("dp-s1", ...(text ? [key, text] : [key]));
+      const keys = spyOn(tmux, "keys");
+      await sleep(3000);
+      expect(keys.mock.calls).toEqual([]);
+      expect((await tmux.screen("dp-s1")).join("\n")).not.toContain("GOT<<please-lose");
+      keys.mockRestore();
+    },
+    30_000,
+  );
 
   test("after each welcome every open session says how it stands", async () => {
     await open();

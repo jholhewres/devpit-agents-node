@@ -44,6 +44,32 @@ export function inputAtRest(screen: string[]): string | undefined {
   return INPUT.exec(screen[at] ?? "")?.[1] ?? "";
 }
 
+/**
+ * Whether the CLI's input, at rest in its box, shows exactly `text`: line by
+ * line, broken only where the CLI breaks a line too long for its box. Anything
+ * it shows otherwise, as a long paste it folds, does not count. The Enter that
+ * came before the CLI read its keys one by one is there as one newline at the end.
+ */
+export function inputShows(screen: string[], text: string): boolean {
+  if (!text.trim() || inputAtRest(screen) === undefined) return false;
+  const at = screen.findLastIndex((l, i) => INPUT.test(l) && RULE.test(screen[i - 1] ?? ""));
+  const end = screen.findIndex((l, i) => i > at && RULE.test(l));
+  let rest = text.trimEnd();
+  const rows = screen.slice(at, end);
+  if (rows.length > 1 && !rows.at(-1)?.trim()) rows.pop();
+  for (const [i, row] of rows.entries()) {
+    // Under the prompt sign and its space, each line starts two columns in.
+    if (!(i ? /^(?:\s{2}|\s*$)/ : /^[❯›>](?:\s|$)/u).test(row)) return false;
+    const shown = row.slice(2).trimEnd();
+    if (!rest.startsWith(shown)) return false;
+    const after = rest.slice(shown.length);
+    const line = /^[^\S\n]*\n/.exec(after);
+    if (!shown && !line) return false;
+    rest = line ? after.slice(line[0].length) : after.replace(/^ +/, "");
+  }
+  return !rest;
+}
+
 /** Whether the CLI says, below its input, that something of its own still runs: a command or a subagent. */
 export function worksBehind(screen: string[]): boolean {
   const below = screen.slice(screen.findLastIndex((l) => INPUT.test(l)) + 1);

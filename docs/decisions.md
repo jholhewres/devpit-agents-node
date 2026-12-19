@@ -1747,3 +1747,19 @@ ADRs in `docs/adr/`. Newest last.
   registry was left out: it needs an account and a token to publish, and the
   releases are public already. 0.3.10 was published before this and got the file
   afterwards, packed from its own tag, so its `SHA256SUMS` does not list it.
+
+- **2026-12-18 — The brief waits for the CLI's input, and a lost Enter is sent once more.**
+  Claude Code 2.1.353 words its trust menu "Trust this folder?" and may put the
+  selection back on "No, exit" once: the node reads both options, alone on their
+  lines, and confirms only on "Yes, I trust this folder". A text pasted before
+  the CLI has drawn its input lands there and its Enter becomes a newline. After
+  a startup menu the node waits for the input, at most 10 s; and when a text it
+  typed still stands there, the node presses Enter once more, only if the input
+  shows exactly that text and nobody typed since. A long paste the CLI folds
+  cannot be compared, so it stays with the operator.
+
+- **2026-12-18 — A terminal stream begins where the pane's cursor is.**
+  Claude Code redraws from the cursor up, so the snapshot now has every row of
+  the screen and leaves the cursor where the pane has it. One tmux command
+  pipes the pane and captures it: output is in the stream or in the snapshot,
+  never in both. Supersedes "sent twice rather than lost" (2026-12-11).

@@ -252,6 +252,36 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(cloud.messages("session.ended")).toEqual([]);
   }, 30_000);
 
+  test("the trust menu as Claude Code 2.1.353 words it is answered Yes, though it goes back to No once", async () => {
+    sessionEnv.FAKE_TRUST = "2.1.353";
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    expect(await screen("dp-s1")).toContain("GOT<<");
+    expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+    expect(cloud.messages("session.ended")).toEqual([]);
+  }, 30_000);
+
+  test.each([
+    ["the operator answers", { FAKE_MENU: "1" }],
+    ["the node answers", { FAKE_TRUST: "2.1.353" }],
+  ])(
+    "after a menu %s, the brief waits for the CLI's input and goes in at once",
+    async (_, menu) => {
+      Object.assign(sessionEnv, menu, { FAKE_PROMPT: "1", FAKE_LATE_INPUT: "2500" });
+      const keys = spyOn(tmux, "keys");
+      cloud.send(start({ brief: "late-brief" }));
+      if ("FAKE_MENU" in menu) {
+        await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+        await tmux.keys("dp-s1", "Enter");
+      }
+      await eventually(async () => (await screen("dp-s1")).includes("late-brief>>"), 15_000);
+      // The menu's, and one for the brief.
+      expect(keys.mock.calls.filter(([, key]) => key === "Enter")).toHaveLength(2);
+      keys.mockRestore();
+    },
+    40_000,
+  );
+
   test("a folder outside the allow-list is refused and no tmux session is created", async () => {
     cloud.send(start({ folder: join(root, "outside") }));
     const refused = await cloud.waitFor("error", (m) => m.re === "req1");
