@@ -12,9 +12,12 @@ import {
   PROTOCOL_MAJOR,
   TURN_KEEP,
   TURN_KEPT_SEC,
+  TURN_WITHDRAW,
   type TurnDone,
   type TurnEvent,
   type TurnStart,
+  type TurnWithdraw,
+  type TurnWithdrawn,
   type WorkPriority,
 } from "@devpit/protocol";
 import type { Approvals } from "./approvals.ts";
@@ -215,6 +218,8 @@ type Running = {
   /** Its devpit MCP token, revoked the moment the turn is cancelled or lost. */
   token?: string;
   cancelled: boolean;
+  /** The cloud took it back before it started: each answer it is owed once the turn is gone. */
+  withdrawn?: (() => void)[];
   /** Taken out of the queue for what the operator asked of the same agent. */
   passed?: boolean;
   timedOut: boolean;
@@ -373,6 +378,8 @@ export class Turns {
       if (!this.images.keep(m))
         this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
     });
+    options.node.on("turn.withdraw", (m) => this.withdraw(m));
+    options.node.announce(TURN_WITHDRAW);
     options.node.count("turns", () => this.supervisor.count("turn"));
     options.node.holdTurns(() => [
       ...this.kept.unsure(this.unsureSince),
@@ -673,11 +680,16 @@ export class Turns {
     const work = await this.supervisor.place(ask);
     started = Date.now();
     // It may have waited: what it needs is looked for now.
-    if (!work || !engine.installed()) {
-      const { lost, cancelled, passed } = running;
+    if (!work || running.withdrawn || !engine.installed()) {
       await work?.close();
+      // Read only now: any of them may have come while that closed.
+      const { lost, cancelled, passed, withdrawn } = running;
       this.running.delete(turnId);
       if (lost) return;
+      if (withdrawn) {
+        for (const tell of withdrawn) tell();
+        return;
+      }
       if (cancelled) {
         this.done(turnId, "cancelled", started, by);
         return;
@@ -1341,7 +1353,7 @@ export class Turns {
       // Two CLIs resuming one CLI session at once would interleave its history.
       if (!same && !(agent.cliSessionId && other.resume === agent.cliSessionId)) continue;
       // Cancelled before it had a CLI, it only has its end left to say.
-      if (!other.work && (other.cancelled || other.lost)) continue;
+      if (!other.work && (other.cancelled || other.lost || other.withdrawn)) continue;
       const passes = priority === "operator" && other.priority !== "operator";
       if (!passes || !this.supervisor.leave("turn", turnId))
         return same ? "This agent is already in a turn." : "This CLI session is already in a turn.";
@@ -1369,6 +1381,27 @@ export class Turns {
     running.cancelled = true;
     this.supervisor.leave("turn", turnId);
     this.stop(running);
+  }
+
+  /** Takes back a turn that waits to start; one that has its place is left as it is. */
+  private withdraw({ turnId, id }: TurnWithdraw): void {
+    const tell = (status: TurnWithdrawn["status"]) =>
+      this.send({
+        v: PROTOCOL_MAJOR,
+        type: "turn.withdrawn",
+        ...(id ? { re: id } : {}),
+        turnId,
+        status,
+      });
+    const running = this.running.get(turnId);
+    if (!running || running.lost) tell("unknown");
+    // One cancelled before ends as cancelled.
+    else if (running.work || running.cancelled) tell("started");
+    else {
+      if (!running.withdrawn) this.log.info("a turn that waited is taken back", { turnId });
+      running.withdrawn = [...(running.withdrawn ?? []), () => void tell("withdrawn")];
+      this.supervisor.leave("turn", turnId);
+    }
   }
 
   /**

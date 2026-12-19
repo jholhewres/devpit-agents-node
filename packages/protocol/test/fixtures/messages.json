@@ -107,6 +107,12 @@
       "type": "person.left",
       "personId": "person1"
     },
+    "turn.withdraw": {
+      "v": 1,
+      "type": "turn.withdraw",
+      "id": "t3",
+      "turnId": "turn1"
+    },
     "tool.result": {
       "v": 1,
       "type": "tool.result",
@@ -577,6 +583,13 @@
           "request": "Fix the login bug"
         }
       }
+    },
+    "turn.withdrawn": {
+      "v": 1,
+      "type": "turn.withdrawn",
+      "re": "t3",
+      "turnId": "turn1",
+      "status": "withdrawn"
     },
     "turn.done": {
       "v": 1,
