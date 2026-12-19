@@ -2113,3 +2113,18 @@ ADRs in `docs/adr/`. Newest last.
   - What a project brings runs only where a person said so (`FolderTrust`). Its
     `answered` folders are those the node answered Claude Code's question for, its
     repository's too, since Claude Code may mark that one.
+
+- **Native Windows (card #35).**
+  - There is no tmux: each session has a process of its own, which holds its
+    terminal and outlives the node. The node reaches it through a file socket in
+    its private home, with a secret for each session. A named pipe was the first
+    choice, and Bun's server cannot listen on one.
+  - That process puts itself in a job object, so whatever the session started,
+    however detached, ends with it.
+  - The service is an entry of the account's own `Run` key, which needs no
+    administrator. It starts a process that keeps the node running.
+  - Hooks, the MCP proxy and the sessions' terminals run the version's own file
+    and not `current`: Windows changes a link in two steps, and a guard that
+    cannot start guards nothing.
+  - Nothing isolates commands there. The local page, `doctor` and the checks the
+    web shows say it.
