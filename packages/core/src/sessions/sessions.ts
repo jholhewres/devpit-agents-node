@@ -37,6 +37,7 @@ import {
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
 import {
+  answeredNotice,
   bringsServers,
   type FolderTrust,
   quietGit,
@@ -307,8 +308,10 @@ type Live = {
   untrusted?: { tell: boolean; noServers: boolean } | undefined;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
-  /** It is written down that the node answers it. */
-  trustNoted?: boolean;
+  /** It is written down that the node answers it, for this folder or its repository. */
+  trustNoted?: string;
+  /** What Claude Code may take as trusted since the node answered it. */
+  trustAnswered?: string;
   /** What its operator was last told of its project's settings. */
   accountTold?: string;
   start: SessionStart;
@@ -2098,11 +2101,18 @@ export class Sessions {
 
   /** What to tell in a session of its project's settings, once each time they change. */
   private async ignoredOf(s: Live): Promise<string | undefined> {
-    const left = s.untrusted;
-    if (!s.account && !left?.tell && !left?.noServers) return;
-    const told = s.account
-      ? await accountNotice(folderOf(s), this.accountsFor(s), s.account)
-      : left && untrustedNotice(folderOf(s), left);
+    const { untrusted: left, trustAnswered: marked } = s;
+    const folder = folderOf(s);
+    const account = s.account && (await accountNotice(folder, this.accountsFor(s), s.account));
+    const told =
+      [
+        account,
+        left && (left.tell || left.noServers) && untrustedNotice(folder, left),
+        // For a folder they listed or trust, only what goes past it is news.
+        marked && (left || marked !== folder) && answeredNotice(folder, marked),
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined;
     if (told === s.accountTold) return;
     if (told) s.accountTold = told;
     else delete s.accountTold;
@@ -3188,6 +3198,7 @@ export class Sessions {
       // It may have been answered meanwhile: an Enter now would be for what shows next.
       if (trustKey(await this.options.tmux.screen(s.name)) !== "Enter") return;
       s.menuAt = Date.now();
+      if (s.trustNoted) s.trustAnswered = s.trustNoted;
       this.log.info("answered the folder trust menu", {
         sessionId: s.start.sessionId,
         folder: s.start.folder,
@@ -3204,11 +3215,10 @@ export class Sessions {
       if (!theirs && !(trust && s.untrusted)) return false;
       if (!trust || s.trustNoted) return true;
       const named = s.login && s.login.profile !== DEFAULT_PROFILE;
-      await trust.answering(
+      s.trustNoted = await trust.answering(
         folder,
         named ? { CLAUDE_CONFIG_DIR: s.login?.configDir } : (this.options.env ?? process.env),
       );
-      s.trustNoted = true;
       return true;
     } catch (error) {
       this.log.warn("left the folder trust menu to the operator", {

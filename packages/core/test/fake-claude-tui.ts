@@ -420,6 +420,8 @@ process.stdin.on("data", (data) => {
     lines = lines.then(() => onLine(line));
   }
 });
+// A Mac's terminal drops what a line has past 1024 characters, unless the program reads it raw, as the real one does.
+if (process.platform === "darwin") Bun.spawnSync(["stty", "-icanon", "min", "1"], { stdin: "inherit" });
 process.stdout.write("\\x1b[?2004h");
 console.log("fake claude ready");
 if (prompting) {

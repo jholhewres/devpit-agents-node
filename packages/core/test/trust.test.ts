@@ -90,14 +90,15 @@ describe("where the node answered Claude Code's question", () => {
 
   test("abuse case: nor the one on its repository, unless a person had left it", async () => {
     await mkdir(join(app, ".git"));
-    await trust.answering(join(app, "src"), env);
+    // Told to the person, as Claude Code no longer asks in all of it.
+    expect(await trust.answering(join(app, "src"), env)).toBe(app);
     await marked(app);
     expect(await trust.has(app, env)).toBe(false);
 
     const api = join(home, "code", "api");
     await mkdir(join(api, ".git"), { recursive: true });
     await marked(api);
-    await trust.answering(join(api, "src"), env);
+    expect(await trust.answering(join(api, "src"), env)).toBe(join(api, "src"));
     expect(await trust.has(api, env)).toBe(true);
     expect(await trust.has(join(api, "src"), env)).toBe(false);
   });

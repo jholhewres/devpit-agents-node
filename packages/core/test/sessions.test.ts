@@ -1805,6 +1805,24 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await opened("s3")).toEqual({ sources: "user,project,local", strict: false });
   }, 60_000);
 
+  test("a listed folder inside a repository: its yes is written down for all of it, and said", async () => {
+    await mkdir(join(root, "work", ".git"), { recursive: true });
+    const repo = join(root, "work");
+    expect(work.startsWith(`${repo}/`)).toBe(true);
+    const trust = new FolderTrust(nodePaths(join(root, "node")).trustedFolders, root);
+    sessionEnv.FAKE_TRUST = "2.1.353 inside";
+    cloud.send(start());
+    await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+    const said = () => Bun.file(join(root, "claude.said")).text();
+    await eventually(async () => (await said()).includes(`whole repository as trusted (${repo})`));
+    // Claude Code marks the repository: nobody's word for another folder of it.
+    await Bun.write(
+      join(root, ".claude.json"),
+      JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } }),
+    );
+    expect(await trust.has(join(repo, "other"), { HOME: root })).toBe(false);
+  }, 40_000);
+
   test("abuse case: the trust menu is left to the person when the node cannot write down its answer", async () => {
     await node.allowList.remove(work);
     await node.allowList.setAutomatic(true);

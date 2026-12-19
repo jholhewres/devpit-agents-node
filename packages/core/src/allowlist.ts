@@ -75,8 +75,7 @@ export function closed(
   return (
     system.some(
       (name) => names[0]?.toLowerCase() === name.toLowerCase() || holds(join(home, name), real),
-    ) ||
-    [nodeHome, ...profiles].some((own) => holds(own, real) || holds(real, own))
+    ) || [nodeHome, ...profiles].some((own) => holds(own, real) || holds(real, own))
   );
 }
 

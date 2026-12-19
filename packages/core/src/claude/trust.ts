@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { alone } from "../alone.ts";
 import { identity } from "../allowlist.ts";
+import { alone } from "../alone.ts";
 import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -121,9 +121,10 @@ export class FolderTrust {
 
   /**
    * Writes down that the node is about to answer for `folder`. Claude Code may mark
-   * its repository instead: that counts too, unless it was marked already.
+   * its repository instead: that counts too, unless it was marked already. Tells the
+   * widest folder that may be marked now.
    */
-  async answering(folder: string, env: Env): Promise<void> {
+  async answering(folder: string, env: Env): Promise<string> {
     const { root, main } = await repositoryRoots(folder);
     const marked = await marks(env);
     const more = [root, main].filter((at) => !marked(at));
@@ -131,6 +132,7 @@ export class FolderTrust {
       ...kept,
       answered: [...new Set([...kept.answered, folder, ...more])],
     }));
+    return more.at(-1) ?? folder;
   }
 
   /** What is written here of it or of a folder that holds it, a person's word first; undefined when nothing is. */
@@ -198,4 +200,10 @@ export const untrustedNotice = (
     noServers
       ? `your own MCP servers${tell ? "" : " were not loaded"}, as Claude Code cannot leave out only the project's`
       : ""
-  }. To trust it, run on this computer and open the session again: devpit-node config set trusted-folders.add ${shellQuote(folder)} — Claude Code, opened here by you, no longer asks about this folder.`;
+  }. To trust it, run on this computer and open the session again: devpit-node config set trusted-folders.add ${shellQuote(folder)}`;
+
+/** What a session says once the node answered Claude Code's question: it holds for the person's own use of it. */
+export const answeredNotice = (folder: string, marked: string): string =>
+  marked === folder
+    ? `Claude Code now takes this folder as trusted: opened here by you, it no longer asks.`
+    : `Claude Code now takes the whole repository as trusted (${marked}), not only this folder: opened by you anywhere in it, it no longer asks.`;
