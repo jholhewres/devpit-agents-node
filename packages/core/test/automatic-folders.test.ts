@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, closed, scopedFolders, unaskedFolders } from "@devpit/node-core";
@@ -111,6 +112,19 @@ describe("abuse cases: what never opens by itself", () => {
     const list = await open();
     for (const name of ["appdata", "APPDATA/Local"])
       expect(list.check(join(home, name)).ok).toBe(false);
+  });
+
+  test("each of them in capitals", async () => {
+    const own = join(home, "tools", "node");
+    const profile = join(home, "accounts", "work");
+    for (const folder of [own, profile]) await mkdir(folder, { recursive: true, mode: 0o700 });
+    const list = new AllowList(file(), own, home, "darwin", () => [profile]);
+    await list.load();
+    const names = [".SSH", ".CONFIG/x", "code/.HID/app", "LIBRARY/Mail", "APPDATA"];
+    // Other folders, on a disk that tells `A` from `a`.
+    if (existsSync(join(home, "CODE"))) names.push("TOOLS", "TOOLS/NODE", "ACCOUNTS/WORK");
+    for (const name of names) expect(list.check(join(home, name)).ok, name).toBe(false);
+    expect(list.check(join(home, "CODE", "app")).ok).toBe(true);
   });
 
   test("the system's folder under another name of the same folder", async () => {

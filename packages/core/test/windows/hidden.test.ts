@@ -67,7 +67,9 @@ describe.if(windows)("abuse cases: a folder Windows hides with no dot in its nam
       "AppData/Local/app",
       "appdata",
       ".dot/app",
+      ".DOT/APP",
       "node",
+      "NODE",
       "repo/.git/worktrees",
       "work folder/network",
     ])
@@ -78,6 +80,10 @@ describe.if(windows)("abuse cases: a folder Windows hides with no dot in its nam
     // Listed, one that is hidden is open: somebody chose it.
     expect((await list.add(`${at.root}/hidden/app`)).ok).toBe(true);
     expect(open(`${at.root}/hidden/app`)).toBe(true);
+    // Taken off by another spelling, it is closed by each.
+    expect(await list.remove(`${at.root}/HIDDEN/APP`)).toBe(true);
+    for (const name of ["hidden/app", "HIDDEN/APP"])
+      expect(open(`${at.root}/${name}`), name).toBe(false);
     // A drive is no home: it opens nothing.
     writeFileSync(join(node, "other.json"), JSON.stringify({ folders: [], automatic: true }));
     const drive = new AllowList(join(node, "other.json"), node, "C:\\");
