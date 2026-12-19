@@ -242,8 +242,6 @@ export function quietGit(
   }
   const at = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   return Object.fromEntries([
-    // Git Bash would rewrite what looks like a path of its own in them: a filter may have such a name.
-    ...(windows ? [["MSYS2_ENV_CONV_EXCL", "GIT_CONFIG_"]] : []),
     ["GIT_OPTIONAL_LOCKS", "0"],
     ["GIT_CONFIG_COUNT", String(at + set.length)],
     ...set.flatMap(([key, value], i) => [

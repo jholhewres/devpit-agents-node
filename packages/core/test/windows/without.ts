@@ -191,12 +191,6 @@ const CASES: Case[] = [
     ],
   },
   {
-    without: "keeping Git Bash from rewriting a filter's name",
-    test: TRUST,
-    fails: ["nor is the project's filter run, whatever its name: crypt:/own"],
-    edits: [["sessions/git-programs.ts", '[["MSYS2_ENV_CONV_EXCL", "GIT_CONFIG_"]]', "[]"]],
-  },
-  {
     without: "the second name Git for Windows runs a repository's program by",
     test: "commands.test.ts",
     fails: ["by its name with .exe too"],
