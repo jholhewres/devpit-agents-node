@@ -526,6 +526,94 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
     }, 40_000);
 
+    test("an answer whose key was lost is not told as taken, and the prompt comes again with its command", async () => {
+      sessionEnv.FAKE_DROP_ENTER = "1";
+      cloud.send(start({ brief: "please-permission" }));
+      const { ask } = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask?.action?.summary === "echo step-1",
+        10_000,
+      );
+      if (!ask) throw new Error("no prompt");
+      cloud.send(answer(ask.id, "yes"));
+      const again = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask !== undefined && m.ask.id !== ask.id,
+        15_000,
+      );
+      expect(again.ask).toEqual({ ...ask, id: again.ask?.id as string });
+      const error = await cloud.waitFor("error", (m) => m.re === "a1", 1000);
+      expect(error.code).toBe("ask_closed");
+      expect(error.message).toContain("did not close");
+      expect(logged.some((line) => line.includes('"permission prompt answered"'))).toBe(false);
+      cloud.send(answer(again.ask?.id as string, "yes", "a2"));
+      await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
+      await until(() => logged.some((line) => line.includes("permission prompt answered")), 5000);
+      expect(cloud.messages("error").some((m) => m.re === "a2")).toBe(false);
+    }, 40_000);
+
+    test("abuse case: an answer to a prompt whose first key is only late sends no second Enter", async () => {
+      sessionEnv.FAKE_CHILDREN = "child";
+      cloud.send(start({ brief: "please-permission" }));
+      const { ask } = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask?.action?.summary === "echo step-1",
+        10_000,
+      );
+      if (!ask) throw new Error("no prompt");
+      const cli = Number((await Bun.file(join(root, "claude.pids")).text()).split("\n")[0]);
+      const keys = spyOn(tmux, "keys");
+      const enters = () => keys.mock.calls.filter((call) => call.flat().includes("Enter")).length;
+      process.kill(cli, "SIGSTOP");
+      try {
+        cloud.send(answer(ask.id, "yes"));
+        const again = await cloud.waitFor(
+          "session.state",
+          (m) => m.ask !== undefined && m.ask.id !== ask.id,
+          15_000,
+        );
+        cloud.send(answer(again.ask?.id as string, "yes", "a2"));
+        // Its first key goes out, and nothing moves.
+        await until(() => keys.mock.calls.flat(2).includes("Down"), 10_000);
+        expect(enters()).toBe(1);
+      } finally {
+        process.kill(cli, "SIGCONT");
+      }
+      await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
+      expect((await cloud.waitFor("error", (m) => m.re === "a2", 15_000)).code).toBe("ask_closed");
+      expect(enters()).toBe(1);
+      keys.mockRestore();
+      expect(cloud.messages("session.state").at(-1)?.state).not.toBe("waiting");
+    }, 60_000);
+
+    test("a prompt that comes back is not an agent's to approve", async () => {
+      answersAllowed = true;
+      sessionEnv.FAKE_DROP_ENTER = "1";
+      sessionEnv.FAKE_COMMAND = "ls";
+      cloud.send(start({ brief: "please-permission", chain: "assistant" }));
+      const { ask } = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask?.action?.summary === "ls",
+        10_000,
+      );
+      const byAgent = (askId: string, id: string): SessionAnswer => ({
+        ...answer(askId, "yes", id, "agent"),
+        onBehalfOf: { kind: "operator", id: "u1" },
+        basis: { kind: "rule", ref: "r1" },
+      });
+      cloud.send(byAgent(ask?.id as string, "a1"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a1", 15_000)).message).toContain(
+        "did not close",
+      );
+      const again = cloud.messages("session.state").findLast((m) => m.ask)?.ask;
+      expect(again?.id).not.toBe(ask?.id);
+      cloud.send(byAgent(again?.id as string, "a2"));
+      expect((await cloud.waitFor("error", (m) => m.re === "a2", 5000)).code).toBe(
+        "needs_operator",
+      );
+      expect(await chose().catch(() => "none")).toBe("none");
+    }, 40_000);
+
     test("a prompt drawn again at another size keeps its id and its command, and its answer is taken", async () => {
       const command = `echo ${"0123456789".repeat(15)} && echo done`;
       sessionEnv.FAKE_COMMAND = command;

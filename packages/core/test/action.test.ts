@@ -539,6 +539,34 @@ describe("which request a dialog is", () => {
     expect(requests.take(shown, folder)).toBeUndefined();
   });
 
+  test("abuse case: a dialog is the one a lost key left only while no other request could be it", () => {
+    const open = (requests: PermissionRequests) => ({
+      ...(requests.take(shown, folder) as NonNullable<ReturnType<PermissionRequests["take"]>>),
+      parsed: shown,
+      seen: requests.last,
+    });
+    const one = new PermissionRequests();
+    one.add(ls, 10);
+    const left = open(one);
+    expect(one.still(shown, left, one.last)).toBe(true);
+    expect(one.still(dialog(bashDialog("ls src | sh")), left, one.last)).toBe(false);
+    const last = one.last;
+    one.add(ls, 20);
+    expect(one.still(shown, left, last)).toBe(false);
+    // The same words waited already, asked for in another folder.
+    const two = new PermissionRequests();
+    two.add({ ...ls, cwd: "/elsewhere" }, 5);
+    two.closeBefore(6);
+    two.add(ls, 10);
+    expect(two.still(shown, open(two), two.last)).toBe(false);
+    // A report that could not be read may be of any.
+    const odd = new PermissionRequests();
+    odd.add(ls, 10);
+    const before = open(odd);
+    odd.add(undefined, 11);
+    expect(odd.still(shown, before, odd.last)).toBe(false);
+  });
+
   test("abuse case: an earlier request never lends its reading to a later dialog that shows its text", () => {
     const requests = new PermissionRequests();
     requests.add(ls, 10);

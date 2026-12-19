@@ -14,7 +14,7 @@ import { join } from "node:path";
  * redrawn from the cursor up as Claude Code does;
  * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
  * draws a permission dialog (FAKE_PERMISSION=edit for the edit one) whose
- * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed. `--help`
+ * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed; FAKE_DROP_ENTER is how many Enters it loses. `--help`
  * lists the permission modes, $FAKE_MODES (comma separated) when set.
  * With FAKE_PROMPT=1 it keeps an input line of its own as Claude Code does, where
  * `/exit` leaves ($FAKE_CLAUDE_LOG.left); FAKE_LATE_INPUT is for how many ms it has
@@ -154,6 +154,7 @@ async function menu() {
 if (process.env.FAKE_MENU === "1") await menu();
 let dialog = false;
 let prompts = 0;
+let dropped = Number(process.env.FAKE_DROP_ENTER ?? 0);
 /** A permission dialog as Claude Code 2.1 draws it; FAKE_PERMISSION=edit draws the edit one. */
 async function permission() {
   const edit = process.env.FAKE_PERMISSION === "edit";
@@ -196,11 +197,16 @@ async function permission() {
   let typed = "";
   process.stdout.on("resize", () => dialog && render());
   const chose = await new Promise((resolve) => {
+    let open = true;
+    // Keys that come together are taken one by one, in order.
     const on = (data) => {
-      const keys = String(data);
+      for (const keys of String(data).match(/\\x1b(?:\\[[0-9;]*[A-Za-z~]|O[A-Z])|[^\\x1b]|\\x1b/g) ?? []) if (open) press(keys);
+    };
+    const press = (keys) => {
       if (keys.includes("\\x1b[B") || keys.includes("\\x1bOB")) { at = Math.min(at + 1, options.length - 1); render(); }
       else if (keys.includes("\\x1b[A") || keys.includes("\\x1bOA")) { at = Math.max(at - 1, 0); render(); }
-      else if (keys.includes("\\r")) { process.stdin.off("data", on); resolve(at + 1); }
+      else if (keys.includes("\\r") && dropped > 0) dropped--;
+      else if (keys.includes("\\r")) { open = false; process.stdin.off("data", on); resolve(at + 1); }
       // Scrolled up, only the last line still says that it waits.
       else if (keys.includes("\\x1b[5~")) process.stdout.write("\\x1b[2J\\x1b[H the top of it\\n Waiting for your answer (ctrl+end) \\u2193\\n");
       else if (keys.includes("\\x1b[1;5F")) render();

@@ -1977,6 +1977,17 @@ ADRs in `docs/adr/`. Newest last.
     idle prompt, as it already was.
   - `task_stage`, the stages of a development flow, had no code here: it is not built.
 
+- **2026-12-19 — An answer counts once its prompt closes.**
+  The node pressed Enter and told the prompt as answered; a lost key left it on
+  screen, and it came back as another, without its command. Now the node looks for
+  up to 3 seconds, and one still there is told as not closed (`ask_closed`).
+  - It comes back with its command only when nothing was reported since Enter and no
+    other request of the turn could be it. Otherwise it is as before: the answer
+    counts, and what is read next is bound by its own report or by none.
+  - The key may be late, not lost. So only the operator approves one that came back,
+    and the node first moves the selection: Enter goes out once it has moved, never
+    behind another still on its way, which would answer the next prompt.
+
 - **2026-12-19 — The local page looks like devpit Agents and shows one subject at a time.**
   Not connected, connecting is the screen; connected, the computer's state comes first,
   then what agents may do, with the everyday settings on a second page and the rest

@@ -362,6 +362,8 @@ type Live = {
     unclear?: boolean;
     /** Since when what it tells is what it tells now. */
     toldAt: number;
+    /** It did not close at an answer before: that key may still be on its way to it. */
+    unclosed?: boolean;
   };
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
@@ -371,6 +373,8 @@ type Live = {
   barred?: Map<string, { at: number; more: number }>;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { ask: OpenAsk; at: number };
+  /** The prompt Enter was last pressed on with no sign that it closed, and the last request reported by then. */
+  pressed?: { ask: NonNullable<Live["ask"]>; last: number } | undefined;
   /** Reads in a row that found no dialog while `ask` was open: one miss may be a redraw. */
   askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
@@ -434,6 +438,8 @@ export type SessionsOptions = {
 const REPORT_MS = 2000;
 /** How long an answer waits for its dialog to be told apart, and then to take the keys. */
 const ANSWER_MS = 15_000;
+/** How long a prompt may take to close once Enter was pressed; past it, the key was lost or is late. */
+const CLOSE_MS = 3000;
 
 const folderOf = (s: Live) => tryCanonical(s.start.folder) ?? s.start.folder;
 
@@ -2170,7 +2176,7 @@ export class Sessions {
     const recent =
       parsed !== undefined &&
       s.answered !== undefined &&
-      Date.now() - s.answered.at < 3000 &&
+      (s.answering === true || Date.now() - s.answered.at < 3000) &&
       s.requests.same(parsed, s.answered.ask);
     if (!parsed || recent) {
       if (!s.ask) return;
@@ -2195,17 +2201,25 @@ export class Sessions {
     // Another dialog in its place: the one before was on screen until it was last seen.
     if (s.ask) s.requests.closeBefore(s.askSeenAt ?? now);
     s.askSeenAt = now;
+    const { pressed } = s;
+    s.pressed = undefined;
+    const back = pressed && s.requests.still(parsed, pressed.ask, pressed.last) && pressed.ask;
     // A switch to a mode past the ceiling is never offered.
     const options = parsed.options.filter((o) => !o.grants || !above(o.grants, ceiling));
     s.ask = {
+      // The same prompt, still open: its request was read from its report already.
+      ...(back ? { ...back, unclosed: true } : {}),
       id: `ask-${randomBytes(9).toString("base64url")}`,
       options,
       parsed,
-      reading: unboundReading(parsed, this.maskOf(s)),
+      // Only the operator answers it now: an agent's yes rests on a report of its own.
+      reading: back
+        ? { action: back.reading.action, approvable: false }
+        : unboundReading(parsed, this.maskOf(s)),
       seen: s.requests.last,
       toldAt: now,
     };
-    this.bind(s, s.ask);
+    if (!back) this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
     if (!quiet) this.state(s, "waiting", "prompt_read", parsed.question);
   }
@@ -2325,6 +2339,8 @@ export class Sessions {
     if (s.ask !== ask)
       return refuse("ask_closed", "That permission prompt is no longer open.", action);
     s.ask = undefined;
+    // One that did not close before keeps its mark, even if no key of this answer goes out.
+    s.pressed = ask.unclosed ? { ask, last: ask.seen } : undefined;
     const at = Date.now();
     // Until Enter goes out, what is on screen is this prompt.
     s.answered = { ask, at: Number.POSITIVE_INFINITY };
@@ -2356,10 +2372,17 @@ export class Sessions {
     s.answeredAt = Date.now();
     if (!taken) {
       // Still on screen, it is read again as a new prompt.
-      s.answered = undefined;
+      if (s.answered?.ask === ask) s.answered = undefined;
+      const unclosed = (s as Live).pressed?.ask === ask;
+      // Read at once: it comes again, or it closed since and the CLI has moved on.
+      await this.readAsk(s).catch(() => {});
+      if ((await this.noPrompt(s)) && !s.ask && !s.ending && s.state === "waiting")
+        this.state(s, "busy", "prompt_gone");
       const why = unsure
         ? "tmux did not answer, so the node cannot say whether the prompt took this answer. If it is still open, it comes again."
-        : "That permission prompt is no longer open.";
+        : unclosed
+          ? "That permission prompt did not close at this answer, which it may still take. If it is still open, it comes again."
+          : "That permission prompt is no longer open.";
       return refuse("ask_closed", why, action);
     }
     this.log.info("permission prompt answered", {
@@ -2369,7 +2392,8 @@ export class Sessions {
       inScope: ask.reading.action.inScope,
     });
     if (m.choice === "no") s.refused = { at: s.answeredAt, by: agent ? "agent" : "operator" };
-    this.state(s, "busy", "prompt_answered");
+    // The next one may be read already, or the turn over.
+    if (!s.ask && s.state === "waiting") this.state(s, "busy", "prompt_answered");
     if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");
   }
 
@@ -2420,7 +2444,7 @@ export class Sessions {
    */
   private async choose(
     s: Live,
-    ask: OpenAsk,
+    ask: NonNullable<Live["ask"]>,
     index: number,
     by: { agent: boolean; onWord: boolean },
   ): Promise<boolean> {
@@ -2428,6 +2452,8 @@ export class Sessions {
     const from = Date.now();
     let drawn = ask.parsed.fingerprint;
     let since = s.requests.whole(ask.parsed, ask) ? 0 : from;
+    let tried: number | undefined;
+    let reads = !ask.unclosed;
     while (Date.now() - from < ANSWER_MS) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
       if (!shown || !s.requests.same(shown, ask) || shown.selected === undefined) return false;
@@ -2445,14 +2471,48 @@ export class Sessions {
         s.requests.approvable(shown, ask, folderOf(s)) ||
         (by.onWord && s.requests.onWord(shown, ask, folderOf(s)));
       if (!may) return false;
+      // A second Enter behind one still on its way would answer the next prompt. Keys are
+      // taken in order: once the selection moves, the one before was taken or lost.
+      if (!reads) {
+        if (tried === undefined) {
+          tried = shown.selected;
+          await this.press(s, tried === shown.options[0]?.index ? "Down" : "Up");
+        }
+        reads = shown.selected !== tried;
+        if (!reads) {
+          await Bun.sleep(60);
+          continue;
+        }
+      }
       if (shown.selected === index) {
         // The moment it takes to close is not read as a new one.
         if (s.answered?.ask === ask) s.answered.at = Date.now();
+        const pressed = { ask, last: s.requests.last };
+        s.pressed = pressed;
         await this.press(s, "Enter");
-        return true;
+        return this.closes(s, pressed);
       }
       await this.press(s, shown.selected < index ? "Down" : "Up");
       await Bun.sleep(60);
+    }
+    return false;
+  }
+
+  /** Whether its screen was read and shows no prompt, not even one scrolled out of view. */
+  private async noPrompt(s: Live): Promise<boolean> {
+    const screen = await this.options.tmux.screen(s.name).catch((): string[] => []);
+    return screen.some((line) => line.trim()) && !parseAsk(screen) && !outOfView(screen);
+  }
+
+  /** Whether the prompt Enter was pressed on closes. One that cannot be told from another's did. */
+  private async closes(s: Live, pressed: NonNullable<Live["pressed"]>): Promise<boolean> {
+    const until = Date.now() + CLOSE_MS;
+    while (Date.now() < until) {
+      await Bun.sleep(60);
+      const shown = parseAsk(await this.options.tmux.screen(s.name));
+      if (shown && s.requests.still(shown, pressed.ask, pressed.last)) continue;
+      s.pressed = undefined;
+      return true;
     }
     return false;
   }
