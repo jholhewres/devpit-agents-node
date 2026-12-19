@@ -271,6 +271,9 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
 - **Run.** `specialist.start` brings a click for one `runId`, folder and
   `paths`. `scope` is the agent's and is always there: without it the order is
   refused. The same `runId` again is the same work.
+- **Repeat.** `repeat` in the click names the earlier run whose confirmed attacks
+  run again, and goes only to a node that announces `specialists.repeat`. None
+  does yet: such an order is refused with `repeat_unsupported`.
 - **What stays here.** The code and the whole report. `specialist.done` brings
   `counts`, and `findings` only when the click said `share`: no code in them, and
   their text is data. `notTested` is no good news; show it apart.
@@ -303,7 +306,7 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
 - Refusals: `approval_invalid`, `specialist_bad_signature`,
   `specialist_unknown_key`, `specialist_withdrawn`, `specialist_missing`,
   `permission_mode_refused`, `folder_not_allowed`, `outside_scope`, `platform`,
-  `download_altered`, `download_failed`, `tool_failed`. A run also ends with
+  `download_altered`, `download_failed`, `tool_failed`, `repeat_unsupported`. A run also ends with
   `timeout`, `disk` (it used too much of it), `disk_hidden` (what its tests
   wrote could not be measured), `interrupted` (the node stopped) or
   `attack_failed`.

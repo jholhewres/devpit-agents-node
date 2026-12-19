@@ -89,6 +89,12 @@ export class SpecialistAdmission {
   ): Promise<{ pkg: SpecialistPackage; grant: SpecialistRunGrant; folder: string }> {
     const { grant } = approval;
     if (grant.kind !== "specialist.run") throw NOT_APPROVED();
+    // A whole new attack is not what the operator clicked for.
+    if (grant.repeat !== undefined)
+      throw new SpecialistRefused(
+        "repeat_unsupported",
+        "This node cannot repeat an attack yet, so nothing ran. Start a new one.",
+      );
     await this.place(grant, scope);
     if (!(await this.options.approvals.claimSpecialist(approval))) throw NOT_APPROVED();
     // Again: a version withdrawn or a folder closed while the click was used.

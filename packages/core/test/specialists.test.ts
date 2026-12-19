@@ -260,6 +260,12 @@ describe("a run", () => {
     expect(await code(open().run(approval, FREE))).toBe("approval_invalid");
   });
 
+  test("a click to repeat an attack is refused and not used, never run as a new one", async () => {
+    const approval = runGrant(cloud, project, { repeat: "run0" });
+    for (let i = 0; i < 2; i++)
+      expect(await code(admission.run(approval, FREE))).toBe("repeat_unsupported");
+  });
+
   test("takes no other click", async () => {
     const past = new Date(Date.now() - 120_000).toISOString();
     const altered = runGrant(cloud, project);

@@ -21,6 +21,8 @@ import { agentScope, errorInfo } from "./messages.ts";
 
 /** Announced by both sides; a cloud that does not is sent none of these messages. */
 export const SPECIALISTS = "specialists";
+/** Announced by a node that can run again the attacks an earlier run confirmed; none does yet. */
+export const SPECIALISTS_REPEAT = "specialists.repeat";
 
 export const specialistId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 /** One spelling only, as a withdrawal names it by its text: no leading zeros. */
@@ -168,6 +170,8 @@ export const specialistGrant = z
         paths: z.array(surfacePath).min(1).max(20),
         /** The findings may go to the cloud; without it only how many there were. */
         share: z.boolean(),
+        /** The run whose confirmed attacks run again; only to a node that announces `specialists.repeat`. */
+        repeat: entityId.optional(),
       })
       .strict(),
   ])
