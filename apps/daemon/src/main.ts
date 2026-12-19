@@ -18,7 +18,8 @@ async function main(args: string[]): Promise<number> {
       if (call?.barred) await postBarred(process.env, call.barred);
     } else {
       // Called by a session's Claude Code hooks; never fails the CLI.
-      await postHook(process.env, event ?? "", await stdin());
+      const notice = await postHook(process.env, event ?? "", await stdin());
+      if (notice) process.stdout.write(`${JSON.stringify({ systemMessage: notice })}\n`);
     }
     return 0;
   }

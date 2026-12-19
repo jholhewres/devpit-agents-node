@@ -32,6 +32,7 @@ export type NodePaths = {
   permissions: string;
   /** Which of the CLI's own settings sessions and turns load. */
   sources: string;
+  projectAccounts: string;
   /** Whether the Assistant may answer permission prompts for the operator. */
   assistantAnswers: string;
   /** The keys approvals are signed with, and the approvals held. */
@@ -93,6 +94,7 @@ export function nodePaths(home: string): NodePaths {
     ceilings: join(home, "limits.json"),
     permissions: join(home, "permissions.json"),
     sources: join(home, "sources.json"),
+    projectAccounts: join(home, "project-accounts.json"),
     assistantAnswers: join(home, "assistant-answers.json"),
     approvalKeys: join(home, "approval-keys.json"),
     approvals: join(home, "approvals.json"),

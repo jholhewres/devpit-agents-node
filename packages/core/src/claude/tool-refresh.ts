@@ -90,6 +90,8 @@ export class ToolRefresh {
     offered: OfferedTool[];
     bin: string;
     sources: SourceChoice;
+    /** A file of settings that outrank those `sources` load. */
+    settings?: string | undefined;
     model?: string | undefined;
     spawn: (cmd: string[]) => Promise<Bun.Subprocess<"pipe", "pipe", "pipe">>;
   }): Promise<boolean> {
@@ -132,6 +134,7 @@ export class ToolRefresh {
     conversation,
     bin,
     sources,
+    settings,
     model,
     spawn,
   }: Parameters<ToolRefresh["renew"]>[0]): Promise<boolean> {
@@ -149,6 +152,7 @@ export class ToolRefresh {
       "--strict-mcp-config",
       "--setting-sources",
       settingSources(sources),
+      ...(settings ? ["--settings", settings] : []),
       // It has nothing to do but tell what was said.
       "--tools",
       "",

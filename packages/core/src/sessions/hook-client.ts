@@ -53,13 +53,14 @@ function requestOf(data: Record<string, unknown>): Record<string, unknown> {
 /**
  * What `devpit-node hook <event>` does inside a session: forwards the hook's
  * input (only the fields the node uses) to the node with the session token.
- * It never fails the CLI: any problem is ignored.
+ * It never fails the CLI: any problem is ignored. Answers what the node has the
+ * operator told there, if anything.
  */
 export async function postHook(
   env: Record<string, string | undefined>,
   event: string,
   input: string,
-): Promise<void> {
+): Promise<string | undefined> {
   const to = nodeOf(env);
   if (!to || !/^[A-Za-z]{1,32}$/.test(event)) return;
   let body: Record<string, unknown> = {};
@@ -90,7 +91,11 @@ export async function postHook(
   } catch {
     body = {};
   }
-  if (await post(to, event, body, 5000)) return;
+  const taken = await post(to, event, body, 5000);
+  if (taken) {
+    const { notice } = (await taken.json().catch(() => ({}))) as { notice?: unknown };
+    return typeof notice === "string" ? notice : undefined;
+  }
   // A missed request is stale by the time a node reads it: its prompt reads as `other`.
   if (event !== "PermissionRequest") await keepMissed(env.DEVPIT_SESSION_DIR, event, body);
 }
@@ -127,7 +132,7 @@ function nodeOf(env: Record<string, string | undefined>): Node | undefined {
     : undefined;
 }
 
-/** False when no node took it: it may be restarting, and the session goes on. */
+/** Nothing when no node took it: it may be restarting, and the session goes on. */
 async function post({ socket, id, token }: Node, event: string, body: object, ms: number) {
   try {
     const response = await fetch(`http://localhost/hooks/${id}/${event}`, {
@@ -137,9 +142,9 @@ async function post({ socket, id, token }: Node, event: string, body: object, ms
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(ms),
     });
-    return response.ok;
+    return response.ok ? response : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

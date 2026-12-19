@@ -120,7 +120,7 @@ export type HookHandler = (
   identity: ProcessIdentity,
   event: HookEvent,
   body: Record<string, unknown>,
-) => Promise<void>;
+) => Promise<string | undefined>;
 export type CallObserver = (
   call: { identity: ProcessIdentity; tool: ToolName; args: Record<string, unknown> },
   outcome: ToolOutcome,
@@ -615,7 +615,8 @@ export class McpServer {
         ? (body as Record<string, unknown>)
         : {};
     try {
-      await this.hookHandler?.(identity, event as HookEvent, record);
+      const notice = await this.hookHandler?.(identity, event as HookEvent, record);
+      if (notice) return Response.json({ notice });
     } catch (error) {
       this.log.error("hook failed", { event: String(event), error: (error as Error).message });
     }

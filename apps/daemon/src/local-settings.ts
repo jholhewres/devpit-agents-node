@@ -17,10 +17,12 @@ import {
   ownEntry,
   ownProfile,
   PermissionPolicy,
+  ProjectAccounts,
   SecretStore,
   SettingSources,
   sourceChoice,
   TerminalInputConsent,
+  tryCanonical,
 } from "@devpit/node-core";
 import {
   type AssistantLevel,
@@ -45,6 +47,8 @@ export type LocalSettings = {
   "assistant-answers": AssistantLevel;
   "terminal-input": boolean;
   "setting-sources": "user" | "all";
+  /** Folders whose own account and address sessions use, accepted as they are now. */
+  "project-accounts": string[];
   /** Claude Code's config dir; null is its own default. */
   "claude-profile": string | null;
   /** Others agents may run with, each `NAME=FOLDER`. */
@@ -80,6 +84,7 @@ export const READERS: {
   "assistant-answers": ({ paths }) => new AssistantAnswers(paths.assistantAnswers).level(),
   "terminal-input": ({ paths }) => new TerminalInputConsent(paths.terminal).allowed(),
   "setting-sources": ({ paths }) => new SettingSources(paths.sources).get(),
+  "project-accounts": ({ paths }) => new ProjectAccounts(paths.projectAccounts).list(),
   "claude-profile": async ({ paths }) => (await loadConfig(paths.config)).claudeConfigDir ?? null,
   "claude-profiles": async ({ paths }) =>
     Object.entries((await loadConfig(paths.config)).claudeProfiles ?? {}).map(
@@ -199,6 +204,24 @@ const CHANGES: Record<string, Change> = {
     await new SettingSources(paths.sources).set(choice.data);
     return { ok: true };
   },
+  "project-accounts.add": async ({ paths, env }, value) => {
+    // The person at this computer accepts it, not what runs in a session.
+    if (env.DEVPIT_SESSION_ID) return no("Run this in a terminal of your own, not in a session.");
+    if (!isAbsolute(value)) return no("A folder is an absolute path.");
+    const folder = tryCanonical(value);
+    if (!folder) return no(`The folder does not exist: ${value}`);
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    if (!list.check(folder).ok) return no("That folder is not in the list of folders.");
+    const used = await new ProjectAccounts(paths.projectAccounts).accept(folder);
+    if (!used.length) return no("That folder's settings set no account or address.");
+    const names = used.map(({ name, file }) => `${name} (${file})`).join(", ");
+    return { ok: true, note: `Sessions opened there from now on use its ${names}.` };
+  },
+  "project-accounts.remove": async ({ paths }, value) =>
+    (await new ProjectAccounts(paths.projectAccounts).remove(value))
+      ? { ok: true, note: "A session that is open goes on until it ends." }
+      : no("That folder was not accepted."),
   "claude-profile": async ({ paths }, value) => {
     if (value !== "default" && !isAbsolute(value))
       return no("A profile is an absolute folder, or default.");
