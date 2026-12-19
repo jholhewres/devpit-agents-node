@@ -378,7 +378,7 @@ describe("doctor", () => {
     expect(r.out).toMatch(/FAIL\s+claude /);
     expect(r.out).toMatch(/FAIL\s+claude login/);
     expect(r.out).toMatch(/warn\s+paired/);
-    expect(r.out).toMatch(/warn\s+folders/);
+    expect(r.out).toMatch(/ok\s+folders\s+your common folders/);
   });
 
   test("doctor exits non-zero when claude is installed but not logged in", async () => {
@@ -404,6 +404,7 @@ describe("doctor", () => {
       "systemctl",
       "printf 'ActiveState=failed\\nUnitFileState=enabled\\nNRestarts=2\\n'",
     );
+    cli(["folders", "only"]);
     const r = cli(["doctor"], {
       PATH: bin,
       XDG_CONFIG_HOME: config,
@@ -415,7 +416,7 @@ describe("doctor", () => {
       /FAIL\s+git .*\n\s+fix: .*git/,
       /FAIL\s+claude .*\n\s+fix: curl/,
       /FAIL\s+claude login .*\n\s+fix: claude auth login/,
-      /warn\s+folders .*\n\s+fix: devpit-node folders add/,
+      /warn\s+folders .*\n\s+fix: devpit-node folders auto/,
       /FAIL\s+service\s+devpit-node.service failed, restarted 2 times\n\s+fix: systemctl --user restart/,
       /FAIL\s+cloud\s+http:\/\/127.0.0.1:9: cannot connect\n\s+fix: /,
       /version\s+\d+\.\d+\.\d+ \(prod, /,
@@ -492,9 +493,27 @@ describe("environments", () => {
 });
 
 describe("folders", () => {
+  test("with no list common folders open; a list made is kept from one to the other", async () => {
+    const work = join(dir, "work");
+    await Bun.write(join(work, "README"), "x");
+    expect(cli(["folders"]).out).toContain("any common folder of your home");
+    expect(cli(["doctor"]).out).toMatch(/ok\s+folders\s+your common folders/);
+    expect(cli(["folders", "add", work]).out).toContain("folders only");
+    const taken = cli(["folders", "remove", work]);
+    expect(taken.code).toBe(1);
+    expect(taken.err).toContain("still open");
+    expect(cli(["folders", "add", work]).code).toBe(0);
+    expect(cli(["folders", "only"]).out).toContain(work);
+    expect(cli(["folders", "list"]).out.trim()).toBe(work);
+    expect(cli(["config", "set", "folders.automatic", "allow"]).code).toBe(0);
+    expect(cli(["folders", "list"]).out).toContain("any common folder of your home");
+    expect(cli(["folders", "only"]).out).toContain(work);
+  });
+
   test("folders add, list and remove", async () => {
     const work = join(dir, "work");
     await Bun.write(join(work, "README"), "x");
+    expect(cli(["folders", "only"]).out).toContain("no session can open");
     expect(cli(["folders", "add", work]).code).toBe(0);
     expect(cli(["folders", "list"]).out.trim()).toBe(work);
     expect(cli(["folders", "add", "/"]).code).toBe(1);

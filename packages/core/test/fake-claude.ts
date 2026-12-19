@@ -51,6 +51,7 @@ if [ "$2" = "/compact" ]; then
   echo '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}'; exit 0
 fi
 if [ "$mode" = "early" ]; then exit 3; fi
+pwd > "$log.cwd"
 cat > "$log.stdin"
 if [ -n "$resume" ] && [ "$resume" = "\${FAKE_CLAUDE_MISSING:-}" ]; then
   missing() {

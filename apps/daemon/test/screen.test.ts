@@ -172,6 +172,8 @@ describe("the local screen", () => {
     const { set, state } = await open();
     const work = join(dir, "work");
     await mkdir(work);
+    expect((await state()).settings["folders.automatic"]).toBe(true);
+    expect(await set("folders.automatic", "deny")).toEqual({ ok: true });
     expect(await set("folders.add", work)).toEqual({ ok: true });
     expect(await set("permissions.ceiling", "auto")).toEqual({ ok: true });
     expect(await set("permissions.default", "ask")).toEqual({ ok: true });
@@ -198,6 +200,7 @@ describe("the local screen", () => {
     const { settings } = await state();
     expect(settings).toMatchObject({
       folders: [work],
+      "folders.automatic": false,
       "project-accounts": [work],
       "permissions.ceiling": "auto",
       "permissions.default": "ask",
@@ -235,6 +238,7 @@ describe("the local screen", () => {
       ["secrets.set", "x"],
       ["mcp.commands.add", "sh -c evil"],
       ["folders.add", "relative"],
+      ["folders.automatic", "yes"],
       ["folders.add", "/"],
       ["folders.add", home],
       ["permissions.ceiling", "root"],

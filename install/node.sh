@@ -204,6 +204,5 @@ fi
 say ""
 say "Next:"
 say "  $node pair                 shows a code; approve it from any device"
-say "  $node folders add PATH     the folders agents may open"
 say "  $node doctor               checks everything, with how to fix it"
 }

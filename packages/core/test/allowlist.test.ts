@@ -19,7 +19,9 @@ beforeEach(async () => {
   await mkdir(join(root, "work", "app-evil"), { recursive: true });
   await mkdir(join(root, "secret"), { recursive: true });
   await mkdir(nodeHome, { recursive: true });
+  await writeFile(join(nodeHome, "allowlist.json"), '{"folders":[]}', { mode: 0o600 });
   list = new AllowList(join(nodeHome, "allowlist.json"), nodeHome, join(root, "user-home"));
+  await list.load();
 });
 afterEach(() => tmp.cleanup());
 
@@ -289,6 +291,7 @@ describe("node", () => {
       expect(next.settings.allowList).toEqual({
         folders: [join(root, "work", "app")],
         signed: false,
+        mode: "list",
       });
 
       expect(node.allowList.list()).toEqual([join(root, "work", "app")]);

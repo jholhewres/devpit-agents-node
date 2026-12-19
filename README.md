@@ -22,7 +22,7 @@
 
 Pair your computer with [devpit Agents](https://agents.devpit.app) and let your
 agents work on it. The node runs your own Claude Code, opens tmux sessions in
-the folders you allow, and reports everything back to the web.
+your folders, and reports everything back to the web.
 
 <p align="center">
   <picture>
@@ -71,9 +71,9 @@ that runs, right here, everything those agents do.
     <td align="center" width="33%">
       <img src="docs/assets/allow-folders.webp" width="128"
         alt="Three stacked folders with a green shield and a check mark"><br>
-      <b>2. Allow folders</b><br>
-      <code>devpit-node folders add ~/code/app</code>. Sessions open only in the
-      folders on this list, and each agent only in those of its scope.
+      <b>2. Your folders are ready</b><br>
+      Sessions open in the common folders of your home, with nothing to add.
+      Hidden folders and the system's stay closed.
     </td>
     <td align="center" width="33%">
       <img src="docs/assets/first-chat.webp" width="128"
@@ -167,12 +167,13 @@ A session's state reaches the web as it changes:
     alt="The same permission request on a phone, with Allow this time, Always allow in this session and Deny above the session's terminal">
 </picture>
 
-- **The folders you allow, and nothing else.** A session outside the list is
-  refused, whatever the cloud asks. Taking a folder off the list ends the
-  sessions in it.
+- **Your common folders, and nothing else.** Sessions open in any common folder of
+  your home. The home itself, hidden folders (`.ssh`, `.config`), `Library` on a
+  Mac, the node's own and what is outside your home are refused, whatever the
+  cloud asks. You can [choose the folders](#choose-the-folders) instead.
 - **Levels this computer sets.** Each session runs at a level from `read-only`
   to `full`, never above the ceiling set here. At the levels that ask, a guard
-  checks every call: a plain read in an allowed folder of the agent's scope goes
+  checks every call: a plain read in the session's folder goes
   on, and what it does not know asks you.
 - **Prompts told whole, or not at all.** A permission prompt shows on the web,
   on a phone too, with the exact call it guards. A command or an edit that may hold a secret is
@@ -219,7 +220,6 @@ Run it again to repair an install.
 ```
 curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
 devpit-node pair                    # shows a code and a link; approve it on the web
-devpit-node folders add ~/code/app  # the only folders sessions may open
 devpit-node doctor
 ```
 
@@ -235,14 +235,14 @@ curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/down
 sudo -iu devpit-node bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
 sudo -iu devpit-node claude auth login
 sudo -iu devpit-node devpit-node pair
-sudo -iu devpit-node devpit-node folders add /srv/app
 sudo -iu devpit-node devpit-node doctor
 ```
 
 With root the node goes in `/opt/devpit-node` as a system service, under an
 account of its own (`devpit-node`, home `/var/lib/devpit-node`). Agents can do
 on the server what that account can, so give it access to the folders it needs
-and nothing else. `sudo devpit-node service install --user NAME` uses an
+and nothing else. Sessions open in its home; for a project elsewhere, as in
+`/srv`, see [Choose the folders](#choose-the-folders). `sudo devpit-node service install --user NAME` uses an
 account you already have. The node refuses to run as root, and its sessions
 cannot use `sudo`.
 
@@ -252,7 +252,8 @@ the code.
 ### Windows (WSL2)
 
 The node needs tmux, so on Windows it runs inside WSL2. Sessions work on the
-files of the WSL distribution; a Windows folder is `/mnt/c/...` there.
+files of the WSL distribution; a Windows folder is `/mnt/c/...` there, outside your home: see
+[Choose the folders](#choose-the-folders).
 
 1. In an administrator PowerShell, then restart the computer:
 
@@ -280,7 +281,6 @@ files of the WSL distribution; a Windows folder is `/mnt/c/...` there.
    curl -fsSL https://claude.ai/install.sh | bash
    claude auth login
    devpit-node pair
-   devpit-node folders add ~/code/app
    devpit-node doctor
    ```
 
@@ -291,6 +291,20 @@ the Linux command inside WSL, and have Task Scheduler run
 `wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
 `windows.ps1 -Uninstall` removes the service and the task. A native Windows
 node, with no WSL, is not planned for now (`docs/roadmap.md`).
+
+### Choose the folders
+
+Nothing to do for the common folders of your home. To open only the ones you list:
+
+```
+devpit-node folders add ~/code/app
+devpit-node folders only            # `folders auto` goes back; the list is kept
+```
+
+Without `folders only`, `folders add` opens one more folder besides them, such as
+`/srv/app` or `/mnt/c/projects`. A project's own Claude Code settings and hooks load
+when a session opens in it, so use a list if you keep projects of people you do not
+trust in your home. The local page has the same choice.
 
 ### By hand
 
@@ -377,7 +391,7 @@ local page:
 
 ```
 devpit-node config show
-devpit-node config set folders.add ~/code/app
+devpit-node config set assistant-answers chat
 devpit-node config set permissions.ceiling auto
 devpit-node screen --open     # or: devpit-node pair --screen
 devpit-node unpair            # revokes the token and deletes it and the key

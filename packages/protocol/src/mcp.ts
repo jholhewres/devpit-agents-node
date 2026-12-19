@@ -479,7 +479,7 @@ export const TOOLS = {
   }),
 
   folders_list: tool({
-    description: "Folders in this node's allow-list.",
+    description: "Folders this node opens sessions in.",
     args: z.object({}),
     categories: ["technical"],
     local: true,

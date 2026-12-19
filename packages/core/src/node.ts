@@ -30,6 +30,8 @@ export type NodeOptions = {
   os: NodeSettings["os"];
   arch: NodeSettings["arch"];
   defaultName: string;
+  /** The home whose common folders open by themselves; by default the account's. */
+  home?: string;
   logger?: Logger;
   detect?: () => Promise<Detected>;
   /** What the CLIs are looked for and asked with; the process's own by default. */
@@ -73,7 +75,7 @@ export class DevpitNode {
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
     this.settings = new SettingsStore(options.paths.settings, options.credentials.nodeId);
-    this.allowList = new AllowList(options.paths.allowlist, options.paths.home);
+    this.allowList = new AllowList(options.paths.allowlist, options.paths.home, options.home);
     this.connection = new Connection({
       url: options.url,
       token: options.credentials.token,
@@ -250,6 +252,7 @@ export class DevpitNode {
       nodeVersion: this.options.version,
       detected: this.detected,
       folders: this.allowList.list(),
+      automatic: this.allowList.automatic,
       local: this.local,
     });
   }

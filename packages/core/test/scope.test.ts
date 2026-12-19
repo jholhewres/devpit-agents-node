@@ -62,6 +62,7 @@ describe("agent scope", () => {
   });
 
   test("abuse case: a scope never widens the allow-list; a scoped process sees only allowed folders inside it", async () => {
+    await list.setAutomatic(false);
     await list.add(join(root, "work"));
     expect(scopedFolders(undefined, list)).toEqual([join(root, "work")]);
     expect(scopedFolders(scope(join(root, "work", "app")), list)).toEqual([

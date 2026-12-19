@@ -2098,3 +2098,15 @@ ADRs in `docs/adr/`. Newest last.
     node still running on it. The stored token then is another: the sessions stay, as they
     did, and the service starts again with the new pairing.
   - A revoked node does not update itself either: it has nothing to run.
+
+- **2026-12-19 — Folders open by themselves (ADR-0003, amended).**
+  `allowlist.json` has `automatic` beside `folders`; no file is automatic, and a file
+  without it is the list it always was. `AllowList.check` is where a session may open,
+  `closed` what never does by itself, and `unaskedFolders` what a session reads unasked
+  besides its own folder: none in automatic.
+  - The web is told the home as the one folder, with `mode: "auto"` (since 1.2). A cloud
+    that does not know `mode` compares prefixes, so it takes any folder inside.
+  - `check(path, { git: true })` takes a repository's `.git` too, for what the node reads
+    of it, never for a session. Git looks for no repository at the home or above.
+  - `folders add` does not leave automatic by itself: it opens one more folder, as one
+    outside the home. `folders only` is what restricts.

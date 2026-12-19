@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Folders open by themselves. After pairing, a session opens in any common folder of
+  your home, with nothing to add. Your home folder itself, hidden folders, `Library`
+  on a Mac, `AppData` on Windows, the node's own folder and what is outside your home
+  stay closed. In a session, reading or editing outside its folder still asks you.
+  - A computer that has a list, an empty one too, keeps it: nothing you took off comes
+    back. To change: `devpit-node folders auto`, or `folders only` for just those you
+    list, or one click on the local page. One that never had a list becomes automatic.
+  - A project's own Claude Code settings and hooks load when a session opens in it, as
+    before. If you keep projects from people you do not trust in your home, use
+    `folders only`.
 - Releases are signed. The installer and `devpit-node update` refuse one that is
   not signed by the project or that changed since. A folder with a build of your
   own needs `--unsigned`.

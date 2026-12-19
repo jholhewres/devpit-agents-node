@@ -248,11 +248,13 @@ export const doctorCommand: Command = async (_args, ctx) => {
       ok: folders > 0,
       detail: local.foldersError
         ? local.foldersError
-        : folders
-          ? `${folders} allowed`
-          : "none yet: no session can open",
+        : local.automatic
+          ? "your common folders, by themselves"
+          : folders
+            ? `only the ${folders} you listed`
+            : "none: no session can open",
       required: local.foldersError !== undefined,
-      fix: `${self} folders add PATH`,
+      fix: `${self} folders auto`,
     },
     ...service,
   ];

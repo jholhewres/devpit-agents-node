@@ -16,8 +16,11 @@ Read first: `docs/mvp.md` (the current focus), `CONTEXT.md` (glossary), `docs/pr
 - **Original code (ADR-0002).** Code is written for this product: never copy
   code from other projects. An idea may be adapted when it fits, rewritten to
   this design and naming.
-- **The node has the final word (ADR-0003).** Open only folders in the signed
-  allow-list; run critical actions only with a signed approval; refuse anything
+- **The node has the final word (ADR-0003).** Open only
+  the person's common folders, or only those they listed on the node: the cloud
+  never changes which. Hidden folders, the home itself, the system's and the node's
+  own never open by themselves. A session reads and edits unasked in its own
+  folder; run critical actions only with a signed approval; refuse anything
   unsigned even when the cloud asks.
 - **Official CLIs, the operator's own login (ADR-0004).** Never read, copy,
   upload or proxy CLI credentials. Detect login state only through the CLI's

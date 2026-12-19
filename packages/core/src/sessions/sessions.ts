@@ -57,7 +57,7 @@ import { type CloudMemory, Readings } from "../memory/cloud.ts";
 import type { DevpitNode } from "../node.ts";
 import { nameOf, type Root } from "../processes.ts";
 import type { Ask, Waiting } from "../queue.ts";
-import { inScope, outsideScope, scopedFolders } from "../scope.ts";
+import { inScope, outsideScope, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
@@ -1252,8 +1252,8 @@ export class Sessions {
 
   /**
    * Keeps, in a file of the session's, what its guard goes by: the folders it
-   * reads without asking (the allow-list as it is now, cut down to the agent's
-   * scope), the level the session is at and the node's ceiling. One that cannot
+   * reads without asking (the folders a person listed, as they are now, cut down
+   * to the agent's scope), the level the session is at and the node's ceiling. One that cannot
    * be written is taken away: the guard then knows the session's own folder and
    * the level it started at alone.
    */
@@ -1266,7 +1266,7 @@ export class Sessions {
         if (s.ending) return;
         // Read when its turn comes: the last one written is never an older list.
         const { ceiling } = await this.options.permissions.get();
-        const folders = scopedFolders(s.start.scope, this.options.node.allowList);
+        const folders = unaskedFolders(s.start.scope, this.options.node.allowList);
         await writePrivateFile(path, JSON.stringify({ folders, level: s.level, ceiling }));
       })
       .catch(async (error: Error) => {
@@ -1566,7 +1566,7 @@ export class Sessions {
         "--settings",
         settingsPath,
         // The operator's settings (statusline, plugins, skills, hooks), and with `all`
-        // the folder's: the allow-list is the operator's consent to run it as theirs.
+        // the folder's: where sessions may open is the operator's consent to run it as theirs.
         "--setting-sources",
         settingSources(sources),
         "--permission-mode",
@@ -2394,13 +2394,13 @@ export class Sessions {
       return false;
     }
     const { request } = taken;
-    const allowed = (path: string) => this.options.node.allowList.check(path).ok;
+    const allowed = (path: string) => this.options.node.allowList.check(path, { git: true }).ok;
     // The guard's own reading, the one the CLI was answered with.
     const asked = s.level
       ? guard({
           level: s.level,
           folder,
-          folders: scopedFolders(s.start.scope, this.options.node.allowList),
+          folders: unaskedFolders(s.start.scope, this.options.node.allowList),
           tool: request.tool,
           toolInput: request.input,
           cwd: request.cwd,
@@ -3136,7 +3136,7 @@ export class Sessions {
     }
   }
 
-  /** Answers the CLI's trust menu: the operator allowed this folder on the node. */
+  /** Answers the CLI's trust menu: this computer opens this folder (ADR-0003). */
   private async trustFolder(s: Live): Promise<void> {
     const screen = await this.options.tmux.screen(s.name);
     // Its menu starts on "No, exit": confirm only once the selection is on "Yes".

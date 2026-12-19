@@ -81,6 +81,11 @@ export const nodeSettings = z.object({
   allowList: z.object({
     folders: z.array(absolutePath).max(256),
     signed: z.boolean(),
+    /**
+     * Since 1.2: `list`, sessions open in `folders` alone; `auto`, in the common
+     * folders inside them too, and the node refuses the others. None is `list`.
+     */
+    mode: z.enum(["auto", "list"]).optional(),
   }),
   /**
    * The ones that apply now. Since 1.2 `ceiling` is the most this computer

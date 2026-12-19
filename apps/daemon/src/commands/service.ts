@@ -408,7 +408,6 @@ async function installSystem(ctx: CommandContext, named: string | undefined): Pr
   ctx.out("Next, as that account:");
   ctx.out(`  ${as} claude auth login         # Claude Code, with your own account`);
   ctx.out(`  ${as} ${self} pair`);
-  ctx.out(`  ${as} ${self} folders add PATH`);
   ctx.out(`  ${as} ${self} doctor`);
   return 0;
 }

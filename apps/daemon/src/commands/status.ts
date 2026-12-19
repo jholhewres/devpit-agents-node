@@ -114,7 +114,7 @@ export const statusCommand: Command = async (args, ctx) => {
   }
   for (const problem of report.problems ?? []) ctx.out(`Problem:    ${PROBLEM_WORDS[problem]}`);
   ctx.out(
-    `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.folders}`,
+    `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.automatic ? "your common folders, by themselves" : local.folders}`,
   );
   // Programs the operator, or an agent, detached on purpose: the node leaves them, and says so.
   const left = await leftRunning(ctx.paths.sessions);

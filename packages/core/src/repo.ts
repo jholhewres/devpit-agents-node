@@ -306,7 +306,7 @@ export class Repositories {
   }
 
   private allowed(path: string): string | undefined {
-    const check = this.options.node.allowList.check(path);
+    const check = this.options.node.allowList.check(path, { git: true });
     return check.ok ? check.path : undefined;
   }
 
@@ -482,17 +482,13 @@ export class Repositories {
     const env = this.env("GIT_");
     const git = Bun.which("git", { PATH: env.PATH ?? "" });
     if (!git) throw new Error("git not found");
-    const [highest = cwd] = this.options.node.allowList
-      .list()
-      .filter((allowed) => within(cwd, allowed))
-      .sort((a, b) => a.length - b.length);
     return this.exec([git, ...INERT, ...pinned, ...args], {
       cwd,
       timeoutMs: GIT_MS,
       env: {
         ...env,
         LC_ALL: "C",
-        GIT_CEILING_DIRECTORIES: dirname(highest),
+        GIT_CEILING_DIRECTORIES: this.options.node.allowList.ceiling(cwd),
         GIT_OPTIONAL_LOCKS: "0",
         GIT_TERMINAL_PROMPT: "0",
         // Nothing is fetched, not even an object a partial clone left behind.

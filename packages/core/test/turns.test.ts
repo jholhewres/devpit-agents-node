@@ -607,7 +607,10 @@ exec sleep 30`,
     expect(await Bun.file(join(home.home, "claude.prompt")).text()).toContain("Be brief.");
     expect(argv.join("\n")).not.toContain("Be brief.");
     expect(await Bun.file(prompt).exists()).toBe(false);
-    const cwd = await readdir(join(home.home, "node", "agents", "ag1"));
+    // A folder of the agent's own, which the node made.
+    const ran = (await Bun.file(join(home.home, "claude.cwd")).text()).trim();
+    expect(ran).toBe(join(home.home, "node", "agents", "ag1"));
+    const cwd = await readdir(ran);
     expect(cwd.filter((name) => name.startsWith("mcp-"))).toEqual([]);
   });
 

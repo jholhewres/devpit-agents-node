@@ -1,5 +1,5 @@
 import type { AgentScope } from "@devpit/protocol";
-import { type FolderCheck, tryCanonical, within } from "./allowlist.ts";
+import { type AllowList, type FolderCheck, tryCanonical, within } from "./allowlist.ts";
 
 export const OUTSIDE_SCOPE = "outside_scope";
 
@@ -25,7 +25,7 @@ export function projectInScope(scope: AgentScope | undefined, projectId: string)
   return scope.projects?.some((p) => p.id === projectId) ?? false;
 }
 
-/** The folders a process may see: the allow-list, cut down to its scope. */
+/** The folders a process may open sessions in: the allow-list, cut down to its scope. */
 export function scopedFolders(
   scope: AgentScope | undefined,
   allowList: { list(): string[]; check(path: string): FolderCheck },
@@ -38,6 +38,17 @@ export function scopedFolders(
     if (check.ok) seen.add(check.path);
   }
   return [...seen].sort();
+}
+
+/**
+ * The folders a session reads unasked besides its own: the ones a person listed,
+ * inside its scope. Automatic, nobody chose them one by one, so there are none.
+ */
+export function unaskedFolders(
+  scope: AgentScope | undefined,
+  allowList: Pick<AllowList, "automatic" | "list" | "check">,
+): string[] {
+  return allowList.automatic ? [] : scopedFolders(scope, allowList);
 }
 
 /** Whether a project, by its id or its folder on this node, lies inside the scope. */

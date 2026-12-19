@@ -88,8 +88,10 @@ beforeEach(async () => {
     os: "linux",
     arch: "x64",
     defaultName: "studio",
+    home: root,
     detect: async () => ({ clis: [], tmux: { installed: true } }),
   });
+  await node.allowList.setAutomatic(false);
   await node.allowList.add(work);
   mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
   mcp.start();
@@ -1730,6 +1732,42 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await restarted().restore();
     expect(await told()).toEqual([near, work].sort());
     expect(await guarded(join(near, "a.md"))).toBe("allow");
+  }, 40_000);
+
+  test("with no list it opens in a common folder, and reads another project only when told", async () => {
+    await node.allowList.remove(work);
+    await node.allowList.setAutomatic(true);
+    const other = join(root, "work", "other");
+    await mkdir(join(root, ".ssh"));
+    await mkdir(other);
+    for (const folder of [work, other]) await Bun.write(join(folder, "a.md"), "x");
+    for (const [i, folder] of [root, join(root, ".ssh"), join(root, "node"), "/etc"].entries()) {
+      cloud.send(start({ sessionId: `no${i}`, folder }));
+      const said = await cloud.waitFor("session.state", (m) => m.sessionId === `no${i}`);
+      expect(said).toMatchObject({ state: "error", error: { code: "folder_not_allowed" } });
+    }
+    const dir = join(root, "node", "sessions", "s1");
+    const scope = { kind: "folders" as const, folders: [work, other] };
+    cloud.send(start({ permission: "default", scope }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    const guarded = async (tool_name: string, path: string) => {
+      const { hooks } = await Bun.file(join(dir, "settings.json")).json();
+      const run = Bun.spawn(["sh", "-c", hooks.PreToolUse[0].hooks[0].command], {
+        env: { PATH: process.env.PATH, HOME: root },
+        stdin: Buffer.from(
+          JSON.stringify({ tool_name, tool_input: { file_path: path }, cwd: work }),
+        ),
+      });
+      const out = await new Response(run.stdout).text();
+      return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : "cli";
+    };
+    for (const tool of ["Read", "Edit"]) {
+      expect(await guarded(tool, join(work, "a.md"))).toBe("cli");
+      expect(await guarded(tool, join(other, "a.md"))).toBe("ask");
+    }
+    // Chosen again folder by folder, what is not listed ends.
+    await node.allowList.setAutomatic(false);
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);
   }, 40_000);
 
   test("after a restart, a session whose folder left the allow-list is not taken back", async () => {

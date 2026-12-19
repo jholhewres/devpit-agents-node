@@ -67,7 +67,7 @@ beforeAll(async () => {
   if (build.exitCode !== 0) throw new Error(`build failed: ${build.stderr.toString()}`);
   const bin = join(dir, "bin");
   await fakeClaudeE2e(bin);
-  work = join(dir, "work", "app");
+  work = join(dir, "home", "work", "app");
   await mkdir(work, { recursive: true });
   await mkdir(join(dir, "home"), { recursive: true });
   // An Anchored on the PATH and in its usual home, that writes down any run: the node starts neither.
@@ -133,8 +133,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(cloud.grants[0]).toMatchObject({ name: "e2e-box" });
   }, 30_000);
 
-  test("folders add and doctor pass with the fake Claude Code logged in and real tmux", async () => {
-    expect(cli(["folders", "add", work]).code).toBe(0);
+  test("doctor passes with no folder added, with the fake Claude Code logged in and real tmux", async () => {
     const doctor = await cliAsync(["doctor"]);
     expect(doctor.out).toMatch(/ok\s+tmux/);
     expect(doctor.out).toMatch(/ok\s+claude login/);
@@ -164,7 +163,11 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
       },
     ]);
     expect(JSON.stringify(cloud.raw)).not.toContain("operation-private-text");
-    expect(settings.settings.allowList.folders).toEqual([work]);
+    expect(settings.settings.allowList).toEqual({
+      folders: [await realpath(dir)],
+      signed: false,
+      mode: "auto",
+    });
     expect(settings.settings.clis.find((c) => c.name === "claude")?.loggedIn).toBe(true);
     expect(JSON.stringify(cloud.raw)).not.toContain("never-read@example.com");
     const own = await cloud.waitFor("mcp.state", () => true, 15_000);

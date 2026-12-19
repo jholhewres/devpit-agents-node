@@ -90,6 +90,7 @@ export class SettingsStore {
     nodeVersion: string;
     detected: Detected;
     folders: string[];
+    automatic?: boolean;
     local?: LocalReport;
   }): NodeSettings {
     return {
@@ -100,7 +101,7 @@ export class SettingsStore {
       nodeVersion: base.nodeVersion,
       clis: base.detected.clis,
       tmux: base.detected.tmux,
-      allowList: { folders: base.folders, signed: false },
+      allowList: { folders: base.folders, signed: false, mode: base.automatic ? "auto" : "list" },
       limits: { ...this.ceiling, ceiling: this.ceiling },
       ...base.local,
     };

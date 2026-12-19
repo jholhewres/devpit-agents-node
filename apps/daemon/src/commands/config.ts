@@ -31,7 +31,8 @@ export const configCommand: Command = async (args, ctx) => {
   // In a shell a folder may be given relative to where it is run.
   const named = key === "claude-profiles.add" ? value.indexOf("=") + 1 : 0;
   const path =
-    /^(folders|project-accounts)\./.test(key) || (key === "claude-profile" && value !== "default");
+    /^(folders|project-accounts)\.(add|remove)$/.test(key) ||
+    (key === "claude-profile" && value !== "default");
   const result = await changeSetting(
     ctx,
     key,

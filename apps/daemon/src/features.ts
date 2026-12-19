@@ -81,6 +81,11 @@ function projectsOutside(args: Record<string, unknown>, identity: ProcessIdentit
 export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowList">): void {
   mcp.register("folders_list", async (_args, identity) => {
     const folders = scopedFolders(identity.scope, node.allowList);
+    const free = !identity.scope || identity.scope.kind === "free";
+    if (node.allowList.automatic && free)
+      return textOutcome(
+        `${folders.join("\n")}\nA session opens in any folder inside these, but not in the home folder itself, a hidden folder or the system's.`,
+      );
     return textOutcome(
       folders.length ? folders.join("\n") : "No folders are allowed on this node yet.",
     );

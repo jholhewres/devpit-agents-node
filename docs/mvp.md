@@ -9,9 +9,10 @@ one Linux computer, with Claude Code. Everything else waits.
 2. **Pair a node:** install `devpit-node`, `devpit-node pair` with a code
    approved in the web, runs as a user service, reconnects, shows online.
    Detects `claude` (version, logged in yes/no) and tmux. Relay mode only.
-3. **Allow-list on the node:** folders are added on the node itself
-   (`devpit-node folders add <path>` or its local page) and shown read-only in
-   the web. Only the node can widen it (ADR-0003 holds without passkeys yet).
+3. **Folders open by themselves:** sessions open in the common folders of the
+   person's home, or only in those they list on the node (its local page or
+   `devpit-node folders only`), shown read-only in the web. Only the node can
+   change it (ADR-0003 holds without passkeys yet).
 4. **Main assistant:** created at onboarding; chat in the web with streamed
    turns run by the operator's `claude` on the node.
 5. **Agents:** the assistant (and the web) create `normal` and `technical`

@@ -42,6 +42,8 @@ import { sayExposed } from "./exposed.ts";
  */
 export type LocalSettings = {
   folders: string[];
+  /** The person's common folders are open too; off, only `folders` are. */
+  "folders.automatic": boolean;
   "permissions.default": PermissionLevel;
   "permissions.ceiling": PermissionLevel;
   "assistant-answers": AssistantLevel;
@@ -75,7 +77,12 @@ export const READERS: {
   folders: async ({ paths }) => {
     const list = new AllowList(paths.allowlist, paths.home);
     await list.load();
-    return list.list();
+    return list.listed();
+  },
+  "folders.automatic": async ({ paths }) => {
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    return list.automatic;
   },
   "permissions.default": async ({ paths }) =>
     (await new PermissionPolicy(paths.permissions).get()).default,
@@ -168,6 +175,8 @@ const CHANGES: Record<string, Change> = {
     await list.load();
     return (await list.remove(value)) ? { ok: true } : no("That folder is not in the list.");
   },
+  "folders.automatic": ({ paths }, value) =>
+    consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
   "permissions.default": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
     if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
@@ -212,7 +221,7 @@ const CHANGES: Record<string, Change> = {
     if (!folder) return no(`The folder does not exist: ${value}`);
     const list = new AllowList(paths.allowlist, paths.home);
     await list.load();
-    if (!list.check(folder).ok) return no("That folder is not in the list of folders.");
+    if (!list.check(folder).ok) return no("Sessions do not open in that folder.");
     const used = await new ProjectAccounts(paths.projectAccounts).accept(folder);
     if (!used.length) return no("That folder's settings set no account or address.");
     const names = used.map(({ name, file }) => `${name} (${file})`).join(", ");

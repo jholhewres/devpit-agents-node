@@ -20,6 +20,7 @@ beforeEach(async () => {
   await mkdir(join(root, "work", "app"), { recursive: true });
   await mkdir(nodeHome, { recursive: true, mode: 0o700 });
   list = new AllowList(join(nodeHome, "allowlist.json"), nodeHome, join(root, "user"));
+  await list.setAutomatic(false);
   forwarded.length = 0;
   mcp = new McpServer({
     version: "0.1.0",
@@ -95,6 +96,21 @@ test("folders_list answers with the allowed folders", async () => {
   );
   await list.add(join(root, "work", "app"));
   expect((await call("folders_list", {})).content[0]?.text).toBe(join(root, "work", "app"));
+});
+
+test("folders_list and session_start of a computer with no list", async () => {
+  await list.setAutomatic(true);
+  await mkdir(join(root, "user", "app"), { recursive: true });
+  await mkdir(join(root, "user", ".ssh"), { recursive: true });
+  const told = (await call("folders_list", {})).content[0]?.text ?? "";
+  expect(told.split("\n")[0]).toBe(join(root, "user"));
+  expect(told).toContain("any folder inside");
+  const at = (folder: string) => call("session_start", { folder, brief: "x" });
+  for (const folder of ["", ".ssh"])
+    expect((await at(join(root, "user", folder))).isError).toBe(true);
+  expect(forwarded).toEqual([]);
+  expect((await at(join(root, "user", "app"))).isError).toBeFalsy();
+  expect(forwarded).toEqual(["session_start"]);
 });
 
 describe("an agent's scope", () => {

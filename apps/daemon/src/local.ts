@@ -7,11 +7,13 @@ export type LocalState = {
   credentials?: Credentials;
   credentialsError?: string;
   folders: number;
+  /** The person's common folders are open with no list. */
+  automatic: boolean;
   foldersError?: string;
 };
 
 export async function readLocalState(ctx: CommandContext): Promise<LocalState> {
-  const state: LocalState = { folders: 0 };
+  const state: LocalState = { folders: 0, automatic: false };
   try {
     state.credentials = await loadCredentials(ctx.paths, sayExposed(ctx.err));
   } catch (error) {
@@ -22,6 +24,7 @@ export async function readLocalState(ctx: CommandContext): Promise<LocalState> {
   try {
     await list.load();
     state.folders = list.list().length;
+    state.automatic = list.automatic && state.folders > 0;
   } catch (error) {
     state.foldersError = (error as Error).message;
   }

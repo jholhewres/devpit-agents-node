@@ -88,5 +88,4 @@ Write-Host "Installed. It starts when you log on to Windows. Next, inside WSL (w
 $self = if ($Environment -eq 'prod') { 'devpit-node' } else { "devpit-node --env $Environment" }
 Write-Host "  claude auth login          Claude Code, with your own account"
 Write-Host "  $self pair            shows a code; approve it from any device"
-Write-Host "  $self folders add PATH"
 Write-Host "  $self doctor"

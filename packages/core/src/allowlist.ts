@@ -1,6 +1,6 @@
 import { statSync, watch } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { absolutePath } from "@devpit/protocol";
 import { z } from "zod";
 import { resolveOrWhy, tryCanonical, within } from "./canonical.ts";
@@ -12,7 +12,12 @@ const MAX_FOLDERS = 256;
 /** How often a running node re-reads the file, in case a change event was missed. */
 const POLL_MS = 2000;
 
-const stored = z.object({ folders: z.array(z.string()).max(MAX_FOLDERS) });
+const stored = z.object({
+  folders: z.array(z.string()).max(MAX_FOLDERS),
+  /** The person's common folders are open too, with no list of them. */
+  automatic: z.boolean().optional(),
+});
+type Stored = { folders: string[]; automatic: boolean };
 
 const identity = (path: string): string | undefined => {
   try {
@@ -34,6 +39,34 @@ function holds(parent: string, child: string): boolean {
   }
 }
 
+/**
+ * Whether a resolved folder never opens by itself: it is not inside the person's
+ * home, or is under a hidden name there, or the system's (`Library` on a Mac,
+ * `AppData` on Windows), or is, holds or is in the node's own folder. `git` lets
+ * through what a repository keeps in its `.git`. All given paths are resolved.
+ */
+export function closed(
+  real: string,
+  where: { home: string; nodeHome: string; platform: string; git?: boolean },
+): boolean {
+  const { home, nodeHome, platform } = where;
+  // The home, or what holds it, may be mounted again inside it.
+  if (!within(real, home) || holds(real, home)) return true;
+  if (platform === "darwin" && within(real, "/System/Volumes")) return true;
+  const names = relative(home, real).split(sep);
+  // Not the home's own repository: its `.git` is a hidden folder as any other.
+  const own = where.git ? names.indexOf(".git", 1) : -1;
+  if ((own === -1 ? names : names.slice(0, own)).some((name) => name.startsWith("."))) return true;
+  const system = platform === "darwin" ? ["Library", "AppData"] : ["AppData"];
+  return (
+    system.some(
+      (name) => names[0]?.toLowerCase() === name.toLowerCase() || holds(join(home, name), real),
+    ) ||
+    holds(nodeHome, real) ||
+    holds(real, nodeHome)
+  );
+}
+
 export type FolderCheck = { ok: true; path: string } | { ok: false; reason: string };
 /** Why a watch reported an error: the file could not be read (the list is now empty), change events are unavailable, or the change callback threw. */
 export type WatchErrorKind = "unreadable" | "unwatched" | "callback";
@@ -44,42 +77,72 @@ export type AllowListChange = { added: string[]; removed: string[]; refused: str
 class Conflict extends Error {}
 
 /**
- * The folders this node may open (ADR-0003). Set on the node itself in the
- * MVP; the cloud cannot change it. Each folder is stored resolved, and checks
- * compare against that stored path, never a fresh resolution of it.
+ * The folders this node may open (ADR-0003). Set on the node itself; the cloud
+ * cannot change it. Automatic, as with no file, it opens the common folders of
+ * the person's home and those listed; otherwise those listed alone, so an empty
+ * list opens none. Each listed folder is stored resolved, and checks compare
+ * against that stored path, never a fresh resolution of it.
+ *
+ * Where a session may open is not what it reads unasked: that is
+ * `unaskedFolders` (scope.ts), never a whole home.
  */
 export class AllowList {
   private folders: string[] = [];
+  private open = false;
   /** The stored entries as last read, to notice a write by another process. */
-  private base = "[]";
+  private base = "";
 
   constructor(
     private readonly path: string,
     private readonly nodeHome: string,
     private readonly home: string = homedir(),
+    private readonly platform: string = process.platform,
   ) {}
+
+  /** Whether the person's common folders are open without being listed. */
+  get automatic(): boolean {
+    return this.open;
+  }
 
   /** Reads the file; returns the entries it refused (written by hand, not by `folders add`). */
   async load(): Promise<string[]> {
     // Taken before the read: a write after it is a change `watch` picks up.
     this.loaded = this.fingerprint();
-    const entries = await this.readStored();
-    this.base = JSON.stringify(entries);
+    const kept = await this.readStored();
+    const entries = kept.folders;
+    this.base = JSON.stringify(kept);
+    this.open = kept.automatic;
     // An entry written by hand gets the same refusals as `folders add`, minus existence.
     this.folders = entries.filter((f) => this.refusal(f) === undefined);
     return entries.filter((f) => !this.folders.includes(f));
   }
 
-  private async readStored(): Promise<string[]> {
+  private async readStored(): Promise<Stored> {
     const data = await readJson(this.path);
-    if (data === undefined) return [];
+    if (data === undefined) return { folders: [], automatic: true };
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid allow-list at ${this.path}`);
-    return parsed.data.folders;
+    return { folders: parsed.data.folders, automatic: parsed.data.automatic ?? false };
   }
 
-  list(): string[] {
+  /** The folders a person listed. */
+  listed(): string[] {
     return [...this.folders];
+  }
+
+  /**
+   * The folders sessions open in, or inside of: what the web is told. Automatic,
+   * the home stands for the common folders in it; `check` still refuses the rest.
+   */
+  list(): string[] {
+    const home = this.open ? this.root() : undefined;
+    return home ? [home, ...this.folders.filter((f) => !within(f, home))] : this.listed();
+  }
+
+  /** The home as it really is; none when it is no folder of a person's. */
+  private root(): string | undefined {
+    const home = tryCanonical(this.home);
+    return home && home !== sep && absolutePath.safeParse(home).success ? home : undefined;
   }
 
   /** Why an already resolved folder may not be on the list, if it may not. */
@@ -128,7 +191,7 @@ export class AllowList {
       if (this.folders.includes(check.path)) return check;
       if (this.folders.length >= MAX_FOLDERS)
         return { ok: false, reason: `The allow-list is full (${MAX_FOLDERS} folders).` };
-      await this.save([...this.folders, check.path]);
+      await this.save({ folders: [...this.folders, check.path], automatic: this.open });
       return check;
     });
   }
@@ -144,8 +207,16 @@ export class AllowList {
           f !== target && f !== resolve(folder) && (which === undefined || identity(f) !== which),
       );
       if (next.length === this.folders.length) return false;
-      await this.save(next);
+      await this.save({ folders: next, automatic: this.open });
       return true;
+    });
+  }
+
+  /** Opens the person's common folders, or only those listed; the list stays as it is. */
+  async setAutomatic(automatic: boolean): Promise<void> {
+    await this.retrying(async () => {
+      await this.load();
+      await this.save({ folders: this.folders, automatic });
     });
   }
 
@@ -160,35 +231,59 @@ export class AllowList {
     }
   }
 
-  private async save(folders: string[]): Promise<void> {
+  private async save(next: Stored): Promise<void> {
     if (JSON.stringify(await this.readStored()) !== this.base) {
       throw new Conflict("The allow-list changed while it was being edited.");
     }
-    await writePrivateFile(this.path, `${JSON.stringify({ folders }, null, 2)}\n`);
-    this.folders = folders;
-    this.base = JSON.stringify(folders);
+    // A node from before reads the list alone: it opens less, never more.
+    await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
+    this.folders = next.folders;
+    this.open = next.automatic;
+    this.base = JSON.stringify(next);
   }
 
-  /** Accepts a path only when, symlinks resolved, it is an allowed folder or inside one. */
-  check(path: string): FolderCheck {
+  /**
+   * Accepts a path only when, symlinks resolved, it is in a listed folder or, when
+   * automatic, in a common one. `git` is for a repository's own files, never a session.
+   */
+  check(path: string, { git = false } = {}): FolderCheck {
     if (typeof path !== "string" || !isAbsolute(path)) {
       return { ok: false, reason: "The path must be absolute." };
     }
     if (path.includes("\0")) return { ok: false, reason: "Invalid path." };
     // The reason names the path as asked, never where its links lead.
-    const refused = { ok: false as const, reason: `Not in the node's allow-list: ${path}` };
+    const refused = {
+      ok: false as const,
+      reason: this.open
+        ? `This computer does not open this folder by itself, as it is the home folder, hidden, the system's or outside the home: ${path}`
+        : `Not in the node's allow-list: ${path}`,
+    };
     const real = tryCanonical(path);
     if (!real) return refused;
     for (const folder of this.folders) {
       if (within(real, folder)) return { ok: true, path: real };
     }
-    return refused;
+    const home = this.open ? this.root() : undefined;
+    const nodeHome = tryCanonical(this.nodeHome) ?? this.nodeHome;
+    return home && !closed(real, { home, nodeHome, platform: this.platform, git })
+      ? { ok: true, path: real }
+      : refused;
+  }
+
+  /** The folder above which git looks for no repository of `folder`, which is allowed. */
+  ceiling(folder: string): string {
+    const home = this.open ? this.root() : undefined;
+    if (home && within(folder, home)) return home;
+    const [highest = folder] = this.folders
+      .filter((allowed) => within(folder, allowed))
+      .sort((a, b) => a.length - b.length);
+    return dirname(highest);
   }
 
   /**
    * Calls back when the file changes on disk (`devpit-node folders` from
    * another process). Change events are backed by a poll, so a removal always
-   * arrives. A file that can no longer be read empties the list: it fails closed.
+   * arrives. A file that can no longer be read opens no folder: it fails closed.
    */
   watch(
     onChange: (change: AllowListChange) => void,
@@ -221,6 +316,7 @@ export class AllowList {
           } catch (error) {
             // Only a failed read empties the list; a failing callback below does not.
             this.folders = [];
+            this.open = false;
             onError(error as Error, "unreadable");
           }
           try {

@@ -164,3 +164,48 @@ With `deny` and `reads` such a session is still the operator's alone, and nothin
 changes in an Assistant chain. This replaces, with `chat` only, "never one the operator
 opened" above. The risk is the one `chat` already has, now in more sessions: the node
 takes the cloud's word for what the operator wrote. The text of the option says so.
+
+## Amendment (2026-12-19): common folders open by themselves
+Nobody should have to add a folder by hand, the product owner decided. So a node
+with no list is automatic: a session opens in any common folder inside the home
+of the account the node runs as. This replaces, for such a node, "folders reach
+agents only through an allow-list".
+
+**Who decides.** The person, on the node: automatic, or only the folders they list
+(`devpit-node folders auto|only`, or the local page). The cloud is told which and
+cannot change it, nor add a folder.
+
+**What never opens by itself**, judged on the real path, so neither a link, a `..`
+nor another spelling leads there:
+- the home itself, and anything outside it, another account's home and the
+  system's folders included;
+- any folder under a hidden name, at any depth (`.ssh`, `.config`, `.claude`);
+- `Library` on a Mac and `AppData` on Windows, in the home;
+- the node's own folder, and one that holds it.
+
+A person may list one of these on the node, except the home, the disk and the
+node's own, which no list takes. In automatic, what they list opens besides the
+common folders.
+
+**Where a session may open is not what it reads.** In automatic a session reads and
+edits unasked in its own folder alone: not in the other common folders, nor in the
+ones its scope names, since nobody chose them one by one. With a list, plain reads in
+the listed folders of its scope go unasked, as before.
+
+**A list already made stays**, an empty one too, so nothing a person took off comes
+back with an update. A list file the node cannot read opens nothing. One that is
+deleted is a node with no list, so automatic: whoever can delete it could write it.
+An older node reads the list alone, and opens less.
+
+**The risk, accepted.** A compromised cloud may ask for a session in any common
+folder of the person's, and read there what the session's level lets it; before, only
+in those listed. It may also ask the node of the git branch and commits of those
+folders (`repo.query`). The level and its ceiling, the approvals, and the folders
+above still hold.
+
+One part of it is more than reading. Claude Code loads a folder's own settings, hooks
+included, and the node answers its trust prompt: before, listing the folder was the
+consent to that. In automatic it covers every common folder, so a project somebody
+else wrote, cloned or downloaded there, runs its hooks when a session opens in it.
+Who does not want that keeps a list, or `devpit-node settings sources user`, which
+loads no folder's settings.

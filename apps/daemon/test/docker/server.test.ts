@@ -215,7 +215,6 @@ describe.if(enabled)("a clean Ubuntu server", () => {
     expect(r.code).toBe(0);
     await eventually(async () => (await cloud()).open === 1, 20_000, 500);
     expect((await sh(`${AS} mkdir -p work/app`)).code).toBe(0);
-    expect((await sh(`${AS} devpit-node folders add work/app`)).code).toBe(0);
     const doctor = await sh(`${AS} devpit-node doctor`);
     expect(doctor.out).not.toContain("FAIL");
     expect(doctor.out).toMatch(/ok\s+cloud\s+connected to/);
@@ -370,7 +369,7 @@ describe.if(enabled && !from && !published)("an account of its own", () => {
     const paired = await op("devpit-node pair --code --cloud http://127.0.0.1:8787 --name desk");
     expect(paired.code).toBe(0);
     await eventually(async () => (await cloud()).open === 1, 20_000, 500);
-    await op("mkdir -p ~/work && devpit-node folders add ~/work");
+    await op("mkdir -p ~/work");
     await send({
       type: "session.start",
       sessionId: "s1",
