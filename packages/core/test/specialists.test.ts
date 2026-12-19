@@ -321,6 +321,26 @@ test("a node that goes back to a release without the newer key loses no withdraw
   expect((await newer().add(knows)).version).toBe("1.1.0");
 });
 
+test("the list that a release before kept still holds", async () => {
+  await mkdir(paths.specialists, { recursive: true, mode: 0o700 });
+  const old = join(paths.specialists, "withdrawals.json");
+  const gone = [{ id: "pentest", version: "1.0.0" }];
+  await writeFile(old, JSON.stringify(signedList(publisher, 2, gone)), { mode: 0o600 });
+  expect(await code(store.add(signedPackage(publisher)))).toBe("specialist_withdrawn");
+  // An older one, though signed, does not bring the version back.
+  expect(await store.withdraw(signedList(publisher, 1))).toBe(false);
+  expect(await code(store.add(signedPackage(publisher)))).toBe("specialist_withdrawn");
+  expect(await store.withdraw(signedList(publisher, 3, gone))).toBe(true);
+  // Broken, it stops what runs until a list comes, and then counts for nothing.
+  const other = testKey("specialists-2");
+  const both = new SpecialistStore(paths.specialists, [publisher.key, other.key]);
+  await writeFile(old, "{");
+  const knows = signedPackage(publisher, pentest({ version: "1.1.0", withdrawals: 3 }));
+  expect(await code(both.add(knows))).not.toBe("ran");
+  expect(await both.withdraw(signedList(publisher, 4, gone))).toBe(true);
+  expect((await both.add(knows)).version).toBe("1.1.0");
+});
+
 test("a list broken on disk stops what runs until devpit's comes again", async () => {
   await installed();
   const [file = ""] = (await readdir(paths.specialists)).filter((f) => f.startsWith("withdrawals"));

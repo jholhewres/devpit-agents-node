@@ -35,6 +35,14 @@ const unlessDropped = (error: unknown): undefined => {
   throw error;
 };
 
+/** Undefined for a file that holds nothing signed; one that only cannot be read may. */
+const unlessSpoiled = (error: unknown): undefined => {
+  if (error instanceof SyntaxError || error instanceof SpecialistRefused) return undefined;
+  throw error;
+};
+
+const BEFORE = "withdrawals.json";
+
 /**
  * The Specialists installed on this computer, each as devpit signed it, and the
  * newest list of withdrawn versions seen of each key. Both are checked again at every read.
@@ -55,9 +63,19 @@ export class SpecialistStore {
     return join(this.dir, `withdrawals-${approvalKeyId.parse(keyId)}.json`);
   }
 
+  /** The one list that releases up to 0.3.16 kept; undefined when it is another key's. */
+  private async before(keyId: string): Promise<Withdrawals | undefined> {
+    const data = await readJson(join(this.dir, BEFORE));
+    if (data === undefined) return undefined;
+    const signed = await Promise.resolve()
+      .then(() => readWithdrawals(this.keys, data))
+      .catch(unlessDropped);
+    return signed?.keyId === keyId ? signed.withdrawals : undefined;
+  }
+
   private async listBy(keyId: string): Promise<Withdrawals | undefined> {
     const data = await readJson(this.listOf(keyId));
-    if (data === undefined) return undefined;
+    if (data === undefined) return this.before(keyId);
     const signed = readWithdrawals(this.keys, data);
     if (signed.keyId !== keyId)
       throw new SpecialistRefused("specialist_invalid", "The list is another key's.");
@@ -84,12 +102,14 @@ export class SpecialistStore {
     const path = this.listOf(signed.keyId);
     return alone(path, async () => {
       // A spoiled one holds nothing up: this one mends it. One that only cannot be read may be newer.
-      const now = await this.listBy(signed.keyId).catch((error: Error) => {
-        if (error instanceof SyntaxError || error instanceof SpecialistRefused) return undefined;
-        throw error;
-      });
+      const now = await this.listBy(signed.keyId).catch(unlessSpoiled);
       if (now && now.number >= signed.withdrawals.number) return false;
       await writePrivateFile(path, `${JSON.stringify(signed)}\n`);
+      // A spoiled one of an older release says nothing, and would stop another key's.
+      await this.before(signed.keyId).catch(async (error) => {
+        unlessSpoiled(error);
+        await rm(join(this.dir, BEFORE), { force: true });
+      });
       for (const { id, version } of signed.withdrawals.versions)
         await rm(this.pathOf(id, version), { force: true });
       return true;
