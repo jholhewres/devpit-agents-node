@@ -327,7 +327,9 @@ function row(key, value) {
       field.setAttribute("aria-label", title);
       const add = el("button", { textContent: T.add });
       add.onclick = () => field.value.trim() && set(key + ".add", field.value.trim());
-      field.onkeydown = (e) => e.key === "Enter" && add.click();
+      field.onkeydown = (e) => {
+        if (e.key === "Enter") add.click();
+      };
       made.append(el("div", { className: "add wide" }, field, add));
     }
   }
