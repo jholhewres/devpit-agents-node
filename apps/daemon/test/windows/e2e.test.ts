@@ -352,6 +352,21 @@ describe.if(enabled)("the node on native Windows", () => {
     });
   }, 90_000);
 
+  test("installed again over itself, it goes on with its pairing and its session open", async () => {
+    await telling(async () => {
+      const before = await service();
+      const from = cloud.received.length;
+      const ran = await start([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+      expect(ran.code).toBe(0);
+      expect((await cli("service", "status")).out).toContain("active, restarted 0 times");
+      expect((await service()).node?.pid).not.toBe(before.node?.pid);
+      await idle(from, 60_000);
+      const asked = cloud.received.length;
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "over" });
+      await idle(asked, 60_000);
+    });
+  }, 180_000);
+
   test("an update restarts it on the new version, its session still open", async () => {
     const release = join(dir, "release");
     const asset = "devpit-node-windows-x64.exe";
