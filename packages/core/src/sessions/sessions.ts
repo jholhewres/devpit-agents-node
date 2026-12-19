@@ -2269,7 +2269,7 @@ export class Sessions {
       found: found ?? (missed ? "the CLI went on" : "not sure"),
     });
     // The CLI went on since: the text may be one that was sent, and stopped.
-    if (found === "shows" && missed && message.id)
+    if (found === "shows" && missed)
       return this.leave(s, message, "half_typed", halfTyped("The node stopped"));
     if (found === "shows") {
       const pressed = await this.press(s, "Enter").then(

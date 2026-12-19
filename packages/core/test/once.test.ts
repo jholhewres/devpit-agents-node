@@ -439,6 +439,27 @@ describe.if(hasTmux)("a node that dies while it types a message", () => {
     expect((await got()).slice(1)).toEqual(["do the first part and mine", "the next one"]);
   }, 60_000);
 
+  test("abuse case: a brief its person stopped, with no node to hear, is not sent again", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1" });
+    let pressing = false;
+    const keys = spyOn(tmux, "keys").mockImplementation(() => {
+      pressing = true;
+      return new Promise(() => {});
+    });
+    cloud.send(start());
+    await until(() => pressing, 15_000);
+    await sessions.detach();
+    keys.mockRestore();
+    // It went in, and Esc put it back in the input.
+    const missed = join(root, "node", "sessions", "s1", "hook-missed.json");
+    // Its first hook, cut off with the node, is kept there before that one.
+    await eventually(() => Bun.file(missed).exists(), 10_000);
+    await Bun.write(missed, JSON.stringify({ event: "UserPromptSubmit" }));
+    expect(await next(asked)).toEqual({ keys: [], pasted: [] });
+    expect(await screen()).toContain("Fix the failing test");
+    expect(await Bun.file(join(root, "claude.got")).exists()).toBe(false);
+  }, 60_000);
+
   const long = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
 
   test("a long one the CLI folds is sent, once", async () => {

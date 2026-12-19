@@ -147,7 +147,10 @@ export async function wasPrompted(
     if (!(at >= since)) return false;
     if (queued) {
       if (entry.operation === "popAll") takenBack = true;
-      if (entry.operation !== "enqueue" || takenBack || shown === undefined) continue;
+      // The CLI took it in as it worked: nothing taken back later undoes that.
+      const read = entry.operation === "remove" && entry.reason === "absorbed_mid_turn";
+      const waits = entry.operation === "enqueue" && !takenBack;
+      if (!(read || waits) || shown === undefined) continue;
       if (typeof entry.content === "string" && within(entry.content)) return true;
       continue;
     }

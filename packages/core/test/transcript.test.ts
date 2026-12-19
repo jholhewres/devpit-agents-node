@@ -171,6 +171,15 @@ test("a message somebody sent in their own prompt is found: queued, beside a lar
   const back = JSON.stringify({ type: "queue-operation", operation: "popAll", timestamp });
   await writeFile(path, `${JSON.stringify({ ...queued, timestamp })}\n${back}\n`);
   expect(await wasPrompted(path, long, at, "")).toBe(false);
+  // Taken in while the CLI worked, and another one taken back since.
+  const lines = [
+    { ...queued, timestamp },
+    { ...queued, operation: "remove", reason: "absorbed_mid_turn", timestamp },
+    { ...queued, content: "another", timestamp },
+    { ...queued, operation: "popAll", content: "another", timestamp },
+  ];
+  await writeFile(path, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  expect(await wasPrompted(path, long, at, "")).toBe(true);
   expect(await has(user("ok, let me"), "ok", "okxyz")).toBe(false);
   expect(await has(user("okxyz and more"), "ok", "okxyz")).toBe(true);
 });
