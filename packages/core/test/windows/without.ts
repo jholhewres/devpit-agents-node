@@ -11,6 +11,7 @@ const ROOT = join(import.meta.dir, "../../../..");
 const HERE = "packages/core/test/windows";
 const PROTOCOL = "packages/protocol/test/paths.test.ts";
 const TRUST = "packages/core/test/trust.test.ts";
+const PLACES = "packages/core/test/git-places.test.ts";
 
 type Case = {
   /** What is taken out. */
@@ -163,8 +164,8 @@ const CASES: Case[] = [
     edits: [
       [
         "sessions/git-programs.ts",
-        "told = Bun.spawnSync([program, ...QUIET",
-        'told = Bun.spawnSync(["git", ...QUIET',
+        'ran = Bun.spawnSync([program, ...QUIET, "config"',
+        'ran = Bun.spawnSync(["git", ...QUIET, "config"',
       ],
     ],
   },
@@ -337,6 +338,57 @@ const CASES: Case[] = [
       "kept/app is hidden",
     ],
     edits: [["windows/hidden.ts", "if (attributes & (HIDDEN | SYSTEM)) return true;", ""]],
+  },
+  {
+    without: "reading where a repository's files lead before git does",
+    test: PLACES,
+    fails: ["no session opens there, and the operator is told why", "no git runs there"],
+    edits: [["git-places.ts", "  windows ? leadsAway(folder, up) : undefined;", "  undefined;"]],
+  },
+  {
+    without: "reading where those inside a repository lead",
+    test: PLACES,
+    fails: [
+      "nor does one open with such a place inside, in a folder nobody trusts",
+      "the changes of one with such a place inside are not counted",
+    ],
+    edits: [["git-places.ts", '  windows ? leadsAwayInside(root) : "clear";', '  "clear";']],
+  },
+  {
+    without: "asking where the main checkout a project names is",
+    test: PLACES,
+    fails: ["nor taken for the project's main checkout, nor written down"],
+    edits: [["claude/project-account.ts", "full && windows ? tryCanonical(full) : full", "full"]],
+  },
+  {
+    without: "leaving alone a place written down before",
+    test: PLACES,
+    fails: ["nor when it was written down before"],
+    edits: [
+      [
+        "claude/trust.ts",
+        String.raw`windows && !/^[A-Za-z]:[\\/]/.test(path) ? undefined : identity(path)`,
+        "identity(path)",
+      ],
+    ],
+  },
+  {
+    without: "refusing filters that are not told whole",
+    test: PLACES,
+    fails: ["filters that git does not tell whole open no session"],
+    edits: [
+      [
+        "sessions/git-programs.ts",
+        "  if (!ran.success || !ran.stdout || ran.stdout.length >= max) throw new ConfigNotRead(root);\n",
+        "  if (!ran.stdout) return [];\n",
+      ],
+    ],
+  },
+  {
+    without: "closing scoop's folder",
+    test: PLACES,
+    fails: ["scoop's folder never opens by itself on Windows"],
+    edits: [["allowlist.ts", '  if (platform === "win32") system.push("scoop");\n', ""]],
   },
 ];
 

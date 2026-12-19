@@ -11,6 +11,7 @@ import {
 import { within } from "./allowlist.ts";
 import { exec as defaultExec, type Exec, type ExecResult, limited } from "./exec.ts";
 import { gitBash } from "./git-bash.ts";
+import { gitAway, gitAwayInside } from "./git-places.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import { flatten } from "./mcp/data.ts";
 import type { DevpitNode } from "./node.ts";
@@ -302,6 +303,10 @@ export class Repositories {
    */
   private async find(folder: string): Promise<Place | undefined> {
     const at = ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
+    if (gitAway(folder)) {
+      this.refused("outside", folder);
+      return undefined;
+    }
     const told = await this.run(folder, ["rev-parse", "--path-format=absolute", ...at]);
     if (told.timedOut) throw new Error("git rev-parse took too long");
     if (told.code !== 0) return undefined;
@@ -442,6 +447,8 @@ export class Repositories {
         `filter.${name}.${set}`,
       ]),
     );
+    // Git would open what each repository kept inside this one names.
+    if ((await gitAwayInside(place.root)) !== "clear") return undefined;
     const flags = ["--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all"];
     const told = await this.run(place, [...off, "status", ...flags]);
     return told.code === 0 ? told.stdout.split("\0").length - 1 : undefined;

@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import type { SpecialistMissing } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "../exec.ts";
+import { gitAway } from "../git-places.ts";
 import { NO_HOOKS } from "../windows/programs.ts";
 import { SpecialistRefused } from "./signed.ts";
 
@@ -123,6 +124,8 @@ export async function repositoryProblem(folder: string): Promise<SpecialistMissi
     if (is?.isSymbolicLink() || (is && name === "commondir"))
       return problem("This repository keeps its history elsewhere, which is not read.");
   }
+  if (gitAway(folder))
+    return problem("This repository keeps its history elsewhere, which is not read.");
   for (const name of ["objects", "refs"])
     if (await hasLink(join(git, name)))
       return problem("This repository keeps its history elsewhere, which is not read.");

@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { canonical } from "../canonical.ts";
+import { gitAway, orphaned } from "../git-places.ts";
 import { windows } from "../windows/path.ts";
 import { programPath } from "../windows/programs.ts";
 
@@ -141,6 +142,8 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
   };
   const runs = (at: string): boolean => {
     if (left-- <= 0) return true;
+    // Before any git in it: git would open what it names.
+    if (gitAway(at, false)) return true;
     const told = git(at, "config", "--show-scope", "-z", "--list").split("\0");
     for (let i = 0; i + 1 < told.length; i += 2) {
       if (/^(?:system|global|command)$/.test(told[i] ?? "")) continue;
@@ -184,25 +187,37 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
   }
 }
 
-/** The content filters of the repository at `root`, of its own and not Git LFS's; none when git does not tell. */
-function ownFilters(root: string): string[] {
+/** Not all a repository's config says is known, so its programs cannot be turned off. */
+export class ConfigNotRead extends Error {
+  readonly code = "folder_not_allowed";
+  constructor(root: string) {
+    super(
+      `Git did not tell all the settings of the repository at ${root}, so the node cannot keep its programs from running: no session opens in it. Look at its .git/config, which may be broken or far too large.`,
+    );
+  }
+}
+
+/** The content filters of the repository at `root`, of its own and not Git LFS's. Throws when git does not tell them all; there are none where there is no repository. */
+export function ownFilters(root: string, max = MAX_OUTPUT): string[] {
   const program = programPath("git");
   if (!program) return [];
-  let told: string[];
+  let ran: ReturnType<typeof Bun.spawnSync>;
   try {
-    told = Bun.spawnSync([program, ...QUIET, "config", "--show-scope", "-z", "--list"], {
+    ran = Bun.spawnSync([program, ...QUIET, "config", "--show-scope", "-z", "--list"], {
       cwd: root,
       windowsHide: true,
       stdin: "ignore",
       stderr: "ignore",
       timeout: GIT_MS,
-      maxBuffer: MAX_OUTPUT,
-    })
-      .stdout.toString()
-      .split("\0");
+      maxBuffer: max,
+    });
   } catch {
+    // There is no git to run them.
     return [];
   }
+  if (!ran.success && orphaned(root)) return [];
+  if (!ran.success || !ran.stdout || ran.stdout.length >= max) throw new ConfigNotRead(root);
+  const told = ran.stdout.toString().split("\0");
   const filters = new Set<string>();
   for (let i = 0; i + 1 < told.length; i += 2) {
     if (/^(?:system|global|command)$/.test(told[i] ?? "")) continue;
@@ -220,11 +235,13 @@ function ownFilters(root: string): string[] {
  * checks signatures, those of a bare repository planted in it and, when it may have
  * others, its content filters. Git LFS's own stay. No hook is turned off, as one may
  * keep a secret out of a commit: `git status` and `git diff` leave the index as it is
- * instead, so that they call none.
+ * instead, so that they call none. `unseen`: not every folder in it was looked at,
+ * so git looks in none that the repository does not keep.
  */
 export function quietGit(
   root: string,
   env: Record<string, string | undefined>,
+  unseen = false,
 ): Record<string, string> {
   const set: [string, string][] = [
     ["core.fsmonitor", "false"],
@@ -232,6 +249,7 @@ export function quietGit(
     ["diff.autoRefreshIndex", "false"],
     ["safe.bareRepository", "explicit"],
   ];
+  if (unseen) set.push(["status.showUntrackedFiles", "no"]);
   if (existsSync(join(root, ".git")) && mayRunPrograms(root)) {
     set.push(["diff.ignoreSubmodules", "all"]);
     for (const name of ownFilters(root)) {

@@ -51,6 +51,7 @@ import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { gitBash, guarded, shellEnv } from "../git-bash.ts";
+import { gitAway, gitAwayInside } from "../git-places.ts";
 import { type LogFields, type Logger, silentLogger } from "../logger.ts";
 import { type Mask, masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
@@ -103,7 +104,7 @@ import {
   worksBehind,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
-import { quietGit } from "./git-programs.ts";
+import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
@@ -476,6 +477,25 @@ type Live = {
   /** Since when it waits for one to take its brief, and since when its CLI shows its input. */
   awaited?: { since: number; input?: number } | undefined;
 };
+
+/** What git is given in a session of a folder nobody trusts; throws when none may open there. */
+export async function quietIn(folder: string, env: Record<string, string>) {
+  const { root } = await repositoryRoots(folder);
+  const inside = await gitAwayInside(root);
+  if (typeof inside === "object") throw new GitAway(inside.away);
+  return quietGit(root, env, inside === "unknown");
+}
+
+/** A session is not opened in a folder whose repository leads away. */
+class GitAway extends Error {
+  readonly code = "folder_not_allowed";
+  readonly reason: string;
+  constructor(file: string) {
+    const reason = `The folder's git files name a place that is not on a drive of this computer, or that the node cannot tell, so no session opens in it. Look at ${stripControl(file).slice(0, 500)}`;
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 export type SessionsOptions = {
   node: DevpitNode;
@@ -886,6 +906,8 @@ export class Sessions {
     if (!bin) return { code: "cli_missing", reason: claudeMissing() };
     const bash = windows ? gitBash(this.options.env) : undefined;
     if (bash && "missing" in bash) return { code: "git_missing", reason: bash.missing };
+    const away = gitAway(folder.path);
+    if (away) return new GitAway(away);
     if (start.purpose === "task" && !start.brief)
       return { code: "no_brief", reason: "A task session needs a brief." };
     return { folder: folder.path, bin };
@@ -1683,9 +1705,7 @@ export class Sessions {
       if (await abandoned(false)) return;
       const accountPath = held && join(dir, "account.json");
       if (accountPath) await writePrivateFile(accountPath, JSON.stringify(held.unasked));
-      const quiet = live.untrusted
-        ? quietGit((await repositoryRoots(folder)).root, childEnv(login.env))
-        : {};
+      const quiet = live.untrusted ? await quietIn(folder, childEnv(login.env)) : {};
       if (kept) {
         const renewed = await this.options.toolRefresh?.renew({
           conversation: kept.id,
@@ -1824,6 +1844,8 @@ export class Sessions {
         error instanceof ProjectAccountConflict ||
         error instanceof TrustChanged ||
         error instanceof PeopleError ||
+        error instanceof GitAway ||
+        error instanceof ConfigNotRead ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
       const message = known ? error.message : "The node could not start the session.";

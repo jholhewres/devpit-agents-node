@@ -9,7 +9,7 @@ import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { stripControl } from "../sessions/text.ts";
-import { slashed } from "../windows/path.ts";
+import { slashed, windows } from "../windows/path.ts";
 import { repositoryRoots, textOf } from "./project-account.ts";
 
 type Env = Record<string, string | undefined>;
@@ -56,10 +56,14 @@ async function marks(env: Env): Promise<(folder: string) => boolean> {
   return (folder) => trusted.has(folder);
 }
 
+/** `identity`, of a path kept here: one that is not on a drive of Windows is not looked at. */
+const known = (path: string) =>
+  windows && !/^[A-Za-z]:[\\/]/.test(path) ? undefined : identity(path);
+
 /** Whether another path is `folder`, by any of its spellings. */
 function same(folder: string): (other: string) => boolean {
   const which = identity(folder);
-  return (other) => other === folder || (which !== undefined && identity(other) === which);
+  return (other) => other === folder || (which !== undefined && known(other) === which);
 }
 
 /** Whether `main` has the repository at `root` as a worktree of its own. */
@@ -166,7 +170,7 @@ export class FolderTrust {
     if (up.some((at) => trusted.includes(at))) return true;
     if (up.some((at) => answered.includes(at))) return false;
     // By any of its spellings: a Mac's disk tells no `A` from `a`.
-    const which = new Set(answered.map(identity).filter((id) => id !== undefined));
+    const which = new Set(answered.map(known).filter((id) => id !== undefined));
     return up.some((at) => which.has(identity(at) ?? "")) ? false : undefined;
   }
 

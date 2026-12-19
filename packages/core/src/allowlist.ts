@@ -47,8 +47,8 @@ function holds(parent: string, child: string): boolean {
 /**
  * Whether a resolved folder never opens by itself: it is not inside the person's
  * home, or is under a hidden name there or a folder Windows marks so, or is where
- * programs keep their data (`Library` on a Mac, `AppData` on Windows, `snap` on
- * Linux), or is, holds or is in the node's own folder or one of `profiles`, Claude
+ * programs keep their data (`Library` on a Mac, `AppData` and `scoop` on
+ * Windows, `snap` on Linux), or is, holds or is in the node's own folder or one of `profiles`, Claude
  * Code's. `git` lets through what a repository keeps in its `.git`. All given paths
  * are resolved.
  */
@@ -76,6 +76,7 @@ export function closed(
   const system = ["AppData"];
   if (platform === "darwin") system.push("Library");
   if (platform === "linux") system.push("snap");
+  if (platform === "win32") system.push("scoop");
   return (
     system.some(
       (name) => names[0]?.toLowerCase() === name.toLowerCase() || holds(join(home, name), real),

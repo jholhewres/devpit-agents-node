@@ -3,10 +3,11 @@ import { constants, existsSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { stripControl } from "../sessions/text.ts";
-import { slashed } from "../windows/path.ts";
+import { windows } from "../windows/path.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -132,7 +133,10 @@ export async function repositoryRoots(folder: string): Promise<{ root: string; m
       const main = /^gitdir: (.+)\/\.git\/worktrees\/[^/]+\s*$/.exec(
         (await textOf(git)) ?? "",
       )?.[1];
-      return { root: at, main: main ? slashed(resolve(at, main)) : at };
+      const full = main && resolve(at, main);
+      // The project wrote it: on Windows one not on a drive here is not looked at, and is none.
+      const real = full && windows ? tryCanonical(full) : full;
+      return { root: at, main: real || at };
     }
     if (dirname(at) === at) return { root: folder, main: folder };
   }

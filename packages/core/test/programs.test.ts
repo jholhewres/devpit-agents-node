@@ -23,6 +23,10 @@ const KNOWN: Record<string, string[]> = {
   "apps/daemon/src/windows-service.ts": ["[program, ...args]", "service.command"],
   "apps/daemon/src/auto-update.ts": ['command("--auto")', 'command("--auto", "--ready", version)'],
   // What `programPath` told.
+  "packages/core/src/git-places.ts": [
+    '[program, "config", "--file", real, "--no-includes", "-z", "--list"]',
+    '[program, "--no-pager", "-c", "core.fsmonitor=false", "ls-files", "--stage", "-z"]',
+  ],
   "packages/core/src/sessions/git-programs.ts": [
     "[program, ...QUIET, ...args]",
     '[program, ...QUIET, "config", "--show-scope", "-z", "--list"]',

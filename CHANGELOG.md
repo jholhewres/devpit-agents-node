@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.19
+
+This version has security fixes: update every computer.
+
 ## 0.3.18
 
 This version has security fixes: update every computer.
