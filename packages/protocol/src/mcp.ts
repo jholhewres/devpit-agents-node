@@ -411,6 +411,17 @@ export const TOOLS = {
     local: false,
     data: true,
   }),
+  chat_search: tool({
+    description:
+      "Search your whole conversation with this operator, also what was said before you changed CLI.",
+    args: z.object({
+      query: z.string().min(1).max(500),
+      limit: z.number().int().min(1).max(20).optional(),
+    }),
+    categories: ["assistant", "technical", "normal"],
+    local: false,
+    data: true,
+  }),
   task_get: tool({
     description: "A task (by default the one in hand) with its origin and reports.",
     args: z.object({ taskId: entityId.optional() }),

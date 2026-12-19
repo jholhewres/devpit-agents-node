@@ -60,7 +60,8 @@ const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
 
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
 export function processTools(category: ToolCategory, checkOnly = false): ToolName[] {
-  const names = toolsFor(category);
+  // Only a node that runs another CLI than Claude Code offers it, and none does yet.
+  const names = toolsFor(category).filter((name) => name !== "chat_search");
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
 

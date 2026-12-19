@@ -4,6 +4,7 @@ import { nanobotField as field, nanobotFieldName as fieldName } from "./mcp.ts";
 import {
   agentScope,
   agentType,
+  cliName,
   connections,
   errorInfo,
   mcpProfile,
@@ -90,6 +91,8 @@ export const nanobotAgent = z.object({
 export const nanobotStart = message("nanobot.start", {
   runId: entityId,
   nanobot: z.object({ id: entityId, name: label(128) }),
+  /** Since 1.2, the CLI that runs it: Claude Code when not said. Another only to a node whose `engine` for it has `nanobots`. */
+  cli: cliName.optional(),
   model: cliToken,
   /** The operator's own words. */
   instruction: text(4000),

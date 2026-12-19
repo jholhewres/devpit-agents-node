@@ -51,6 +51,7 @@ A session's context gets the project and company memory of its folder.
 | `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
+| `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | A task (by default the one in hand) with its origin and reports. |
 | `nodes_list` | Paired nodes, online state, CLIs. |
 | `reply` | Answer on the current task's origin channel. |
@@ -83,6 +84,7 @@ A session's context gets the project and company memory of its folder.
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
 | `session_message` | Queue a message, typed at the session's next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`. `keepOpen` changes that from then on; left out, nothing changes. |
 | `session_stop` | Stop a session. |
+| `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | The task this agent is working on. |
 | `report_up` | Report the task's result (`done`, `blocked`, `question`) to whoever delegated it. |
 | `agent_send` | Send a message to another agent of the same operator; it arrives as peer text, not a task. |
@@ -103,6 +105,7 @@ With devflow on (ADR-0010, after the MVP), technical agents also get
 
 | Tool | What it does |
 |---|---|
+| `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | The task in hand, if any. |
 | `report_up` | Report to whoever delegated it. |
 | `agent_send` | Send a message to another agent of the same operator, as peer text. |

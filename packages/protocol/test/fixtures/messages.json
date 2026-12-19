@@ -28,7 +28,8 @@
           "question": "Include the paid ones?",
           "answer": "No."
         }
-      ]
+      ],
+      "cli": "claude"
     },
     "nanobot.cancel": {
       "v": 1,
@@ -450,6 +451,17 @@
             "path": "/usr/local/bin/claude",
             "version": "2.1.345",
             "loggedIn": true
+          },
+          {
+            "name": "codex",
+            "installed": true,
+            "loggedIn": true,
+            "engine": {
+              "nanobots": true,
+              "sessions": false,
+              "effort": false,
+              "cliServers": false
+            }
           }
         ],
         "tmux": {
@@ -695,7 +707,16 @@
         }
       ],
       "runtime": "node-22",
-      "parts": [{ "path": "packages/core", "files": 120 }, { "path": "src", "files": 34 }],
+      "parts": [
+        {
+          "path": "packages/core",
+          "files": 120
+        },
+        {
+          "path": "src",
+          "files": 34
+        }
+      ],
       "partsLeft": 6
     },
     "specialist.progress": {

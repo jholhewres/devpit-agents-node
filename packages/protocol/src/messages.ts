@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { carried, engineInfo } from "./engines.ts";
 import {
   absolutePath,
   assistantLevel,
@@ -34,6 +35,8 @@ export const cliInfo = z.object({
   version: label(64).optional(),
   /** From the CLI's own status command; nothing else from it leaves the node. */
   loggedIn: z.boolean().optional(),
+  /** Since 1.2. */
+  engine: engineInfo.optional(),
 });
 
 /** Since 1.2: a profile of a CLI, with a login of its own: never its folder or its account. */
@@ -414,6 +417,11 @@ export const turnStart = message("turn.start", {
   /** Since 1.2, to a node that announces `memory.cloud`: what the turn starts with. */
   memory: memoryBlock.optional(),
   personId: personId.optional(),
+  /**
+   * Since 1.2, to a node that announces `engine.codex`: what was said before the
+   * agent changed CLI. Only without `cliSessionId`; the node leaves it out otherwise.
+   */
+  carried: carried.optional(),
 });
 
 export const turnCancel = message("turn.cancel", { turnId: entityId });

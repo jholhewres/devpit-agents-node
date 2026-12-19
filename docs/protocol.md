@@ -40,9 +40,9 @@ Cloud → node
 
 | Type | Purpose |
 |---|---|
-| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`, `memory.cloud` and `specialists`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
+| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`, `memory.cloud`, `specialists` and `chat.search`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
-| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory). |
+| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory), and `carried`, to a node that announces `engine.codex`: what was said before the agent changed CLI (see Engines). |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. Since 1.2 the answer to an `ask` names its `questionId`. The agent's answer comes as a `session.send`, typed at the session's next idle prompt. |
 | `repo.query` | Since 1.2, only to a node that announces `repo`: the state of the repository a folder is in, for its project's page. |
 | `memory.summarize` | Since 1.2, only to a node that announces `memory.summarize`: sum up what was said in a conversation (`said`, the summary so far in `previous`), with a small `model` and nothing else. See Memory. |
@@ -109,6 +109,27 @@ with is `default`, is not listed, and its login is the one in `clis`.
   another begins a new one (`restarted`, `config_dir_changed`). A session opened
   again goes on with its own (`default`, when it began with none named), whatever
   `cliProfiles` says now.
+
+## Engines (since 1.2)
+
+An engine is how a node runs one CLI. A node with one for Codex announces
+`engine.codex`; only then does the cloud send it `cli: "codex"`. No node has one yet,
+and until then none offers `chat_search`.
+
+- `settings.state` says in each of `clis` whether the CLI is there (`installed`),
+  whether it can be used (`loggedIn`) and, in `engine`, what the node does with it:
+  `nanobots`, `sessions`, `effort` and `cliServers`. With no `engine`, Claude Code
+  does all of it and any other CLI nothing. For Codex `loggedIn` means an API key of
+  the person's own, kept on their computer: a ChatGPT login does not count, and
+  nothing of the key leaves the node.
+- `turn.start` names the CLI in `agent.cli`, `nanobot.start` in `cli`. A
+  `cliSessionId` goes only to the CLI it came from.
+- The first turn after a change of CLI brings `carried`: up to 8,000 characters of
+  what was said last, given as data. `outside` says whether that conversation read
+  from outside; absent counts as true. The rest is found with `chat_search`.
+- A turn or a run ends with `cli_unsupported` when the node has no engine for the
+  CLI, `cli_missing` when it is not installed, and `cli_login` when it has no key.
+  The node never uses another CLI in its place.
 
 ## Connections (since 1.2)
 
