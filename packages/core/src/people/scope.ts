@@ -5,6 +5,11 @@ import type { Which } from "./bubblewrap.ts";
 /** The kernel's own numbers, the same on x64 and arm64. */
 const CREATE_RULESET = 444;
 const RESTRICT_SELF = 446;
+/** Not the same on both. */
+const KEYCTL = process.arch === "arm64" ? 219 : 250;
+const KEY_RING_ID = 0;
+const JOIN_SESSION = 1;
+const SESSION_RING = -3n;
 const ASK_VERSION = 1;
 const SCOPE_ABSTRACT_SOCKETS = 1n;
 const PR_SET_NO_NEW_PRIVS = 38;
@@ -74,10 +79,21 @@ export function becomeScoped([same = "", ...cmd]: string[]): never {
   if (!file?.startsWith("/")) throw new Error("a program is named by its whole path");
   const c = libc();
   if (canScope()) scope(c);
+  ownKeyring(c);
   const held = cmd.map((arg) => Buffer.from(`${arg}\0`));
   const argv = new BigUint64Array([...held.map((arg) => BigInt(ptr(arg))), 0n]);
   c.execv(ptr(held[0] as Buffer), ptr(argv));
   throw new Error(`could not start ${file}`);
+}
+
+/**
+ * Leaves the keyring it shares with all that tmux started: what one keeps in the
+ * kernel there, another would read. Where no process may use keyrings, none is shared.
+ */
+function ownKeyring(c: ReturnType<typeof libc>): void {
+  if (Number(c.syscall(KEYCTL, JOIN_SESSION as never, 0, 0)) >= 0) return;
+  if (Number(c.syscall(KEYCTL, KEY_RING_ID as never, BigInt.asUintN(64, SESSION_RING), 0)) >= 0)
+    throw new Error("the kernel keeps the keyring shared");
 }
 
 function scope(c: ReturnType<typeof libc>): void {

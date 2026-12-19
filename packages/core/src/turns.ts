@@ -232,10 +232,10 @@ async function conversationFile(
     cwd: projects,
     onlyFiles: true,
   })) {
-    const file = join(projects, found);
+    const file = tryCanonical(join(projects, found));
     // A person can write all of their folder: what a link of theirs names is not read for them.
     const inside = join(tryCanonical(configDir) ?? "", "projects", found);
-    return apart && tryCanonical(file) !== inside ? undefined : file;
+    return apart && file !== inside ? undefined : file;
   }
   return undefined;
 }

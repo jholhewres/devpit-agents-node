@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { type FileHandle, open, readlink } from "node:fs/promises";
 
 /** Read this much at a time: what is in one holds the node for a few milliseconds at most. */
 const PIECE_BYTES = 64 * 1024;
@@ -8,6 +8,24 @@ const MAX_BYTES = 32 * 1024 * 1024;
 /** A longer line is passed over: a reply is far shorter, and parsing one holds the node. */
 const LINE_BYTES = 512 * 1024;
 const LF = 10;
+
+/**
+ * Opens a conversation's file, whose path was resolved and judged before. The
+ * session's programs can write there: no link is followed, also one put in the
+ * place of a folder above it since, and a FIFO does not hang the open.
+ */
+export async function openConversation(path: string): Promise<FileHandle> {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
+  const file = await open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    if (process.platform === "linux" && (await readlink(`/proc/self/fd/${file.fd}`)) !== path)
+      throw new Error("the file is no longer where it was");
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
 
 /**
  * The lines of a file that hold something, from its last to its first, read in
@@ -19,9 +37,7 @@ export async function* linesFromEnd(
   path: string,
   { pieceBytes = PIECE_BYTES, lineBytes = LINE_BYTES } = {},
 ): AsyncGenerator<string> {
-  // Non-blocking, so a FIFO cannot hang the open; no link followed, so it is the file checked.
-  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
-  const file = await open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  const file = await openConversation(path);
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error("not a regular file");

@@ -1,5 +1,3 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import {
   type CloudMemoryTool,
   DEVPIT_MCP_NAME,
@@ -18,6 +16,7 @@ import {
   type ToolOutcome,
   textOutcome,
 } from "../mcp/server.ts";
+import { openConversation } from "../sessions/transcript.ts";
 
 const OWN = `mcp__${DEVPIT_MCP_NAME}__`;
 /** Of devpit's own tools, those that give what came from outside: a NanoBot's result. */
@@ -56,8 +55,7 @@ export class Readings {
   /** Whether the conversation kept in `path` read from outside; undefined when it cannot be told. */
   async outside(path: string): Promise<boolean | undefined> {
     try {
-      const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
-      const file = await open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      const file = await openConversation(path);
       try {
         const info = await file.stat();
         if (!info.isFile() || info.size > MAX_READ) return undefined;

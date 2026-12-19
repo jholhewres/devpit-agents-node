@@ -19,16 +19,21 @@ export type Attempts = {
   windows?: string;
 };
 
+/** What the kernel answers when there is nothing to reach, or it is not let. */
+const REFUSED = new Set(["ENOENT", "ECONNREFUSED", "EACCES", "EPERM"]);
+
+/** Any other answer, or none, counts as reached: one that closes at once was. */
 const listening = (path: string) =>
   new Promise<boolean>((done) => {
     const socket = connectTo({ path });
-    const end = (reached: boolean) => () => {
+    const end = (reached: boolean) => {
+      clearTimeout(late);
       socket.destroy();
       done(reached);
     };
-    socket.once("connect", end(true));
-    socket.once("error", end(false));
-    setTimeout(end(false), 2000);
+    const late = setTimeout(() => end(true), 2000);
+    socket.once("connect", () => end(true));
+    socket.once("error", (error: NodeJS.ErrnoException) => end(!REFUSED.has(error.code ?? "")));
   });
 
 /** Runs inside: names what it reached of what it must not, and whether its own file is there. */

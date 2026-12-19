@@ -32,6 +32,8 @@ not stop that.
   node's files or programs this computer runs is refused.
 - A secret kept on this computer is never given to a person's work, as whoever runs
   it could read it: a profile that uses one is refused. Connections stay in the node.
+- A person's CLI loads only the MCP servers the node gives it: the account's own, the
+  project's `.mcp.json` and the operator's are left out.
 - What the node answers by itself (a session's screen and replies) is told only to
   work of the same person, also when one agent works for several.
 - A node that starts where the barrier no longer holds ends the sessions people
@@ -62,7 +64,10 @@ node would have to keep a secret that ADR-0004 keeps out of its hands, hand it t
 each process in its environment, and have the owner renew it every year.
 
 ## What it does not do
-- The login is one: whoever uses the computer through the team can copy it.
+- The login is one: whoever uses the computer through the team can copy it, or put
+  another in its place, and the others' work then runs with that account. What a
+  person signs in to by hand from their shell (an MCP server of their own) is kept
+  beside it, so it is shared too.
 - The project's folder is shared. Code one person leaves there can read another's
   conversations when that other's agent runs it.
 - A process keeps the account's own rights: what this account may read in `/etc` and

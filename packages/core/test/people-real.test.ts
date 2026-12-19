@@ -97,7 +97,7 @@ describe.if(asked)("two people on one computer", () => {
   });
 
   test("the environment and the arguments of the other's processes are not seen", async () => {
-    const cmd = bia.wrap(["/bin/sleep", "20", "0.0625"], project);
+    const cmd = bia.wrap(["/bin/sleep", "20", "0.0625"], project, { write: [project] });
     const theirs = Bun.spawn(cmd, {
       env: { ...bia.login.env, DEVPIT_SESSION_TOKEN: "token-of-bia" },
       stdout: "ignore",
@@ -148,7 +148,7 @@ grep CapEff /proc/self/status; grep NoNewPrivs /proc/self/status; true`,
   test("the sockets that listen outside are not reached, Docker's among them", async () => {
     // With its own client, as the one on the PATH only says why it is off.
     const reach = (path: string) =>
-      `const s = require("net").connect({ path: ${JSON.stringify(path)} }); s.on("connect", () => { console.log("reached"); process.exit() }); s.on("error", () => process.exit())`;
+      `const s = require("net").connect({ path: ${JSON.stringify(path)} }); s.on("connect", () => { console.log("reached"); process.exit() }); s.on("error", (e) => { if (!["ENOENT", "ECONNREFUSED", "EACCES", "EPERM"].includes(e.code)) console.log("reached"); process.exit() })`;
     await withSockets(join(owner, "node"), async (held) => {
       const all = [...held, "/var/run/docker.sock", "/run/docker.sock"].filter(
         (path) => path.startsWith("\0") || existsSync(path),
@@ -174,11 +174,14 @@ grep CapEff /proc/self/status; grep NoNewPrivs /proc/self/status; true`,
   });
 
   test("its system cannot be written, nor the folder around its own", async () => {
+    // A folder around its own may be one only it sees (under /tmp): what counts is outside.
+    const around = [join(ana.dir, "x"), join(ana.dir, "..", "x")];
     const { stdout } = await shell(
       ana,
-      `for f in /usr/x /etc/x /x ${ana.dir}/x ${join(ana.dir, "..")}/x; do echo a > $f && echo wrote $f; done 2>/dev/null; mv ${ana.place.tmp} ${ana.dir}/t 2>/dev/null && echo moved; true`,
+      `for f in ${around.join(" ")}; do echo a > $f; done 2>/dev/null; for f in /usr/x /etc/x /x; do echo a > $f && echo wrote $f; done 2>/dev/null; mv ${ana.place.tmp} ${ana.dir}/t 2>/dev/null && echo moved; true`,
     );
     expect(stdout).toBe("");
+    for (const path of around) expect(existsSync(path)).toBe(false);
   });
 
   test("a folder changed for a link between the look and the start shows nothing of the owner's", async () => {

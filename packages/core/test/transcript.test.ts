@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lastReplies, linesFromEnd } from "@devpit/node-core";
+import { Readings } from "../src/memory/cloud.ts";
 import { inputAtRest, inputText, worksBehind } from "../src/sessions/close.ts";
 import { interruptedAt, wasPrompted } from "../src/sessions/transcript.ts";
 import { tempHome } from "./helpers.ts";
@@ -27,6 +28,20 @@ test("a file's lines come last first, however it is cut into pieces", async () =
     for (const size of [1, 2, 3, 5, 7, 64, 1000])
       expect(await read(text, size)).toEqual(text.split("\n").filter(Boolean).reverse());
 });
+
+test.if(process.platform === "linux")(
+  "a folder above changed for a link is not followed",
+  async () => {
+    const other = join(home.home, "other");
+    await mkdir(other);
+    await writeFile(join(other, "t.jsonl"), "theirs\n");
+    await symlink(other, join(home.home, "p"));
+    const file = join(home.home, "p", "t.jsonl");
+    await expect(linesFromEnd(file).next()).rejects.toThrow("no longer where it was");
+    expect(await new Readings().outside(file)).toBeUndefined();
+    expect(await new Readings().outside(join(other, "t.jsonl"))).toBe(false);
+  },
+);
 
 test("the last replies are found without reading what is far before them", async () => {
   const say = (text: string) =>

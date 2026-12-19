@@ -1723,7 +1723,8 @@ export class Sessions {
         // Added to the CLI's own servers, never written into its config.
         "--mcp-config",
         prepared.configPath,
-        ...(own.strict || live.noServers ? ["--strict-mcp-config"] : []),
+        // The login is the team's: the servers of its account, or a sign-in of one person's, are not.
+        ...(own.strict || live.noServers || person ? ["--strict-mcp-config"] : []),
         // Added to the operator's own settings and hooks.
         "--settings",
         settingsPath,

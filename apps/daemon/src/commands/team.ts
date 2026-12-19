@@ -10,7 +10,7 @@ const USAGE = "Usage: devpit-node team [status|enable [--yes]|disable]";
 
 /** What whoever owns the computer has to know before a team uses it (ADR-0015). */
 const LIMITS = [
-  "Anyone who uses this computer through the team can copy the team's Claude Code login.",
+  "Anyone who uses this computer through the team can copy the team's Claude Code login, or put another in its place.",
   "The project's folder is shared: code one person leaves there, if another's agent runs it, can read that other person's conversations.",
   "Docker and your SSH key are off in the team's sessions.",
 ];

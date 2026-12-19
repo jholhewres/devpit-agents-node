@@ -288,6 +288,46 @@ test.if(linux)(
   },
 );
 
+test.if(linux)("what starts behind the barrier shares no keyring with the rest", () => {
+  const main = new URL("../../../apps/daemon/src/main.ts", import.meta.url).pathname;
+  // Asks the kernel which keyring its session has; none is made for the question.
+  const which = `const { dlopen } = require("bun:ffi");
+const c = dlopen("libc.so.6", { syscall: { args: ["i64", "i64", "i64", "i64"], returns: "i64" } });
+console.log(String(c.symbols.syscall(${process.arch === "arm64" ? 219 : 250}, 0, -3, 0)));`;
+  const ask = [process.execPath, "-e", which];
+  const id = (cmd: string[]) => Bun.spawnSync(cmd).stdout.toString().trim();
+  const enter = [process.execPath, main, "people-enter", "[]", ...ask];
+  const [outside, one, other] = [id(ask), id(enter), id(enter)];
+  // Where keyrings cannot be used at all, there is none to share.
+  if (outside === "-1") return;
+  expect(one).toMatch(/^\d+$/);
+  expect(new Set([outside, one, other]).size).toBe(3);
+});
+
+test.if(linux)("the probe sees a socket it can reach, also one that closes at once", async () => {
+  const own = join(root, "own");
+  await writeFile(own, "");
+  const found = await withSockets(root, (sockets) =>
+    Promise.all(
+      sockets.map((socket) =>
+        tryAttempts({
+          own,
+          files: [],
+          folders: [],
+          link: join(root, "link"),
+          sockets: [socket],
+          pids: "",
+        }),
+      ),
+    ),
+  );
+  for (const reached of found) expect(reached).toContain("a socket of another");
+  // None there, with a file or without, is none reached.
+  const none = { own, files: [], folders: [], link: join(root, "link"), pids: "" };
+  const sockets = [join(root, "none"), `\0none-${crypto.randomUUID()}`, own];
+  expect(await tryAttempts({ ...none, sockets })).not.toContain("a socket of another");
+});
+
 test("the login command leaves no trace of the owner's account", async () => {
   const env = await loginCommandEnv(join(root, "login"), join(root, "scratch"), {
     PATH: "/bin",

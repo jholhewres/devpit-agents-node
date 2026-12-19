@@ -147,7 +147,9 @@ export async function prepareMcp(input: {
     await sweep(input.dir, input.root, input.mcp);
     // Loading the CLI's own servers in a turn skips the node's MCP approvals, so
     // the operator must allow it on the node; the profile alone cannot.
-    if (input.profile.loadCliServers && !(await input.commands?.cliServersAllowed())) {
+    // A person has none of the operator's, and their own could bring the shared account's.
+    const loadsOwn = input.profile.loadCliServers && !input.apart;
+    if (loadsOwn && !(await input.commands?.cliServersAllowed())) {
       throw new McpConfigError(
         "The MCP profile asks to load the CLI's own MCP servers, which this node does not allow. If you want that, run: devpit-node mcp cli-servers allow",
         "mcp_not_allowed",
@@ -196,7 +198,7 @@ export async function prepareMcp(input: {
         ? join(input.dir, `mcp-${tokenDigest(token)}.prompt`)
         : undefined;
     const servers = Object.keys(config.mcpServers);
-    const own: OwnLoaded = input.profile.loadCliServers
+    const own: OwnLoaded = loadsOwn
       ? await ownServers({
           off: input.profile.cliServersOff,
           given: servers,

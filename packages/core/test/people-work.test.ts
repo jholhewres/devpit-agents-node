@@ -271,6 +271,8 @@ describe.if(usable)("the work of a team's person", () => {
     expect(env).not.toContain("the-owners");
     const meta = await Bun.file(join(paths.sessions, "s1", "meta.json")).json();
     expect(meta.login.apart).toBe(true);
+    // None of the account's or the project's own MCP servers.
+    expect(await read("bwrap.calls")).toContain("--strict-mcp-config");
   }, 40_000);
 
   test("an agent's turn for one person reads no session of another's, nor of the owner's", async () => {
