@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { isFile, programPath, variable } from "./windows/programs.ts";
+import { isFile, onlyOurs, onPath, variable } from "./windows/programs.ts";
 
 export const GIT_MISSING =
   "Git for Windows is not installed on this computer, and sessions need its Bash. Install it from https://git-scm.com/downloads/win and try again.";
@@ -9,7 +9,7 @@ type Env = Record<string, string | undefined>;
 /** Where Git for Windows may be: as its operator says, as `git` on `PATH` tells, and where it installs itself. */
 function places(env: Env): string[] {
   const named = variable(env, "CLAUDE_CODE_GIT_BASH_PATH");
-  const git = programPath("git", env);
+  const git = onPath("git.exe", env).find(isFile);
   const inside = (name: string, rest: string) => {
     const base = variable(env, name);
     return base ? [`${base}\\${rest}`] : [];
@@ -33,12 +33,20 @@ function places(env: Env): string[] {
  */
 export function gitBash(
   env: Env = process.env,
-): { path: string; git: string } | { missing: string } {
+): { path: string; git: string } | { missing: string; refused?: string } {
+  let refused: string | undefined;
   for (const dir of places(env)) {
     const path = `${dir}\\bin\\bash.exe`;
     const git = `${dir}\\cmd\\git.exe`;
-    if ([path, git, `${dir}\\usr\\bin\\msys-2.0.dll`].every(isFile)) return { path, git };
+    if (![path, git, `${dir}\\usr\\bin\\msys-2.0.dll`].every(isFile)) continue;
+    if (onlyOurs(path) && onlyOurs(git)) return { path, git };
+    refused ??= dir;
   }
+  if (refused)
+    return {
+      missing: `Git for Windows was found in ${refused}, but other accounts of this computer can change it there, so it is not used. Install it in Program Files or for your own account: https://git-scm.com/downloads/win`,
+      refused,
+    };
   return { missing: GIT_MISSING };
 }
 

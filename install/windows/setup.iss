@@ -1,4 +1,4 @@
-; The Windows installer of the node: for one account, with no administrator.
+﻿; The Windows installer of the node: for one account, with no administrator.
 ; iscc /DVersion=1.2.3 /DBinary=C:\path\devpit-node.exe /O<folder> setup.iss
 #ifndef Version
   #error Version is needed
@@ -24,6 +24,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 ; What runs is ended by the node itself, which keeps the open sessions.
 CloseApplications=no
+ChangesEnvironment=yes
 OutputBaseFilename=devpit-agents-setup
 Compression=lzma2/fast
 SolidCompression=yes
@@ -47,8 +48,10 @@ en.GettingClaude=Installing Claude Code...
 ptbr.GettingClaude=Instalando o Claude Code...
 en.Starting=Starting devpit Agents...
 ptbr.Starting=Iniciando o devpit Agents...
-en.NotStarted=devpit Agents was installed but did not start. Open it again from the Start menu, or run this installer once more.
-ptbr.NotStarted=O devpit Agents foi instalado, mas não iniciou. Abra-o pelo menu Iniciar ou rode este instalador de novo.
+en.NotStarted=devpit Agents was installed but did not start. Run this installer once more.
+ptbr.NotStarted=O devpit Agents foi instalado, mas não iniciou. Rode este instalador de novo.
+en.Admin=This installer was opened as administrator, so agents would work with an administrator's powers until you log on again.%n%nBetter: close it and open it with a double click. Go on anyway?
+ptbr.Admin=Este instalador foi aberto como administrador, então os agentes teriam poderes de administrador até você entrar no Windows de novo.%n%nMelhor: feche e abra com dois cliques. Continuar mesmo assim?
 en.GitByHand=Git for Windows was not installed. Its page opens now: install it and keep what it suggests. Agents cannot open sessions until then.
 ptbr.GitByHand=O Git for Windows não foi instalado. A página dele abre agora: instale e aceite o que ele sugerir. Até lá, os agentes não abrem sessões.
 en.ClaudeByHand=Claude Code was not installed. Its page opens now and shows how. Agents cannot work until then.
@@ -70,6 +73,8 @@ Source: "{#Binary}"; DestDir: "{app}\versions\{#Version}"; DestName: "devpit-nod
 [Icons]
 Name: "{userprograms}\devpit Agents"; Filename: "{sys}\conhost.exe"; Parameters: "--headless ""{app}\current\devpit-node.exe"" screen --open"; IconFilename: "{app}\current\devpit-node.exe"
 
+Name: "{app}\Claude Code login"; Filename: "{app}\current\devpit-node.exe"; Parameters: "login"
+
 [Run]
 Filename: "{app}\current\devpit-node.exe"; Parameters: "login"; Description: "{cm:Login}"; Flags: postinstall skipifsilent; Check: NeedsLogin
 Filename: "{app}\current\devpit-node.exe"; Parameters: "pair --open"; Description: "{cm:Connect}"; Flags: postinstall nowait runhidden skipifsilent
@@ -77,6 +82,38 @@ Filename: "{app}\current\devpit-node.exe"; Parameters: "pair --open"; Descriptio
 [Code]
 var
   LoginAsked, LoginNeeded: Boolean;
+  Moved: String;
+
+function InitializeSetup: Boolean;
+begin
+  Result := not IsAdmin
+    or (SuppressibleMsgBox(CustomMessage('Admin'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES);
+end;
+
+{ The account's own PATH, so that the commands the node tells of are found in a terminal. }
+procedure SetPath(Wanted: Boolean);
+var
+  Path, Own: String;
+begin
+  Own := ExpandConstant('{app}\current');
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
+    Path := '';
+  if Wanted = (Pos(';' + Lowercase(Own) + ';', ';' + Lowercase(Path) + ';') > 0) then
+    Exit;
+  if Wanted then
+  begin
+    if (Path <> '') and (Path[Length(Path)] <> ';') then
+      Path := Path + ';';
+    Path := Path + Own;
+  end
+  else
+  begin
+    Path := ';' + Path + ';';
+    StringChangeEx(Path, ';' + Own + ';', ';', True);
+    Path := Copy(Path, 2, Length(Path) - 2);
+  end;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Path);
+end;
 
 function GitIn(Dir: String): Boolean;
 begin
@@ -127,9 +164,27 @@ var
   Binary: String;
 begin
   Binary := ExpandConstant('{app}\versions\{#Version}\devpit-node.exe');
-  if FileExists(Binary) and not DeleteFile(Binary) then
-    RenameFile(Binary, Binary + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old');
+  if FileExists(Binary) then
+  begin
+    Moved := Binary + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+    if not RenameFile(Binary, Moved) then
+      Moved := '';
+  end;
   Result := '';
+end;
+
+{ Cancelled or failed, the one that was there goes back. }
+procedure DeinitializeSetup;
+var
+  Binary: String;
+begin
+  if Moved = '' then
+    Exit;
+  Binary := ExpandConstant('{app}\versions\{#Version}\devpit-node.exe');
+  if not FileExists(Binary) then
+    RenameFile(Moved, Binary)
+  else
+    DeleteFile(Moved);
 end;
 
 procedure Open(Address: String);
@@ -155,6 +210,7 @@ begin
     WizardForm.StatusLabel.Caption := CustomMessage('GettingClaude');
     Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
+  SetPath(True);
   WizardForm.StatusLabel.Caption := CustomMessage('Starting');
   if not Exec(ExpandConstant('{app}\versions\{#Version}\devpit-node.exe'), 'service install', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     SuppressibleMsgBox(CustomMessage('NotStarted'), mbError, MB_OK, IDOK);
@@ -183,6 +239,9 @@ begin
     end
     else
       Node('service uninstall --sessions');
+    if DirExists(ExpandConstant('{%USERPROFILE}\.devpit-node-dev')) then
+      Node('--env dev service uninstall --sessions');
+    SetPath(False);
     { The link alone, never what it leads to. }
     RemoveDir(ExpandConstant('{app}\current'));
   end;

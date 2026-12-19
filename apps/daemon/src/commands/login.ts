@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { detect } from "@devpit/node-core";
+import { claudeMissing, detect } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 
 /**
@@ -14,7 +14,7 @@ export const loginCommand: Command = async (args, ctx) => {
   if (claude?.loggedIn) return 0;
   if (values.check) return 1;
   if (!claude?.path) {
-    ctx.err("Claude Code is not installed on this computer.");
+    ctx.err(claudeMissing("this computer"));
     return 1;
   }
   const env = {

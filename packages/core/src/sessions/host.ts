@@ -168,7 +168,10 @@ export async function hostSession(hosted: Hosted): Promise<void> {
       }),
     paste: ({ text }) => {
       const clean = String(text);
-      type(screen.modes.bracketedPasteMode ? `${ESC}[200~${clean}${ESC}[201~` : clean);
+      // The pseudo-terminal of an older Windows keeps to itself that the program asked for it.
+      const marked =
+        screen.modes.bracketedPasteMode || (process.platform === "win32" && clean.includes("\n"));
+      type(marked ? `${ESC}[200~${clean}${ESC}[201~` : clean);
     },
     keys: ({ keys }) => {
       const [first, ...rest] = keys as string[];

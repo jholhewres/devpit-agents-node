@@ -14,6 +14,7 @@ import {
 } from "@devpit/protocol";
 import { Conversations } from "./claude/conversations.ts";
 import { withoutMentions } from "./claude/mentions.ts";
+import { claudeMissing } from "./claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
@@ -429,7 +430,7 @@ export class Turns {
       return;
     }
     const missing = {
-      error: { code: "cli_missing", message: "Claude Code is not installed on this node." },
+      error: { code: "cli_missing", message: claudeMissing() },
     };
     if (!this.options.claudeBin()) return this.done(turnId, "error", started, missing);
     const bash = windows ? gitBash(this.options.env) : undefined;

@@ -283,6 +283,8 @@ const TEXTS = {
       claude: ["Claude Code was not found on this computer. Agents work with it: install it, and this page notices by itself.", "How to install it"],
       login: ["Claude Code is not logged in. Log in with your own account, in its own window.", "Log in to Claude Code"],
     },
+    programs: { git: "Git for Windows", claude: "Claude Code" },
+    openToOthers: (name, at) => name + " was found at " + at + ", but other accounts of this computer can change it there, so it is not used. Install it again for your own account only.",
     notIsolated: "On Windows, commands run with your own account and nothing isolates them from the rest of the computer. The node still checks the folders and the commands.",
     foldersNow: ["Folders", (n) => (n ? many(n, "folder", "folders") : "None yet, so no session can open")],
     typingNow: ["Typing from the web", "On", "Off"],
@@ -376,6 +378,8 @@ const TEXTS = {
       claude: ["O Claude Code não foi encontrado neste computador. Os agentes trabalham com ele: instale, e esta página percebe sozinha.", "Como instalar"],
       login: ["O Claude Code está sem login. Entre com a sua própria conta, na janela dele.", "Entrar no Claude Code"],
     },
+    programs: { git: "O Git for Windows", claude: "O Claude Code" },
+    openToOthers: (name, at) => name + " foi encontrado em " + at + ", mas outras contas deste computador podem alterá-lo ali, então ele não é usado. Instale de novo só para a sua conta.",
     notIsolated: "No Windows, os comandos rodam com a sua própria conta e nada os isola do resto do computador. O nó continua conferindo as pastas e os comandos.",
     foldersNow: ["Pastas", (n) => (n ? many(n, "pasta", "pastas") : "Nenhuma ainda, então nenhuma sessão abre")],
     typingNow: ["Digitação pela web", "Ligada", "Desligada"],
@@ -563,7 +567,7 @@ const about = (s) => h("p", { class: "fine" }, "devpit node " + s.version + (s.e
 
 const GET = { git: "https://git-scm.com/downloads/win", claude: "https://code.claude.com/docs/en/setup" };
 /** What this computer lacks for agents to work, each with what solves it. */
-const missingAlerts = (s) => (s.missing || []).map((what) => h("div", { class: "alert wide" }, h("p", {}, T.missing[what][0]),
+const missingAlerts = (s) => (s.missing || []).map(({ what, at }) => h("div", { class: "alert wide" }, h("p", {}, at ? T.openToOthers(T.programs[what], at) : T.missing[what][0]),
   h("div", { class: "actions" }, GET[what]
     ? h("a", { id: "get-" + what, class: "btn", href: GET[what], target: "_blank", rel: "noreferrer" }, T.missing[what][1], icon("out"))
     : button("get-" + what, "", T.missing[what][1], () => ask("/api/login", {})))));

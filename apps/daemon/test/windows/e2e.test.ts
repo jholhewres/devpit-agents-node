@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { detectClaude, imageOf, windowsProcesses } from "@devpit/node-core";
+import { detectClaude, gitBash, imageOf, windowsProcesses } from "@devpit/node-core";
 import { DEVPIT_MCP_NAME, MEMORY_CLOUD, type NodeToCloud } from "@devpit/protocol";
 import { FakeAnthropic } from "../../../../packages/core/test/fake-anthropic.ts";
 import { eventually, FakeCloud } from "../../../../packages/core/test/fake-cloud.ts";
@@ -145,7 +145,9 @@ afterAll(async () => {
 
 describe.if(enabled)("the node on native Windows", () => {
   test("its installer asks no administrator nor question, and the service is up", async () => {
+    // Where Git and Claude Code are put by default, no other account can change them.
     expect((await detectClaude()).installed).toBe(true);
+    expect(gitBash()).toHaveProperty("git");
     const log = join(dir, "setup.log");
     const ran = await start([
       setup,
@@ -275,6 +277,25 @@ describe.if(enabled)("the node on native Windows", () => {
     });
   }, 120_000);
 
+  test("the guard answers a git command well within its time", async () => {
+    const took: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const at = performance.now();
+      const proc = Bun.spawn([binary, "hook", "PreToolUse", "default", slashed(work)], {
+        env,
+        stdin: new TextEncoder().encode(
+          JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status" }, cwd: work }),
+        ),
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      expect([await proc.exited, await new Response(proc.stderr).text()]).toEqual([0, ""]);
+      took.push(Math.round(performance.now() - at));
+    }
+    console.log("guard, ms:", took.join(" "));
+    expect(Math.max(...took)).toBeLessThan(5000);
+  }, 60_000);
+
   test("ended by force, the node is started again and takes the same session back", async () => {
     await telling(async () => {
       const { node } = await service();
@@ -333,6 +354,11 @@ describe.if(enabled)("the node on native Windows", () => {
   }, 240_000);
 
   test("uninstalled, it leaves no process, no start at logon and no file, but its data", async () => {
+    // What a link inside it leads to is nobody's to delete.
+    const kept = join(dir, "kept");
+    await mkdir(kept);
+    await writeFile(join(kept, "file.txt"), "x");
+    await symlink(kept, join(app, "versions", "elsewhere"), "junction");
     const uninstall = join(app, "unins000.exe");
     const ran = await start([uninstall, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
     expect(ran.code).toBe(0);
@@ -341,6 +367,9 @@ describe.if(enabled)("the node on native Windows", () => {
     expect(processesOfNode()).toEqual([]);
     expect(existsSync(app)).toBe(false);
     expect((await logon()).code).not.toBe(0);
+    expect(existsSync(join(kept, "file.txt"))).toBe(true);
+    const path = await start(["reg.exe", "query", "HKCU\\Environment", "/v", "Path"]);
+    expect(path.out).not.toContain("devpit-agents");
     expect(existsSync(join(home, "credentials.json"))).toBe(true);
     expect(windowsProcesses().filter((p) => p.name.toLowerCase() === "claude.exe")).toEqual([]);
   }, 120_000);

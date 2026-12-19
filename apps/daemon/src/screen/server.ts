@@ -1,9 +1,18 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { detect, gitBash, httpOrigin, type PairFailure, SettingsStore } from "@devpit/node-core";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+  detect,
+  gitBash,
+  httpOrigin,
+  type PairFailure,
+  refusedClaude,
+  SettingsStore,
+} from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
-import { selfCommand } from "../install.ts";
+import { isCompiled, layoutOf } from "../install.ts";
 import { readLocalState } from "../local.ts";
 import { changeSetting, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
@@ -64,19 +73,22 @@ async function nameOf({ paths, config }: CommandContext): Promise<string> {
 }
 
 const MISSING_MS = 10_000;
+/** `at` is where it was found and not used, as other accounts can change it there. */
+type Missing = { what: "git" | "claude" | "login"; at?: string | undefined };
 
 /** What agents cannot work without and this Windows does not have; asking Claude Code takes a moment. */
-function missingHere(ctx: CommandContext): () => string[] {
-  let found: string[] = [];
+function missingHere(ctx: CommandContext): () => Missing[] {
+  let found: Missing[] = [];
   let at = 0;
   const look = async () => {
     const named = ctx.config.claude;
     const { clis } = await detect({ env: ctx.env, ...(named ? { claudeBin: named } : {}) });
     const claude = clis.find((c) => c.name === "claude");
-    found = [
-      ...("missing" in gitBash(ctx.env) ? ["git"] : []),
-      ...(!claude?.installed ? ["claude"] : claude.loggedIn ? [] : ["login"]),
-    ];
+    const git = gitBash(ctx.env);
+    const next: Missing[] = "missing" in git ? [{ what: "git", at: git.refused }] : [];
+    if (!claude?.installed) next.push({ what: "claude", at: refusedClaude(ctx.env) });
+    else if (!claude.loggedIn) next.push({ what: "login" });
+    found = next;
   };
   return () => {
     if (process.platform === "win32" && Date.now() - at > MISSING_MS) {
@@ -87,14 +99,19 @@ function missingHere(ctx: CommandContext): () => string[] {
   };
 }
 
-/** Opens Claude Code's own login in a window of its own; the node sees nothing of it. */
-function openLogin(ctx: CommandContext): void {
-  const cmd = `${ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows"}\\System32\\cmd.exe`;
-  const login = selfCommand("--env", ctx.nodeEnv, "login");
-  Bun.spawn([cmd, "/d", "/c", "start", "devpit Agents", ...login], {
-    windowsHide: true,
+/**
+ * Opens Claude Code's own login in a window of its own, by the shortcut the
+ * installer left: a program started from here would have no console to type in.
+ */
+function openLogin(ctx: CommandContext): boolean {
+  const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+  const shortcut = layout && join(layout.root, "Claude Code login.lnk");
+  if (!shortcut || !existsSync(shortcut)) return false;
+  const system = ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows";
+  Bun.spawn([join(system, "explorer.exe"), shortcut], {
     stdio: ["ignore", "ignore", "ignore"],
   }).unref();
+  return true;
 }
 
 /** What starts the node of this page again, and keeps it running where it can. */
@@ -221,8 +238,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     },
     "POST /api/login": async () => {
       if (process.platform !== "win32") throw new BadRequest();
-      openLogin(ctx);
-      return { ok: true };
+      return { ok: openLogin(ctx) };
     },
     "POST /api/look": async (body) => {
       if (!(await saveLook(ctx.paths.home, body))) throw new BadRequest();
