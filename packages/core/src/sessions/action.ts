@@ -593,6 +593,21 @@ export class PermissionRequests {
     return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
   }
 
+  /**
+   * Whether `now` can only be the dialog `open`, still there after its key: nothing
+   * was reported since `last`, and no other request could be it.
+   */
+  still(now: ParsedAsk, open: OpenAsk, last: number): boolean {
+    return (
+      !this.lost &&
+      this.last === last &&
+      this.whole(now, open) &&
+      flat(now) === flat(open.parsed) &&
+      this.same(now, open) &&
+      this.reports.filter((report) => couldBe(now, report)).length === 1
+    );
+  }
+
   /** Whether `now` shows all that tells the request `open` was read from: no other looks the same. */
   whole(now: ParsedAsk, open: OpenAsk): boolean {
     return open.request !== undefined && renders(now, open.request) === "exact";
