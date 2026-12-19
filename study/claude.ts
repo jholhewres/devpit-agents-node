@@ -4,7 +4,7 @@ import { ask, until } from "./ask.ts";
 const path = Bun.which("claude");
 if (!path) throw new Error("no claude");
 const node = Bun.spawn([process.execPath, join(import.meta.dir, "node.ts"), path], { stdout: "ignore", stderr: "inherit" });
-const first = await until("its first screen", async () => { const s = await ask({}); return /theme|style|Welcome/i.test(s.screen) && s; });
+const first = await until("its first screen", async () => { const s = await ask({}); return /enter to continue/i.test(s.screen) && s; });
 console.log(first.screen);
 await ask({ write: "\r" });
 const next = await until("the next screen", async () => { const s = await ask({}); return s.screen !== first.screen && /log ?in|account|subscription|security/i.test(s.screen) && s; });

@@ -20,11 +20,6 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install
-      - name: A session outlives the node
-        run: bun prove.ts
-      - name: The node as a scheduled task
-        if: success() || failure()
-        run: ./task.ps1
       - name: Claude Code in it
         if: success() || failure()
         run: |
@@ -34,14 +29,12 @@ jobs:
           claude --version
           claude auth status
           bun claude.ts
-      - name: The node itself, as it is
+      - name: Who may open the pipe
         if: success() || failure()
-        working-directory: .
         run: |
-          Get-Process bun -ErrorAction SilentlyContinue | Stop-Process -Force
-          bun install --frozen-lockfile
-          bun run build --target bun-windows-x64
-          Get-ChildItem dist
-          & (Get-ChildItem dist -Filter *.exe | Select-Object -First 1).FullName --version
-          & (Get-ChildItem dist -Filter *.exe | Select-Object -First 1).FullName doctor
+          Start-Process bun -ArgumentList 'node.ts','powershell.exe','-NoLogo' -WindowStyle Hidden
+          $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'devpit-study', 'InOut')
+          $p.Connect(20000)
+          [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($p).GetSecurityDescriptorSddlForm('Access')
+          whoami /user
           exit 0
