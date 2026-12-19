@@ -179,7 +179,10 @@ export class Specialists {
     run.weighing = true;
     try {
       const { diskBytes = LEAST_FREE } = await freeNow(dir);
-      if (diskBytes < LEAST_FREE || (await heavier(join(dir, "cache"), this.options.mostDisk ?? MOST_DISK)))
+      if (
+        diskBytes < LEAST_FREE ||
+        (await heavier(join(dir, "cache"), this.options.mostDisk ?? MOST_DISK))
+      )
         await this.stop(runId, "disk");
     } finally {
       run.weighing = false;

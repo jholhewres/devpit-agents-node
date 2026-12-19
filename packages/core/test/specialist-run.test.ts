@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { minisigned } from "@devpit/node-core";
+import { programs } from "../src/specialists/attack.ts";
+import { copyProject } from "../src/specialists/project.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -15,8 +17,10 @@ const DEVFLOW = `
 [ "$1" = --version ] && { echo "devflow 0.8.0"; exit 0; }
 root=$2; shift 2
 { echo "$@"; env; } >> "$FAKE_DIR/devflow.log"
+PATH=$FAKE_DIR/sys
 [ "$1" = doctor ] && { [ -f "$FAKE_DIR/unproven" ] && { echo "--  no canary runs"; exit 0; }; echo "ok  the attack is ready here: yes"; exit 0; }
 cp "$root/.devflow/devflow.yaml" "$FAKE_DIR/settings"
+[ -f "$FAKE_DIR/fill" ] && { mkdir -p "$XDG_CACHE_HOME/tree"; dd if=/dev/zero of="$XDG_CACHE_HOME/tree/big" bs=1M count=20 2>/dev/null; }
 [ -f "$FAKE_DIR/hang" ] && { echo $$ > "$FAKE_DIR/pid"; sleep 60 & wait; }
 vault=$XDG_CACHE_HOME/devflow/vault/r1; mkdir -p "$vault"
 cp "$FAKE_DIR/report" "$vault/attack.json"
@@ -25,6 +29,7 @@ exit 1`;
 const DOCKER = `
 echo "$@" >> "$FAKE_DIR/docker.log"
 case "$1" in
+  ps) [ ! -f "$FAKE_DIR/ps-off" ] ;;
   context) cat "$FAKE_DIR/docker-host" 2>/dev/null || echo unix:///var/run/docker.sock ;;
   version) [ ! -f "$FAKE_DIR/docker-off" ] ;;
   image) grep -qs "$5" "$FAKE_DIR/images" ;;
@@ -56,11 +61,12 @@ beforeEach(async () => {
   await fakeBin(at("bin"), "docker", DOCKER);
   // The system's programs but its Docker, if it has one.
   await mkdir(at("sys"));
-  for (const name of "sh git tar gzip du env cat cp mkdir grep sleep".split(" "))
+  for (const name of "sh git tar gzip env cat cp dd mkdir grep sleep".split(" "))
     await symlink(Bun.which(name) ?? name, join(at("sys"), name));
   const all = ["confirmed", "refuted", "not_run", "tried"].map(hole);
   await writeFile(at("report"), JSON.stringify({ hypotheses: all }));
   bench = await specialistBench({
+    mostDisk: 8 * 1024 * 1024,
     devflow: { fetch: release.fetch, releaseKey: release.key },
     env: async (home) => ({
       PATH: `${at("bin")}:${at("sys")}`,
@@ -284,6 +290,105 @@ describe("running", () => {
       expect(await read("docker.log")).toContain(`devflow-exploit-${pid}-`);
       expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
     }
+  });
+
+  const git = (...args: string[]) => {
+    const done = Bun.spawnSync(["git", "-C", bench.project, ...args]);
+    return done.stdout.toString().trim();
+  };
+  const hostile: [string, string, () => unknown][] = [
+    [
+      "a small repository that unfolds into a huge one",
+      "too_large",
+      async () => {
+        await writeFile(join(bench.project, "big"), Buffer.alloc(4 * 1024 * 1024));
+        const blob = git("hash-object", "-w", "big");
+        const names = Array.from({ length: 300 }, (_, i) => `100644 blob ${blob}\tf${i}`);
+        const made = Bun.spawnSync(["git", "-C", bench.project, "mktree"], {
+          stdin: Buffer.from(`${names.join("\n")}\n`),
+        });
+        const tree = made.stdout.toString().trim();
+        const who = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        git("update-ref", "HEAD", git(...who, "commit-tree", tree, "-m", "huge"));
+      },
+    ],
+    [
+      "a dependency that says it is larger than the disk space it takes",
+      "too_large",
+      async () => {
+        const file = join(bench.project, "node_modules", "sparse");
+        await writeFile(file, "");
+        await truncate(file, 3 * 1024 ** 3);
+      },
+    ],
+    [
+      "history linked to another repository's",
+      "repository",
+      async () => {
+        const pack = join(bench.project, ".git", "objects", "pack");
+        await rm(pack, { recursive: true, force: true });
+        await symlink(join(bench.home, "elsewhere"), pack);
+      },
+    ],
+  ];
+  for (const [what, code, change] of hostile)
+    test(`${what} is refused`, async () => {
+      await change();
+      const done = await (
+        await bench.start("r1", { paths: [what.startsWith("a small") ? "f1" : "src"] })
+      )();
+      expect(done).toMatchObject({ status: "error", error: { code } });
+      expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+    });
+
+  test("a run that fills the disk is ended", async () => {
+    await Promise.all([writeFile(at("fill"), ""), writeFile(at("hang"), "")]);
+    const done = await (await bench.start("r1"))();
+    expect(done).toMatchObject({ status: "error", error: { code: "disk" } });
+    expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+  });
+
+  test("devflow finds no other program, and nothing of Cargo's of the person's", async () => {
+    await (await bench.start("r1"))();
+    const log = await read("devflow.log");
+    expect(log).toMatch(new RegExp(`^PATH=${bench.runDir}/[^:]*/bin$`, "m"));
+    expect(log).toMatch(new RegExp(`^CARGO_HOME=${bench.runDir}/`, "m"));
+  });
+
+  test("its Docker downloads nothing, keeps no log and leaves no container", async () => {
+    const bin = await programs(at("wrapped"), {
+      claude: "claude",
+      docker: at("bin/docker"),
+      git: "git",
+    });
+    Bun.spawnSync([join(bin, "docker"), "run", "--rm", "--name", "devflow-exploit-1-2", "img"], {
+      env: { FAKE_DIR: scratch.home, PATH: at("sys") },
+    });
+    const log = (await read("docker.log")).trim().split("\n").slice(-2);
+    expect(log[0]).toStartWith("run --pull=never --log-driver=none --ulimit fsize=");
+    expect(log[1]).toBe("rm --force devflow-exploit-1-2");
+  });
+
+  test("while Docker does not answer, whose containers they are is kept for the next node", async () => {
+    await writeFile(at("ps-off"), "");
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+    const [left = ""] = await readdir(bench.runDir);
+    expect(await readdir(join(bench.runDir, left))).toEqual(["pids.json"]);
+    await rm(at("ps-off"));
+    await bench.specialists.clean();
+    expect(await readdir(bench.runDir)).toEqual([]);
+  }, 30_000);
+
+  test("a stopped run stops copying", async () => {
+    const copied = copyProject(
+      bench.project,
+      at("copy"),
+      { note: "x" },
+      process.env,
+      ["src"],
+      () => true,
+    );
+    expect(await copied.catch((error) => error.code)).toBe("cancelled");
   });
 
   test("the same run asked again is told again, not run again", async () => {

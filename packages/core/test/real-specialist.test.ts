@@ -141,6 +141,16 @@ describe.skipIf(!enabled)("in the real isolated environment", () => {
     expect(await Bun.file(join(bench.home, "cwd")).text()).toStartWith(bench.runDir);
   });
 
+  test("one that prints without end is over when devflow stops listening", async () => {
+    await exploit(`
+  const line = "x".repeat(65_536) + "\\n";
+  for (;;) if (!process.stdout.write(line)) await new Promise((end) => process.stdout.once("drain", end));`);
+    const done = await (await bench.start("real3"))();
+    expect(done).toMatchObject({ status: "ok", counts: { confirmed: 0, notTested: 1 } });
+    expect(done.durationMs).toBeLessThan(120_000);
+    expect(containers()).toBe("");
+  }, 200_000);
+
   test("cancelled in the middle leaves no container", async () => {
     await exploit("  await new Promise((end) => setTimeout(end, 120_000));");
     const done = await bench.start("real2");

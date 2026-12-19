@@ -27,6 +27,7 @@ export async function specialistBench(options: {
   claude: (home: string) => Promise<string>;
   /** A cloud that knows of Specialists, unless it is said not to. */
   knows?: boolean;
+  mostDisk?: number;
   devflow?: { fetch: typeof fetch; releaseKey: string };
 }) {
   const home = await tempHome("dpn-spec-");
@@ -93,6 +94,7 @@ export async function specialistBench(options: {
       claudeBin: () => claude,
       env,
       logger,
+      ...(options.mostDisk ? { mostDisk: options.mostDisk } : {}),
     });
   };
   const specialists = open();
