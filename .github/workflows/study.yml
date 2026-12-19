@@ -1,0 +1,47 @@
+name: Windows study
+on:
+  push:
+    branches: [study/windows-native]
+permissions:
+  contents: read
+jobs:
+  session:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: study
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install
+      - name: A session outlives the node
+        run: bun prove.ts
+      - name: The node as a scheduled task
+        if: success() || failure()
+        run: ./task.ps1
+      - name: Claude Code in it
+        if: success() || failure()
+        run: |
+          Get-Process bun -ErrorAction SilentlyContinue | Stop-Process -Force
+          irm https://claude.ai/install.ps1 | iex
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+          claude --version
+          claude auth status
+          bun claude.ts
+      - name: The node itself, as it is
+        if: success() || failure()
+        working-directory: .
+        run: |
+          Get-Process bun -ErrorAction SilentlyContinue | Stop-Process -Force
+          bun install --frozen-lockfile
+          bun run build --target bun-windows-x64
+          Get-ChildItem dist
+          & (Get-ChildItem dist -Filter *.exe | Select-Object -First 1).FullName --version
+          & (Get-ChildItem dist -Filter *.exe | Select-Object -First 1).FullName doctor
+          exit 0
