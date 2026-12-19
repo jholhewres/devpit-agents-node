@@ -297,6 +297,31 @@ describe("a list a person made", () => {
       stop();
     }
   });
+
+  test("abuse case: a folder listed in the home, one that never opens by itself too, is told as it comes and goes", async () => {
+    const hidden = join(home, ".config", "x");
+    const list = await open();
+    const seen: { added: string[]; removed: string[] }[] = [];
+    const stop = list.watch(
+      ({ added, removed }) => seen.push({ added, removed }),
+      () => {},
+      { events: false, pollMs: 100 },
+    );
+    try {
+      await (await open()).add(hidden);
+      while (seen.length < 1) await Bun.sleep(10);
+      expect(list.check(hidden).ok).toBe(true);
+      await (await open()).remove(hidden);
+      while (seen.length < 2) await Bun.sleep(10);
+      expect(list.check(hidden).ok).toBe(false);
+      expect(seen).toEqual([
+        { added: [hidden], removed: [] },
+        { added: [], removed: [hidden] },
+      ]);
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe("abuse cases: where programs and Claude Code keep their data", () => {

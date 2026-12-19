@@ -159,6 +159,11 @@ export class AllowList {
     return home ? [home, ...this.folders.filter((f) => !within(f, home))] : this.listed();
   }
 
+  /** Each folder listed and, automatic, the home: one listed in it may be one that does not open by itself. */
+  private opened(): string[] {
+    return [...new Set([...this.list(), ...this.folders])];
+  }
+
   /** The home as it really is; none when it is no folder of a person's. */
   private root(): string | undefined {
     const home = tryCanonical(this.home);
@@ -339,11 +344,10 @@ export class AllowList {
     // Reloads run one at a time, so an older read can never land after a newer one.
     let chain: Promise<void> = Promise.resolve();
     const report = (before: string[], refused: string[]) => {
-      const after = this.list();
-      const inside = (list: string[], f: string) => list.some((folder) => within(f, folder));
+      const after = this.opened();
       onChange({
-        added: after.filter((f) => !inside(before, f)),
-        removed: before.filter((f) => !inside(after, f)),
+        added: after.filter((f) => !before.includes(f)),
+        removed: before.filter((f) => !after.includes(f)),
         refused,
       });
     };
@@ -352,7 +356,7 @@ export class AllowList {
         .then(async () => {
           const kept = gone || seen !== NO_FILE;
           seen = this.fingerprint();
-          const before = this.list();
+          const before = this.opened();
           let refused: string[] = [];
           try {
             refused = await this.reload(kept);
