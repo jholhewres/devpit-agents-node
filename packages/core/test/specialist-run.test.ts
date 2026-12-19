@@ -21,6 +21,7 @@ PATH=$FAKE_DIR/sys
 [ "$1" = doctor ] && { [ -f "$FAKE_DIR/unproven" ] && { echo "--  no canary runs"; exit 0; }; echo "ok  the attack is ready here: yes"; exit 0; }
 cp "$root/.devflow/devflow.yaml" "$FAKE_DIR/settings"
 [ -f "$FAKE_DIR/fill" ] && { mkdir -p "$XDG_CACHE_HOME/tree"; dd if=/dev/zero of="$XDG_CACHE_HOME/tree/big" bs=1M count=20 2>/dev/null; }
+[ -f "$FAKE_DIR/closed" ] && { mkdir -p "$XDG_CACHE_HOME/a/b"; echo x > "$XDG_CACHE_HOME/a/b/c"; chmod 0 "$XDG_CACHE_HOME/a"; }
 [ -f "$FAKE_DIR/hang" ] && { echo $$ > "$FAKE_DIR/pid"; sleep 60 & wait; }
 vault=$XDG_CACHE_HOME/devflow/vault/r1; mkdir -p "$vault"
 cp "$FAKE_DIR/report" "$vault/attack.json"
@@ -61,7 +62,7 @@ beforeEach(async () => {
   await fakeBin(at("bin"), "docker", DOCKER);
   // The system's programs but its Docker, if it has one.
   await mkdir(at("sys"));
-  for (const name of "sh git tar gzip env cat cp dd mkdir grep sleep".split(" "))
+  for (const name of "sh git tar gzip env cat chmod cp dd mkdir grep sleep".split(" "))
     await symlink(Bun.which(name) ?? name, join(at("sys"), name));
   const all = ["confirmed", "refuted", "not_run", "tried"].map(hole);
   await writeFile(at("report"), JSON.stringify({ hypotheses: all }));
@@ -348,6 +349,13 @@ describe("running", () => {
     expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
   });
 
+  test("a folder a test closed hides nothing, and goes with the copy", async () => {
+    await Promise.all([writeFile(at("closed"), ""), writeFile(at("hang"), "")]);
+    const done = await (await bench.start("r1"))();
+    expect(done).toMatchObject({ status: "error", error: { code: "disk" } });
+    expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+  });
+
   test("devflow finds no other program, and nothing of Cargo's of the person's", async () => {
     await (await bench.start("r1"))();
     const log = await read("devflow.log");
@@ -372,6 +380,8 @@ describe("running", () => {
   test("while Docker does not answer, whose containers they are is kept for the next node", async () => {
     await writeFile(at("ps-off"), "");
     expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+    const asked = (await read("docker.log")).split("\n").filter((line) => line.startsWith("ps"));
+    expect(asked).toHaveLength(1);
     const [left = ""] = await readdir(bench.runDir);
     expect(await readdir(join(bench.runDir, left))).toEqual(["pids.json"]);
     await rm(at("ps-off"));

@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CloudToNode,
@@ -42,6 +42,8 @@ const MOST_ENTRIES = 300_000;
 const KEPT_REPORTS = 20;
 const DONE = "done.json";
 const PIDS = "pids.json";
+/** When containers Docker did not answer for are looked at again. */
+const AGAIN_MS = 5 * 60_000;
 
 /** This computer, as packages name it; undefined for one nothing is made for. */
 export function specialistPlatformOf(
@@ -82,6 +84,8 @@ type Run = {
   work?: Work;
   stopped?: "cancelled" | "timeout" | "disk" | "specialist_withdrawn" | "closing";
   weighing?: boolean;
+  /** Its own folder, once it has one. */
+  dir?: string;
   /** The devflow processes it started: their containers are named after them. */
   pids: number[];
 };
@@ -90,16 +94,35 @@ type Run = {
 async function heavier(dir: string, most: number): Promise<boolean> {
   let bytes = 0;
   let entries = 0;
+  let hidden = false;
+  const goneOr = (error: NodeJS.ErrnoException) => {
+    // One a test closed to others may hold anything.
+    if (error.code !== "ENOENT") hidden = true;
+    return [];
+  };
   const folders = [dir];
   for (let at = folders.pop(); at !== undefined; at = folders.pop())
-    for (const entry of await readdir(at, { withFileTypes: true }).catch(() => [])) {
+    for (const entry of await readdir(at, { withFileTypes: true }).catch(goneOr)) {
       if (++entries > MOST_ENTRIES) return true;
       const path = join(at, entry.name);
       if (entry.isDirectory()) folders.push(path);
       else bytes += ((await lstat(path).catch(() => undefined))?.blocks ?? 0) * 512;
       if (bytes > most) return true;
     }
-  return false;
+  return hidden;
+}
+
+/** Deletes a folder, those closed to their own owner too. */
+async function removeAll(dir: string): Promise<void> {
+  const open = async (at: string): Promise<void> => {
+    await chmod(at, 0o700).catch(() => {});
+    for (const entry of await readdir(at, { withFileTypes: true }).catch(() => []))
+      if (entry.isDirectory()) await open(join(at, entry.name));
+  };
+  await rm(dir, { recursive: true, force: true }).catch(async () => {
+    if ((await lstat(dir).catch(() => undefined))?.isDirectory()) await open(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
 }
 
 const refusal = (error: unknown): { code: string; message: string } | undefined =>
@@ -125,6 +148,7 @@ export class Specialists {
   /** Installs, one at a time. */
   private installing: Promise<void> = Promise.resolve();
   private closed = false;
+  private again: Alarm | undefined;
 
   constructor(private readonly options: SpecialistsOptions) {
     this.log = options.logger ?? silentLogger;
@@ -148,11 +172,15 @@ export class Specialists {
     this.options.node.send({ v: PROTOCOL_MAJOR, type, ...body } as NodeToCloud);
   }
 
-  /** Ends what a node that died left: its containers and its copies. Once its processes are gone. */
+  /**
+   * Ends what a node that died left: its containers and its copies. Once its
+   * processes are gone; again later while Docker does not answer.
+   */
   async clean(): Promise<void> {
     const { runDir } = this.options;
     for (const name of await readdir(runDir).catch(() => [])) {
       const dir = join(runDir, name);
+      if ([...this.runs.values()].some((run) => run.dir === dir)) continue;
       const pids = await readJson(join(dir, PIDS)).catch(() => undefined);
       // One that runs is another program's: the node's own were ended before.
       const gone = (pid: unknown): pid is number =>
@@ -163,13 +191,25 @@ export class Specialists {
 
   /** Ends a run's containers and its copy. While Docker does not answer, whose they are is kept. */
   private async clear(dir: string, pids: number[]): Promise<void> {
-    const left: number[] = [];
-    for (const pid of pids) if (!(await this.options.sandboxes.sweep(pid))) left.push(pid);
-    for (const name of await readdir(dir).catch(() => []))
-      if (!left.length || name !== PIDS)
-        await rm(join(dir, name), { recursive: true, force: true }).catch(() => {});
-    if (!left.length) await rm(dir, { recursive: true, force: true }).catch(() => {});
-    else this.log.warn("a specialist's containers may still run: Docker does not answer");
+    let swept = true;
+    // One that does not answer is not asked again for the others.
+    for (const pid of pids) swept = swept && (await this.options.sandboxes.sweep(pid));
+    try {
+      for (const name of await readdir(dir).catch(() => []))
+        if (swept || name !== PIDS) await removeAll(join(dir, name));
+      if (swept) await removeAll(dir);
+    } catch (error) {
+      this.log.error("could not delete a specialist's copy", {
+        dir,
+        error: (error as Error).message,
+      });
+    }
+    if (swept) return;
+    this.log.warn("a specialist's containers may still run: Docker does not answer");
+    this.again ??= this.options.clock.after(AGAIN_MS, () => {
+      this.again = undefined;
+      if (!this.closed) void this.clean().catch(() => {});
+    });
   }
 
   /** Stops a run that fills the disk: what a test writes in its copy is on this computer's. */
@@ -440,6 +480,7 @@ export class Specialists {
       runDir,
       new Bun.CryptoHasher("sha256").update(runId).digest("hex").slice(0, 16),
     );
+    run.dir = dir;
     let alarm: Alarm | undefined;
     let watch: Alarm | undefined;
     try {

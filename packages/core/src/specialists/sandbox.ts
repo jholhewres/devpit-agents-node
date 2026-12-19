@@ -95,8 +95,9 @@ export class Sandboxes {
     for (let looks = 0; looks < 5 && !(clean && looks > 1); looks++) {
       if (looks) await Bun.sleep(300);
       const ids = await look();
-      clean = ids?.length === 0;
-      if (ids?.length) await this.run(["docker", "rm", "--force", ...ids], SWEEP_MS);
+      if (!ids) return false;
+      clean = ids.length === 0;
+      if (ids.length) await this.run(["docker", "rm", "--force", ...ids], SWEEP_MS);
     }
     return clean;
   }

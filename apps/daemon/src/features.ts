@@ -412,7 +412,8 @@ export async function features(
       logger,
     });
   if (specialists) {
-    await specialists.clean();
+    // Not waited for: Docker may not answer, and nothing else depends on it.
+    void specialists.clean().catch(() => {});
     node.announce(SPECIALISTS);
   }
 
