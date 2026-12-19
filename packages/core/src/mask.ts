@@ -11,7 +11,8 @@ export const HIDDEN = "[hidden]";
  */
 export interface Mask {
   (text: string): string;
-  (text: string, as: "whole"): string | undefined;
+  /** `code`: the text is of a program's file, where a word without quotes is a name. */
+  (text: string, as: "whole", code?: boolean): string | undefined;
 }
 
 /** Keys and tokens told by their own look, wherever they are. */
@@ -282,8 +283,48 @@ function valueAt(text: string, at: number, inner = false): Span | undefined {
   return found(whole);
 }
 
+/** What a program calls something, with no digit in it: `Token`, `s.Secret`, `credentials::source`. */
+const CALLED = /[A-Za-z_$]+(?:(?:\?\.|\.|::|->)[A-Za-z_$]+)*/y;
+const SECRET_NAME = new RegExp(NAME, "i");
+
+/**
+ * Whether what is given at `at` to the name at `from` is only another name, in
+ * a program's file. Never in quotes, in a comment or at an environment's `NAME=`;
+ * and the sign a program goes on with must follow, as a text of several lines
+ * has none. A plain word stays a secret: `password: secret,`.
+ */
+function nameInCode(text: string, from: number, at: number): boolean {
+  const before = text.slice(text.lastIndexOf("\n", from - 1) + 1, from);
+  if (/["'`#]|\/[/*]|^\s*\*|\$\{$/.test(before) || text[at - 1] === "=") return false;
+  // `credentials::source;`: the name is what the path begins with.
+  const path = text[at - 1] === ":" && /^:([A-Za-z_]+)[(;,<:]/.exec(text.slice(at, at + 80));
+  if (path) return !odd(path[1] ?? "");
+  CALLED.lastIndex = at;
+  const name = CALLED.exec(text)?.[0] ?? "";
+  const after = text.slice(at + name.length, at + name.length + 40);
+  if (!name || odd(name)) return false;
+  if (!SECRET_NAME.test(name) || !/[A-Z_]/.test(name.slice(0, -1))) return false;
+  // `Secret{Value: "x"}`: what it is given is on the same line, and may be one.
+  const given = /^[ \t]{0,20}([({<[][^\n]*)/.exec(text.slice(at + name.length, at + REACH))?.[1];
+  if (given) {
+    const all = /^[\w\s.,:;<>()[\]{}&*|?]*$/.test(given) && !/[({<[]$/.test(given.trimEnd());
+    return all && !wordsOf(given).some(odd);
+  }
+  return (
+    /^[ \t]{0,20}[,;)}\]]/.test(after) || (/[.:>]/.test(name) && /^[ \t\r]*(?:\n|$)/.test(after))
+  );
+}
+
+/** `${secret:API_KEY}`: where one is kept, by its name. */
+const isReference = (text: string, from: number, at: number) =>
+  /\$\{$/.test(text.slice(Math.max(0, from - 2), from)) &&
+  /^[A-Z][A-Z_]{0,80}\}/.test(text.slice(at, at + 90)) &&
+  /^secrets?:$/i.test(text.slice(from, at));
+
 /** Where secrets are in a text, by their look and by what comes before them. */
-function* secretsOf(text: string): Generator<Span> {
+function* secretsOf(text: string, code = false): Generator<Span> {
+  // A text of many lines in quotes may hold anything, a config's `password: x` too.
+  const names = code && !/`|"""|'''|@\$?"|\bR"|\br#+"|<<[-~<]?["'A-Z]/.test(text);
   for (const { index, 0: key } of text.matchAll(KNOWN)) yield [index, index + key.length];
   yield* linesOfKeys(text);
   yield* passwordsInAddresses(text);
@@ -291,7 +332,10 @@ function* secretsOf(text: string): Generator<Span> {
     before.lastIndex = 0;
     for (let m = before.exec(text); m; m = before.exec(text)) {
       const at = m.index + m[0].length;
-      const found = valueAt(text, at);
+      const named =
+        before === BEFORE_VALUE[0] &&
+        ((names && nameInCode(text, m.index, at)) || isReference(text, m.index, at));
+      const found = named ? undefined : valueAt(text, at);
       if (found) yield found;
       before.lastIndex = Math.max(at, found?.[1] ?? 0);
     }
@@ -354,14 +398,14 @@ function* placesOf(secret: string, text: string): Generator<Span> {
  */
 export function masking(known: Iterable<string> = []): Mask {
   const given = [...new Set(known)].filter((secret) => secret.trim().length >= SHORTEST);
-  function* found(text: string): Generator<Span> {
+  function* found(text: string, code?: boolean): Generator<Span> {
     for (const secret of given) yield* placesOf(secret, text);
-    yield* secretsOf(text);
+    yield* secretsOf(text, code);
   }
   function mask(text: string): string;
-  function mask(text: string, as: "whole"): string | undefined;
-  function mask(text: string, as?: "whole"): string | undefined {
-    if (as) return found(text).next().done ? text : undefined;
+  function mask(text: string, as: "whole", code?: boolean): string | undefined;
+  function mask(text: string, as?: "whole", code?: boolean): string | undefined {
+    if (as) return found(text, code).next().done ? text : undefined;
     let out = "";
     let done = 0;
     for (const [from, to] of joined([...found(text)])) {

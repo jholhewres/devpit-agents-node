@@ -1855,3 +1855,12 @@ ADRs in `docs/adr/`. Newest last.
   agent's scope and its repository passes what a git read in the session's folder
   does. The CLI asks about each `-C` by itself, so the node answers for it. Two
   `-C`, `-c`, `--git-dir` and `--work-tree` ask as before.
+
+- **2026-12-19 — In a program's file, a word without quotes may be a name.** An
+  edit to a file of code is told with `token: Token,` or `Secret: s.Secret` in it:
+  what stands there is itself named as a secret, has no digit, and a sign a
+  program goes on with follows. Never in quotes, in a comment, after an
+  environment's `NAME=`, or for a plain word (`password: secret,`): the edit may be
+  inside a text of several lines, and the node does not see its start. Nothing is
+  hidden in part. Of the 1,851 real edits of 2026-12-12, 1,348 are still kept, and
+  seven of today's; of those 1,355, 37 were not drawn before and 29 are now.

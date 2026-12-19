@@ -15,6 +15,9 @@ import { shape, type ToolRequest, tellCommand, visible, type Withheld } from "./
 /** What the wire takes of each. */
 const MAX = { diff: 32_768, input: 16_384, description: 500, path: 4096 } as const;
 
+/** Files of a program, in languages that write every text in quotes. */
+const CODE = /\.(?:[cm]?[jt]sx?|go|rs|py|php|java|kt|swift|cs|c|cc|cpp|h|hpp|dart|scala)$/i;
+
 export type Checkout = { branch?: string; worktree?: true };
 
 const linesOf = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : []);
@@ -128,8 +131,8 @@ export function callOf(
   let withheld: Withheld | undefined;
   const { mask } = about;
   /** Whether all of a text may be told. */
-  const clear = (text: string) => {
-    if (mask(text, "whole") !== undefined) return true;
+  const clear = (text: string, code = false) => {
+    if (mask(text, "whole", code) !== undefined) return true;
     withheld = "secret";
     return false;
   };
@@ -165,7 +168,13 @@ export function callOf(
     // Which cell, and whether it is added, replaced or deleted, is in its arguments alone.
     if (tool === "NotebookEdit") return { ...file, ...fit("input", args()) };
     if (is === "edit")
-      return { ...file, ...fit("diff", shown?.input && diffOf(tool, shown.input, clear)) };
+      return {
+        ...file,
+        ...fit(
+          "diff",
+          shown?.input && diffOf(tool, shown.input, (text) => clear(text, CODE.test(path ?? ""))),
+        ),
+      };
     return fit("input", args());
   };
   try {

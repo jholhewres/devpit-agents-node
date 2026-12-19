@@ -93,6 +93,78 @@ describe("what the operator reads of a call", () => {
     expect(told.withheld).toBeUndefined();
   });
 
+  const edited = (file: string, text: string) =>
+    callOf(
+      {
+        ...request("Edit", { file_path: file }),
+        shown: { input: { file_path: file, old_string: "x", new_string: text }, cut: false },
+      },
+      { partly: false, checkout: {}, mask: maskTold },
+    );
+
+  test("in a file of code, what stands under a secret's name without quotes and is a name itself is told", () => {
+    for (const text of [
+      "  token: Token,",
+      "const [token, setToken] = useState<Token>();",
+      "const TOKEN_PREFIXES: string[] = [",
+      "  accessToken: session.accessToken,",
+      "meta.PromptTokens = r.Usage.PromptTokens",
+      "v := Variable{Key: s.Key, Secret: s.Secret, Name: n}",
+      "Tokens: perCustomerTokens{bad: id},",
+      "match credentials::source() {",
+      "$data = ModuleSecrets::keepStored($a, $b);",
+      "password = read_password();",
+    ])
+      expect({ text, told: edited("/w/a.ts", text).call?.diff }).toEqual({
+        text,
+        told: `-x\n+${text}`,
+      });
+    const reference = "headers: ${secret:API_KEY}";
+    expect(edited("/w/a.yaml", reference).call?.diff).toContain(reference);
+  });
+
+  test("abuse case: no password is told as a name, in code or out of it", () => {
+    for (const text of [
+      "token: hunter2,",
+      "token: sunny,",
+      "password: correct.horse.battery",
+      "password: secret",
+      "password: secret,",
+      "PASSWORD=myToken",
+      "PASSWORD=my.token;",
+      "password: h8Zk2pQ9vLx7.token,",
+      'token: "Token",',
+      '"token: Token,"',
+      "// password: myPassword,",
+      " * password: myPassword,",
+      "# password: myPassword,",
+      "password: myPassword",
+      "password: myPassword and more",
+      "${secret:h8Zk2pQ9}",
+      "${secret:-SUNNY}",
+      "-Dp=${password:HUNTERSECRET}",
+      'password = SecretStr("aZ9kQ2xw7Lm")',
+      'const apiKey = decryptSecret("aZ9kQ2xw7Lm");',
+      'Password: vault.Secret{Value: "h8Zk2pQ9vv3"},',
+      'var s = @"\nServer=x;Password=MySecretPass;\n";',
+      "Server=x;Password=MySecretPass;",
+      "`\ndb:\n  password: Super.Secret\n`",
+      '"""\npassword: Winter.Password\n"""',
+      "password::Hunter2x9Kq!",
+      "password::Winter",
+      "password = MySecret<x9!K2",
+    ])
+      expect({ text, told: edited("/w/a.ts", text) }).toMatchObject({
+        text,
+        told: { withheld: "secret" },
+      });
+    for (const file of ["/w/a.yaml", "/w/.env", "/w/a.sh", "/w/a.md", "/w/Makefile", "/w/a.ts.env"])
+      expect({ file, told: edited(file, "password: myPassword,") }).toMatchObject({
+        file,
+        told: { withheld: "secret" },
+      });
+  });
+
   test("abuse case: a path too long to tell whole is not told without its end", () => {
     const path = `/w/a/${"../a/".repeat(1000)}../../home/.zshrc`;
     for (const asked of [
