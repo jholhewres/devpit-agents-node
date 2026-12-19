@@ -72,14 +72,20 @@ const fails = (code: string, message: string): Ended => ({
  * server and an empty folder. Nothing of what was said is logged or kept.
  */
 export class Summaries {
-  private readonly running = new Set<string>();
+  /** Each with its processes, once it has a place. */
+  private readonly running = new Map<string, Work | undefined>();
+  private readonly starts = new Set<Promise<void>>();
   private readonly ended = new Map<string, { at: number; message: MemorySummarized }>();
   private readonly log: Logger;
   private closed = false;
 
   constructor(private readonly options: SummariesOptions) {
     this.log = options.logger ?? silentLogger;
-    options.node.on("memory.summarize", (order) => this.start(order));
+    options.node.on("memory.summarize", (order) => {
+      const run = this.start(order).finally(() => this.starts.delete(run));
+      this.starts.add(run);
+      return run;
+    });
   }
 
   private async start(order: MemorySummarize): Promise<void> {
@@ -93,7 +99,7 @@ export class Summaries {
     const started = Date.now();
     if (this.running.size >= MAX_WAITING)
       return this.done(order, started, fails("limit", "As many summaries run as may: later."));
-    this.running.add(summaryId);
+    this.running.set(summaryId, undefined);
     try {
       const work = await this.options.supervisor.place({
         kind: "extraction",
@@ -103,7 +109,9 @@ export class Summaries {
         size: JSON.stringify(order).length,
         onWait: () => {},
       });
+      if (this.closed) return await work?.close();
       if (!work) return this.done(order, started, fails("limit", "The node has no room now."));
+      this.running.set(summaryId, work);
       let ended: Ended;
       try {
         ended = await this.run(order, work);
@@ -139,6 +147,8 @@ export class Summaries {
         cwd: folder,
         env: { ...childEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
       });
+      // Stopped as it started: the stop did not see it, and it is given nothing.
+      if (this.closed) return fails("stopped", "The node stopped.");
       const content = [{ type: "text", text: summaryInput(order) }];
       proc.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
       await Promise.resolve(proc.stdin.end()).catch(() => {});
@@ -204,5 +214,14 @@ export class Summaries {
 
   close(): void {
     this.closed = true;
+  }
+
+  /** Ends every summary, those that wait too; their processes are gone when this settles. */
+  async stopAll(): Promise<void> {
+    this.close();
+    for (const id of this.running.keys())
+      this.options.supervisor.leave("extraction", `summary ${id}`);
+    await Promise.all([...this.running.values()].map((work) => work?.stop()));
+    await Promise.allSettled(this.starts);
   }
 }

@@ -2554,6 +2554,20 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(await Bun.file(join(root, "node", "run", "term-st5.out")).exists()).toBe(false);
   }, 30_000);
 
+  test("ended for good, also one that tmux had not told of yet", async () => {
+    cloud.send(start());
+    await cloud.waitFor("session.state", (m) => m.state === "idle", 20_000);
+    await sessions.detach();
+    const { panes } = tmux;
+    tmux.panes = async () => undefined;
+    const next = restarted();
+    await next.restore();
+    tmux.panes = panes;
+    expect(await tmux.list()).toHaveLength(1);
+    await next.endAll();
+    expect(await tmux.list()).toEqual([]);
+  }, 40_000);
+
   test("a node that starts again unpipes its sessions' panes and removes stale stream files", async () => {
     cloud.send(start());
     await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);

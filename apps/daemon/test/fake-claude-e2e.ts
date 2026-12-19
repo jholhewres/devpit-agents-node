@@ -19,7 +19,7 @@ if (argv[0] === "--settings" && argv[2] === "mcp") { console.log("No MCP servers
 if (argv[0] === "mcp") { console.log("Checking MCP server health…\\n\\ngithub: npx server --key never-sent - ✔ Connected"); process.exit(0); }
 if (argv[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "x", email: "never-read@example.com" })); process.exit(0); }
 const config = await Bun.file(argv[argv.indexOf("--mcp-config") + 1]).json();
-const devpit = config.mcpServers.devpit;
+const devpit = config.mcpServers?.devpit;
 async function call(name, args) {
   const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   let body;
@@ -44,7 +44,7 @@ async function call(name, args) {
 const out = (o) => console.log(JSON.stringify(o));
 if (argv.includes("-p")) {
   const input = JSON.parse((await new Response(Bun.stdin.stream()).text()).split("\\n")[0]);
-  out({ type: "system", subtype: "init", session_id: "cli-e2e", model: "fake", permissionMode: "dontAsk", tools: [], mcp_servers: [{ name: "devpit", status: "connected" }] });
+  out({ type: "system", subtype: "init", session_id: "cli-e2e", model: "fake", permissionMode: "dontAsk", tools: [], mcp_servers: devpit ? [{ name: "devpit", status: "connected" }] : [] });
   const said = typeof input.message.content === "string" ? input.message.content : input.message.content.map((c) => c.text ?? "").join("");
   if (said.includes("please-hang")) await Bun.spawn(["sleep", "600"]).exited;
   out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu1", name: "mcp__devpit__agents_list", input: {} }] } });
@@ -60,7 +60,11 @@ async function hook(event, extra = {}) {
   const command = settings.hooks?.[event]?.[0]?.hooks?.[0]?.command;
   if (!command) return;
   const proc = Bun.spawn(["sh", "-c", command], {
-    stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: event, ...extra })),
+    stdin: new TextEncoder().encode(JSON.stringify({
+      hook_event_name: event,
+      ...(process.env.FAKE_TRANSCRIPT ? { transcript_path: process.env.FAKE_TRANSCRIPT } : {}),
+      ...extra,
+    })),
     stdout: "ignore",
     stderr: "ignore",
   });

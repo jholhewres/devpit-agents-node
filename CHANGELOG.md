@@ -14,6 +14,10 @@
 - The node runs on a Mac, Apple silicon or Intel, with the same install command. It
   is a service of your account: it starts when you log in, and open sessions go on
   when it restarts.
+- A computer you revoke on the web stops working: its turns, NanoBots and
+  sessions end, and it takes no more until it is paired again. Conversations and
+  files stay on it. One that is offline learns of it when it connects again; to
+  stop it at once, run `devpit-node unpair` on it.
 
 ## 0.3.15
 

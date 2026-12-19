@@ -430,6 +430,8 @@ export type SessionsOptions = {
   /** What the node runs and how much of it; its own when not given. */
   supervisor?: Supervisor;
   clock?: Clock;
+  /** The cloud revoked this pairing: what the node before this one left ends, as a stop ends it. */
+  revoked?: boolean;
   /** Told of the folder of each session that starts. */
   onFolder?: (folder: string) => void;
   /** How often a screen that matters is read (tests). */
@@ -521,6 +523,10 @@ export class Sessions {
   private readonly unsettled = new Set<string>();
   /** The conversations of sessions that are neither live nor kept as closed yet. */
   private readonly held = new Map<string, string>();
+  /** Sessions being started: one ended meanwhile undoes what it made. */
+  private readonly starts = new Set<Promise<void>>();
+  /** Nothing is taken back any more: what is found of the node before this one ends. */
+  private revoked: boolean;
   /** Sessions being closed, which takes the CLI some seconds. */
   private readonly closing = new Set<Promise<void>>();
   /** The secrets a session's text may hold: the node's own, as last read, and its environment's. */
@@ -536,6 +542,7 @@ export class Sessions {
     // Not a session id (those have no dot), so restore never takes it for one.
     this.channel = new SessionChannel(join(options.sessionsDir, ".node.sock"), options.mcp);
     this.log = options.logger ?? silentLogger;
+    this.revoked = options.revoked === true;
     this.envSecrets = secretsIn(options.env ?? process.env);
     const { node, mcp } = options;
     // What a session's conversation read, as its file tells: never what the model says of it.
@@ -563,7 +570,11 @@ export class Sessions {
       for (const s of this.live.values())
         if (!s.ending && (s.reported || s.queued)) this.report(s, s.newest);
     });
-    node.on("session.start", (m) => this.start(m));
+    node.on("session.start", (m) => {
+      const run = this.start(m).finally(() => this.starts.delete(run));
+      this.starts.add(run);
+      return run;
+    });
     node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
     node.on("session.send", (m) => this.send(m));
     node.announce("session.send.once");
@@ -909,7 +920,7 @@ export class Sessions {
       const revoked = foreign || !allowed || !permitted;
       const transcript =
         data.transcript && (await this.conversationFile(data.transcript, id, data.login));
-      if (revoked || (running && (!pane || !reachable))) {
+      if (revoked || this.revoked || (running && (!pane || !reachable))) {
         this.log.warn(
           foreign
             ? "session was opened by another account; ended"
@@ -917,9 +928,11 @@ export class Sessions {
               ? "session folder no longer allowed; ended"
               : !permitted
                 ? "session's permission level is above the node's ceiling; ended"
-                : pane
-                  ? "session's devpit MCP channel moved; ended"
-                  : "session is gone; what it left is ended",
+                : this.revoked
+                  ? "session is of a pairing the cloud revoked; ended"
+                  : pane
+                    ? "session's devpit MCP channel moved; ended"
+                    : "session is gone; what it left is ended",
           { sessionId: id },
         );
         ending.push(
@@ -3157,6 +3170,17 @@ export class Sessions {
   tmuxName(sessionId: string): string | undefined {
     const s = this.live.get(sessionId);
     return s?.ready && !s.ending ? s.name : undefined;
+  }
+
+  /** Ends every session as a stop from the web does: its conversation and its files stay. */
+  async endAll(): Promise<void> {
+    this.revoked = true;
+    await this.restoring;
+    // Those tmux has not told of yet: each is closed until it does.
+    if (this.unsettled.size) await this.restore();
+    await Promise.all([...this.live.keys()].map((id) => this.stop(id)));
+    await Promise.allSettled([...this.starts, ...this.closing]);
+    await this.detach();
   }
 
   /** Stops watching and serving. The tmux sessions keep running: a restarted node takes them back. */

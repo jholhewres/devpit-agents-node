@@ -118,6 +118,11 @@ export class Connection {
     this.connect();
   }
 
+  /** Refused before it asks: for what the cloud said to the node before this one. */
+  refuse(reason: RefusedReason): void {
+    this.setState({ kind: "refused", reason });
+  }
+
   stop(): void {
     // What waits for the next slice goes out with it: there is no later.
     this.endSlice();
@@ -242,7 +247,8 @@ export class Connection {
     };
 
     socket.onmessage = (event) => {
-      if (socket !== this.socket) return;
+      // What comes behind a refusal is from a cloud this node is no longer of.
+      if (socket !== this.socket || this.state.kind === "refused") return;
       const data = event.data as string | ArrayBuffer;
       const size = typeof data === "string" ? data.length : data.byteLength;
       // A frame far past the limit means a broken or hostile cloud: drop the socket.

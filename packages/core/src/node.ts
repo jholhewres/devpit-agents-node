@@ -7,6 +7,7 @@ import {
   type NodeToCloud,
   PROTOCOL_MAJOR,
   PROTOCOL_VERSION,
+  type RefusedReason,
   type Welcome,
 } from "@devpit/protocol";
 import { AllowList, type AllowListChange } from "./allowlist.ts";
@@ -65,6 +66,7 @@ export class DevpitNode {
   private states: (() => NodeRuntime["sessionsByState"]) | undefined;
   private disconnectListeners: (() => void)[] = [];
   private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
+  private refusedListeners: ((reason: RefusedReason) => void)[] = [];
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
   private features = new Map<string, () => boolean>();
 
@@ -97,6 +99,8 @@ export class DevpitNode {
           for (const listener of this.disconnectListeners) listener();
         }
         this.persistState(state);
+        if (state.kind === "refused")
+          for (const listener of this.refusedListeners) listener(state.reason);
       },
       onMessage: (message) => this.dispatch(message),
     });
@@ -168,6 +172,11 @@ export class DevpitNode {
   /** Calls back each time a welcomed connection is lost. */
   onDisconnect(listener: () => void): void {
     this.disconnectListeners.push(listener);
+  }
+
+  /** Calls back when the cloud refuses this node, which then connects no more by itself. */
+  onRefused(listener: (reason: RefusedReason) => void): void {
+    this.refusedListeners.push(listener);
   }
 
   /** Calls `listener` on each change of the allow-list file; returns how to stop. */

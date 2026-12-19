@@ -223,6 +223,13 @@ function reportCliServers(
 }
 
 /** Starts the devpit MCP, memory and agent turns; returns how to stop them. */
+export type Features = {
+  /** Ends what runs but the sessions: those wait for the next node. */
+  stop: () => Promise<void>;
+  /** Ends the sessions too, for a computer its cloud revoked; a `stop` meanwhile cuts it short. */
+  revoke: () => Promise<void>;
+};
+
 export async function features(
   node: DevpitNode,
   ctx: CommandContext,
@@ -230,7 +237,9 @@ export async function features(
   tells?: Instance["tells"],
   /** As a service, which starts again by itself, it may update itself. */
   service = false,
-): Promise<() => Promise<void>> {
+  /** Its cloud revoked it: nothing the node before this one left is taken back. */
+  revoked = false,
+): Promise<Features> {
   const credentials = node.credentials;
   const approvals = new Approvals({
     node,
@@ -437,6 +446,7 @@ export async function features(
     cliServers,
     profiles,
     sessionsDir: ctx.paths.sessions,
+    revoked,
     supervisor,
     clock,
     closed: new ClosedSessions(ctx.paths.closedSessions),
@@ -505,15 +515,26 @@ export async function features(
       })
     : undefined;
 
-  return async () => {
+  const quiet = () => {
     updates?.stop();
     stopReporting();
     stopServers();
-    await terminals.closeAll();
-    await sessions.detach();
-    summaries.close();
-    await Promise.all([turns.stopAll(), nanobots.stopAll(), specialists?.stopAll()]);
-    clock.stop();
-    mcp.stop();
+    return terminals.closeAll();
+  };
+  const stopRuns = () =>
+    Promise.all([summaries.stopAll(), turns.stopAll(), nanobots.stopAll(), specialists?.stopAll()]);
+  return {
+    stop: async () => {
+      await quiet();
+      await sessions.detach();
+      await stopRuns();
+      clock.stop();
+      mcp.stop();
+    },
+    revoke: async () => {
+      // First: what runs reaches the cloud's connections through it.
+      mcp.stop();
+      await Promise.all([quiet(), stopRuns(), sessions.endAll()]);
+    },
   };
 }

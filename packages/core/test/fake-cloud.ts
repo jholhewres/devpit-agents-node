@@ -21,6 +21,8 @@ export type FakeCloudOptions = {
   /** What to answer a hello with; default welcome. */
   onHello?: (hello: NodeToCloud, cloud: FakeCloud) => CloudToNode | undefined;
   heartbeatSec?: number;
+  /** While it holds, every connection is answered 503. */
+  down?: () => boolean;
   /** What it says it understands past 1.1, in its welcome. */
   capabilities?: string[];
   /** Serve the device-grant pairing endpoints; the grant is approved on the second poll. */
@@ -54,6 +56,7 @@ export class FakeCloud {
           server.timeout(req, 60);
           return options.relay(req);
         }
+        if (options.down?.()) return new Response("unavailable", { status: 503 });
         if (path !== "/node") return new Response("not found", { status: 404 });
         const authorization = req.headers.get("authorization");
         if (server.upgrade(req, { data: { id: ++next, authorization } })) return undefined;

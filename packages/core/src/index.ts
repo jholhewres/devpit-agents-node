@@ -43,6 +43,7 @@ export * from "./queue.ts";
 export * from "./ran-turns.ts";
 export * from "./repo.ts";
 export * from "./resources.ts";
+export * from "./revoked.ts";
 export * from "./run-tools.ts";
 export * from "./scope.ts";
 export * from "./secrets.ts";

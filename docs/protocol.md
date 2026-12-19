@@ -390,6 +390,15 @@ Unpairing (`devpit-node unpair`, or the local page) calls `POST
 deletes its token and key whatever the answer was, and says so when the cloud
 may still take the token.
 
+`refused: revoked` is the one refusal that ends work. The node then ends its
+turns, NanoBots, summaries and attacks, and its sessions as a `session.stop`
+does: their conversations and files stay on the computer. It takes nothing more
+from that cloud, also after a restart, until it is paired again
+(`devpit-node pair --force`). Send it only for a computer or a token the
+operator revoked. One that was away learns of it when it connects again: its
+work goes on until then. After any other refusal, an error of the cloud, or with
+no network, sessions, NanoBots and attacks go on.
+
 ## What stays where
 
 `DATA_PLACES` (`packages/protocol/src/placement.ts`) is the one list; the

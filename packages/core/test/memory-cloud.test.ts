@@ -22,8 +22,9 @@ import {
   textOutcome,
 } from "@devpit/node-core";
 import type { MemorySummarize, MemorySummarized, SessionStart, ToolResult } from "@devpit/protocol";
+import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
-import { FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
 const assistant: ProcessIdentity = {
@@ -429,6 +430,28 @@ describe("a conversation summed up for the cloud", () => {
     await until(() => cloud.messages("memory.summarized").length === 2, 5000);
     expect(await Bun.file(join(home.home, "claude.runs")).text()).toBe("1\n");
   });
+
+  test("stopped, the one that runs ends and the one that waits never starts", async () => {
+    const pids = join(home.home, "pids");
+    const bin = await fakeBin(home.home, "slow", `echo $$ >> ${pids}; exec sleep 60`);
+    summaries.close();
+    summaries = new Summaries({
+      node,
+      supervisor: new Supervisor({ limit: () => 1, graceMs: 500 }),
+      clock: new Clock(),
+      runDir: join(home.home, "runs3"),
+      claudeBin: () => bin,
+      env: { PATH: "/usr/bin:/bin", HOME: home.home },
+    });
+    cloud.send(order);
+    cloud.send({ ...order, summaryId: `${order.summaryId.slice(0, -1)}9` });
+    await eventually(() => Bun.file(pids).exists());
+    await summaries.stopAll();
+    const started = (await Bun.file(pids).text()).trim().split("\n");
+    expect(started).toHaveLength(1);
+    expect(() => process.kill(Number(started[0]), 0)).toThrow();
+    expect(cloud.messages("memory.summarized")).toEqual([]);
+  }, 20_000);
 
   test("a CLI that started with a tool is not believed, and none at all is said", async () => {
     await writeFile(answers, `${result("Anything")}\n`);

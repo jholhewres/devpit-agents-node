@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Connection, type ConnectionState, type Logger } from "@devpit/node-core";
-import { type CloudToNode, PROTOCOL_VERSION } from "@devpit/protocol";
+import { type CloudToNode, encodeCloudToNode, PROTOCOL_VERSION } from "@devpit/protocol";
 import { FakeCloud, sleep, until } from "./fake-cloud.ts";
 
 const TOKEN = "tok_SECRET_q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2";
@@ -427,4 +427,39 @@ describe("abuse cases", () => {
     expect(lines.join("\n")).not.toContain("SECRET");
     expect(cloud.raw.join("\n")).not.toContain("SECRET");
   });
+});
+
+test("nothing sent behind a refusal is taken, not even a welcome", () => {
+  const heard: string[] = [];
+  const socket = { readyState: 1, send() {}, close() {} } as unknown as WebSocket;
+  const connection = new Connection({
+    url: "ws://127.0.0.1:1/node",
+    token: "t",
+    hello: () => ({
+      protocol: PROTOCOL_VERSION,
+      node: { version: "0.1.0", os: "linux", arch: "x64" },
+      capabilities: [],
+    }),
+    onMessage: (message) => heard.push(message.type),
+    createSocket: () => socket,
+  });
+  connection.start();
+  const say = (message: CloudToNode) =>
+    socket.onmessage?.({ data: encodeCloudToNode(message) } as MessageEvent);
+  const welcome = {
+    v: 1,
+    type: "welcome",
+    nodeId: "n1",
+    accountId: "a1",
+    heartbeatSec: 30,
+  } as const;
+  const cancel = { v: 1, type: "turn.cancel", turnId: "t1" } as const;
+  say(welcome);
+  say(cancel);
+  say({ v: 1, type: "refused", reason: "revoked" });
+  say(cancel);
+  say(welcome);
+  expect(heard).toEqual(["turn.cancel"]);
+  expect(connection.current).toMatchObject({ kind: "refused", reason: "revoked" });
+  connection.stop();
 });

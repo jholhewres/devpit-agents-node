@@ -351,6 +351,7 @@ permission and writes a JSONL transcript, at a pace the scenario sets.
 | Full disk | Running work goes on; new work is refused with the reason |
 | Cloud offline, then back | Bounded memory; what waited goes out in slices and the connection holds. One scheduled batch is taken: tested with card #5, which brings it |
 | `kill -9` on the node with sessions and turns | After the restart: sessions back, no turn's process left; a message cut before its Enter is told, never sent by itself |
+| The cloud says `revoked` | All work ends and none starts, also after a restart; conversations and files stay |
 | Schedules all at once, and agents writing to each other without end | Order by class; the operator's turn still starts at once |
 | Idle sessions | Closed at their limit, with no process left |
 | 24 simulated hours | Memory within its budget |

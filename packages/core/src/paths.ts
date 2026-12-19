@@ -7,6 +7,8 @@ export type NodePaths = {
   config: string;
   credentials: string;
   privateKey: string;
+  /** Which pairing the cloud revoked: the node does nothing more for it. */
+  revoked: string;
   settings: string;
   allowlist: string;
   secrets: string;
@@ -78,6 +80,7 @@ export function nodePaths(home: string): NodePaths {
     config: join(home, "config.json"),
     credentials: join(home, "credentials.json"),
     privateKey: join(home, "node-key.pem"),
+    revoked: join(home, "revoked.json"),
     settings: join(home, "settings.json"),
     allowlist: join(home, "allowlist.json"),
     secrets: join(home, "secrets.json"),

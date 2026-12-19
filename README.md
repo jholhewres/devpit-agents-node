@@ -398,6 +398,11 @@ devpit-node screen --open     # or: devpit-node pair --screen
 devpit-node unpair            # revokes the token and deletes it and the key
 ```
 
+A computer revoked on the web ends its turns, NanoBots, attacks and sessions, and
+takes no more until it is paired again (`devpit-node pair --force`); conversations
+and files stay on it. One that is offline learns of it when it connects again, and
+works until then: to stop it at once, run `devpit-node unpair` on it.
+
 The page listens on 127.0.0.1 only and needs the token in its link, new each
 time. It shows the pairing, edits the settings and lists what stays on the
 computer and what devpit Agents keeps, in English or Portuguese, light or dark;

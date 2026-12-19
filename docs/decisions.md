@@ -2085,3 +2085,16 @@ ADRs in `docs/adr/`. Newest last.
     Linux has a signature that does not match it. That is enough for a program that
     `curl` brings, since only a browser marks a file as downloaded.
     Notarization needs a paid Apple account and is left out.
+
+- **2026-12-19 — A computer its cloud revoked stops working.** Before, the node only
+  stopped connecting: its sessions, NanoBots and attacks went on with nobody to see them.
+  - Only `refused: revoked` does it. A lost network, an error of the cloud, its restart,
+    and the refusals `outdated`, `invalid_token` and `replaced` change nothing: a deploy
+    must never end anybody's work.
+  - `revoked.json` in the node's home holds the SHA-256 of the token, never the token,
+    and is written before anything ends. A node that starts with it does not connect, and
+    ends what the one before it left. Another pairing has another token, so it clears it.
+  - `pair --force` keeps the new pairing first and then revokes the old one, with the
+    node still running on it. The stored token then is another: the sessions stay, as they
+    did, and the service starts again with the new pairing.
+  - A revoked node does not update itself either: it has nothing to run.
