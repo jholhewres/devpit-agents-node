@@ -1,7 +1,6 @@
 name: Windows study
 on:
-  push:
-    branches: [study/windows-native]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
