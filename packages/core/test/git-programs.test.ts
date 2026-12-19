@@ -9,7 +9,7 @@ let root: string;
 let folder: string;
 
 const env = () => ({ PATH: process.env.PATH ?? "", HOME: root, GIT_CONFIG_NOSYSTEM: "1" });
-function git(cwd: string, ...args: string[]): void {
+function git(cwd: string, ...args: string[]): string {
   const ran = Bun.spawnSync(
     [
       "git",
@@ -24,6 +24,7 @@ function git(cwd: string, ...args: string[]): void {
     { cwd, env: env() },
   );
   if (!ran.success) throw new Error(`git ${args[0]}: ${ran.stderr.toString()}`);
+  return ran.stdout.toString();
 }
 async function put(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -254,6 +255,35 @@ describe("a git that reads, in a repository that may name a program", () => {
     // A hook that is a link runs in no read.
     await symlink(outside, join(folder, ".git/hooks/pre-commit"));
     expect(asks()).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  test("abuse case: an object or a pack that is a link to another repository's is asked about", async () => {
+    const other = join(root, "other");
+    await repository(other);
+    const blob = git(other, "rev-parse", "HEAD:a.txt").trim();
+    const loose = join("objects", blob.slice(0, 2), blob.slice(2));
+    const path = join(folder, ".git", loose);
+    await rm(path, { force: true });
+    await mkdir(dirname(path), { recursive: true });
+    await symlink(join(other, ".git", loose), path);
+    expect(asks([`git show ${blob}`])).toEqual(["ask"]);
+    await rm(path);
+    expect(asks(["git status"])).toEqual([undefined]);
+    await symlink(join(other, ".git/x.pack"), join(folder, ".git/objects/pack/pack-x.pack"));
+    expect(asks([`git show ${blob}`])).toEqual(["ask"]);
+  });
+
+  test("abuse case: a diff of what lies beside the repository is no read of it", async () => {
+    const session = join(root, "session");
+    await repository(join(session, "in"));
+    await put(join(session, "x/.env"), "KEY=1\n");
+    await mkdir(join(session, "y"));
+    const asked = (command: string, cwd = session) =>
+      guard({ level: "ask", folder: session, tool: "Bash", toolInput: { command }, cwd })?.decision;
+    expect(asked("git diff ../x ../y", join(session, "in"))).toBe("ask");
+    expect(asked("git -C in diff ../x ../y")).toBe("ask");
+    await mkdir(join(session, "in/deep"));
+    expect(asked("git -C in/deep diff ../a.txt")).toBe("allow");
   });
 
   test("`git -C` of a folder in the agent's scope is judged as a git that runs there", async () => {

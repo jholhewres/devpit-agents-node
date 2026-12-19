@@ -425,17 +425,21 @@ export function readsInside(
   const { at, args } = name === "git" ? gitIn(all, cwd) : { at: cwd, args: all };
   if (at === undefined || (at !== cwd && !inside(all[1] ?? "", cwd, folder))) return false;
   let flags = Object.hasOwn(READ_ONLY, name) ? READ_ONLY[name] : undefined;
+  let reach = folder;
   if (name === "git") {
     const read = args.shift() ?? "";
     flags = Object.hasOwn(GIT_READS, read) ? GIT_READS[read] : undefined;
     // `%G?` and its like run the program that checks a signature.
     if (args.some((arg) => /%[-+ ]*G/.test(arg))) return false;
-    if (!repositoryOf(command, cwd, folder)) return false;
+    const repository = repositoryOf(command, cwd, folder);
+    if (!repository) return false;
+    // Of what lies beside it, `git diff` shows all there is, in no repository at all.
+    reach = repository.top;
   }
   if (!flags) return false;
   const known = flags;
   const budget = newBudget();
-  const named = (path: string) => inside(path, at, folder, budget);
+  const named = (path: string) => inside(path, at, reach, budget);
   return [...new Set(args)].every((arg) => {
     // It ends the flags only where no flag takes it as a value, and `find` reads on after it:
     // so a word that begins with a dash is judged as a flag past it too.

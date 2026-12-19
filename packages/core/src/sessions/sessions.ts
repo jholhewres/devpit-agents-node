@@ -1958,7 +1958,7 @@ export class Sessions {
         // The open dialog was read from an older one, and may be this one's.
         if (s.ask?.batched && (!request || shape(request.tool) !== "read")) {
           const { id, options, parsed, seen } = s.ask;
-          s.ask = { id, options, parsed, seen, reading: unboundReading(parsed) };
+          s.ask = { id, options, parsed, seen, reading: unboundReading(parsed, this.maskOf(s)) };
           this.state(s, s.state, "prompt_read", parsed.question);
         }
         if (!request) return;
@@ -2194,7 +2194,7 @@ export class Sessions {
       id: `ask-${randomBytes(9).toString("base64url")}`,
       options,
       parsed,
-      reading: unboundReading(parsed),
+      reading: unboundReading(parsed, this.maskOf(s)),
       seen: s.requests.last,
     };
     this.bind(s, s.ask);

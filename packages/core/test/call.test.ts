@@ -52,9 +52,12 @@ describe("what the operator reads of a call", () => {
       file: "/w/a.ts",
       diff: " a\n-b\n+B\n+B2\n c",
     });
-    expect(told(request("Edit", { ...edit, replace_all: true }))?.diff).toBe(
-      "@@ every match\n a\n-b\n+B\n+B2\n c",
-    );
+    for (const replace_all of [true, "true", 1])
+      expect(told(request("Edit", { ...edit, replace_all }))?.diff).toBe(
+        "@@ every match\n a\n-b\n+B\n+B2\n c",
+      );
+    for (const replace_all of [false, "false"])
+      expect(told(request("Edit", { ...edit, replace_all }))?.diff).toBe(" a\n-b\n+B\n+B2\n c");
     expect(told(request("Write", { file_path: "/w/b", content: "one\r\ntwo\r\n" }))?.diff).toBe(
       "+one\n+two",
     );
@@ -188,6 +191,21 @@ describe("what the operator reads of a call", () => {
       cut: false,
     }).action;
     expect(summary).not.toContain("h8Zk2pQ9");
+  });
+
+  test("abuse case: a question that names a secret only the node knows is not told in its summary", () => {
+    const asked = { body: [], question: "Do you want to create plainword?", options: [] };
+    const parsed = { ...asked, fingerprint: "", selected: 1, cut: false };
+    expect(unboundReading(parsed, masking(["plainword"])).action.summary).not.toContain(
+      "plainword",
+    );
+  });
+
+  test("a call the wire does not take is said to be withheld", () => {
+    const asked = request(`mcp__x__${"t".repeat(200)}`, { a: "b" });
+    expect(callOf(asked, { partly: false, checkout: {}, mask: maskTold })).toEqual({
+      withheld: "too_long",
+    });
   });
 
   test("abuse case: a change that puts a command, or words, under a secret's name is told in no part", () => {

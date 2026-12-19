@@ -75,9 +75,16 @@ function leadsOut(git: string, budget: { files: number }, top = true): boolean {
     if (!entry.isDirectory()) return false;
     const path = join(git, entry.name);
     if (!top || entry.name !== "objects") return leadsOut(path, budget, false);
-    // There may be very many, and git reads no words in one: their folders are enough.
+    // There may be very many, so they are not counted; a link to one shows another repository's.
     return (
-      readdirSync(path, { withFileTypes: true }).some((one) => one.isSymbolicLink()) ||
+      readdirSync(path, { withFileTypes: true }).some(
+        (one) =>
+          one.isSymbolicLink() ||
+          (one.isDirectory() &&
+            readdirSync(join(path, one.name), { withFileTypes: true }).some((each) =>
+              each.isSymbolicLink(),
+            )),
+      ) ||
       ["alternates", "http-alternates"].some((name) => {
         const found = lstatSync(join(path, "info", name), { throwIfNoEntry: false });
         return found !== undefined && !(found.isFile() && found.size === 0);

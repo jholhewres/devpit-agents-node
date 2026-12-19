@@ -420,9 +420,10 @@ const flat = ({ body, question, options }: ParsedAsk) =>
   );
 
 /** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
-export function unboundReading(ask: ParsedAsk): AskReading {
+export function unboundReading(ask: ParsedAsk, mask: Mask = maskTold): AskReading {
+  const summary = summaryOf(tellQuestion(ask.question, mask), mask);
   return {
-    action: { kind: "other", inScope: false, summary: summaryOf(tellQuestion(ask.question)) },
+    action: { kind: "other", inScope: false, summary },
     approvable: false,
   };
 }

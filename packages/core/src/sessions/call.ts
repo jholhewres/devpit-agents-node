@@ -89,7 +89,9 @@ function diffOf(
   if (!Array.isArray(changes)) return undefined;
   const hunks = changes.map((change) => {
     const { old_string: old, new_string: is } = change ?? {};
-    const every = change?.replace_all === true ? " every match" : "";
+    // The CLI may take a text for a yes: only a plain no is one.
+    const one = [undefined, null, false, "false"].includes(change?.replace_all as undefined);
+    const every = one ? "" : " every match";
     if (typeof old !== "string" || typeof is !== "string") return undefined;
     const [from = "", to = ""] = sameEnds(old, is);
     if (!told([from, to])) return undefined;
@@ -194,7 +196,8 @@ export function callOf(
       ...about.checkout,
       ...(about.why ? { why: about.why } : {}),
     });
-    return { ...(read.success ? { call: read.data } : {}), ...(withheld ? { withheld } : {}) };
+    if (!read.success) return { withheld: withheld ?? "too_long" };
+    return { call: read.data, ...(withheld ? { withheld } : {}) };
   } catch {
     // Arguments nested deeper than can be walked.
     return { withheld: "too_long" };

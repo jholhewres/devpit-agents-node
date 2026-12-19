@@ -1876,3 +1876,11 @@ ADRs in `docs/adr/`. Newest last.
   the same tools, kept in `tool-refresh.json`; when it fails, the conversation goes
   on as it was. Both the transcript's record and this behaviour are undocumented:
   where the record is missing, nothing is done.
+
+- **2026-12-19 — A git read stays in its repository, and an edit says all it replaces.**
+  Found by reading the guard again. An object or a pack that is a link shows what
+  another repository holds, so it asks like any other link among git's own files.
+  `git diff` of two paths beside the repository compares them outside of any: a path
+  past the repository's top is no plain read. An edit whose `replace_all` is
+  anything but a plain no is drawn as one of every match, and a call that does not
+  fit the wire says that it was withheld.
