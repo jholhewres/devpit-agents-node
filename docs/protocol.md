@@ -111,8 +111,9 @@ with is `default`, is not listed, and its login is the one in `clis`.
   again goes on with its own (`default`, when it began with none named), whatever
   `cliProfiles` says now.
 - `cli_login` ends a turn, a NanoBot's run or a summary whose CLI had no login to
-  answer with, or did not use the one it has. Its text says which and what to do on
-  the computer. Sending it again before that ends the same way.
+  answer with; `cli_outdated`, one whose CLI is logged in and did not use it, which an
+  update of the node may put right. The text says what to do on the computer. Sending
+  it again before that ends the same way.
 
 ## Engines (since 1.2)
 
@@ -228,8 +229,8 @@ announced `nanobots` to.
   After 10 minutes, or its own `seconds`, a run ends with `timeout`.
 - The error `limit` is no end: as many wait as may, so send it again later. Two
   run at once, and none starts while agents' turns take all their places.
-- Other errors: `cli_missing`, `cli_login` (see CLI profiles), `cli_error`, `node_error`. No message quotes an
-  item, an answer or the CLI.
+- Other errors: `cli_missing`, `cli_login` and `cli_outdated` (see CLI profiles),
+  `cli_error`, `node_error`. No message quotes an item, an answer or the CLI.
 - An agent hears of a result as input from the source `nanobot`: data.
 
 **Tools of a run.** None, unless the order brings `tools`; then only those, and
@@ -383,8 +384,8 @@ the memory itself, as before, and nothing below is sent.
   `previous`, in `lang`, with the order's `model`, in a process of its own with
   no tool, no MCP and an empty folder, as a NanoBot. It answers
   `memory.summarized` with the same `summaryId`: `ok` with a `summary` of 2,000
-  characters at most, or `error` (`cli_missing`, `cli_login`, `cli_error`, `node_error`,
-  `limit`, which is no end: send it again later). The same `summaryId` again is
+  characters at most, or `error` (`cli_missing`, `cli_login`, `cli_outdated`, `cli_error`,
+  `node_error`, `limit`, which is no end: send it again later). The same `summaryId` again is
   the same work.
 
 ### A full node (since 1.2)

@@ -799,15 +799,15 @@ exec sleep 30`,
 
   test("a CLI that refuses its login ends the turn once, saying why and what to do", async () => {
     mode = "nologin";
-    for (const [n, said, what] of [
-      [1, "true", "this version of it did not use that login"],
-      [2, "false", "claude auth login"],
+    for (const [n, said, code, what] of [
+      [1, "true", "cli_outdated", "this version of it did not use that login"],
+      [2, "false", "cli_login", "claude auth login"],
     ] as const) {
       loggedIn = said;
       cloud.send(start({ turnId: `turn${n}` }));
       await until(() => cloud.messages("turn.done").length === n);
       const done = cloud.messages("turn.done")[n - 1];
-      expect(done).toMatchObject({ status: "error", error: { code: "cli_login" } });
+      expect(done).toMatchObject({ status: "error", error: { code } });
       expect(done?.error?.message).toContain(what);
       const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
       expect(calls.filter((call) => call.startsWith("-p"))).toHaveLength(n);

@@ -2160,8 +2160,9 @@ ADRs in `docs/adr/`. Newest last.
   - No flag refuses it: 2.1.353 has no `--no-bare`. The node sets `CLAUDE_CODE_SIMPLE=0`,
     the variable that stands for `--bare`, in every CLI it starts. Today it changes
     nothing. Whether the later default heeds it is not documented: check that release.
-  - If it does not, work ends once with `cli_login`, which tells a CLI that is logged in
-    and did not use it from one that is not. The node does not run it again.
+  - If it does not, work ends once: with `cli_outdated` when the CLI is logged in and did
+    not use it, with `cli_login` when it is not, or does not say. The node does not run it
+    again.
   - Measured on 2.1.353: `CLAUDE_CODE_SIMPLE=1` or `CLAUDE_CODE_SAFE_MODE=1` in the node's
     environment, or in the operator's own settings, turned the hooks off; in a project's
     settings they did not. Sessions hold their permissions with hooks, so the settings the
