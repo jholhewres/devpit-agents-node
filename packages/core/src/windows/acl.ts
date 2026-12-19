@@ -45,6 +45,7 @@ const open = () => ({
     CloseHandle: { args: ["ptr"], returns: "i32" },
     LocalFree: { args: ["ptr"], returns: "ptr" },
     CreateDirectoryW: { args: ["ptr", "ptr"], returns: "i32" },
+    GetFileAttributesW: { args: ["ptr"], returns: "u32" },
   }).symbols,
 });
 let loaded: ReturnType<typeof open> | undefined;
@@ -316,4 +317,10 @@ export function makePrivate(path: string): boolean {
     const attributes = keep(new BigUint64Array([24n, BigInt(descriptor), 0n]));
     return system().CreateDirectoryW(ptr(named(path)), ptr(attributes)) !== 0;
   });
+}
+
+/** What Windows marks a file or folder as, a link itself and not where it leads; undefined when it does not say. */
+export function attributesOf(path: string): number | undefined {
+  const found = system().GetFileAttributesW(ptr(named(path)));
+  return found === 0xffffffff ? undefined : found;
 }
