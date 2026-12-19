@@ -798,6 +798,17 @@ exec sleep 30`,
     });
   });
 
+  test("abuse case: a turn that hits its login's usage limit ends there, and no other profile is tried", async () => {
+    mode = "limit";
+    profile = { profile: "work", configDir: join(home.home, "work") };
+    cloud.send(start({ agent: { ...start().agent, cliProfiles: ["work", "own", "default"] } }));
+    const done = await cloud.waitFor("turn.done");
+    expect(done).toMatchObject({ status: "error", cliProfile: "work" });
+    expect(done.error?.message).toContain("session limit");
+    const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+    expect(calls).toHaveLength(1);
+  });
+
   test("abuse case: with no profile of those asked, no CLI starts", async () => {
     cloud.send(start({ agent: { ...start().agent, cliProfiles: ["work"] } }));
     const done = await cloud.waitFor("turn.done");

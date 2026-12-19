@@ -90,6 +90,7 @@ case "$mode" in
     echo '{"type":"result","subtype":"success","is_error":false,"result":"survived","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
   badresult) printf '%s\\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"line one\\u0007\\nline two","session_id":"not a valid id!"}'; exit 1;;
   fail) echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"cli-sess-1"}'; exit 1;;
+  limit) echo '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your session limit","session_id":"cli-sess-1"}'; exit 1;;
   nomcp) echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","permissionMode":"dontAsk","tools":[],"mcp_servers":[{"name":"devpit","status":"failed"}]}'; sleep 30;;
   burst)
     i=0

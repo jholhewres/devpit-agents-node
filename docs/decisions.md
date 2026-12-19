@@ -1959,6 +1959,8 @@ ADRs in `docs/adr/`. Newest last.
     account active in `~/.config/anthropic`.
   - A project's settings can still set a key or an address, with or without profiles:
     the operator's allow-list is the consent, and the README says so.
+  - The node never changes profile because of a usage limit: it would be a way around
+    the subscription's limit. The turn ends with the CLI's error and nothing is retried.
   - Left out: variables per profile, the account's e-mail in `status`, and the MCP
     servers of each profile in `mcp.state`. Codex stays refused: its hooks do not
     cover everything it runs, so the node could not keep its word on permissions.

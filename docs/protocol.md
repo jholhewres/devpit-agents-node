@@ -86,7 +86,11 @@ with is `default`, is not listed, and its login is the one in `clis`.
   one of them. The node takes the first that is there and logged in. With none
   it answers `cli_profile_unavailable` and starts nothing: another login could be
   another account. A named one has only the login of its folder: nothing the
-  node's environment or the computer's active account says stands in for it. Without the field the node's default runs, as before.
+  node's environment or the computer's active account says stands in for it.
+  Without the field the node's default runs, as before.
+- A usage limit is never a reason to take another profile: that would get around
+  the limit of a subscription. Work that hits one ends with its error, or waits in
+  its session, on the profile it began with. The order looks only at who is logged in.
 - `turn.done` and `session.state` say in `cliProfile` which one was taken, only
   when some were named.
 - A conversation lives in the profile it was made under. A turn that runs with
