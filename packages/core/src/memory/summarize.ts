@@ -6,6 +6,7 @@ import {
   PROTOCOL_MAJOR,
   SUMMARY_CHARS,
 } from "@devpit/protocol";
+import { claudeMissing } from "../claude/missing.ts";
 import { nanobotArgs } from "../claude/nanobot.ts";
 import { lines, parseStreamLine, type StreamResult } from "../claude/stream.ts";
 import type { Clock } from "../clock.ts";
@@ -129,7 +130,7 @@ export class Summaries {
 
   private async run(order: MemorySummarize, work: Work): Promise<Ended> {
     const bin = this.options.claudeBin();
-    if (!bin) return fails("cli_missing", "Claude Code is not installed on this node.");
+    if (!bin) return fails("cli_missing", claudeMissing());
     await mkdir(this.options.runDir, { recursive: true, mode: 0o700 });
     const dir = await mkdtemp(join(this.options.runDir, "summary-"));
     const timer = this.options.clock.after(this.options.timeoutMs ?? RUN_MS, () => {

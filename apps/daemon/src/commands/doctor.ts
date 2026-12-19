@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import {
+  claudeMissing,
   cloudEndpoint,
   detect,
   exec,
@@ -66,8 +67,13 @@ async function checkGit(ctx: CommandContext): Promise<Check> {
   if (windows) {
     const found = gitBash(ctx.env);
     const ok = "path" in found;
-    const detail = ok ? found.path : "Git for Windows is not installed";
-    return { name: "git", id: "git", ok, detail, required: true, fix: GIT_MISSING };
+    const detail = ok
+      ? found.path
+      : found.refused
+        ? `${found.refused}: other accounts can change it there`
+        : "Git for Windows is not installed";
+    const fix = ok ? GIT_MISSING : found.missing;
+    return { name: "git", id: "git", ok, detail, required: true, fix };
   }
   const path = Bun.which("git", { PATH: ctx.env.PATH ?? "" });
   const shown = path
@@ -266,7 +272,9 @@ export const doctorCommand: Command = async (_args, ctx) => {
       ok: Boolean(claude?.installed),
       detail: claude?.installed
         ? `${claude.path} ${claude.version ?? ""}`.trim()
-        : "not found on PATH",
+        : windows
+          ? claudeMissing("this computer")
+          : "not found on PATH",
       required: true,
       fix: windows
         ? "in PowerShell: irm https://claude.ai/install.ps1 | iex"

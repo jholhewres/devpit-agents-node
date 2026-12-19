@@ -169,7 +169,12 @@ export class HostedPanes implements Panes {
     await this.ask(name, "end", {}, 2000).catch(() => {});
     const deadline = Date.now() + END_MS;
     while (alive([host]).length) {
-      if (Date.now() > deadline - END_MS / 2) process.kill(host.pid, "SIGKILL");
+      if (Date.now() > deadline - END_MS / 2)
+        try {
+          process.kill(host.pid, "SIGKILL");
+        } catch {
+          // It ended by itself.
+        }
       if (Date.now() > deadline) return false;
       await Bun.sleep(50);
     }

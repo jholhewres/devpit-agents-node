@@ -5,18 +5,15 @@ import { writePrivateFile } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { OPEN_MS, type Screen, type ScreenOptions, startScreen } from "../screen/server.ts";
 
+/** Windows' own, which opens a file as a double click does. */
+const explorer = (ctx: CommandContext) =>
+  join(ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows", "explorer.exe");
+
 /** Opens a link with the desktop's own browser; false where there is none to ask. */
 function openLink(ctx: CommandContext, url: string): boolean {
   if (process.platform === "win32") {
-    // What opens a link or a page in the account's own browser, with no shell to read the address.
-    const rundll = join(
-      ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows",
-      "System32",
-      "rundll32.exe",
-    );
-    Bun.spawn([rundll, "url.dll,FileProtocolHandler", url], {
-      stdio: ["ignore", "ignore", "ignore"],
-    }).unref();
+    // Opens a file with what the account opens it with: here always the page's own.
+    Bun.spawn([explorer(ctx), url], { stdio: ["ignore", "ignore", "ignore"] }).unref();
     return true;
   }
   const opener = process.platform === "darwin" ? "open" : "xdg-open";

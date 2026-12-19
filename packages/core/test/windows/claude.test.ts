@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { windowsClaude } from "../../src/windows/claude.ts";
+import { refusedClaude, windowsClaude } from "../../src/windows/claude.ts";
 
 /** The account's own Claude Code would be found first: these look only where none of it is. */
 const made: string[] = [];
@@ -35,6 +35,20 @@ describe.if(process.platform === "win32")("finding Claude Code on Windows", () =
     expect([path, windowsClaude({})]).toContain(windowsClaude({ Path: dir }));
     expect(windowsClaude({ Path: dir })).toBeDefined();
   });
+
+  const other = process.env.DPN_OTHER;
+  test.if(other !== undefined)(
+    "abuse case: one in a folder another account writes in is not run",
+    () => {
+      const dir = folder();
+      const path = put(join(dir, "claude.exe"));
+      const given = Bun.spawnSync(["icacls.exe", dir, "/grant", `${other}:(OI)(CI)M`]);
+      expect(given.exitCode).toBe(0);
+      expect(windowsClaude({ Path: dir })).not.toBe(path);
+      // Said as such where there is no other to run.
+      expect([undefined, path]).toContain(refusedClaude({ Path: dir }));
+    },
+  );
 
   test("npm's text in place of a program it could not bring is not one", () => {
     const dir = folder();

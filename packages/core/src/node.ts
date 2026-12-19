@@ -116,6 +116,7 @@ export class DevpitNode {
   }
 
   private loading: Promise<void> | undefined;
+  private started = false;
 
   /** Reads settings and the allow-list from disk, once; `start` does it too. */
   load(): Promise<void> {
@@ -128,6 +129,7 @@ export class DevpitNode {
   }
 
   async start(): Promise<void> {
+    this.started = true;
     await this.load();
     this.detected = await this.detect();
     this.unwatch = this.allowList.watch(
@@ -164,11 +166,13 @@ export class DevpitNode {
   async lookAgain(): Promise<void> {
     const before = this.detected;
     const now = await this.detect();
-    if (Bun.deepEquals(now, before)) return;
+    if (!this.started || Bun.deepEquals(now, before)) return;
     this.detected = now;
+    // Away from the cloud, it says so as it connects again.
+    if (!this.connection.online) return;
     const names = ({ clis }: Detected) => clis.filter((c) => c.installed).map((c) => c.name);
     if (Bun.deepEquals(names(now), names(before))) {
-      if (this.connection.online) this.sendSettings();
+      this.sendSettings();
       return;
     }
     // Which CLIs there are is said as the node connects.
@@ -177,6 +181,7 @@ export class DevpitNode {
   }
 
   async stop(): Promise<void> {
+    this.started = false;
     if (this.lookTimer) clearInterval(this.lookTimer);
     this.unwatch?.();
     this.connection.stop();

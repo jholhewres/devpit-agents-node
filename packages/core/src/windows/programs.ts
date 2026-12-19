@@ -1,4 +1,6 @@
 import { statSync } from "node:fs";
+import { foldersOn } from "../canonical.ts";
+import { othersMay } from "./acl.ts";
 import { windows } from "./path.ts";
 
 export const isFile = (path: string) => {
@@ -8,6 +10,33 @@ export const isFile = (path: string) => {
     return false;
   }
 };
+
+/** Those found to be this account's or the system's: nobody else could change that since. */
+const safe = new Set<string>();
+
+/**
+ * Whether no other account of this Windows could have put a program there, or
+ * beside it: the computer's `PATH` may have a folder that any of them writes in.
+ */
+export function onlyOurs(path: string): boolean {
+  if (safe.has(path)) return true;
+  try {
+    const { real, folders, linked } = foldersOn(path);
+    const file = othersMay(real);
+    if (file.own || file.change) return false;
+    const last = real.slice(0, real.lastIndexOf("/"));
+    for (const folder of folders) {
+      const may = othersMay(folder);
+      if (may.own || may.replace) return false;
+      if (may.fill && (folder === last || linked.has(folder))) return false;
+    }
+  } catch {
+    // What cannot be told is not run.
+    return false;
+  }
+  safe.add(path);
+  return true;
+}
 
 /**
  * Where git is told its hooks are when none may run. `/dev/null` is a folder of
@@ -25,10 +54,18 @@ export function variable(
   return key === undefined ? undefined : env[key];
 }
 
+/** Where a file would be in each full folder of Windows' `PATH`, in its order. */
+export const onPath = (file: string, env: Record<string, string | undefined>): string[] =>
+  (variable(env, "PATH") ?? "")
+    .split(";")
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((dir) => /^[A-Za-z]:[\\/]/.test(dir))
+    .map((dir) => `${dir.replace(/[\\/]+$/, "")}\\${file}`);
+
 /**
  * The program a name stands for. Windows looks for it in the working folder
  * first, so a repository's own `git.exe` would run: there only an `.exe` in a
- * full folder of `PATH` counts. A `.cmd` does not, as `cmd` reads its arguments
+ * full folder of `PATH` counts, which no other account could have put there. A `.cmd` does not, as `cmd` reads its arguments
  * again. Elsewhere the name is left to the system.
  */
 export function programPath(
@@ -39,10 +76,5 @@ export function programPath(
   if (/^[A-Za-z]:[\\/]/.test(name)) return /\.exe$/i.test(name) ? name : undefined;
   if (/[\\/:]/.test(name)) return undefined;
   const file = /\.exe$/i.test(name) ? name : `${name}.exe`;
-  return (variable(env, "PATH") ?? "")
-    .split(";")
-    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
-    .filter((dir) => /^[A-Za-z]:[\\/]/.test(dir))
-    .map((dir) => `${dir.replace(/[\\/]+$/, "")}\\${file}`)
-    .find(isFile);
+  return onPath(file, env).find((path) => isFile(path) && onlyOurs(path));
 }

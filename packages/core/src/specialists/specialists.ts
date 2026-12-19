@@ -15,6 +15,7 @@ import {
   specialistDone,
   specialistPlatform,
 } from "@devpit/protocol";
+import { claudeMissing } from "../claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
 import type { Alarm, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
@@ -338,7 +339,7 @@ export class Specialists {
     const binary = tool && (await devflow.find(tool));
     if (!binary) out.push(missing("tool", "What this Specialist runs is not installed here."));
     const claude = claudeBin();
-    if (!claude) out.push(missing("cli", "Claude Code is not installed on this computer."));
+    if (!claude) out.push(missing("cli", claudeMissing("this computer")));
     else if (node.detection.clis.some((cli) => cli.name === "claude" && cli.loggedIn === false))
       out.push(missing("cli_login", "Claude Code is not signed in on this computer."));
     if (!Bun.which("git", { PATH: this.options.env?.PATH ?? process.env.PATH ?? "" }))

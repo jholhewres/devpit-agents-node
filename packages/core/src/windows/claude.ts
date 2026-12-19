@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { programPath, variable } from "./programs.ts";
+import { onlyOurs, variable } from "./programs.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -29,14 +29,8 @@ function wingetPackages(local: string): string[] {
   }
 }
 
-/**
- * Claude Code on Windows, as its installer, winget or npm puts it there. A
- * program started before it was installed has an older PATH, so the places
- * they use are looked in too.
- */
-export function windowsClaude(env: Env = process.env): string | undefined {
-  const onPath = programPath("claude", env);
-  if (onPath && isProgram(onPath)) return onPath;
+/** Where its installer, winget and npm put it, after the folders of `PATH`. */
+function places(env: Env): string[] {
   const roaming = variable(env, "APPDATA");
   const local = variable(env, "LOCALAPPDATA");
   const folders = (variable(env, "PATH") ?? "")
@@ -49,9 +43,24 @@ export function windowsClaude(env: Env = process.env): string | undefined {
     )
     .filter((dir) => /^[A-Za-z]:[\\/]/.test(dir));
   return [
+    ...folders.map((dir) => `${dir}\\claude.exe`),
     `${homedir()}\\.local\\bin\\claude.exe`,
     ...(local ? [`${local}\\Microsoft\\WinGet\\Links\\claude.exe`, ...wingetPackages(local)] : []),
     ...(roaming ? [inNpm(`${roaming}\\npm`)] : []),
     ...folders.map(inNpm),
-  ].find(isProgram);
+  ].filter(isProgram);
+}
+
+/**
+ * Claude Code on Windows. A program started before it was installed has an
+ * older PATH, so the places its installers use are looked in too. One that
+ * another account could change is never it.
+ */
+export const windowsClaude = (env: Env = process.env): string | undefined =>
+  places(env).find(onlyOurs);
+
+/** One that is there and not run, as another account could change it; undefined when one may run. */
+export function refusedClaude(env: Env = process.env): string | undefined {
+  const found = places(env);
+  return found.some(onlyOurs) ? undefined : found[0];
 }

@@ -15,7 +15,7 @@ import {
 } from "./processes.ts";
 import { type Ask, type Entry, type Room, StartQueue, type WorkKind } from "./queue.ts";
 import { DISK_FULL, type Resources, type Shortage } from "./resources.ts";
-import { Job } from "./windows/kernel.ts";
+import { endTree, Job } from "./windows/kernel.ts";
 
 const recorded = z.object({
   boot: z.string(),
@@ -113,7 +113,10 @@ export class Work {
     if (process.platform === "win32") {
       this.job?.close();
       this.job = Job.make();
-      this.job.add(pid);
+      if (!this.job.add(pid) && rootOf(pid)) {
+        endTree(pid);
+        throw new Error("what it starts cannot be held together");
+      }
     }
     // One that ended already left no group to look after.
     this.root = rootOf(pid);

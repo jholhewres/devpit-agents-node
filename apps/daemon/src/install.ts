@@ -61,12 +61,24 @@ export async function inUse(layout: Layout): Promise<string | undefined> {
 export async function use(layout: Layout, version: string): Promise<void> {
   const link = join(layout.root, `.current-${process.pid}`);
   await rm(link, { force: true });
-  if (!windows) await symlink(join("versions", version), link);
-  else {
-    await symlink(join(layout.versions, version), link, "junction");
-    await unlink(layout.current).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    });
+  if (!windows) {
+    await symlink(join("versions", version), link);
+    return rename(link, layout.current);
   }
-  await rename(link, layout.current);
+  await symlink(join(layout.versions, version), link, "junction");
+  const before = await readlink(layout.current).catch(() => undefined);
+  if (before !== undefined) await unlink(layout.current);
+  // An antivirus may hold it for a moment.
+  for (let left = 20; ; left--)
+    try {
+      return await rename(link, layout.current);
+    } catch (error) {
+      if (left) {
+        await Bun.sleep(100);
+        continue;
+      }
+      // Without the link nothing would start at the next logon.
+      if (before !== undefined) await symlink(before, layout.current, "junction");
+      throw error;
+    }
 }

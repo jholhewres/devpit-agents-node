@@ -26,6 +26,7 @@ import { z } from "zod";
 import { canonical, tryCanonical, within } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
+import { claudeMissing } from "../claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
 import {
   accountNotice,
@@ -824,7 +825,7 @@ export class Sessions {
         reason: `${start.cli} is not supported on this node yet.`,
       };
     const bin = this.options.claudeBin();
-    if (!bin) return { code: "cli_missing", reason: "Claude Code is not installed on this node." };
+    if (!bin) return { code: "cli_missing", reason: claudeMissing() };
     const bash = windows ? gitBash(this.options.env) : undefined;
     if (bash && "missing" in bash) return { code: "git_missing", reason: bash.missing };
     if (start.purpose === "task" && !start.brief)
@@ -1509,8 +1510,10 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `${hook} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}`,
-                  timeout: 10,
+                  // Only 2 blocks the call: a guard that is not there, or fails, must not let it by.
+                  command: `${hook} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}${windows ? " || exit 2" : ""}`,
+                  // Late counts as a yes, and there an antivirus reads the program first.
+                  timeout: windows ? 60 : 10,
                 },
               ],
             },
