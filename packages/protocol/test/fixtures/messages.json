@@ -689,7 +689,9 @@
           "message": "The environment node-22 is not downloaded yet."
         }
       ],
-      "runtime": "node-22"
+      "runtime": "node-22",
+      "parts": [{ "path": "packages/core", "files": 120 }, { "path": "src", "files": 34 }],
+      "partsLeft": 6
     },
     "specialist.progress": {
       "v": 1,
@@ -709,6 +711,7 @@
       },
       "findings": [
         {
+          "ref": "h1",
           "title": "A path leaves the folder",
           "severity": "high",
           "status": "confirmed",

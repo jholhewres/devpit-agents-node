@@ -274,13 +274,19 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
 - **What stays here.** The code and the whole report. `specialist.done` brings
   `counts`, and `findings` only when the click said `share`: no code in them, and
   their text is data. `notTested` is no good news; show it apart.
-  With `ok`, `report` may name the folder here that has it whole, shared or not; a
-  node that does not say it yet leaves it out.
+  With `ok`, `report` may name the folder here that has it whole, shared or not.
+  A finding's `ref` names it within its run only.
 - **Nothing runs without an isolated environment**: Docker on this computer, that
   its account may already use. `specialist.state` says whether there is one
   (`sandbox`), or in `missing` why not. Ask `specialist.check` before the
   operator clicks: it says all a run needs that is not there, and the `runtime`
   an install would download.
+- **Parts.** The answer may also bring `parts`: folders of the last commit to choose
+  `paths` from, none inside another, the largest first, each with how many `files` a
+  run on it reads; and `partsLeft`, how many files are in none. Only paths and
+  numbers; a path is data. Without `parts` the commit was not read; an empty list
+  has nothing to propose.
+- `report`, `ref`, `parts` and `partsLeft` are optional: no node sends them yet.
 - **The last commit is what is attacked.** Changes not committed are not seen;
   `commit` in `specialist.done` says which it was.
 - What keeps one from running (`missing`, or the `error` of a run): `sandbox`,

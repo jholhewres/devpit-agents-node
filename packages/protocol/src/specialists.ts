@@ -253,12 +253,26 @@ export const specialistInstalled = message("specialist.installed", {
   error: errorInfo.optional(),
 });
 
+/** The most parts a check names, and the longest path one has. */
+export const SPECIALIST_PARTS = { most: 200, path: 200 } as const;
+
+/** A folder of the project's last commit an attack may be asked on. Its path is data. */
+export const specialistPart = z.object({
+  path: surfacePath.refine((p) => p.length <= SPECIALIST_PARTS.path, { message: "too long" }),
+  /** The files a run on it reads, those in its folders too. */
+  files: z.number().int().min(1),
+});
+
 /** Node → cloud: the answer to `specialist.check`; ready when nothing is missing. */
 export const specialistChecked = message("specialist.checked", {
   requestId: entityId,
   missing: z.array(specialistMissing).max(16),
   /** The runtime this project needs, also when it is missing. */
   runtime: runtimeId.optional(),
+  /** Largest first, none inside another; absent when the last commit was not read. */
+  parts: z.array(specialistPart).max(SPECIALIST_PARTS.most).optional(),
+  /** Files of the commit in none of `parts`; dependencies and generated ones are not counted. */
+  partsLeft: z.number().int().min(0).optional(),
 });
 
 /** Node → cloud: where a run is. */
@@ -267,8 +281,12 @@ export const specialistProgress = message("specialist.progress", {
   stage: z.enum(["waiting", "preparing", "proving_sandbox", "attacking"]),
 });
 
+export const specialistRef = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
 /** One hole looked into. No code and no text of the project's: those stay on the computer. */
 export const specialistFinding = z.object({
+  /** Names it within its run only: another run's same one may be another hole. */
+  ref: specialistRef.optional(),
   title: line(300),
   severity: z.enum(["critical", "high", "medium", "low"]),
   /** `not_tested` is no good news: nothing was shown either way. */
@@ -316,5 +334,6 @@ export type SpecialistRunGrant = Extract<SpecialistGrant, { kind: "specialist.ru
 export type SpecialistStart = z.infer<typeof specialistStart>;
 export type SpecialistDone = z.infer<typeof specialistDone>;
 export type SpecialistMissing = z.infer<typeof specialistMissing>;
+export type SpecialistPart = z.infer<typeof specialistPart>;
 export type SpecialistFinding = z.infer<typeof specialistFinding>;
 export type SpecialistRuntime = z.infer<typeof specialistRuntime>;
