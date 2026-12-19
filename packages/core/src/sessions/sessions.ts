@@ -77,9 +77,11 @@ import {
   type Closed,
   type CloseOptions,
   closeSurely,
+  foldOf,
   inputAtRest,
   inputShows,
   keepRoot,
+  mayFold,
   paneRoot,
   RECORD,
   SESSION_DIR,
@@ -211,6 +213,8 @@ type Message = {
   text: string;
   /** When it began to be handed to tmux: from then on it may be in the CLI's input. */
   begun?: number | undefined;
+  /** How the CLI's input showed it once pasted, when it folded it. */
+  fold?: string | undefined;
   /** It could not be kept on disk, and the cloud was told so. */
   refused?: boolean;
 };
@@ -218,6 +222,7 @@ const savedMessage = z.object({
   id: z.string().optional(),
   text: z.string(),
   begun: z.number().optional(),
+  fold: z.string().max(100).optional(),
   /** Typed as soon as the CLI can take it, not at its next prompt. */
   first: z.boolean().optional(),
 });
@@ -320,7 +325,7 @@ type Live = {
   /** Whether the CLI said it took the last one typed; not known of one typed under another node. */
   submitted?: boolean;
   /** That text as it was typed, until its Enter was sent a second time. */
-  typed?: string | undefined;
+  typed?: { text: string; fold?: string | undefined } | undefined;
   /** When the web last pressed what may stop a turn: Esc, Ctrl-C, or anything at a prompt. */
   pressedAt?: number;
   /** When a prompt was last answered No from the web, and by whom. */
@@ -662,10 +667,11 @@ export class Sessions {
    * what it holds to type is the node's to deliver. Answers whether it is on disk.
    */
   private save(s: Live): Promise<boolean> {
-    const kept = ({ id, text, begun }: Message, first: boolean) => ({
+    const kept = ({ id, text, begun, fold }: Message, first: boolean) => ({
       ...(id ? { id } : {}),
       text,
       ...(begun ? { begun } : {}),
+      ...(begun && fold ? { fold } : {}),
       ...(first ? { first } : {}),
     });
     const messages = [
@@ -1773,9 +1779,15 @@ export class Sessions {
         if (!(await this.options.tmux.paste(s.name, typed, ready))) return;
         pasted = true;
         await Bun.sleep(150);
-        const after = await this.options.tmux.screen(s.name);
+        let after = await this.options.tmux.screen(s.name);
+        // A busy CLI shows it later: what a long one looks like must be known before its Enter.
+        for (let i = 0; i < 30 && mayFold(typed) && inputAtRest(after) === ""; i++) {
+          await Bun.sleep(100);
+          after = await this.options.tmux.screen(s.name);
+        }
+        message.fold = foldOf(after, typed);
         if (!after.length) throw new TmuxSilent(false);
-        if (parseAsk(after) || (menuOn(after) && !inputShows(after, typed))) {
+        if (parseAsk(after) || (menuOn(after) && !inputShows(after, typed, message.fold))) {
           this.log.warn("a prompt came up while a message was typed; it was not sent", {
             sessionId: s.start.sessionId,
           });
@@ -1787,8 +1799,10 @@ export class Sessions {
           message.begun = undefined;
           return;
         }
+        // The next node knows it by this too.
+        if (message.fold) await this.save(s);
         await this.press(s, "Enter");
-        if (!s.submitted) s.typed = typed;
+        if (!s.submitted) s.typed = { text: typed, fold: message.fold };
         s.heldSaid = false;
         done();
         this.save(s);
@@ -1837,7 +1851,8 @@ export class Sessions {
         s.transcript && (await wasPrompted(s.transcript, typed, since).catch(() => false));
       if (sent || s.submitted) return "sent";
       const screen = await this.options.tmux.screen(s.name);
-      if (!screen.length || menuOn(screen) || !inputShows(screen, typed)) return undefined;
+      if (!screen.length || menuOn(screen) || !inputShows(screen, typed, message.fold))
+        return undefined;
       const touched = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name));
       return touched > since ? undefined : "shows";
     };
@@ -2178,7 +2193,7 @@ export class Sessions {
    * only once, and only while the input shows that text and nothing else.
    */
   private sendAgain(s: Live, screen: string[]): boolean {
-    if (s.typed === undefined || !inputShows(screen, s.typed)) return false;
+    if (s.typed === undefined || !inputShows(screen, s.typed.text, s.typed.fold)) return false;
     s.typed = undefined;
     // Looked at again even if the screen does not change.
     s.stillAt = undefined;

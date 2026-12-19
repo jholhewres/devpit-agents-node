@@ -437,11 +437,22 @@ describe.if(hasTmux)("a node that dies while it types a message", () => {
     expect((await got()).slice(1)).toEqual(["do the first part and mine", "the next one"]);
   }, 60_000);
 
-  test("abuse case: a long one the CLI folds cannot be read, so the person is asked", async () => {
+  const long = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
+
+  test("a long one the CLI folds is sent, once", async () => {
     env.FAKE_FOLD = "1";
-    await cut(Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n"));
+    await cut(long);
+    const did = await next(async () => (await got()).length === 2 && lastState()?.state === "idle");
+    expect(did).toEqual({ keys: ["Enter"], pasted: [] });
+    expect((await got()).slice(1)).toEqual([long]);
+  }, 60_000);
+
+  test("abuse case: a folded one a person added to is left as it is and they are asked", async () => {
+    env.FAKE_FOLD = "1";
+    await cut(long);
+    await tmux.keys("dp-s1", "-l", " and mine");
     expect(await next(asked)).toEqual({ keys: [], pasted: [] });
-    expect(await screen()).toContain("❯ [Pasted text #1 +9 lines]");
+    expect(await screen()).toContain("❯ [Pasted text #1 +9 lines] and mine");
     expect(await got()).toHaveLength(1);
   }, 60_000);
 });

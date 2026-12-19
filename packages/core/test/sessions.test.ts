@@ -244,6 +244,13 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(cloud.messages("session.ended")).toEqual([]);
   }, 30_000);
 
+  test("a long brief the CLI folds, its Enter lost after the trust menu, is sent", async () => {
+    Object.assign(sessionEnv, { FAKE_TRUST: "2.1.353", FAKE_PROMPT: "1", FAKE_FOLD: "1" });
+    cloud.send(start({ brief: "please-lose one\ntwo\nthree\nfour" }));
+    await eventually(async () => (await screen("dp-s1")).includes("four>>"), 35_000);
+    expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+  }, 50_000);
+
   test("the trust menu as Claude Code 2.1.353 words it is answered Yes, though it goes back to No once", async () => {
     sessionEnv.FAKE_TRUST = "2.1.353";
     cloud.send(start());

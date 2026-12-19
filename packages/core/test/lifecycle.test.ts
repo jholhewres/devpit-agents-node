@@ -794,19 +794,36 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     expect(states().map((m) => m.state)).not.toContain("waiting");
   }, 30_000);
 
+  test("a long one the CLI folded, its Enter lost, is sent again and only once", async () => {
+    env.FAKE_FOLD = "1";
+    await open();
+    const keys = spyOn(tmux, "keys");
+    send("please-lose one\ntwo\nthree\nfour");
+    await shows("[Pasted text #1 +3 lines]");
+    await shows("four>>");
+    await until(() => lastState() === "idle", 10_000);
+    expect(keys.mock.calls.filter(([, key]) => key === "Enter")).toHaveLength(2);
+    expect(states().map((m) => m.state)).not.toContain("waiting");
+    keys.mockRestore();
+  }, 30_000);
+
   test.each([
-    ["added to", "-l", " x"],
-    ["cleared", "C-c", ""],
+    ["added to", "-l", " x", "please-lose"],
+    ["cleared", "C-c", "", "please-lose"],
+    ["added to, folded,", "-l", " x", "please-lose one\ntwo\nthree\nfour"],
+    ["cleared, folded, for another as long,", "C-c", "", "please-lose one\ntwo\nthree\nfour"],
   ])(
     "abuse case: an input its person %s is never sent by the node",
-    async (_, key, text) => {
+    async (_, key, text, message) => {
+      env.FAKE_FOLD = "1";
       await open();
-      send("please-lose");
+      send(message);
       await eventually(
         async () => (await tmux.screen("dp-s1")).some((line) => line.startsWith("────")),
         5000,
       );
       await tmux.keys("dp-s1", ...(text ? [key, text] : [key]));
+      if (!text && message.includes("\n")) await tmux.paste("dp-s1", "mine\n2\n3\n4");
       const keys = spyOn(tmux, "keys");
       await sleep(3000);
       expect(keys.mock.calls).toEqual([]);

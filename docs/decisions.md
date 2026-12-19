@@ -1755,8 +1755,7 @@ ADRs in `docs/adr/`. Newest last.
   the CLI has drawn its input lands there and its Enter becomes a newline. After
   a startup menu the node waits for the input, at most 10 s; and when a text it
   typed still stands there, the node presses Enter once more, only if the input
-  shows exactly that text and nobody typed since. A long paste the CLI folds
-  cannot be compared, so it stays with the operator.
+  shows exactly that text and nobody typed since.
 
 - **2026-12-18 — A terminal stream begins where the pane's cursor is.**
   Claude Code redraws from the cursor up, so the snapshot now has every row of
@@ -1773,7 +1772,7 @@ ADRs in `docs/adr/`. Newest last.
   was pasted: if not, it types it; if so, it never types it again. Pasted, it
   presses Enter only while the input, at rest, shows exactly that text and
   nobody typed since, and asks nothing when the conversation already has it as
-  a prompt. Anything else (a text added to, a folded paste, a menu, a screen it
+  a prompt. Anything else (a text added to, a menu, a screen it
   cannot read) is the operator's to look at, and what waits stays behind it. A
   message that cannot be written down is refused,
   and the session says `waiting`, not `idle`, until its file can be written:
@@ -2058,9 +2057,18 @@ ADRs in `docs/adr/`. Newest last.
     it takes one, takes none written while it is open, and a project's own programs read it.
   - So a secret the operator set is not held: one a project writes while the session is
     open may be used, at the operator's address, and the session says so at the next
-    message. Where that address itself holds a secret, no project's settings are loaded.
+    message. Where that address itself holds a secret, or is plain HTTP behind a proxy
+    that does, no project's settings are loaded.
   - The session says which names of which file were ignored, as it opens and when they
     change. Nothing new goes over the protocol.
   - The operator accepts a folder's own with `project-accounts.add`. What is kept is a
     salted digest: a change is accepted again. It never counts for a profile chosen by name.
   - Turns and NanoBots run in the node's own folders, which have no such settings.
+
+- **2026-12-19 — A long message the CLI folds is known by its number.**
+  Claude Code shows a long paste as `[Pasted text #1 +3 lines]`, and one whose Enter was
+  lost stayed there. The node takes it for its own, and presses Enter once more, when the
+  input still holds just what it showed once the text was pasted, and nobody typed since.
+  Each paste has a number of its own there, also after the input is cleared (measured on
+  2.1.351 and 2.1.353), so a person's is never taken for it. With anything else there,
+  or when the node did not see it fold, the person is asked, as before.
