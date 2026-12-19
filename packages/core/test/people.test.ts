@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ClosedSessions, type Exec, People, PeopleError } from "@devpit/node-core";
-import { bubblewrap, TooBroad } from "../src/people/bubblewrap.ts";
+import { bubblewrap, TooBroad, whichFolder } from "../src/people/bubblewrap.ts";
 import { loginCommandEnv } from "../src/people/login.ts";
 import { tryAttempts, withSockets } from "../src/people/probe.ts";
 import { tempHome } from "./helpers.ts";
@@ -72,6 +72,30 @@ describe("what one person's process sees", () => {
     expect(args).toContain("/home/owner/bin");
     expect(args).not.toContain("/home/owner");
   });
+
+  test("a folder that holds programs of the computer's is not one to work in", () => {
+    const tools = { ...view(["/home/owner/code"]), read: ["/home/owner/code/tools/bin"] };
+    expect(() => bubblewrap("bwrap", tools)).toThrow("holds programs");
+  });
+
+  test.if(linux)(
+    "a folder is known by what it is, and a link in its place is refused",
+    async () => {
+      const at = join(root, "app");
+      await mkdir(at);
+      const before = whichFolder(at);
+      expect(whichFolder(at)).toEqual(before);
+      await rename(at, `${at}-old`);
+      await mkdir(at);
+      expect(whichFolder(at).is).not.toBe(before.is);
+      await rename(at, `${at}-2`);
+      await symlink(root, at);
+      expect(() => whichFolder(at)).toThrow();
+      // Nor one reached through a link above it.
+      await symlink(root, join(root, "up"));
+      expect(() => whichFolder(join(root, "up", "app-old"))).toThrow("no longer");
+    },
+  );
 
   test("a project below /tmp makes no place for itself in the person's own folder", () => {
     expect(bubblewrap("bwrap", view(["/tmp/app"]))).not.toContain("/p/tmp");
@@ -221,6 +245,21 @@ describe.if(linux)("the attempt to cross the barrier", () => {
       expect(reached.join()).toContain(what);
   });
 });
+
+test.if(linux)(
+  "what starts behind the barrier stops when a folder is another by then",
+  async () => {
+    const main = new URL("../../../apps/daemon/src/main.ts", import.meta.url).pathname;
+    const enter = (same: object[]) => {
+      const cmd = [process.execPath, main, "people-enter", JSON.stringify(same), "/bin/echo", "in"];
+      return Bun.spawnSync(cmd, { stderr: "pipe" });
+    };
+    const right = whichFolder(root);
+    expect(enter([right]).stdout.toString()).toBe("in\n");
+    const other = enter([{ ...right, is: "1:1" }]);
+    expect([other.stdout.toString(), other.exitCode === 0]).toEqual(["", false]);
+  },
+);
 
 test("the login command leaves no trace of the owner's account", async () => {
   const env = await loginCommandEnv(join(root, "login"), join(root, "scratch"), {

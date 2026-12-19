@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readlink, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readlink, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec, type NotApart, People, type PersonWork } from "@devpit/node-core";
 import { withSockets } from "../src/people/probe.ts";
@@ -179,6 +179,22 @@ grep CapEff /proc/self/status; grep NoNewPrivs /proc/self/status; true`,
       `for f in /usr/x /etc/x /x ${ana.dir}/x ${join(ana.dir, "..")}/x; do echo a > $f && echo wrote $f; done 2>/dev/null; mv ${ana.place.tmp} ${ana.dir}/t 2>/dev/null && echo moved; true`,
     );
     expect(stdout).toBe("");
+  });
+
+  test("a folder changed for a link between the look and the start shows nothing of the owner's", async () => {
+    const app = join(owner, "work", "swapped");
+    await mkdir(app);
+    const cmd = ana.wrap(["/bin/sh", "-c", `ls -A ${app}; cat ${app}/.ssh/id_ed25519`], app, {
+      write: [app],
+    });
+    await rename(app, `${app}-old`);
+    await symlink(owner, app);
+    const { code, stdout } = await exec(cmd, {
+      env: ana.login.env,
+      cwd: ana.dir,
+      timeoutMs: 60_000,
+    });
+    expect([code === 0, stdout]).toEqual([false, ""]);
   });
 
   test("what it left running ends with it", async () => {

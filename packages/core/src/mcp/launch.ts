@@ -7,7 +7,13 @@ import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { McpCommands } from "./commands.ts";
-import { buildMcpConfig, type ClaudeServer, McpConfigError, writeMcpConfig } from "./config.ts";
+import {
+  buildMcpConfig,
+  type ClaudeServer,
+  McpConfigError,
+  refuseSecrets,
+  writeMcpConfig,
+} from "./config.ts";
 import { type McpServer, type ProcessIdentity, tokenDigest } from "./server.ts";
 
 /** A process's private files: its MCP config, system prompt and settings, named by its token's digest. */
@@ -120,6 +126,8 @@ export async function prepareMcp(input: {
    * so a restart leaves no resolved secrets in folders not launched again.
    */
   root?: string;
+  /** It runs for a person of a team, who can read all it is given: the operator's secrets are not. */
+  apart?: boolean;
   /** The process's system prompt, written 0600 beside its config. */
   systemPrompt?: string;
   /**
@@ -149,6 +157,7 @@ export async function prepareMcp(input: {
         "mcp_unreachable",
       );
     }
+    if (input.apart) refuseSecrets(input.profile);
     input.mcp.connect(token, input.connections ?? []);
     const connection = (name: string): ClaudeServer =>
       input.channel?.server(token, name) ?? {

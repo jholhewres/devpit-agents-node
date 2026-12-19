@@ -1015,11 +1015,14 @@ export class Sessions {
         ? people === true && data.channel === this.peopleChannel?.path
         : data.channel === this.channel.path;
       const gone = personId !== undefined && this.left.has(personId);
+      // Taken from the team, or with no login, its barrier still holds. Anything else is not sure.
+      const why = personId === undefined ? undefined : this.options.people?.why?.code;
+      const exposed = why !== undefined && why !== "off" && why !== "login_missing";
       // One started before levels ran at default.
       const permitted = !above(data.level ?? "default", ceiling);
       // Paired again with another account: what the first one opened is not the second's.
       const foreign = (data.accountId ?? this.options.accountId) !== this.options.accountId;
-      const revoked = foreign || gone || !allowed || !permitted;
+      const revoked = foreign || gone || exposed || !allowed || !permitted;
       const transcript =
         data.transcript && (await this.conversationFile(data.transcript, id, data.login));
       if (revoked || this.revoked || (running && (!pane || !reachable))) {
@@ -1028,15 +1031,17 @@ export class Sessions {
             ? "session was opened by another account; ended"
             : gone
               ? "session is of a person who left; ended"
-              : !allowed
-                ? "session folder no longer allowed; ended"
-                : !permitted
-                  ? "session's permission level is above the node's ceiling; ended"
-                  : this.revoked
-                    ? "session is of a pairing the cloud revoked; ended"
-                    : pane
-                      ? "session's devpit MCP channel moved; ended"
-                      : "session is gone; what it left is ended",
+              : exposed
+                ? "people are no longer kept apart here, so their session ended"
+                : !allowed
+                  ? "session folder no longer allowed; ended"
+                  : !permitted
+                    ? "session's permission level is above the node's ceiling; ended"
+                    : this.revoked
+                      ? "session is of a pairing the cloud revoked; ended"
+                      : pane
+                        ? "session's devpit MCP channel moved; ended"
+                        : "session is gone; what it left is ended",
           { sessionId: id },
         );
         ending.push(
@@ -1552,6 +1557,7 @@ export class Sessions {
         dir,
         root: this.options.sessionsDir,
         logger: this.log,
+        apart: person !== undefined,
         channel: {
           socket: channel.path,
           server: (token, connection) => ({

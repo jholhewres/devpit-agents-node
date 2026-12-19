@@ -3,12 +3,12 @@ import { existsSync, readlinkSync } from "node:fs";
 import { chmod, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { canonical, tryCanonical } from "../canonical.ts";
+import { canonical, tryCanonical, within } from "../canonical.ts";
 import type { ClaudeLogin } from "../claude/profiles.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { privateDir, readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { bubblewrap, TooBroad, toolFolders } from "./bubblewrap.ts";
+import { bubblewrap, SYSTEM, TooBroad, toolFolders, whichFolder } from "./bubblewrap.ts";
 import { checkProfiles, loginCommandEnv, type PersonPlace, teamLogin } from "./login.ts";
 import { type Attempts, withSockets, writeRefusals } from "./probe.ts";
 import { abstractListeners, canScope } from "./scope.ts";
@@ -197,6 +197,12 @@ export class People {
       };
     const exposed = this.exposed();
     if (exposed) return exposed;
+    const shown = this.hidden().find((path) => SYSTEM.some((root) => within(path, root)));
+    if (shown)
+      return {
+        code: "unsupported_system",
+        message: `${shown} is inside a folder that every program here may read, so it cannot be kept from a team.`,
+      };
     const first = await this.workOf(`probe-${randomBytes(8).toString("hex")}`);
     const second = await this.workOf(`probe-${randomBytes(8).toString("hex")}`);
     try {
@@ -348,6 +354,12 @@ export class People {
       .filter((entry) => isAbsolute(entry) && !entry.startsWith("/mnt/"));
   }
 
+  private hidden(): string[] {
+    return [this.options.home, this.env.HOME || homedir()].map(
+      (path) => tryCanonical(path) ?? path,
+    );
+  }
+
   private bwrap(): string | undefined {
     return this.options.bwrap
       ? this.options.bwrap()
@@ -367,8 +379,6 @@ export class People {
     const programs = [...this.options.self, claude, program].filter(
       (path): path is string => path !== undefined && isAbsolute(path) && existsSync(path),
     );
-    const owner = this.env.HOME || homedir();
-    const hidden = [this.options.home, owner].map((path) => tryCanonical(path) ?? path);
     const view = {
       cwd,
       // Each by itself: in `place.dir` a person could put a link in the place of one of them.
@@ -383,14 +393,18 @@ export class People {
         ...read,
       ],
       tmp: place.tmp,
-      hidden,
+      hidden: this.hidden(),
     };
     const exposed = this.exposed();
     if (exposed) throw new PeopleError("people_not_apart", exposed.message);
     const whole = isAbsolute(program) ? program : Bun.which(program, { PATH: this.env.PATH ?? "" });
     if (!whole) throw new Error(`${program} was not found`);
     try {
-      return [...bubblewrap(bin, view), ...this.options.self, "people-enter", whole, ...args];
+      // Looked at again from inside, as bubblewrap mounts what is at the path when it starts.
+      // What is in the node's home no person changes.
+      const same = write.filter((path) => !within(path, this.options.home)).map(whichFolder);
+      const enter = [...this.options.self, "people-enter", JSON.stringify(same)];
+      return [...bubblewrap(bin, view), ...enter, whole, ...args];
     } catch (error) {
       if (error instanceof TooBroad) throw new PeopleError("folder_too_broad", error.message);
       throw error;

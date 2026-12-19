@@ -1,4 +1,12 @@
-import { existsSync, lstatSync, readlinkSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readlinkSync,
+} from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { tryCanonical, within } from "../canonical.ts";
 
@@ -18,15 +26,36 @@ export type View = {
 
 /** A folder cannot be shown without showing what must stay hidden. */
 export class TooBroad extends Error {
-  constructor(folder: string) {
+  constructor(folder: string, program?: string) {
     super(
-      `${folder} holds the files of this computer's owner, so a team cannot work in it. Choose a folder inside it.`,
+      program
+        ? `${folder} holds programs this computer runs (${program}), so a team cannot work in it. Choose another folder.`
+        : `${folder} holds the files of this computer's owner, so a team cannot work in it. Choose a folder inside it.`,
     );
   }
 }
 
+/** A folder, and which one it is whatever its path leads to later. */
+export type Which = { path: string; is: string };
+
+/**
+ * Which folder is at `path` now. Refuses one reached by a link: the path was
+ * judged with none, and another session may put one there since.
+ */
+export function whichFolder(path: string): Which {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    if (readlinkSync(`/proc/self/fd/${fd}`) !== path)
+      throw new Error(`${path} is no longer the folder that was allowed`);
+    const { dev, ino } = fstatSync(fd, { bigint: true });
+    return { path, is: `${dev}:${ino}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Where the system's programs are: the same for every account, and not the operator's. */
-const SYSTEM = ["/usr", "/etc", "/opt", "/nix/store", "/home/linuxbrew/.linuxbrew"];
+export const SYSTEM = ["/usr", "/etc", "/opt", "/nix/store", "/home/linuxbrew/.linuxbrew"];
 /** Links into /usr on most systems, folders of their own on others. */
 const ROOTS = ["/bin", "/sbin", "/lib", "/lib64", "/lib32"];
 
@@ -51,12 +80,16 @@ export function toolFolders(path: string): string[] {
  * and sockets it was not given are not there. The network is the computer's.
  */
 export function bubblewrap(bin: string, view: View): string[] {
-  for (const folder of view.write)
-    if (view.hidden.some((path) => within(path, folder))) throw new TooBroad(folder);
   // As a home that is itself on the PATH: the program asked for is shown by itself.
   const read = view.read.filter(
     (path) => !view.hidden.some((hidden) => within(hidden, tryCanonical(path) ?? path)),
   );
+  for (const folder of view.write) {
+    if (view.hidden.some((path) => within(path, folder))) throw new TooBroad(folder);
+    // What one writes there, the node or another person would run or be shown.
+    const program = read.find((path) => within(path, folder));
+    if (program) throw new TooBroad(folder, program);
+  }
   const args = [
     bin,
     "--unshare-user",

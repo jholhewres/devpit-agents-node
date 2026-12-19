@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   ClosedSessions,
   DevpitNode,
+  exec,
   forwardThrough,
   McpCommands,
   McpServer,
@@ -41,6 +42,9 @@ let tmux: Tmux;
 let people: People;
 let turns: Turns;
 let sessions: Sessions;
+let sessionsOptions: ConstructorParameters<typeof Sessions>[0];
+/** The barrier lets something through from now on. */
+let broken = false;
 let closed: ClosedSessions;
 let paths: ReturnType<typeof nodePaths>;
 let turnBin: string;
@@ -59,6 +63,7 @@ exec "${real}" "$@"`,
 
 beforeEach(async () => {
   if (!usable) return;
+  broken = false;
   temp = await tempHome("dpn-pw-");
   root = await realpath(temp.home);
   work = join(root, "work");
@@ -74,7 +79,7 @@ while [ "$1" != "people-enter" ]; do
   [ "$1" = "--chdir" ] && cd "$2"
   shift
 done
-shift
+shift 2
 exec "$@"`,
   );
   turnBin = await cli("turn", await fakeClaude(join(root, "real-turn")));
@@ -108,6 +113,10 @@ exec "$@"`,
     claudeBin: () => turnBin,
     self: [process.execPath, daemonMain],
     bwrap: () => bwrap,
+    exec: async (cmd, options) =>
+      broken && cmd.includes("people-probe")
+        ? { code: 0, stdout: '["a file of another"]', stderr: "", timedOut: false }
+        : exec(cmd, options),
   });
   await people.give(true);
   expect(await people.look()).toBeUndefined();
@@ -122,7 +131,7 @@ exec "$@"`,
     runDir: join(paths.run, "agents"),
     claudeBin: () => turnBin,
   });
-  sessions = new Sessions({
+  sessionsOptions = {
     ...common,
     tmux,
     closed,
@@ -134,7 +143,8 @@ exec "$@"`,
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     pollMs: 100,
     briefFallbackMs: 5000,
-  });
+  };
+  sessions = new Sessions(sessionsOptions);
   node.on("person.left", ({ personId }) =>
     people.left(personId, async () => {
       await Promise.all([turns.endPerson(personId), sessions.endPerson(personId)]);
@@ -262,6 +272,32 @@ describe.if(usable)("the work of a team's person", () => {
     const meta = await Bun.file(join(paths.sessions, "s1", "meta.json")).json();
     expect(meta.login.apart).toBe(true);
   }, 40_000);
+
+  test("a secret of the owner's is given to no person's process", async () => {
+    const server = { name: "x", transport: "stdio" as const, command: "srv", args: [] };
+    const mcp = {
+      servers: [{ ...server, env: { KEY: "${secret:NAME}" } }],
+      loadCliServers: false,
+    } as unknown as TurnStart["mcp"];
+    cloud.send({ ...turn("t1", "ana"), mcp });
+    expect((await done("t1")).error?.code).toBe("secret_not_allowed");
+    cloud.send({ ...session("s1", "ana"), mcp });
+    const error = await cloud.waitFor("error", (m) => m.re === "req-s1-ana", 15_000);
+    expect(error.code).toBe("secret_not_allowed");
+  }, 30_000);
+
+  test("a node that starts where people are no longer apart ends their sessions, not the owner's", async () => {
+    cloud.send(session("s1", "ana"));
+    cloud.send(session("s2"));
+    await Promise.all([idle("s1"), idle("s2")]);
+    await sessions.detach();
+    broken = true;
+    expect((await people.look())?.code).toBe("barrier_leaks");
+    sessions = new Sessions(sessionsOptions);
+    await sessions.restore();
+    await until(() => cloud.messages("session.ended").some((m) => m.sessionId === "s1"), 20_000);
+    expect(await tmux.list()).toEqual(["dp-s2"]);
+  }, 60_000);
 
   test("a closed session opens again only for who began it", async () => {
     const ana = await people.of("ana");

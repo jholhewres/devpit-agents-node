@@ -636,6 +636,7 @@ export class Turns {
         root: this.options.runDir,
         systemPrompt: turnSystemPrompt(message),
         logger: this.log,
+        apart: person !== undefined,
         ...(message.connections ? { connections: message.connections } : {}),
         ...(this.options.commands ? { commands: this.options.commands } : {}),
         ...(login.cliServers ? { cliServers: login.cliServers } : {}),

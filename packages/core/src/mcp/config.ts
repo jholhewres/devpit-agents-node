@@ -76,6 +76,16 @@ async function resolveRecord(record: Record<string, string>, secrets: SecretStor
   return out;
 }
 
+/** Refuses a profile that would show a secret of the operator's to whoever runs it. */
+export function refuseSecrets(profile: McpProfile): void {
+  for (const server of profile.servers)
+    if (secretRefs(JSON.stringify(server)).length)
+      throw new McpConfigError(
+        `The MCP server ${server.name} uses a secret of this computer's owner, which the people of a team could read. Use a connection instead, or take it off this agent.`,
+        "secret_not_allowed",
+      );
+}
+
 /** Refuses an http server that would receive a secret not allowed for its origin. */
 async function checkSecretOrigins(
   server: Extract<ProfileServer, { transport: "http" }>,

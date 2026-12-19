@@ -1,5 +1,6 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import type { Which } from "./bubblewrap.ts";
 
 /** The kernel's own numbers, the same on x64 and arm64. */
 const CREATE_RULESET = 444;
@@ -59,11 +60,16 @@ export function abstractListeners(): boolean {
 }
 
 /**
- * Becomes `cmd`, which can reach no abstract socket made outside: they have no
+ * Becomes `cmd`, once the folders named before it are the ones that were allowed. It can reach no abstract socket made outside: they have no
  * file, so hiding files does not hide them (a desktop's X server has one). Only
  * returns by throwing.
  */
-export function becomeScoped(cmd: string[]): never {
+export function becomeScoped([same = "", ...cmd]: string[]): never {
+  // A folder put in the place of the allowed one after it was looked at is seen here.
+  for (const { path, is } of JSON.parse(same) as Which[]) {
+    const { dev, ino } = statSync(path, { bigint: true });
+    if (`${dev}:${ino}` !== is) throw new Error(`${path} changed as this started`);
+  }
   const [file] = cmd;
   if (!file?.startsWith("/")) throw new Error("a program is named by its whole path");
   const c = libc();
