@@ -4,6 +4,9 @@
 
 This version has security fixes: update every computer.
 
+- The node runs on a Mac, Apple silicon or Intel, with the same install command. It
+  is a service of your account: it starts when you log in, and open sessions go on
+  when it restarts.
 - You choose whether the node starts with the computer: on its local page, with
   `devpit-node config set autostart off`, or with
   `devpit-node service install --no-autostart`. `devpit-node service start`, `stop`
@@ -65,9 +68,6 @@ This version has security fixes: update every computer.
   time. To turn it off: `devpit-node config set auto-update deny`, or on the local
   page. A server's node is not updated by itself: devpit Agents shows when a
   version is out.
-- The node runs on a Mac, Apple silicon or Intel, with the same install command. It
-  is a service of your account: it starts when you log in, and open sessions go on
-  when it restarts.
 - A computer you revoke on the web stops working: its turns, NanoBots and
   sessions end, and it takes no more until it is paired again. Conversations and
   files stay on it. One that is offline learns of it when it connects again; to
