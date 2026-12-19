@@ -39,6 +39,7 @@ echo "{\\"vault\\":\\"$vault\\"}"
 exit 1`;
 const DOCKER = `
 echo "$@" >> "$FAKE_DIR/docker.log"
+echo "$DOCKER_HOST $1" >> "$FAKE_DIR/docker-at.log"
 case "$1" in
   ps) [ ! -f "$FAKE_DIR/ps-off" ] ;;
   context) cat "$FAKE_DIR/docker-host" 2>/dev/null || echo unix:///var/run/docker.sock ;;
@@ -338,6 +339,33 @@ describe("running", () => {
     expect(await read("devflow.log")).not.toContain("--surface");
   });
 
+  test("cancelled before its click was used, the same order does not run later", async () => {
+    const done = await bench.start("r1");
+    bench.cloud.send({ v: 1, type: "specialist.cancel", runId: "r1" });
+    expect(await done()).toMatchObject({ status: "cancelled" });
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "cancelled" });
+    expect(await read("devflow.log")).not.toContain("--surface");
+  });
+
+  test("a Docker chosen after it was looked at is not the one used, nor the one asked to clean", async () => {
+    await writeFile(at("docker-host"), "unix:///first.sock");
+    await writeFile(at("hang"), "");
+    const done = await bench.start("r1");
+    await until(() => Bun.file(at("pid")).size > 0, 10_000);
+    await writeFile(at("docker-host"), "tcp://elsewhere:2375");
+    const [run = ""] = await readdir(bench.runDir);
+    const shim = await Bun.file(join(bench.runDir, run, "bin", "docker")).text();
+    expect(shim).toContain("DOCKER_HOST='unix:///first.sock'");
+    await writeFile(at("docker-at.log"), "");
+    bench.cloud.send({ v: 1, type: "specialist.cancel", runId: "r1" });
+    expect(await done()).toMatchObject({ status: "cancelled" });
+    expect(await read("docker-at.log")).toContain("unix:///first.sock ps");
+  });
+
+  test("with no docker to ask, what it left is not taken for clean", async () => {
+    expect(await new Sandboxes({ env: { PATH: at("none") } }).sweep(1)).toBe(false);
+  });
+
   const git = (...args: string[]) => {
     const done = Bun.spawnSync(["git", "-C", bench.project, ...args]);
     return done.stdout.toString().trim();
@@ -483,6 +511,7 @@ describe("running", () => {
     const bin = await programs(at("wrapped"), {
       claude: "claude",
       docker: at("bin/docker"),
+      dockerAt: "unix:///var/run/docker.sock",
       git: "git",
     });
     Bun.spawnSync([join(bin, "docker"), "run", "--rm", "--name", "devflow-exploit-1-2", "img"], {

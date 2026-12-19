@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SpecialistFinding, SpecialistPackage } from "@devpit/protocol";
 import { label, specialistRef } from "@devpit/protocol";
@@ -54,7 +54,13 @@ export function attackSettings(
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** The programs devflow finds: only these, by their own paths, and the system's. */
-export type Programs = { claude: string; docker: string; git: string };
+export type Programs = {
+  claude: string;
+  docker: string;
+  /** The Docker that was looked at, which is the one every test goes to. */
+  dockerAt: string;
+  git: string;
+};
 
 /** What devflow itself starts besides them; the rest it may look for, it does not find. */
 const SYSTEM = ["sh", "env", "nice"];
@@ -91,7 +97,8 @@ exec ${quoted(at.claude)} "$@" ${READ_ONLY.map(quoted).join(" ")}`,
   // when devflow stopped listening to a test that prints too much.
   await put(
     "docker",
-    `[ "$1" = run ] || exec ${quoted(at.docker)} "$@"
+    `DOCKER_HOST=${quoted(at.dockerAt)}; export DOCKER_HOST; unset DOCKER_CONTEXT
+[ "$1" = run ] || exec ${quoted(at.docker)} "$@"
 shift
 name= last=
 for arg do
@@ -239,13 +246,16 @@ export async function attack(run: AttackRun): Promise<Report> {
   // 1 is an attack that confirmed a hole.
   if (code !== 0 && code !== 1) throw failed();
   let vault: string;
+  let path: string;
   try {
-    vault = String(JSON.parse(stdout).vault);
+    // Where they really are: what is named may lead out by a link or by `..`.
+    vault = await realpath(String(JSON.parse(stdout).vault));
+    path = await realpath(join(vault, "attack.json"));
+    if (!within(vault, await realpath(join(run.dir, "cache"))) || !within(path, vault))
+      throw failed();
   } catch {
     throw failed();
   }
-  if (!within(vault, join(run.dir, "cache"))) throw failed();
-  const path = join(vault, "attack.json");
   const raw = await readFile(path, "utf8").catch(() => "");
   if (!raw || raw.length > MAX_REPORT) throw failed();
   const report = readReport(JSON.parse(raw));

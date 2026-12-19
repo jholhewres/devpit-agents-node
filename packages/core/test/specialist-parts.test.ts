@@ -45,6 +45,13 @@ test("names folders, largest first, with a package's own instead of what groups 
   });
 });
 
+test("a folder whose name reads as a secret is not told, only counted", async () => {
+  const name = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+  await put(`${name}/x.ts`, "src/a.ts");
+  await commit();
+  expect(await parts()).toEqual({ parts: [{ path: "src", files: 1 }], partsLeft: 1 });
+});
+
 test("only the last commit counts, and only files an attack reads", async () => {
   await put("src/a.ts", "src/.env", ".github/x.yml", "src/line\nbreak.ts");
   await symlink("a.ts", join(home.home, "src", "link.ts"));

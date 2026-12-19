@@ -48,6 +48,8 @@ const CLOSED_LOOKS = 3;
 const KEPT_REPORTS = 20;
 const DONE = "done.json";
 const PIDS = "pids.json";
+/** Beside it, where the Docker of its containers listens. */
+const DOCKER_AT = "docker.json";
 /** When containers Docker did not answer for are looked at again. */
 const AGAIN_MS = 5 * 60_000;
 
@@ -202,8 +204,10 @@ export class Specialists {
    * nothing is deleted: a test that still runs could lead it out of the copy.
    */
   private async clear(dir: string, pids: number[]): Promise<void> {
+    const at = await readJson(join(dir, DOCKER_AT)).catch(() => undefined);
+    const host = typeof at === "string" && at.startsWith("unix://") ? at : undefined;
     for (const pid of pids)
-      if (!(await this.options.sandboxes.sweep(pid))) {
+      if (!(await this.options.sandboxes.sweep(pid, host))) {
         this.log.warn("a specialist's containers may still run: Docker does not answer");
         return this.cleanLater();
       }
@@ -247,7 +251,7 @@ export class Specialists {
     ]);
     this.send("specialist.state", {
       specialists: list.map(({ id, version }) => ({ id, version })),
-      ...(sandbox === "docker" ? { sandbox } : { sandbox: null, missing: sandbox }),
+      ...("at" in sandbox ? { sandbox: "docker" } : { sandbox: null, missing: sandbox }),
     });
   }
 
@@ -271,7 +275,7 @@ export class Specialists {
       const wanted = grant.kind === "specialist.install" ? grant.runtimes : [];
       if (wanted.length) {
         const sandbox = await sandboxes.find();
-        if (sandbox !== "docker") throw new SpecialistRefused(sandbox.code, sandbox.message);
+        if ("code" in sandbox) throw new SpecialistRefused(sandbox.code, sandbox.message);
       }
       const images = wanted.map((name) => {
         const found = runtimes.find((runtime) => runtime.id === name);
@@ -372,7 +376,7 @@ export class Specialists {
     const { sandboxes, devflow, claudeBin, node } = this.options;
     const out: SpecialistMissing[] = [];
     const sandbox = await sandboxes.find();
-    if (sandbox !== "docker") out.push(sandbox);
+    if ("code" in sandbox) out.push(sandbox);
     const tool = pkg.install.find((one) => one.tool === "devflow");
     const binary = tool && (await devflow.find(tool));
     if (!binary) out.push(missing("tool", "What this Specialist runs is not installed here."));
@@ -391,7 +395,7 @@ export class Specialists {
       runtime = runtimeFor(pkg, runner);
       if (!runtime)
         out.push(missing("language", "This Specialist has no environment for the project."));
-      else if (sandbox === "docker" && !(await sandboxes.has(runtime)))
+      else if ("at" in sandbox && !(await sandboxes.has(runtime)))
         out.push(
           missing("runtime", `The environment ${runtime.id} is not downloaded: install it first.`),
         );
@@ -399,8 +403,8 @@ export class Specialists {
     return {
       missing: out,
       ...(runtime ? { runtime: runtime.id } : {}),
-      ...(binary && claude && runtime && !("code" in runner)
-        ? { ready: { binary, claude, runtime, test: runner.test } }
+      ...(binary && claude && runtime && !("code" in runner) && "at" in sandbox
+        ? { ready: { binary, claude, runtime, test: runner.test, dockerAt: sandbox.at } }
         : {}),
     };
   }
@@ -439,7 +443,8 @@ export class Specialists {
       return;
     }
     const done = this.doneMessage(runId, ended, since);
-    if (run.begun) await this.keep(done).catch(() => {});
+    // Cancelled before its click was used too: the same order may come again.
+    if (run.begun || done.status === "cancelled") await this.keep(done).catch(() => {});
     // Only now: asked again before, it would be told that it was interrupted.
     this.runs.delete(runId);
     // After its own is kept, so this one counts as the newest.
@@ -501,7 +506,7 @@ export class Specialists {
     const [lacks] = needs.missing;
     if (lacks || !needs.ready)
       throw new SpecialistRefused(lacks?.code ?? "tool", lacks?.message ?? "Something is missing.");
-    const { binary, claude, runtime, test } = needs.ready;
+    const { binary, claude, runtime, test, dockerAt } = needs.ready;
     const login = await loginFor(order.cliProfiles, { profiles, env: this.options.env });
     const env = childEnv(login.env);
 
@@ -558,7 +563,7 @@ export class Specialists {
       const attacking: AttackRun = {
         work,
         devflow: binary,
-        programs: { claude, docker: which("docker"), git: which("git") },
+        programs: { claude, docker: which("docker"), dockerAt, git: which("git") },
         dir,
         project,
         paths: grant.paths,
@@ -566,6 +571,7 @@ export class Specialists {
         env,
         onPid: async (pid) => {
           run.pids.push(pid);
+          await writePrivateFile(join(dir, DOCKER_AT), JSON.stringify(dockerAt));
           await writePrivateFile(join(dir, PIDS), JSON.stringify(run.pids));
           // Stopped as it started: the stop did not see it.
           if (run.stopped) await work.stop();

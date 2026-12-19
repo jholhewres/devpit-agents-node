@@ -1,5 +1,6 @@
 import { SPECIALIST_PARTS, type SpecialistPart, specialistPart } from "@devpit/protocol";
 import type { Exec } from "../exec.ts";
+import { maskTold } from "../mask.ts";
 import { GIT_ENV, SAFE_GIT } from "./project.ts";
 
 const LIST_MS = 20_000;
@@ -86,6 +87,8 @@ export async function partsOf(
     if (parts.length === SPECIALIST_PARTS.most) break;
     const part = { path, files: at.files };
     if (path.includes("\uFFFD") || !specialistPart.safeParse(part).success) continue;
+    // A name that reads as a secret is not told: it counts among what is left out.
+    if (maskTold(path) !== path) continue;
     parts.push(part);
     partsLeft -= codeIn(at);
   }
