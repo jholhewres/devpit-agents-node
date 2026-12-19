@@ -6,6 +6,10 @@ import { readJson, writePrivateFile } from "../files.ts";
 /** The most closed sessions kept; the oldest go first. */
 const KEPT = 500;
 
+/** A session's Claude Code profile and where that one keeps its conversations. */
+export const sessionLogin = z.object({ profile: z.string(), configDir: z.string() });
+export type SessionLogin = z.infer<typeof sessionLogin>;
+
 const closedSession = z.object({
   accountId: z.string(),
   agentId: z.string(),
@@ -14,6 +18,8 @@ const closedSession = z.object({
   cliSessionId: cliToken,
   /** The CLI's own file of the conversation, which stays where the CLI keeps it. */
   transcript: z.string(),
+  /** The profile it ran with and its config dir, when the cloud had asked for one. */
+  login: sessionLogin.optional(),
 });
 export type ClosedSession = z.infer<typeof closedSession>;
 

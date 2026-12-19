@@ -370,6 +370,22 @@ time. It shows the pairing, edits the settings and lists what stays on the
 computer and what devpit Agents keeps. On a server, reach it with
 `ssh -L 8790:127.0.0.1:8790 HOST` and `devpit-node screen --port 8790`.
 
+### Claude Code profiles
+
+Agents run with the login this computer's Claude Code has. To offer others, such
+as a work account, log in to each in a folder of its own and give it a name:
+
+```
+CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
+devpit-node config set claude-profiles.add work=$HOME/.claude-work
+devpit-node config set claude-profiles.remove work
+```
+
+devpit Agents is told the names and whether each is logged in, never the folder
+or the account. When it asks for profiles and none is logged in, the work is
+refused instead of running on another account. `claude-profile` is the one used
+when nothing else is asked.
+
 ### MCP servers from a profile
 
 MCP profiles are edited on the web. The node still decides what runs on the

@@ -29,8 +29,13 @@ export const configCommand: Command = async (args, ctx) => {
     return 2;
   }
   // In a shell a folder may be given relative to where it is run.
+  const named = key === "claude-profiles.add" ? value.indexOf("=") + 1 : 0;
   const path = key.startsWith("folders.") || (key === "claude-profile" && value !== "default");
-  const result = await changeSetting(ctx, key, path ? resolve(value) : value);
+  const result = await changeSetting(
+    ctx,
+    key,
+    path ? resolve(value) : named ? value.slice(0, named) + resolve(value.slice(named)) : value,
+  );
   if (!result.ok) {
     ctx.err(result.reason);
     return 1;

@@ -16,6 +16,16 @@ export const messageId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const instant = z.iso.datetime();
 /** A model or CLI session id passed to the CLI as one argument: never starts like a flag. */
 export const cliToken = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}$/);
+/** The profile a node's CLI runs with unless told another: no profile is named so. */
+export const DEFAULT_PROFILE = "default";
+/** Since 1.2: the name the operator gave a CLI profile on the node. */
+export const cliProfileName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+/**
+ * Since 1.2, to a node that announces `cli_profiles`: the profiles something may
+ * run with, the preferred first. The node takes the first that is there and
+ * logged in, and no other; without them, its own default.
+ */
+export const cliProfiles = z.array(cliProfileName).min(1).max(8);
 export const protocolVersion = z.string().regex(/^\d{1,3}\.\d{1,3}$/);
 
 /**

@@ -182,6 +182,8 @@ describe("the local screen", () => {
     expect(await set("mcp.origins.add", "https://mcp.example.com/x")).toEqual({ ok: true });
     await mkdir(join(dir, "profile"), { mode: 0o700 });
     expect(await set("claude-profile", join(dir, "profile"))).toMatchObject({ ok: true });
+    await mkdir(join(dir, "second"), { mode: 0o700 });
+    expect(await set("claude-profiles.add", `work=${join(dir, "second")}`)).toEqual({ ok: true });
     const { settings } = await state();
     expect(settings).toMatchObject({
       folders: [work],
@@ -193,8 +195,13 @@ describe("the local screen", () => {
       "mcp.cli-servers": true,
       "mcp.origins": ["https://mcp.example.com"],
       "claude-profile": join(dir, "profile"),
+      "claude-profiles": [`work=${join(dir, "second")}`],
     });
     expect(JSON.parse(cli(["config", "show", "--json"]).out)).toEqual(settings);
+    expect(await set("claude-profiles.remove", `work=${join(dir, "second")}`)).toMatchObject({
+      ok: true,
+    });
+    expect((await state()).settings["claude-profiles"]).toEqual([]);
     // Agents then run with that profile, whatever the shell or the service carries.
     expect((await context()).env.CLAUDE_CONFIG_DIR).toBe(join(dir, "profile"));
     expect(await set("permissions.ceiling", "read-only")).toMatchObject({
@@ -221,6 +228,11 @@ describe("the local screen", () => {
       ["permissions.default", "full"],
       ["assistant-answers", "yes"],
       ["claude-profile", "../x"],
+      ["claude-profiles.add", "work=../x"],
+      ["claude-profiles.add", "/tmp"],
+      ["claude-profiles.add", "default=/tmp"],
+      ["claude-profiles.add", "a b=/tmp"],
+      ["claude-profiles.remove", "nobody"],
       ["mcp.origins.add", "file:///etc"],
     ] as const)
       expect(await set(key, value)).toMatchObject({ ok: false, reason: expect.any(String) });

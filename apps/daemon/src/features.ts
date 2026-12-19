@@ -5,6 +5,7 @@ import {
   Approvals,
   AssistantAnswers,
   Ceilings,
+  ClaudeProfiles,
   CliServers,
   Clock,
   ClosedSessions,
@@ -128,6 +129,7 @@ async function reportLocal(
   clock: Clock,
   logger: Logger,
   operations: NanobotOperations,
+  profiles: ClaudeProfiles,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
@@ -144,18 +146,31 @@ async function reportLocal(
     });
   };
   const catalog = async () => node.note({ nanobotOperations: await operations.list() });
+  let newest = 0;
+  const logins = async () => {
+    const mine = ++newest;
+    const cliProfiles = await profiles.list();
+    // Asking a CLI may be slow: what was read before a change never comes after it.
+    if (mine === newest) node.note({ cliProfiles });
+  };
   const checks = async () => node.note({ checks: await reportedChecks(ctx) });
   const log = new ChoiceLog(ctx, logger);
   await log.look().catch(() => {});
   await Promise.all([choices(), catalog()]);
   // Not waited for: systemd may take its time, and nothing here depends on it.
   void checks().catch(() => {});
+  void logins().catch(() => {});
   const look = () => {
     void choices().catch(() => {});
     void log.look().catch(() => {});
   };
   const own = new Set([ctx.paths.state, log.path].map((path) => basename(path)));
+  const configFile = basename(ctx.paths.config);
   const stops = [
+    watchChanges(ctx.paths.home, () => void logins().catch(() => {}), {
+      only: (file) => file === configFile,
+    }),
+    clock.every(CHECKS_MS, () => void logins().catch(() => {})).cancel,
     // The node's own files change as it works, and are no choice of anyone's.
     watchChanges(ctx.paths.home, look, {
       only: (file) => file.endsWith(".json") && !own.has(file),
@@ -252,6 +267,13 @@ export async function features(
   const claudeBin = () =>
     ctx.config.claude ?? node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
   const cliServers = new CliServers({ bin: claudeBin, env: childEnv(ctx.env), logger });
+  const profiles = new ClaudeProfiles({
+    path: ctx.paths.config,
+    bin: claudeBin,
+    env: childEnv(ctx.env),
+    logger,
+  });
+  node.announce("cli_profiles");
   const sources = new SettingSources(ctx.paths.sources);
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
@@ -313,6 +335,7 @@ export async function features(
       secrets,
       commands,
       cliServers,
+      profiles,
       accountId: credentials.accountId,
       nodeId: credentials.nodeId,
     },
@@ -336,6 +359,7 @@ export async function features(
     secrets,
     commands,
     cliServers,
+    profiles,
     agentsDir: ctx.paths.agents,
     conversationsDir: ctx.paths.conversations,
     runDir: turnsDir,
@@ -367,6 +391,7 @@ export async function features(
     secrets,
     commands,
     cliServers,
+    profiles,
     sessionsDir: ctx.paths.sessions,
     supervisor,
     clock,
@@ -405,7 +430,7 @@ export async function features(
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
-  const stopReporting = await reportLocal(node, ctx, clock, logger, operations);
+  const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles);
   node.announce("cli_servers");
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   const terminals = new Terminals({

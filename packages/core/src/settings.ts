@@ -22,6 +22,7 @@ export type LocalReport = Pick<
   | "assistantAnswers"
   | "assistantLevel"
   | "checks"
+  | "cliProfiles"
   | "nanobotOperations"
 >;
 

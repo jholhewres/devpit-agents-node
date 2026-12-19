@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   AllowList,
   AssistantAnswers,
@@ -10,7 +10,9 @@ import {
   claudeConfigDir,
   commandLine,
   computer,
+  isProfileName,
   loadConfig,
+  MAX_PROFILES,
   McpCommands,
   ownEntry,
   ownProfile,
@@ -44,6 +46,8 @@ export type LocalSettings = {
   "setting-sources": "user" | "all";
   /** Claude Code's config dir; null is its own default. */
   "claude-profile": string | null;
+  /** Others agents may run with, each `NAME=FOLDER`. */
+  "claude-profiles": string[];
   /** The most this computer runs at once; the web may only choose less. */
   "limits.sessions": number;
   "limits.turns": number;
@@ -75,6 +79,10 @@ export const READERS: {
   "terminal-input": ({ paths }) => new TerminalInputConsent(paths.terminal).allowed(),
   "setting-sources": ({ paths }) => new SettingSources(paths.sources).get(),
   "claude-profile": async ({ paths }) => (await loadConfig(paths.config)).claudeConfigDir ?? null,
+  "claude-profiles": async ({ paths }) =>
+    Object.entries((await loadConfig(paths.config)).claudeProfiles ?? {}).map(
+      ([name, dir]) => `${name}=${dir}`,
+    ),
   "limits.sessions": async ({ paths }) => (await new Ceilings(paths.ceilings).get()).maxSessions,
   "limits.turns": async ({ paths }) => (await new Ceilings(paths.ceilings).get()).maxTurns,
   "limits.extractions": async ({ paths }) =>
@@ -204,6 +212,33 @@ const CHANGES: Record<string, Change> = {
       ok: true,
       note: "It applies when the node starts again. Agents begin new conversations in another profile.",
     };
+  },
+  "claude-profiles.add": async ({ paths, env }, value) => {
+    const at = value.indexOf("=");
+    const [name, dir] = [value.slice(0, at), value.slice(at + 1)];
+    if (at < 1 || !isAbsolute(dir))
+      return no("A named profile is NAME=FOLDER, an absolute folder.");
+    if (!isProfileName(name))
+      return no("A name has letters, digits, dots and dashes, at most 64, and is not default.");
+    try {
+      if (!(await ownProfile(dir))) return no(`${dir} does not exist.`);
+    } catch (error) {
+      return no((error as Error).message);
+    }
+    if (resolve(dir) === claudeConfigDir(env)) return no("That is the default profile already.");
+    const named = (await loadConfig(paths.config)).claudeProfiles ?? {};
+    if (!Object.hasOwn(named, name) && Object.keys(named).length >= MAX_PROFILES)
+      return no(`At most ${MAX_PROFILES} profiles.`);
+    await changeConfig(paths.config, { claudeProfiles: { ...named, [name]: resolve(dir) } });
+    return { ok: true };
+  },
+  "claude-profiles.remove": async ({ paths }, value) => {
+    // As it is listed, or its name alone.
+    const name = value.split("=", 1)[0] ?? "";
+    const { [name]: gone, ...left } = (await loadConfig(paths.config)).claudeProfiles ?? {};
+    if (gone === undefined) return no("There is no profile of that name.");
+    await changeConfig(paths.config, { claudeProfiles: left });
+    return { ok: true, note: "A session that runs with it goes on until it ends." };
   },
   "limits.sessions": (ctx, value) => ceiling(ctx, "maxSessions", value),
   "limits.turns": (ctx, value) => ceiling(ctx, "maxTurns", value),

@@ -23,6 +23,12 @@ import {
   nanobotPrompt,
   readOutcome,
 } from "./claude/nanobot.ts";
+import {
+  type ClaudeLogin,
+  type ClaudeProfiles,
+  loginFor,
+  ProfileUnavailable,
+} from "./claude/profiles.ts";
 import type { CliServers } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import type { Clock } from "./clock.ts";
@@ -59,6 +65,7 @@ export type AgentRunDeps = {
   nodeId: string;
   commands?: McpCommands;
   cliServers?: Pick<CliServers, "known">;
+  profiles?: Pick<ClaudeProfiles, "choose">;
 };
 
 export type NanobotsOptions = {
@@ -429,7 +436,9 @@ export class Nanobots {
       today: new Date(this.options.clock.now()).toLocaleDateString("sv"),
     };
     let prepared: Awaited<ReturnType<typeof prepareMcp>>;
+    let login: ClaudeLogin;
     try {
+      login = await loginFor(agent.cliProfiles, { ...deps, env: this.options.env });
       prepared = await prepareMcp({
         mcp: deps.mcp,
         identity: {
@@ -449,10 +458,11 @@ export class Nanobots {
         logger: this.log,
         ...(agent.connections?.length ? { connections: agent.connections } : {}),
         ...(deps.commands ? { commands: deps.commands } : {}),
-        ...(deps.cliServers ? { cliServers: deps.cliServers } : {}),
+        ...(login.cliServers ? { cliServers: login.cliServers } : {}),
       });
     } catch (error) {
-      if (error instanceof McpConfigError) return fails(error.code, error.message);
+      if (error instanceof McpConfigError || error instanceof ProfileUnavailable)
+        return fails(error.code, error.message);
       throw error;
     }
     try {
@@ -523,7 +533,7 @@ export class Nanobots {
         open: true,
       };
       const input = agentRunInput(mission, files);
-      const result = await this.ask(run, work, cmd, folder, input, judge, shape);
+      const result = await this.ask(run, work, cmd, folder, input, judge, shape, login.env);
       if (result?.usage) usage = result.usage;
       if (run.stopped) return { ...stoppedAs(run.stopped), usage };
       if (!result?.ok) return { ...fails("cli_error", "Claude Code could not answer."), usage };
@@ -550,12 +560,13 @@ export class Nanobots {
     text: string,
     judge: (result: StreamResult) => string | undefined,
     shape: Shape,
+    env = this.options.env,
   ): Promise<StreamResult | undefined> {
     if (run.stopped) return;
     const proc = await work.spawn(cmd, {
       cwd,
       // No file is attached to what it reads, whatever an item names.
-      env: { ...headlessEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
+      env: { ...headlessEnv(env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
     });
     const say = (text: string) => {
       const content = [{ type: "text", text }];

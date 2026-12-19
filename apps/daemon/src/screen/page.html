@@ -157,6 +157,7 @@ const EN = {
   "assistant-answers": ["Assistant answers for you", "With your yes in the chat, this computer takes devpit Agents' word that you gave it: it cannot see your chat. Pushes, deploys, production, deletions and root always ask you.", { deny: "Nothing", reads: "Plain reads", chat: "Also what I approve in the chat" }],
   "terminal-input": ["Typing from the web", "The web may type in live terminals."],
   "claude-profile": ["Claude Code profile", "The folder of the Claude Code login agents use. Applies when the node starts again.", "/home/you/.claude-work"],
+  "claude-profiles": ["Named Claude Code profiles", "Other logins agents may run with, each with your name for it. The web sees the name, never the folder.", "work=/home/you/.claude-work"],
   "setting-sources": ["Claude Code settings", "Which settings files sessions load.", { user: "Yours only", all: "Yours and the folder's" }],
   "mcp.cli-servers": ["MCPs of your Claude Code", "Agents' MCP profiles may load the servers already in your Claude Code."],
   "mcp.origins": ["MCP addresses", "Web MCP servers profiles may reach from this computer.", "https://mcp.example.com"],
@@ -201,6 +202,7 @@ const PT = {
   "assistant-answers": ["Assistente responde por você", "Com o seu sim no chat, este computador confia na palavra do devpit Agents de que você autorizou: ele não vê o seu chat. Push, deploy, produção, apagar e root sempre perguntam a você.", { deny: "Nada", reads: "Leituras simples", chat: "Também o que eu autorizar no chat" }],
   "terminal-input": ["Digitação pela web", "A web pode digitar nos terminais ao vivo."],
   "claude-profile": ["Perfil do Claude Code", "A pasta do login do Claude Code que os agentes usam. Vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
+  "claude-profiles": ["Perfis do Claude Code com nome", "Outros logins que os agentes podem usar, cada um com o nome que você der. A web vê o nome, nunca a pasta.", "trabalho=/home/voce/.claude-trabalho"],
   "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração as sessões carregam.", { user: "Só as suas", all: "As suas e as da pasta" }],
   "mcp.cli-servers": ["MCPs do seu Claude Code", "Os perfis de MCP dos agentes podem carregar os servidores que já estão no seu Claude Code."],
   "mcp.origins": ["Endereços de MCP", "Servidores MCP da web que os perfis podem acessar deste computador.", "https://mcp.exemplo.com"],
@@ -270,9 +272,9 @@ const set = (key, value) => act("/api/settings", { key, value });
 
 const LEVELS = ["read-only", "ask", "default", "auto", "full"];
 const FLAGS = ["terminal-input", "mcp.cli-servers"];
-const LISTS = { folders: true, "mcp.origins": true, "mcp.commands": false, secrets: null };
+const LISTS = { folders: true, "claude-profiles": true, "mcp.origins": true, "mcp.commands": false, secrets: null };
 const ORDER = ["folders", "permissions.ceiling", "permissions.default", "assistant-answers", "terminal-input",
-  "claude-profile", "setting-sources", "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets",
+  "claude-profile", "claude-profiles", "setting-sources", "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets",
   "limits.sessions", "limits.turns", "limits.extractions"];
 
 function pick(id, value, options, change) {

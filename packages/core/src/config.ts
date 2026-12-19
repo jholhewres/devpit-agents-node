@@ -1,4 +1,4 @@
-import { NODE_WS_PATH } from "@devpit/protocol";
+import { cliProfileName, DEFAULT_PROFILE, NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "./files.ts";
 import type { NodeEnv } from "./paths.ts";
@@ -14,6 +14,13 @@ export const nodeConfig = z.object({
   claude: z.string().optional(),
   /** The Claude Code profile agents run with (its CLAUDE_CONFIG_DIR): a folder's name, never read. */
   claudeConfigDir: z.string().startsWith("/").max(4096).optional(),
+  /** Other Claude Code profiles agents may run with, by the operator's name for each. */
+  claudeProfiles: z
+    .record(
+      cliProfileName.refine((name) => name !== DEFAULT_PROFILE),
+      z.string().startsWith("/").max(4096),
+    )
+    .optional(),
 });
 export type NodeConfig = z.infer<typeof nodeConfig>;
 

@@ -26,6 +26,7 @@ import {
   nameOf,
   nodePaths,
   type Proc,
+  ProfileUnavailable,
   processes,
   type Root,
   rootOf,
@@ -64,6 +65,8 @@ let newSessions: () => Sessions;
 let env: Record<string, string | undefined>;
 let logged: string[];
 let transcript: string;
+/** The Claude Code profiles that can be used, by name. */
+let usable: Record<string, string>;
 /** Every process a test started, so none outlives it. */
 let started: number[];
 
@@ -71,6 +74,7 @@ beforeEach(async () => {
   if (!hasTmux) return;
   logged = [];
   started = [];
+  usable = {};
   home = await tempHome("dpn-life-");
   root = await realpath(home.home);
   work = join(root, "work", "app");
@@ -122,6 +126,14 @@ beforeEach(async () => {
       accountId: "acc1",
       nodeId: "n1",
       claudeBin: () => bin,
+      profiles: {
+        choose: async (names) => {
+          const name = names.find((n) => usable[n]);
+          const configDir = name && usable[name];
+          if (!configDir) throw new ProfileUnavailable("none");
+          return { profile: name, configDir, env: { ...env, CLAUDE_CONFIG_DIR: configDir } };
+        },
+      },
       hookCommand: [process.execPath, daemonMain, "hook"],
       proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
       env,
@@ -930,6 +942,54 @@ describe.if(hasTmux)("opening a closed session again", () => {
     await until(() => states().length > before && lastState() === "idle", 15_000);
     expect(states().at(-1)?.permission).toBe("ask");
   }, 60_000);
+
+  test("it keeps the profile it began with, through a restart and opened again, whatever is preferred", async () => {
+    const dir = join(root, "work-profile");
+    transcript = join(dir, "projects", "p", basename(transcript));
+    await mkdir(dirname(transcript), { recursive: true });
+    await Bun.write(transcript, "");
+    env.FAKE_TRANSCRIPT = transcript;
+    usable = { work: dir };
+    await open({ cliProfiles: ["own", "work"] });
+    expect(states().at(-1)?.cliProfile).toBe("work");
+    const meta = join(root, "node", "sessions", "s1", "meta.json");
+    await eventually(async () => (await Bun.file(meta).json()).transcript === transcript);
+
+    await sessions.detach();
+    sessions = newSessions();
+    const before = states().length;
+    await sessions.restore();
+    await until(() => states().length > before);
+    expect(states().at(-1)?.cliProfile).toBe("work");
+
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    usable = { own: join(root, "own-profile"), work: dir };
+    const closed = states().length;
+    cloud.send(start({ id: "req2", resume: true, cliProfiles: ["own", "work"] }));
+    await until(() => states().length > closed && lastState() === "idle", 15_000);
+    expect(states().at(-1)?.cliProfile).toBe("work");
+
+    stop("done");
+    await until(() => cloud.messages("session.ended").length === 2, 15_000);
+    // Its login is gone: not opened with another's.
+    usable = { own: join(root, "own-profile") };
+    cloud.send(start({ id: "req3", resume: true, cliProfiles: ["own", "work"] }));
+    const refused = await cloud.waitFor("error", (m) => m.re === "req3");
+    expect(refused.code).toBe("cli_profile_unavailable");
+    expect(await tmux.list()).toEqual([]);
+  }, 60_000);
+
+  test("one begun with no profile goes on with the node's own, and says so when others are asked", async () => {
+    await open();
+    stop("done");
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    usable = { own: join(root, "own-profile"), default: join(root, ".claude") };
+    const closed = states().length;
+    cloud.send(start({ id: "req2", resume: true, cliProfiles: ["own"] }));
+    await until(() => states().length > closed && lastState() === "idle", 15_000);
+    expect(states().at(-1)?.cliProfile).toBe("default");
+  }, 40_000);
 
   test("without its conversation it is refused by name, and nothing starts", async () => {
     await open();

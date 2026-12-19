@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cliToken, entityId, jsonValue, label, message } from "./envelope.ts";
+import { cliProfiles, cliToken, entityId, jsonValue, label, message } from "./envelope.ts";
 import { nanobotField as field, nanobotFieldName as fieldName } from "./mcp.ts";
 import {
   agentScope,
@@ -67,6 +67,7 @@ export const nanobotAgent = z.object({
   name: label(128).pipe(z.string().min(1)),
   /** The agent's role prompt, put before the job. */
   prompt: text(32_000),
+  cliProfiles: cliProfiles.optional(),
   scope: agentScope.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
   /** The relay's servers for the chosen connections alone, each with a token for this run. */

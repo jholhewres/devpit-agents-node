@@ -54,9 +54,9 @@ Node → cloud
 
 | Type | Purpose |
 |---|---|
-| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.keep_open` (it takes `keepOpen`), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud` and `memory.summarize` (see Memory). |
+| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.keep_open` (it takes `keepOpen`), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `cli_profiles` (it takes `cliProfiles`; see CLI profiles), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud` and `memory.summarize` (see Memory). |
 | `pong` | Keepalive answer. |
-| `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts and `assistantLevel` how far (`deny`, `reads`, `chat`; a node that sends only the first is at `reads` when it is true), and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. Since 1.2 `limits` are the ones that apply now, and `limits.ceiling` the most this computer takes. |
+| `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts and `assistantLevel` how far (`deny`, `reads`, `chat`; a node that sends only the first is at `reads` when it is true), and `cliProfiles` the CLI profiles named there (see CLI profiles), and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. Since 1.2 `limits` are the ones that apply now, and `limits.ceiling` the most this computer takes. |
 | `mcp.state` | Since 1.2: the MCP servers one of the node's CLIs has of its own (`cli`, `servers`: `name`, `transport`, `scope` `user`, `plugin` or `account`), as the CLI lists them, and whether the operator lets turns load them (`allowed`). At most 64, names only: never a command, an address or a credential. On connect and on change; the CLI is asked every 6 hours. |
 | `turn.event` / `turn.done` | Streamed events (`init`, since 1.2 with the MCP servers the CLI started with, their status and tools; `text_delta`, `text`, `tool_use`, `tool_result`, and since 1.2 `queued`, and `compacted` to a cloud that announces `memory.cloud`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. Since 0.3.1 the node runs no turn twice: a `turn.start` for one whose CLI was already given the message ends with the error `already_ran`, whose text says how it ended here. It is final: only `busy` and `limit` are worth sending again. One that runs now is left to run, without an answer; one that only waited runs. |
 | `repo.state` | Since 1.2: the answer, with the same `queryId`: branch, head, upstream, how many paths changed, up to 20 commits, the remote (host and path only) and up to 10 pull requests as `gh` lists them. Nothing is fetched or written. `refused: not_allowed` for a folder not on the allow-list; `git: false` for one in no repository, in one whose root is not allowed, or in one part of whose history or config is. `dirty` is counted with every content filter off, and absent for a partial clone. Data. |
@@ -73,6 +73,28 @@ Node → cloud
 | `error` | A request the node refused or failed (`re`, `code`, `message`, `subject`). |
 
 `turn.steer` comes after the MVP.
+
+
+## CLI profiles
+
+Since 1.2, to a node that announces `cli_profiles`. A profile is a Claude Code
+config dir with a login of its own, which the operator names on the node
+(`devpit-node config set claude-profiles.add NAME=FOLDER`). `settings.state`
+carries them in `cliProfiles`: `cli`, `name` and `loggedIn`, as the CLI's own
+status command says; never the folder or the account. The one the node runs
+with is `default`, is not listed, and its login is the one in `clis`.
+
+- `turn.start` (in `agent`), `session.start` and `nanobot.start` (in `agent`)
+  may carry `cliProfiles`, 1 to 8 names, the preferred first; `default` may be
+  one of them. The node takes the first that is there and logged in. With none
+  it answers `cli_profile_unavailable` and starts nothing: another login could be
+  another account. Without the field the node's default runs, as before.
+- `turn.done` and `session.state` say in `cliProfile` which one was taken, only
+  when some were named.
+- A conversation lives in the profile it was made under. A turn that runs with
+  another begins a new one (`restarted`, `config_dir_changed`). A session opened
+  again goes on with its own (`default`, when it began with none named), whatever
+  `cliProfiles` says now.
 
 ## Connections (since 1.2)
 

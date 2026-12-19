@@ -6,6 +6,7 @@ import {
   type AskAction,
   type AskRequest,
   type AssistantLevel,
+  DEFAULT_PROFILE,
   DEVPIT_MCP_NAME,
   type PermissionLevel,
   PROTOCOL_MAJOR,
@@ -25,6 +26,7 @@ import { z } from "zod";
 import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
+import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
@@ -76,7 +78,7 @@ import {
   SESSION_DIR,
   worksBehind,
 } from "./close.ts";
-import { type ClosedSessions, conversationIn } from "./closed.ts";
+import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
@@ -260,11 +262,14 @@ const meta = z.object({
   channel: z.string().optional(),
   /** The permission level it runs at. */
   level: permissionLevel.optional(),
+  login: sessionLogin.optional(),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
 
 type Live = {
+  /** The Claude Code profile it runs with, when the cloud asked for one. */
+  login?: SessionLogin | undefined;
   /** The permission level it runs at, once resolved. */
   level?: PermissionLevel;
   /** Undoes what launching it prepared (config, start folder); absent on a restored session. */
@@ -386,6 +391,8 @@ export type SessionsOptions = {
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
   cliServers?: Pick<CliServers, "known">;
   sessionsDir: string;
+  /** The profiles the cloud may name for a session; without it, one that names any is refused. */
+  profiles?: Pick<ClaudeProfiles, "choose">;
   /** Has a conversation opened again use the devpit tools as they are now. */
   toolRefresh?: ToolRefresh;
   /** What opening a closed session again needs; without it, none can be. */
@@ -695,6 +702,7 @@ export class Sessions {
           }
         : {}),
       ...(s.level ? { permission: s.level } : {}),
+      ...(s.login ? { cliProfile: s.login.profile } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
       ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
@@ -877,7 +885,8 @@ export class Sessions {
       // Paired again with another account: what the first one opened is not the second's.
       const foreign = (data.accountId ?? this.options.accountId) !== this.options.accountId;
       const revoked = foreign || !allowed || !permitted;
-      const transcript = data.transcript && (await this.conversationFile(data.transcript, id));
+      const transcript =
+        data.transcript && (await this.conversationFile(data.transcript, id, data.login));
       if (revoked || (running && (!pane || !reachable))) {
         this.log.warn(
           foreign
@@ -894,7 +903,7 @@ export class Sessions {
         ending.push(
           this.endLeft(id, pane, revoked, {
             // Kept as the other account's: so nobody's here, and no session's to take.
-            keep: () => this.keepClosed(start.data, transcript, data.accountId),
+            keep: () => this.keepClosed(start.data, transcript, data.login, data.accountId),
             said: () => {
               if (!foreign) ended(open ? "stopped" : "lost");
             },
@@ -926,6 +935,7 @@ export class Sessions {
         newest: last.newest,
         requests: new PermissionRequests(),
         ...(transcript ? { transcript } : {}),
+        login: data.login,
         // One started before levels ran at default.
         level: data.level ?? "default",
         ending: false,
@@ -1319,6 +1329,14 @@ export class Sessions {
       live.level = level;
       const kept = start.resume ? await this.conversationOf(start, folder) : undefined;
       const resume = kept?.id;
+      // One opened again goes on where its conversation is, whatever is preferred now.
+      const names =
+        kept && (kept.login || start.cliProfiles)
+          ? [kept.login?.profile ?? DEFAULT_PROFILE]
+          : start.cliProfiles;
+      const login = await loginFor(names, this.options);
+      if (kept?.login && kept.login.configDir !== login.configDir) throw new ConversationMissing();
+      if (login.profile) live.login = { profile: login.profile, configDir: login.configDir };
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
       await this.tellGuard(live);
@@ -1397,7 +1415,7 @@ export class Sessions {
         // Only devpit's and the connections' run unasked: the CLI's rule and the guard
         // both tell them from any other server's, one the folder brings included.
         unasked: [],
-        own: this.options.cliServers,
+        own: login.cliServers,
         folder: sources === "all" ? folder : undefined,
         logger: this.log,
         of: { agentId: start.agentId, sessionId: start.sessionId },
@@ -1416,7 +1434,7 @@ export class Sessions {
           spawn: (cmd) =>
             work.spawn(cmd, {
               cwd: folder,
-              env: { ...headlessEnv(this.options.env), ...RESUME_WHOLE },
+              env: { ...headlessEnv(login.env), ...RESUME_WHOLE },
             }),
         });
         if (renewed) live.compacted = { at: new Date().toISOString() };
@@ -1446,6 +1464,7 @@ export class Sessions {
           brief,
           channel: this.channel.path,
           level,
+          ...(live.login ? { login: live.login } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -1475,7 +1494,7 @@ export class Sessions {
       ];
       // The CLI gets exactly the node's child environment plus the session's own variables.
       const env = {
-        ...childEnv(this.options.env),
+        ...childEnv(login.env),
         ...NO_SUGGESTION,
         ...(resume ? RESUME_WHOLE : {}),
         DEVPIT_NODE_SOCKET: this.channel.path,
@@ -1548,6 +1567,7 @@ export class Sessions {
       const known =
         error instanceof McpConfigError ||
         error instanceof PermissionError ||
+        error instanceof ProfileUnavailable ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
       const message = known ? error.message : "The node could not start the session.";
@@ -2480,6 +2500,7 @@ export class Sessions {
           ...(s.transcript ? { transcript: s.transcript } : {}),
           channel: this.channel.path,
           ...(s.level ? { level: s.level } : {}),
+          ...(s.login ? { login: s.login } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -2516,7 +2537,7 @@ export class Sessions {
    */
   private takeTranscript(s: Live, path: string): Promise<boolean> {
     const run = this.claims.then(async () => {
-      const real = await this.conversationFile(path, s.start.sessionId);
+      const real = await this.conversationFile(path, s.start.sessionId, s.login);
       if (!real || real === s.transcript) return false;
       // Claude Code begins another one at `/clear`, and so may whatever posts as it.
       if (s.transcript)
@@ -2536,8 +2557,12 @@ export class Sessions {
    * The file of a conversation a session may call its own: one the CLI keeps,
    * and no other session's, neither by its name nor as a second name of its file.
    */
-  private async conversationFile(path: string, sessionId: string): Promise<string | undefined> {
-    const real = this.transcriptIn(path);
+  private async conversationFile(
+    path: string,
+    sessionId: string,
+    login: SessionLogin | undefined,
+  ): Promise<string | undefined> {
+    const real = this.transcriptIn(path, login);
     if (!real) return undefined;
     const others = (await this.options.closed?.others(sessionId)) ?? [];
     for (const s of this.live.values())
@@ -2556,9 +2581,12 @@ export class Sessions {
   }
 
   /** The file a transcript's path names, links followed; undefined when the CLI does not keep it. */
-  private transcriptIn(path: string): string | undefined {
+  private transcriptIn(path: string, login: SessionLogin | undefined): string | undefined {
     const root = tryCanonical(
-      this.options.transcriptsRoot ?? join(claudeConfigDir(childEnv(this.options.env)), "projects"),
+      login
+        ? join(login.configDir, "projects")
+        : (this.options.transcriptsRoot ??
+            join(claudeConfigDir(childEnv(this.options.env)), "projects")),
     );
     const full = tryCanonical(path);
     return root && full?.endsWith(".jsonl") && full.startsWith(root + sep) ? full : undefined;
@@ -2566,7 +2594,8 @@ export class Sessions {
 
   private async replies(s: Live, limit: number): Promise<string[]> {
     // Looked at again: whatever runs in the session can put another file there.
-    const file = s.transcript && (await this.conversationFile(s.transcript, s.start.sessionId));
+    const file =
+      s.transcript && (await this.conversationFile(s.transcript, s.start.sessionId, s.login));
     if (!file || file !== s.transcript) return [];
     return lastReplies(file, limit).catch((error: Error) => {
       this.log.warn("a session's transcript cannot be read", {
@@ -2667,6 +2696,7 @@ export class Sessions {
   private async keepClosed(
     start: SessionStart,
     transcript: string | undefined,
+    login: SessionLogin | undefined,
     accountId = this.options.accountId,
   ): Promise<void> {
     if (!transcript) return;
@@ -2677,6 +2707,7 @@ export class Sessions {
         folder: tryCanonical(start.folder) ?? start.folder,
         cliSessionId: basename(transcript, ".jsonl"),
         transcript,
+        ...(login ? { login } : {}),
       })
       .catch((error: Error) =>
         this.log.warn("could not keep a closed session's conversation", { error: error.message }),
@@ -2687,10 +2718,11 @@ export class Sessions {
   private async conversationOf(
     start: SessionStart,
     folder: string,
-  ): Promise<{ id: string; file: string }> {
+  ): Promise<{ id: string; file: string; login: SessionLogin | undefined }> {
     const kept = await this.options.closed?.get(start.sessionId).catch(() => undefined);
     // Made under this Claude Code profile, still there, and still its own.
-    const file = kept && (await this.conversationFile(kept.transcript, start.sessionId));
+    const file =
+      kept && (await this.conversationFile(kept.transcript, start.sessionId, kept.login));
     const same =
       file &&
       kept.accountId === this.options.accountId &&
@@ -2699,7 +2731,7 @@ export class Sessions {
       basename(file, ".jsonl") === kept.cliSessionId &&
       (await Bun.file(file).exists());
     if (!same) throw new ConversationMissing();
-    return { id: kept.cliSessionId, file };
+    return { id: kept.cliSessionId, file, login: kept.login };
   }
 
   /**
@@ -2928,7 +2960,7 @@ export class Sessions {
     });
     if (!closed) return;
     this.logLeft(s.start.sessionId, closed, how.revoked === true);
-    await this.keepClosed(s.start, s.transcript);
+    await this.keepClosed(s.start, s.transcript, s.login);
     await s.dispose?.().catch(() => {});
     // What was being typed is settled by now, unless tmux is stuck.
     await atMost(

@@ -14,6 +14,7 @@ import {
   McpServer,
   nodePaths,
   type ProcessIdentity,
+  ProfileUnavailable,
   RanTurns,
   SecretStore,
   Turns,
@@ -45,6 +46,17 @@ let capabilities: string[];
 let marker: Marker | undefined;
 let hiddenServers: string[] | undefined;
 let minuteMs: number | undefined;
+let profile: { profile: string; configDir: string } | undefined;
+
+const testEnv = () => ({
+  PATH: "/usr/bin:/bin",
+  HOME: home.home,
+  FAKE_CLAUDE_LOG: join(home.home, "claude"),
+  FAKE_CLAUDE_MODE: mode,
+  FAKE_CLAUDE_MISSING: missing,
+  FAKE_CLAUDE_SESSION: session,
+  ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+});
 
 beforeEach(async () => {
   home = await tempHome();
@@ -82,6 +94,7 @@ beforeEach(async () => {
   timeoutMs = undefined;
   hiddenServers = ["plugin:docs:same"];
   minuteMs = undefined;
+  profile = undefined;
   ran = new RanTurns(paths.ranTurns);
   turns = new Turns({
     node,
@@ -96,6 +109,12 @@ beforeEach(async () => {
     ran,
     toolRefresh: new ToolRefresh(paths.toolRefresh),
     claudeBin: () => bin,
+    profiles: {
+      choose: async (names) => {
+        if (!profile || !names.includes(profile.profile)) throw new ProfileUnavailable("none");
+        return { ...profile, env: { ...testEnv(), CLAUDE_CONFIG_DIR: profile.configDir } };
+      },
+    },
     cliServers: {
       known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
     },
@@ -111,15 +130,7 @@ beforeEach(async () => {
       return minuteMs;
     },
     get env() {
-      return {
-        PATH: "/usr/bin:/bin",
-        HOME: home.home,
-        FAKE_CLAUDE_LOG: join(home.home, "claude"),
-        FAKE_CLAUDE_MODE: mode,
-        FAKE_CLAUDE_MISSING: missing,
-        FAKE_CLAUDE_SESSION: session,
-        ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
-      };
+      return testEnv();
     },
   });
   await node.start();
@@ -771,6 +782,27 @@ exec sleep 30`,
     });
     const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
     expect(calls[1]).not.toContain("--resume");
+  });
+
+  test("a turn runs with the profile taken of those asked, says which, and begins anew in another", async () => {
+    const agent = { ...start().agent, cliSessionId: undefined, cliProfiles: ["own", "work"] };
+    profile = { profile: "work", configDir: join(home.home, "work") };
+    cloud.send(start({ agent }));
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok", cliProfile: "work" });
+    expect(await Bun.file(join(home.home, "claude.dir")).text()).toBe(profile.configDir);
+    profile = { profile: "own", configDir: join(home.home, "own") };
+    cloud.send(start({ turnId: "turn2", agent: { ...agent, cliSessionId: "cli-sess-1" } }));
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).toMatchObject({
+      cliProfile: "own",
+      restarted: { reason: "config_dir_changed", previous: "cli-sess-1" },
+    });
+  });
+
+  test("abuse case: with no profile of those asked, no CLI starts", async () => {
+    cloud.send(start({ agent: { ...start().agent, cliProfiles: ["work"] } }));
+    const done = await cloud.waitFor("turn.done");
+    expect(done).toMatchObject({ status: "error", error: { code: "cli_profile_unavailable" } });
+    expect(existsSync(join(home.home, "claude.calls"))).toBe(false);
   });
 
   test("a conversation made under one config dir is never resumed under another", async () => {

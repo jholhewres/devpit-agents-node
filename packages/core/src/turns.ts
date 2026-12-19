@@ -12,8 +12,9 @@ import {
   type TurnStart,
   type WorkPriority,
 } from "@devpit/protocol";
-import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
+import { Conversations } from "./claude/conversations.ts";
 import { withoutMentions } from "./claude/mentions.ts";
+import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
@@ -120,6 +121,8 @@ export type TurnsOptions = {
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
   cliServers?: Pick<CliServers, "known">;
+  /** The profiles the cloud may name for a turn; without it, a turn that names one is refused. */
+  profiles?: Pick<ClaudeProfiles, "choose">;
   /** Has a conversation that goes on use the devpit tools as they are now. */
   toolRefresh?: ToolRefresh;
   accountId: string;
@@ -269,7 +272,11 @@ const COMPACTING = "compacting";
 type Told = [
   status: TurnDone["status"],
   started: number,
-  extra?: Partial<StreamResult> & { error?: ErrorInfo; restarted?: TurnRestart },
+  extra?: Partial<StreamResult> & {
+    error?: ErrorInfo;
+    restarted?: TurnRestart;
+    cliProfile?: string;
+  },
 ];
 
 /** Why a turn began a new CLI conversation instead of the one the cloud named. */
@@ -354,6 +361,7 @@ export class Turns {
       ...(extra.cliSessionId && cliToken.safeParse(extra.cliSessionId).success
         ? { cliSessionId: extra.cliSessionId }
         : {}),
+      ...(extra.cliProfile ? { cliProfile: extra.cliProfile } : {}),
       ...(extra.restarted ? { restarted: extra.restarted } : {}),
       ...(extra.usage ? { usage: extra.usage } : {}),
       ...(extra.error
@@ -497,7 +505,10 @@ export class Turns {
     let finish: Told | undefined;
     // Whether a CLI was given the message: from then on the turn never runs again.
     let given = false;
+    let cliProfile: string | undefined;
     try {
+      const login = await loginFor(agent.cliProfiles, this.options);
+      cliProfile = login.profile;
       const dir = join(this.options.agentsDir, agent.id);
       const filesDir = join(this.options.runDir, agent.id);
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -528,13 +539,13 @@ export class Turns {
         logger: this.log,
         ...(message.connections ? { connections: message.connections } : {}),
         ...(this.options.commands ? { commands: this.options.commands } : {}),
-        ...(this.options.cliServers ? { cliServers: this.options.cliServers } : {}),
+        ...(login.cliServers ? { cliServers: login.cliServers } : {}),
       });
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
-      const env = headlessEnv(this.options.env);
-      const configDir = claudeConfigDir(env);
+      const env = headlessEnv(login.env);
+      const { configDir } = login;
       const conversations = new Conversations(
         join(this.options.conversationsDir, `${agent.id}.json`),
       );
@@ -859,7 +870,10 @@ export class Turns {
         ];
       }
     } catch (error) {
-      const known = error instanceof McpConfigError || error instanceof NotRecorded;
+      const known =
+        error instanceof McpConfigError ||
+        error instanceof NotRecorded ||
+        error instanceof ProfileUnavailable;
       const code = known ? error.code : "node_error";
       const text = known ? error.message : "The node could not start the turn.";
       if (!known) this.log.error("turn failed", { turnId, error: (error as Error).message });
@@ -879,8 +893,11 @@ export class Turns {
       // A cancellation during cleanup still wins over a late answer. Keep only metadata.
       if (!lost && running.cancelled) {
         const { cliSessionId, usage, restarted } = finish?.[2] ?? {};
-        this.done(turnId, "cancelled", started, { cliSessionId, usage, restarted });
-      } else if (!lost && finish) this.done(turnId, ...finish);
+        this.done(turnId, "cancelled", started, { cliSessionId, usage, restarted, cliProfile });
+      } else if (!lost && finish) {
+        const [status, since, extra] = finish;
+        this.done(turnId, status, since, { ...extra, cliProfile });
+      }
     }
   }
 

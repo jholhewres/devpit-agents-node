@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   absolutePath,
   assistantLevel,
+  cliProfileName,
+  cliProfiles,
   cliToken,
   entityId,
   instant,
@@ -33,6 +35,14 @@ export const cliInfo = z.object({
   /** From the CLI's own status command; nothing else from it leaves the node. */
   loggedIn: z.boolean().optional(),
 });
+
+/** Since 1.2: a profile of a CLI, with a login of its own: never its folder or its account. */
+export const cliProfile = z.object({
+  cli: cliName,
+  name: cliProfileName,
+  loggedIn: z.boolean().optional(),
+});
+export type CliProfile = z.infer<typeof cliProfile>;
 
 export const tmuxInfo = z.object({
   installed: z.boolean(),
@@ -85,6 +95,8 @@ export const nodeSettings = z.object({
   assistantAnswers: z.boolean().optional(),
   /** Since 1.2: how far it may approve them; set on the node only. */
   assistantLevel: assistantLevel.optional(),
+  /** Since 1.2: the CLI profiles named on the node, beside its `default`; set on the node only. */
+  cliProfiles: z.array(cliProfile).max(16).optional(),
   /** Public names and content revisions only. The web cannot change this catalog. */
   nanobotOperations: z.array(nanobotOperation).max(64).optional(),
   /** Since 1.2: what the node checked of its computer beyond the CLIs, tmux and folders. */
@@ -354,6 +366,7 @@ export const turnStart = message("turn.start", {
     model: cliToken.optional(),
     /** The CLI conversation to resume. */
     cliSessionId: cliToken.optional(),
+    cliProfiles: cliProfiles.optional(),
     /** Since 1.2: where it may work; without it, anywhere in the allow-list. */
     scope: agentScope.optional(),
   }),
@@ -445,6 +458,8 @@ export const turnDone = message("turn.done", {
   status: z.enum(["ok", "error", "cancelled"]),
   result: text(256_000).optional(),
   cliSessionId: cliToken.optional(),
+  /** Since 1.2: the one of `cliProfiles` it ran with. */
+  cliProfile: cliProfileName.optional(),
   /**
    * Since 1.2: the CLI conversation the cloud named could not be resumed, so the
    * turn began a new one (cliSessionId): it was not found under the node's config
@@ -521,6 +536,8 @@ export const sessionStart = message("session.start", {
   taskId: entityId,
   folder: absolutePath,
   cli: cliName.default("claude"),
+  /** One opened again goes on with the profile its conversation was made under. */
+  cliProfiles: cliProfiles.optional(),
   model: cliToken.optional(),
   /** `task` runs `brief`; `learn` runs the node's fixed learn brief for `learn`. */
   purpose: z.enum(["task", "learn"]).default("task"),
@@ -758,6 +775,8 @@ export const sessionState = message("session.state", {
   error: errorInfo.optional(),
   /** Since 1.2: the level the session runs at, which the operator may change while it runs. */
   permission: permissionLevel.optional(),
+  /** Since 1.2: the one of `cliProfiles` it runs with. */
+  cliProfile: cliProfileName.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
   interrupted: sessionInterrupted.optional(),
   /**

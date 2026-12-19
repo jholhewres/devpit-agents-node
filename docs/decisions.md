@@ -1942,3 +1942,19 @@ ADRs in `docs/adr/`. Newest last.
   comes with `source: compact`, and `session.state` now carries `compacted {at}`. A
   cloud that does not know the field drops it. One that happens while no node runs is
   not told.
+
+- **2026-12-19 — Claude Code profiles have names, and the cloud asks for them by name.**
+  A profile is a config dir with its own login. The operator names each on the node,
+  the web is told the names and whether each is logged in, and a turn, session or
+  NanoBot may ask for several in order of preference.
+  - The node takes the first that is logged in and refuses when none is. Falling back
+    to the default would run the work on an account nobody chose.
+  - A named profile runs without the node's own login variables (`ANTHROPIC_API_KEY`
+    and the like): Claude Code takes those over the profile's login. `default` keeps them.
+  - A folder another account could change is neither listed nor used: Claude Code runs
+    the hooks it names.
+  - The order decides each turn, so an agent goes back to its first choice once that
+    one is logged in again, in a new conversation. A session keeps its own.
+  - Left out: variables per profile, the account's e-mail in `status`, and the MCP
+    servers of each profile in `mcp.state`. Codex stays refused: its hooks do not
+    cover everything it runs, so the node could not keep its word on permissions.
