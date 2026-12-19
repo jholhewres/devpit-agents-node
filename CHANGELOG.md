@@ -2,6 +2,8 @@
 
 ## 0.3.18
 
+This version has security fixes: update every computer.
+
 - You choose whether the node starts with the computer: on its local page, with
   `devpit-node config set autostart off`, or as you install it with
   `--no-autostart`. `devpit-node service start`, `stop` and `restart` are new.
