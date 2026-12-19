@@ -1911,3 +1911,26 @@ ADRs in `docs/adr/`. Newest last.
   and `cat`, git above the folder and a file swapped while the prompt waited; each
   is closed and kept as a test. A cloud that does not send it gets plain
   reads, as before.
+
+- **2026-12-19 — A line of several commands is read command by command.**
+  This replaces "a line of several commands still asks" of 2026-12-12. What let the
+  first reader through is not read at all now: no wildcard, and no `cd` by `..` or by
+  a bare name (`CDPATH` may take it elsewhere), only by a path that starts with `/` or `./`.
+  - A line is split at `&&`, `||`, `;`, `|` and line breaks; each command then goes
+    through the rule for one command, unchanged. `2>/dev/null` and `2>&1` are taken
+    out. Anything else a shell reads, or more than 16 commands, asks.
+  - After `cd X &&` the rest runs in `X`. Past a `;` or a `||` it may not have
+    worked, so what follows has to pass in both folders.
+  - For such a line the node answers `allow`, as the CLI asks about some of them by
+    itself. The deny and ask rules of the operator's settings still hold.
+  - `sort`, `uniq`, `cut` and `tr` are known with their flags, `sort -o` and the
+    second file of `uniq` not among them.
+  - At `chat` the same reader serves the operator's word: each command has to be one
+    it covers alone, or one that is not asked about. At `reads` a line is nobody's
+    but the operator's, as before. The prompt says the worst of its commands.
+  - The security reading found a file that `cut` would read behind another flag, and a
+    line that looked through folders for too long: a whole line now has the time and
+    the names of one command. In what `chat` covers it found git of a repository above
+    the folder, hidden folders in other letters, and `mkdir` and `touch` in them.
+  - Left as it is: a `cd` moves the CLI's own folder, as one the operator approved
+    does, and every call is judged by the folder the CLI reports with it.

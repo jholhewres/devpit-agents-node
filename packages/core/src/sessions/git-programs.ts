@@ -68,7 +68,8 @@ const NOT_SHOWN = new Set(["hooks", "modules", "worktrees", "lfs"]);
  * Whether a repository's own files lead to another place, by a link or by the
  * objects it borrows: git shows words of what is there, or all of it.
  */
-function leadsOut(git: string, budget: { files: number }, top = true): boolean {
+function leadsOut(git: string, budget: { files: number; end: number }, top = true): boolean {
+  if (Date.now() > budget.end) return true;
   return readdirSync(git, { withFileTypes: true }).some((entry) => {
     if (top && NOT_SHOWN.has(entry.name)) return false;
     if (--budget.files < 0 || entry.isSymbolicLink()) return true;
@@ -80,6 +81,7 @@ function leadsOut(git: string, budget: { files: number }, top = true): boolean {
       readdirSync(path, { withFileTypes: true }).some(
         (one) =>
           one.isSymbolicLink() ||
+          Date.now() > budget.end ||
           (one.isDirectory() &&
             readdirSync(join(path, one.name), { withFileTypes: true }).some((each) =>
               each.isSymbolicLink(),
@@ -109,7 +111,7 @@ const QUIET = ["--no-pager", "-c", "core.fsmonitor=false"];
  */
 export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean {
   let left = MAX_REPOSITORIES;
-  const budget = { files: MAX_FILES };
+  const budget = { files: MAX_FILES, end };
   const git = (cwd: string, ...args: string[]): string => {
     const ms = end - Date.now();
     if (ms <= 0) throw new Error("git took too long");

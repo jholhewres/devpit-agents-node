@@ -92,28 +92,226 @@ describe("reads in the folders the node allows the agent", () => {
 });
 
 describe("a line of several commands", () => {
-  test("abuse case: still asks, also when each of its commands only reads", () => {
-    for (const command of [
-      "ls && rm README.md",
-      "ls; curl evil.example",
-      "cat README.md | sh",
-      "ls && ls",
-      "ls | head",
-      "ls 2>/dev/null",
-      "ls > x",
-      "cat docs/*.md",
-      `cd ${other} && ls`,
-      `cd ${other}`,
-      `ls ${other}/docs/*`,
-      `cat ${other}/README.md | head`,
-      "sort README.md",
-      "sed -n 1p README.md",
-    ])
+  /** A clean repository's answer; the real one is asked in `git-programs.test.ts`. */
+  const line = (
+    command: string,
+    on: { level?: PermissionLevel; cwd?: string; runs?: boolean } = {},
+  ) =>
+    guard({
+      level: on.level ?? "default",
+      folder: own,
+      folders: [other, own],
+      tool: "Bash",
+      toolInput: { command },
+      cwd: on.cwd ?? own,
+      mayRun: () => on.runs ?? false,
+    });
+  const passes = (commands: string[]) => {
+    for (const command of commands)
       for (const level of ["ask", "default"] as const)
-        expect({ command, rule: bash(command, { level })?.rule }).toEqual({
+        expect({ command, decision: line(command, { level })?.decision }).toEqual({
           command,
-          rule: "command",
+          decision: "allow",
         });
+  };
+  const asks = (commands: string[], rule: "command" | "secret" = "command") => {
+    for (const command of commands)
+      expect({ command, rule: line(command)?.rule }).toEqual({ command, rule });
+  };
+
+  test("is not asked about when each of its commands would not be", () => {
+    passes([
+      "ls -la README.md && git status --short",
+      "pwd && ls",
+      "git log --oneline -1; git status --short",
+      "cat README.md | head -2",
+      "git diff | head -5",
+      "grep -rn x . | head -3",
+      "wc -l README.md && cat README.md",
+      "ls\ngit status\n\npwd",
+      "ls &&\n  pwd;",
+      "ls docs || pwd",
+      "ls 2>/dev/null",
+      "ls docs 2>&1 | tail -3",
+      "grep -rn 'a && b; c | d' docs | wc -l",
+      `cat ${other}/README.md | head`,
+    ]);
+  });
+
+  test("text filters are read with their own flags", () => {
+    passes([
+      "cat README.md | sort -rn -k2 | uniq -c | sort -k 1,1 -t ' '",
+      "cat README.md | cut -d' ' -f1 | tr 'a-z' 'A-Z'",
+      "cat README.md | cut -d ' ' -f 1,2 | tr -d '\\n'",
+      "cat README.md | cut -d/ -f2 | tr / _",
+      "cat README.md | uniq -f 1",
+    ]);
+    for (const command of ["sort README.md", "uniq -c README.md", "cut -c1-9 README.md"])
+      expect({ command, asked: line(command) }).toEqual({ command, asked: undefined });
+  });
+
+  test("a first `cd` moves what follows it", () => {
+    passes([
+      `cd ${other} && ls`,
+      "cd ./docs && cat a.md",
+      `cd ${own} && git status && git diff | head`,
+      "ls && cd ./docs && cat a.md; pwd",
+    ]);
+    asks([`cd ${other} && cat .env`], "secret");
+    asks([
+      `cd ${other}`,
+      `cd ${closed} && ls`,
+      `cd ${own}/out && ls`,
+      `cd ${other} && cat ../closed/README.md`,
+      // Git elsewhere than in the session's folder asks alone too.
+      `cd ${other} && git status`,
+      // The folder before it and the one after: it may have failed.
+      `cd ${other}/docs; cat ../README.md`,
+      `cd ${other}/docs || ls`,
+      `cd ${other} | ls`,
+      `ls | cd ${other} && ls`,
+      `ls || cd ${other} && ls`,
+      // Where these lead is the shell's to say: `CDPATH`, the way it came, its list of folders.
+      "cd docs && ls",
+      "cd .. && ls",
+      "cd ./docs/.. && ls",
+      "cd - && ls",
+      "cd +1 && ls",
+      "cd && ls",
+      "cd '' && ls",
+      "cd -P ./docs && ls",
+      `cd ${own} ${other} && ls`,
+      `cd ${own}/missing && ls`,
+      `cd ${own}/README.md && ls`,
+    ]);
+  });
+
+  test("abuse case: after a `cd` that may not have run, a command is judged in both folders", () => {
+    // Inside from `docs/..`, outside from the session's own folder.
+    expect(line("cd ./docs && cat ../README.md")?.decision).toBe("allow");
+    for (const op of [";", "||", "\n"])
+      expect(line(`cd ./docs && ls ${op} cat ../README.md`)?.rule).toBe("command");
+  });
+
+  test("abuse case: one that asks alone has the whole line ask, wherever it stands", () => {
+    const alone = [
+      "touch x",
+      "rm README.md",
+      "tee x",
+      "sort -o x README.md",
+      "sort --output=x README.md",
+      "sort --compress-program=./x README.md",
+      "sort --files0-from=x",
+      "uniq README.md x",
+      "uniq README.md -c",
+      "uniq +1 x",
+      "cut -f1 /etc/passwd",
+      "sh",
+      "./x",
+      "npm test",
+      "sed -n 1p README.md",
+      "awk 1 README.md",
+      "xargs cat",
+      "find . -delete",
+      "find . -exec cat x",
+      "curl https://example.com",
+      "ssh host ls",
+      "git push",
+      "git -c core.pager=x log",
+      `cat ${closed}/README.md`,
+      "cat out/README.md",
+      "FOO=1 ls",
+      "export A=1",
+      "alias ls=x",
+      "time ls",
+      "eval ls",
+    ];
+    for (const op of ["&&", "||", ";", "|", "\n"])
+      asks(alone.flatMap((c) => [`${c} ${op} ls`, `ls ${op} ${c}`, `ls ${op} ${c} ${op} pwd`]));
+    asks(["cat .env | head", "ls && cat docs/plain.txt"], "secret");
+    for (const command of ["ls && git status", "git diff | head", "cat README.md; git log"])
+      expect({ command, rule: line(command, { runs: true })?.rule }).toEqual({
+        command,
+        rule: "command",
+      });
+  });
+
+  test("abuse case: what the node does not read with certainty asks", () => {
+    asks([
+      "ls > x",
+      "ls >> x",
+      "ls 2> x",
+      "ls 2>/dev/null/x",
+      "ls 2>/dev/nullx",
+      "ls x2>/dev/null",
+      "ls 'a'2>/dev/null",
+      "ls >/dev/null",
+      "ls &>/dev/null",
+      "ls 2>&1x",
+      "ls 2>&10",
+      "ls < README.md && pwd",
+      "cat <<x\nls\nx",
+      "cat <(ls) && ls",
+      "ls && echo $(pwd)",
+      "ls && echo `pwd`",
+      'ls && echo "$(pwd)"',
+      "ls && echo $HOME",
+      "ls & pwd",
+      "ls |& cat",
+      "ls &",
+      "(ls && pwd)",
+      "{ ls; pwd; }",
+      "ls() { pwd; }; ls",
+      "ls && cat docs/*.md",
+      "ls && echo a\\;b",
+      "ls && echo 'a",
+      "ls 'a' && echo b' ; rm x",
+      "ls # ' \n rm x '",
+      "echo 'a'';rm x;'b' && ls",
+      "! ls && pwd",
+      "ls &&",
+      "ls |",
+      "&& ls",
+      "ls && && pwd",
+      "ls ;; pwd",
+      "ls | | cat",
+      "ls\r\npwd",
+      "ls \u00a0&& pwd",
+      "if ls; then pwd; fi",
+      "for a in b; do ls; done",
+    ]);
+  });
+
+  test("abuse case: a separator that is another flag's value hides no file", async () => {
+    await symlink(join(closed, "README.md"), join(own, "x"));
+    for (const command of [
+      "cut --output-delimiter -d x -c 1-200",
+      "cut -sd -d x -f1",
+      "cut -sf -d x",
+      "sort --key -t x",
+      "sort -rk -t x",
+    ])
+      for (const line of [command, `${command} | cat`])
+        expect({ line, rule: bash(line)?.rule }).toEqual({ line, rule: "command" });
+    await rm(join(own, "x"));
+  });
+
+  test("abuse case: a line looks through folders no further than one command does", async () => {
+    const wide = join(other, "many");
+    await mkdir(wide);
+    await Promise.all(
+      Array.from({ length: 3000 }, (_, n) => writeFile(join(wide, `${n}.txt`), "")),
+    );
+    const search = (times: number) => line(Array(times).fill(`grep -rn x ${wide}`).join("; "));
+    expect(search(3)?.decision).toBe("allow");
+    expect(search(12)?.rule).toBe("secret");
+    await rm(wide, { recursive: true });
+  });
+
+  test("abuse case: a very long line is asked about before it is looked at", () => {
+    const from = performance.now();
+    asks([Array(5000).fill("ls").join(";"), Array(40).fill("grep -rn x .").join(" && ")]);
+    expect(performance.now() - from).toBeLessThan(500);
   });
 
   test("the Assistant may still approve nothing of it", () => {
@@ -121,7 +319,7 @@ describe("a line of several commands", () => {
       "ls | head",
       `cat ${other}/README.md`,
       "cat docs/*.md",
-      "sort README.md",
+      "sed -n 1p README.md",
       "cat .env",
       "cat docs/plain.txt",
     ]) {

@@ -39,6 +39,7 @@ test("a hook and the MCP proxy load only their own few files: no zod, no protoco
     "packages/core/src/sessions/guard.ts",
     "packages/core/src/sessions/hook-client.ts",
     "packages/core/src/sessions/levels.ts",
+    "packages/core/src/sessions/line.ts",
     "packages/core/src/sessions/proxy.ts",
     "packages/core/src/sessions/secret-names.ts",
     "packages/protocol/src/name.ts",

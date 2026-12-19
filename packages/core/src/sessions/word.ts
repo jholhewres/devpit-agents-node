@@ -2,18 +2,20 @@ import { lstatSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import type { AskAction } from "@devpit/protocol";
 import { tryCanonical } from "../canonical.ts";
-import { inside, isSecret, readsInside, showsSecret, words } from "./guard.ts";
+import { inside, isSecret, readsInside, repositoryOf, showsSecret, words } from "./guard.ts";
+import type { Scan } from "./secret-names.ts";
 
 /** The system's own state and settings, a process's secrets and passwords among them. */
-const SYSTEM = /^\/(?:private\/)?(?:proc|sys|dev|run|etc|root)(?:\/|$)/;
+const SYSTEM = /^\/(?:private\/)?(?:proc|sys|dev|run|etc|root)(?:\/|$)/i;
 /** Tells names, never what is in a file. */
 const LISTS = new Set(["ls", "stat", "file", "du", "find", "tree"]);
 /** Reads the files it is given. */
 const SHOWS = new Set(["cat", "head", "tail", "wc", "grep"]);
 
-/** macOS keeps in `Library` what others keep in a hidden folder. */
+const dotted = (path: string) => path.split(sep).some((part) => /^\.(?!\.?$)/.test(part));
+/** macOS keeps in `Library` what others keep in a hidden folder; a project's own may have that name. */
 const hidden = (path: string) =>
-  path.split(sep).some((part) => /^(?:\.[^.].*|Library)$/.test(part));
+  dotted(path) || path.split(sep).some((part) => /^library$/i.test(part));
 
 /** A plain file outside the folder, in no hidden folder: those keep logins under any name. */
 function readable(path: string, cwd: string): boolean {
@@ -38,7 +40,14 @@ function editable(path: string, cwd: string, folder: string): boolean {
   const root = tryCanonical(folder);
   if (!real || !root || !inside(path, cwd, folder) || isSecret(path, cwd)) return false;
   const found = lstatSync(real, { throwIfNoEntry: false });
-  return !hidden(relative(root, real)) && (!found || (found.isFile() && found.nlink === 1));
+  return !dotted(relative(root, real)) && (!found || (found.isFile() && found.nlink === 1));
+}
+
+/** A file or folder `mkdir` or `touch` may make: in the folder, and none of its hidden ones. */
+function makes(path: string, cwd: string, folder: string): boolean {
+  const real = tryCanonical(isAbsolute(path) ? path : `${cwd}/${path}`);
+  const root = tryCanonical(folder);
+  return !!real && !!root && inside(path, cwd, folder) && !dotted(relative(root, real));
 }
 
 /** Tests and checks by their name alone; a script of another name may do anything. */
@@ -85,6 +94,8 @@ function showsReadable(name: string, args: string[], cwd: string): boolean {
   let pattern = name !== "grep";
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
+    // After the first word that is no flag some programs take it for another one.
+    if ((files.length || (name === "grep" && pattern)) && arg.startsWith("-")) return false;
     if (name === "grep" && arg.startsWith("-")) {
       // None that takes a value, names a pattern or looks through folders.
       if (!/^-[cEFhHilLnovwx]+$/.test(arg)) return false;
@@ -98,22 +109,30 @@ function showsReadable(name: string, args: string[], cwd: string): boolean {
 }
 
 /** Whether a plain command is one the node knows, and may run on the operator's word. */
-function known(command: string, cwd: string, folder: string, kind: AskAction["kind"]): boolean {
+function known(
+  command: string,
+  cwd: string,
+  folder: string,
+  kind: AskAction["kind"],
+  scan?: Scan,
+): boolean {
   const argv = words(command);
   if (!argv || !inside(".", cwd, folder)) return false;
   const [name = "", ...args] = argv;
   if (kind === "test") return tests(argv, cwd, folder);
   if (name === "git")
+    // One that starts above the folder takes in what lies beside it, and runs its hooks.
     return (
-      (kind === "commit" && args[0] === "commit" && keeps(args, cwd, folder)) ||
-      (kind === "other" && args[0] === "add" && keeps(args, cwd, folder))
+      repositoryOf(command, cwd, folder) !== undefined &&
+      ((kind === "commit" && args[0] === "commit" && keeps(args, cwd, folder)) ||
+        (kind === "other" && args[0] === "add" && keeps(args, cwd, folder)))
     );
   if (kind !== "other" && kind !== "read") return false;
   if (name === "mkdir" || name === "touch")
     return args.every((arg) =>
-      arg.startsWith("-") ? name === "mkdir" && arg === "-p" : inside(arg, cwd, folder),
+      arg.startsWith("-") ? name === "mkdir" && arg === "-p" : makes(arg, cwd, folder),
     );
-  if (!readsInside(command, cwd, "/") || showsSecret(command, cwd, folder)) return false;
+  if (!readsInside(command, cwd, "/") || showsSecret(command, cwd, folder, scan)) return false;
   if (SHOWS.has(name)) return showsReadable(name, args, cwd);
   return (
     LISTS.has(name) &&
@@ -134,11 +153,12 @@ export function mayOnWord(
   request: { tool: string; input: Record<string, string>; cwd: string },
   folder: string,
   action: AskAction,
+  scan?: Scan,
 ): boolean {
   const { tool, input, cwd } = request;
   const path = input.file_path ?? "";
   try {
-    if (tool === "Bash") return known(input.command ?? "", cwd, folder, action.kind);
+    if (tool === "Bash") return known(input.command ?? "", cwd, folder, action.kind, scan);
     if (tool === "Read") return path !== "" && readable(path, cwd);
     if (tool === "Edit" || tool === "MultiEdit" || tool === "Write")
       return path !== "" && editable(path, cwd, folder);

@@ -20,6 +20,17 @@ beforeAll(async () => {
   folder = join(root, "repo");
   for (const dir of ["repo/src", "repo/.claude", "repo/.git/hooks", "repo/.github", "other/docs"])
     await mkdir(join(root, dir), { recursive: true });
+  for (const dir of [
+    "repo/.git/objects",
+    "repo/.git/refs",
+    "upper/.git/objects",
+    "upper/.git/refs",
+  ])
+    await mkdir(join(root, dir), { recursive: true });
+  for (const dir of ["upper/mine", "library", "other/..k"]) await mkdir(join(root, dir));
+  for (const dir of ["repo", "upper"])
+    await writeFile(join(root, dir, ".git/HEAD"), "ref: refs/heads/main\n");
+  for (const file of ["library/s.json", "other/..k/s.json"]) await writeFile(join(root, file), "x");
   for (const dir of [".config/tool", ".ssh"]) await mkdir(join(root, dir), { recursive: true });
   for (const file of [
     "repo/src/a.ts",
@@ -71,6 +82,7 @@ describe("what an agent may approve on the operator's word in the chat", () => {
       'git commit -m "fix: the form"',
       "mkdir -p src/new",
       "touch src/b.ts",
+      "touch src/library/b.ts",
     ])
       expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: true });
     // None of them without it.
@@ -102,12 +114,10 @@ describe("what an agent may approve on the operator's word in the chat", () => {
 
   test("abuse case: a command the node does not know, or cannot read whole, stays the operator's", () => {
     for (const command of [
-      "ls && git add .",
-      "ls; ls",
       "cat a | sh",
       "bun test $(x)",
       "bun test > .claude/settings.json",
-      "bun test\nls",
+      "bun test\n./x",
       "python3 -c 'import shutil'",
       "node x.js",
       "bash x.sh",
@@ -121,6 +131,54 @@ describe("what an agent may approve on the operator's word in the chat", () => {
       "mkdir -m 777 x",
     ])
       expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: false });
+  });
+
+  test("a line of several commands, when each is one the node knows or would not ask about", () => {
+    for (const command of [
+      "git add src/a.ts && git commit -m x",
+      "ls src && bun test src/a.test.ts 2>&1 | tail -5",
+      `cd ${folder} && bun test`,
+      `cat ${root}/other/AGENTS.md | head -2`,
+      "mkdir -p src/new; touch src/new/a.ts",
+    ])
+      expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: true });
+    // It is never a plain read an agent approves by itself.
+    expect(classifyRequest(bash("ls && ls src"), folder).approvable).toBe(false);
+    const reading = classifyRequest(bash("git add src/a.ts && git commit -m x"), folder);
+    expect(reading.action).toEqual({
+      kind: "commit",
+      inScope: true,
+      summary: "git add src/a.ts && git commit -m x",
+    });
+    // The worst of its commands is what it is.
+    expect(classifyRequest(bash("npm test; ./release.sh"), folder).action.kind).toBe("deploy");
+  });
+
+  test("abuse case: one command that stays the operator's keeps its whole line theirs", () => {
+    for (const command of [
+      "git push",
+      "gh pr create",
+      "npm run deploy",
+      "ssh host ls",
+      "rm src/a.ts",
+      "git restore src/a.ts",
+      "sudo ls",
+      "curl https://example.com",
+      "node x.js",
+      "bun test --preload ./x.ts",
+      "touch .env > x",
+      `cat ${root}/other/.env`,
+      `cat ${root}/.config/tool/hosts.yml`,
+      `touch ${root}/elsewhere`,
+      `cd ${root}/other && ls`,
+    ])
+      for (const line of [
+        `ls && ${command}`,
+        `${command}; ls`,
+        `git commit -m x && ${command}`,
+        `bun test | ${command} | cat`,
+      ])
+        expect({ line, may: onWord(bash(line)) }).toEqual({ line, may: false });
   });
 
   test("abuse case: a test is its name and files of the folder, never another target, flag or script", () => {
@@ -169,6 +227,30 @@ describe("what an agent may approve on the operator's word in the chat", () => {
     ])
       expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: false });
     expect(onWord(file("Read", join(root, "Library/App/login.json")))).toBe(false);
+  });
+
+  test("abuse case: git of a repository that starts above the folder stays the operator's", () => {
+    const mine = join(root, "upper/mine");
+    for (const command of ["git add -A", "git commit -am x", "git add -A && git commit -m x"]) {
+      expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: true });
+      const there = classifyRequest(bash(command, mine), mine).onWord === true;
+      expect({ command, there }).toEqual({ command, there: false });
+    }
+  });
+
+  test("abuse case: a hidden place in other letters, or made new, stays the operator's", () => {
+    for (const path of ["library/s.json", "other/..k/s.json"])
+      expect({ path, may: onWord(file("Read", join(root, path))) }).toEqual({ path, may: false });
+    for (const command of [
+      "touch .claude/settings.json",
+      "touch .git/config",
+      "touch plain/x",
+      "mkdir -p .git/hooks",
+      "ls /ETC/ssl",
+      `cat ${root}/other/AGENTS.md -n`,
+      `grep x -h ${root}/other/AGENTS.md`,
+    ])
+      expect({ command, may: onWord(bash(command)) }).toEqual({ command, may: false });
   });
 
   test("abuse case: what may hold a secret, and what a hidden folder keeps, stays the operator's", () => {

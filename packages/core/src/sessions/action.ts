@@ -3,7 +3,18 @@ import type { AskAction, SessionAsk } from "@devpit/protocol";
 import { newBudget } from "../canonical.ts";
 import { type Mask, maskTold } from "../mask.ts";
 import type { ParsedAsk } from "./ask.ts";
-import { inside, isSecret, readsInside, showsSecret, words } from "./guard.ts";
+import { mayRunPrograms } from "./git-programs.ts";
+import {
+  commandsOf,
+  inside,
+  isSecret,
+  judgeOf,
+  type Placed,
+  readsInside,
+  showsSecret,
+  words,
+} from "./guard.ts";
+import { newScan, type Scan } from "./secret-names.ts";
 import { mayOnWord } from "./word.ts";
 
 /**
@@ -159,6 +170,70 @@ function argsInside(command: string, cwd: string, folder: string): boolean {
   });
 }
 
+/** The kinds of a command, the worst first. */
+const WORST: AskAction["kind"][] = [
+  "destructive",
+  "production",
+  "deploy",
+  "push",
+  "pr",
+  "commit",
+  "test",
+  "other",
+  "read",
+];
+
+/** One plain command as it is judged, whether it stands alone or in a line. */
+function readCommand(command: string, cwd: string, folder: string, scan?: Scan) {
+  let kind = commandKind(command);
+  // A git that came to be asked about may run what its repository names.
+  if (kind === "other" && words(command)?.[0] !== "git" && readsInside(command, cwd, folder))
+    kind = "read";
+  const inScope = argsInside(command, cwd, folder);
+  const approvable = kind === "read" && inScope && !showsSecret(command, cwd, folder, scan);
+  return { kind, inScope, approvable };
+}
+
+/** How long the node, which waits for it, looks into a repository for one request. */
+const GIT_MS = 500;
+
+/**
+ * A line of several commands: the worst of them is what it is. An agent
+ * approves it only on the operator's word, and only when each command is one
+ * it could approve so alone, or one the guard would not ask about.
+ */
+function readLine(line: string, commands: Placed[], folder: string) {
+  // The node waits for it: no more than for one command.
+  const scan = newScan();
+  const each = commands.map(({ command, places }) => ({
+    placed: { command, places },
+    read: places.map((cwd) => ({ cwd, ...readCommand(command, cwd, folder, scan) })),
+  }));
+  const read = each.flatMap((one) => one.read);
+  const whole = commandKind(line);
+  const kinds = [...read.map((one) => one.kind), ...(whole === "other" ? [] : [whole])];
+  const kind = WORST.find((one) => kinds.includes(one)) ?? "other";
+  const covered = () => {
+    const left = each.filter(
+      ({ placed: { command }, read }) =>
+        !read.every(({ approvable, cwd, kind, inScope }) => {
+          const action = { kind, inScope, summary: "" };
+          const request = { tool: BASH, input: { command }, cwd };
+          return approvable || mayOnWord(request, folder, action, scan);
+        }),
+    );
+    const mayRun = (top: string) => mayRunPrograms(top, Date.now() + GIT_MS);
+    const judge = judgeOf({ folder, folders: [folder], mayRun }, scan);
+    return left.every(({ placed }) => {
+      const said = judge(placed);
+      return !said || said.decision === "allow";
+    });
+  };
+  const onWord = covered();
+  // Of a line with a command the node does not know, nobody can say where it stays.
+  return { kind, inScope: onWord && read.every((one) => one.inScope), onWord };
+}
+
 /**
  * What a permission request would let happen, from Claude Code's own report of
  * the call, and whether an agent may approve it for the operator. An agent may
@@ -179,19 +254,21 @@ export function classifyRequest(
   const { tool, input, cwd } = request;
   if (tool === BASH) {
     const command = input.command ?? "";
-    let kind = commandKind(command);
-    const program = words(command)?.[0];
-    // A git that came to be asked about may run what its repository names.
-    if (kind === "other" && program !== "git" && readsInside(command, cwd, folder)) kind = "read";
-    const inScope = argsInside(command, cwd, folder);
     const told = tellCommand(command, mask);
     const summary =
       told.text === undefined ? ONLY_THERE[told.withheld] : summaryOf(told.text, mask);
-    const action: AskAction = { kind, inScope, summary };
     // Nobody answers for the operator what the operator was not shown.
-    const approvable =
-      kind === "read" && inScope && told.text !== undefined && !showsSecret(command, cwd, folder);
-    const onWord = !approvable && told.text !== undefined && mayOnWord(request, folder, action);
+    const shown = told.text !== undefined;
+    const commands = words(command) ? undefined : commandsOf(command, cwd, folder);
+    if (commands) {
+      const { kind, inScope, onWord } = readLine(command, commands, folder);
+      const action: AskAction = { kind, inScope, summary };
+      return { action, approvable: false, ...(shown && onWord ? { onWord } : {}) };
+    }
+    const { kind, inScope, approvable: plain } = readCommand(command, cwd, folder);
+    const action: AskAction = { kind, inScope, summary };
+    const approvable = plain && shown;
+    const onWord = !approvable && shown && mayOnWord(request, folder, action);
     return { action, approvable, ...(onWord ? { onWord } : {}) };
   }
   const path = input.file_path ?? input.notebook_path ?? input.path ?? "";

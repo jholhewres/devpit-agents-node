@@ -126,8 +126,9 @@ With `chat`, an agent's `yes` also covers, one prompt at a time:
   (`.git`, `.claude`, `.mcp.json`), which would allow more than that edit;
 - a test by its usual name with only files of the folder after it, a commit,
   `git add`, `mkdir`, `touch`, and plain commands that list names or show such
-  files (no other git). This is a list of what may: a command the node does not know, or
-  cannot read whole as one plain command, goes to the operator.
+  files (no other git, and none of a repository that starts above the folder). This is a list of what may: a command the node does not know, or
+  cannot read whole, goes to the operator. A line that joins several is covered
+  when each of them is, or would not be asked about.
 
 A push, a pull request, a deploy, production, a deletion and root stay the
 operator's alone at every level. So does a prompt shown in part, held back, or
@@ -136,7 +137,8 @@ not bound to Claude Code's report, and a tool of a connection.
 Such a `yes` must rest on a chat message of the operator's written after the
 prompt showed. The cloud says how long ago it was written and how long ago it
 was told of the prompt (`basis.agoMs`, `basis.askAgoMs`); the node compares the
-two, and the first with its own clock. A file is looked at again just before
+two, and the first with its own clock. One message may answer several prompts that
+showed before it: the node does not keep which it was used for. A file is looked at again just before
 the answer goes in. A rule never covers these calls, and
 the mode is never switched.
 

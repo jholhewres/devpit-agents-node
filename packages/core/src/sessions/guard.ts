@@ -5,7 +5,8 @@ import { DEVPIT_MCP_NAME } from "@devpit/protocol/name";
 import { type Budget, newBudget, tryCanonical, within } from "../canonical.ts";
 import { mayRunPrograms } from "./git-programs.ts";
 import { above, asLevel, switched } from "./levels.ts";
-import { secretGlob, secretName, secretWithin } from "./secret-names.ts";
+import { partsOf } from "./line.ts";
+import { newScan, type Scan, secretGlob, secretName, secretWithin } from "./secret-names.ts";
 
 /**
  * The levels the guard holds. At `auto` and `full` the CLI decides alone: the
@@ -93,6 +94,14 @@ type Flags = {
   word?: string;
   /** It prints what it is given, also what starts with a dash. */
   prints?: true;
+  /** It opens no file: whatever it is given is a text. */
+  texts?: true;
+  /** The short one whose value is a single character, and no path: a separator. */
+  separator?: string;
+  /** Short ones whose value may be the next word. */
+  valued?: string;
+  /** It writes to a second file it names. */
+  oneFile?: true;
 };
 
 /**
@@ -120,6 +129,28 @@ const READ_ONLY: Record<string, Flags> = {
     text: "e",
     long: "after-context basic-regexp before-context binary binary-files byte-offset color colour context count exclude exclude-dir extended-regexp files-with-matches files-without-match fixed-strings ignore-case include initial-tab invert-match line-buffered line-number line-regexp max-count no-filename no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text with-filename word-regexp",
   },
+  // Not `-o`, `-T`, `--files0-from` nor `--compress-program`.
+  sort: {
+    short: "bcCdfghiMmnRrsuVz",
+    text: "kt",
+    separator: "t",
+    valued: "k",
+    long: "check dictionary-order field-separator general-numeric-sort human-numeric-sort ignore-case ignore-leading-blanks ignore-nonprinting key merge month-sort numeric-sort random-sort reverse stable unique version-sort zero-terminated",
+  },
+  uniq: {
+    short: "cdDiuz",
+    number: "fsw",
+    long: "all-repeated check-chars count group ignore-case repeated skip-chars skip-fields unique zero-terminated",
+    oneFile: true,
+  },
+  cut: {
+    short: "nsz",
+    text: "bcdf",
+    separator: "d",
+    valued: "bcf",
+    long: "bytes characters complement delimiter fields only-delimited output-delimiter zero-terminated",
+  },
+  tr: { texts: true },
   tree: {
     // The value of `-P` and `-I` is the next word, never the rest of the group.
     short: "aACdDfFghiIJnNpPqQrsStuUvxX",
@@ -209,6 +240,30 @@ function knownFlag(flags: Flags, arg: string, value: (path: string) => boolean):
     if (!flags.short?.includes(letter)) return false;
   }
   return true;
+}
+
+/** The words of a command without a separator it is given before any file: a space or a `/` is no path. */
+function withoutSeparator({ separator, valued = "" }: Flags, args: string[]): string[] {
+  if (!separator) return args;
+  const left: string[] = [];
+  let at = 0;
+  // Past the first file some programs take no flag: a word there is a name.
+  for (; args[at]?.startsWith("-"); at++) {
+    const arg = args[at] as string;
+    if (arg.length === 3 && arg[1] === separator) continue;
+    // The next word is its value, whatever it looks like.
+    const takes = arg.startsWith("--")
+      ? !arg.includes("=")
+      : arg.length > 2 && `${separator}${valued}`.includes(arg.at(-1) as string);
+    if (takes) break;
+    if (arg === `-${separator}` && args[at + 1]?.length === 1) at++;
+    else {
+      left.push(arg);
+      if (arg.length === 2 && valued.includes(arg[1] as string) && at + 1 < args.length)
+        left.push(args[++at] as string);
+    }
+  }
+  return [...left, ...args.slice(at)];
 }
 
 /** Past this a command is asked about: each word is a path to resolve, and the CLI does not wait for ever. */
@@ -393,7 +448,7 @@ function gitIn(args: string[], cwd: string): { at: string | undefined; args: str
 }
 
 /** The repository a plain git command reads, when it is whole in one of the folders. */
-function repositoryOf(
+export function repositoryOf(
   command: string,
   cwd: string,
   folder: string | readonly string[],
@@ -437,10 +492,13 @@ export function readsInside(
     reach = repository.top;
   }
   if (!flags) return false;
+  if (flags.texts) return true;
+  // One word that is no flag, and nothing past it: a flag there may be the file it writes to.
+  if (flags.oneFile && args.slice(0, -1).some((arg) => !/^-./.test(arg))) return false;
   const known = flags;
   const budget = newBudget();
   const named = (path: string) => inside(path, at, reach, budget);
-  return [...new Set(args)].every((arg) => {
+  return [...new Set(withoutSeparator(known, args))].every((arg) => {
     // It ends the flags only where no flag takes it as a value, and `find` reads on after it:
     // so a word that begins with a dash is judged as a flag past it too.
     if (arg === "--") return name === "git";
@@ -459,7 +517,7 @@ export const isSecret = (path: string, cwd: string) =>
  * own folder it is let through as it always was: most projects have an `.env`
  * at their top, and every search in them would ask.
  */
-function deepSecret(paths: string[], cwd: string, folder: string): boolean {
+function deepSecret(paths: string[], cwd: string, folder: string, scan?: Scan): boolean {
   const through = new Set<string>();
   for (const path of new Set(paths)) {
     const real = tryCanonical(from(cwd, path));
@@ -468,11 +526,11 @@ function deepSecret(paths: string[], cwd: string, folder: string): boolean {
     if (secretName(real)) return true;
     through.add(real);
   }
-  return secretWithin([...through]);
+  return secretWithin([...through], scan);
 }
 
 /** Whether a plain command that only reads would show what is in a file of a secret's name. */
-export function showsSecret(command: string, ran: string, folder: string): boolean {
+export function showsSecret(command: string, ran: string, folder: string, scan?: Scan): boolean {
   const [name = "", ...all] = words(command) ?? [];
   if (NAMES_ONLY.has(name)) return false;
   const { at: cwd, args } = name === "git" ? gitIn(all, ran) : { at: ran, args: all };
@@ -495,10 +553,140 @@ export function showsSecret(command: string, ran: string, folder: string): boole
     if (name !== "grep") return false;
     // With no file named it searches where it runs. Some greps look in a folder with no flag for it.
     const all = args.some((arg) => /^(?:-[^-]*r|--recursive)/.test(arg));
-    return deepSecret(all ? [".", ...args] : args, cwd, folder);
+    return deepSecret(all ? [".", ...args] : args, cwd, folder, scan);
   } catch {
     return true;
   }
+}
+
+/** A command of a line, and the folders it may run in. */
+export type Placed = { command: string; places: string[] };
+/** Folders one command of a line may run in, before it is asked about. */
+const MAX_PLACES = 4;
+
+/** The folder a `cd` of a line leads to from `cwd`, when that does not depend on the shell's settings. */
+function moved(
+  args: string[],
+  cwd: string,
+  folder: string | readonly string[],
+): string | undefined {
+  const [path = "", ...more] = args;
+  // Any other name may be looked up in `CDPATH`, and `..` goes back the way the shell came.
+  if (more.length || !/^(?:\/|\.(?:\/|$))/.test(path) || path.split("/").includes(".."))
+    return undefined;
+  const real = inside(path, cwd, folder) ? tryCanonical(from(cwd, path)) : undefined;
+  return real !== undefined && kindOf(real) === "folder" ? real : undefined;
+}
+
+/**
+ * The commands of a line, each with where it may run, its `cd`s taken out;
+ * nothing when any of it is not read with certainty. A `cd` is read only where
+ * what follows runs if it worked; past that, the folder may be either.
+ */
+export function commandsOf(
+  line: string,
+  cwd: string,
+  folder: string | readonly string[],
+): Placed[] | undefined {
+  if (line.length > MAX_COMMAND) return undefined;
+  if (words(line)) return [{ command: line, places: [cwd] }];
+  const parts = partsOf(line);
+  if (!parts) return undefined;
+  const out: Placed[] = [];
+  // Where the next runs if all before it worked, and where else it may.
+  let here = [cwd];
+  let all = [cwd];
+  for (const [i, { text, by }] of parts.entries()) {
+    if (by === ";" || by === "||") here = all;
+    const [name, ...args] = words(text) ?? [];
+    if (name === undefined) return undefined;
+    if (name !== "cd") {
+      out.push({ command: text, places: here });
+      continue;
+    }
+    if (by === "|" || by === "||" || parts[i + 1]?.by !== "&&") return undefined;
+    const led = here.map((place) => moved(args, place, folder));
+    if (led.some((place) => place === undefined)) return undefined;
+    here = [...new Set(led as string[])];
+    all = [...new Set([...all, ...here])];
+    if (all.length > MAX_PLACES) return undefined;
+  }
+  return out.length ? out : undefined;
+}
+
+/** What a command is judged by, besides its words. */
+type Where = Pick<GuardInput, "folder" | "mayRun"> & { folders: readonly string[] };
+
+const ASKED: GuardDecision = {
+  decision: "ask",
+  rule: "command",
+  reason: "devpit Agents: the agent's level asks before this command.",
+};
+
+/** The guard's word on one plain command. */
+function guardCommand(
+  command: string,
+  cwd: string,
+  { folder, folders, mayRun = mayRunPrograms }: Where,
+  scan: Scan,
+): GuardDecision | undefined {
+  const here = readsInside(command, cwd, folder);
+  // Git runs what its repository names, which the command does not say.
+  const there = here || readsInside(command, cwd, folders);
+  const repository = there ? repositoryOf(command, cwd, here ? folder : folders) : undefined;
+  if (repository && mayRun(repository.top))
+    return {
+      decision: "ask",
+      rule: "command",
+      reason:
+        "devpit Agents: git may run a program that this repository's settings name, so the agent's level asks.",
+    };
+  if (!there) return ASKED;
+  if (showsSecret(command, cwd, folder, scan)) return SECRET;
+  // The CLI asks about any `git -C`, for what was looked at above.
+  return here && !repository?.elsewhere ? undefined : PLAIN;
+}
+
+/**
+ * What judges the commands of one line: one repository is looked into, once, and
+ * folders no further than for a single command. The CLI goes on without a late answer.
+ */
+export function judgeOf(
+  where: Where,
+  scan = newScan(),
+): (placed: Placed) => GuardDecision | undefined {
+  const { mayRun = mayRunPrograms } = where;
+  let seen: { top: string; runs: boolean } | undefined;
+  const once = (top: string) => {
+    seen ??= { top, runs: mayRun(top) };
+    return seen.top !== top || seen.runs;
+  };
+  return ({ command, places }) => {
+    let said: GuardDecision | undefined;
+    for (const place of places) {
+      const now = guardCommand(command, place, { ...where, mayRun: once }, scan);
+      if (now && now.decision !== "allow") return now;
+      said ??= now;
+    }
+    return said;
+  };
+}
+
+/**
+ * The guard's word on a command line. One that joins several is not asked
+ * about only when none of them would be alone, and then the node says so: the
+ * CLI asks about some of those lines by itself. Its own rules still hold.
+ */
+function guardLine(line: string, cwd: string, where: Where): GuardDecision | undefined {
+  const commands = commandsOf(line, cwd, where.folders);
+  if (!commands) return ASKED;
+  const judge = judgeOf(where);
+  for (const placed of commands) {
+    const said = judge(placed);
+    if (said && said.decision !== "allow") return said;
+    if (placed.command === line) return said;
+  }
+  return PLAIN;
 }
 
 /**
@@ -572,27 +760,7 @@ export function guard(input: GuardInput): GuardDecision | undefined {
     return path !== undefined && inside(path, cwd, folder) ? undefined : outside(tool);
   }
   if (tool === "Bash") {
-    const command = text("command") ?? "";
-    const here = readsInside(command, cwd, folder);
-    // Git runs what its repository names, which the command does not say.
-    const there = here || readsInside(command, cwd, folders);
-    const repository = there ? repositoryOf(command, cwd, here ? folder : folders) : undefined;
-    if (repository && (input.mayRun ?? mayRunPrograms)(repository.top))
-      return {
-        decision: "ask",
-        rule: "command",
-        reason:
-          "devpit Agents: git may run a program that this repository's settings name, so the agent's level asks.",
-      };
-    if (!there)
-      return {
-        decision: "ask",
-        rule: "command",
-        reason: "devpit Agents: the agent's level asks before this command.",
-      };
-    if (showsSecret(command, cwd, folder)) return SECRET;
-    // The CLI asks about any `git -C`, for what was looked at above.
-    return here && !repository?.elsewhere ? undefined : PLAIN;
+    return guardLine(text("command") ?? "", cwd, { folder, folders, mayRun: input.mayRun });
   }
   if (QUIET.has(tool)) return undefined;
   // Any other tool may run a command (Monitor does, under the Bash allow rules;

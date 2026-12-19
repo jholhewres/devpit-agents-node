@@ -34,22 +34,24 @@ export function secretName(path: string): boolean {
 export const secretGlob = (glob: string) =>
   glob.split(/[{},\s]+/).some((part) => part !== "" && secretName(part.replace(/[*?]+$/, "")));
 
-/** Past this many names, in all of them, folders are not looked through. */
-const MAX_NAMES = 20_000;
+/** What is left to look through folders with: for one command, or for all of a line. */
+export type Scan = { names: number; end: number };
+/** Past this many names, or this long, folders are not looked through. */
+export const newScan = (): Scan => ({ names: 20_000, end: Date.now() + 2000 });
 
 /** Whether folders hold a file of a secret's name at any depth, or are too large to tell. */
-export function secretWithin(folders: string[]): boolean {
+export function secretWithin(folders: string[], scan = newScan()): boolean {
   const left = [...folders];
-  let names = 0;
   for (let at = left.pop(); at !== undefined; at = left.pop()) {
+    if (Date.now() > scan.end) return true;
     let entries: Dirent[];
     try {
       entries = readdirSync(at, { withFileTypes: true });
     } catch {
       return true;
     }
-    names += entries.length;
-    if (names > MAX_NAMES) return true;
+    scan.names -= entries.length;
+    if (scan.names < 0) return true;
     for (const entry of entries) {
       const path = join(at, entry.name);
       if (entry.isDirectory()) left.push(path);
