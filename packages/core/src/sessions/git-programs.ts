@@ -64,33 +64,41 @@ const MAX_FILES = 50_000;
 /** No read shows what is in these: a hook is asked of apart, and the others are repositories or Git LFS's. */
 const NOT_SHOWN = new Set(["hooks", "modules", "worktrees", "lfs"]);
 
+/** Whether a repository's objects name another's to borrow from. */
+const borrows = (objects: string) =>
+  ["alternates", "http-alternates"].some((name) => {
+    const found = lstatSync(join(objects, "info", name), { throwIfNoEntry: false });
+    return found !== undefined && !(found.isFile() && found.size === 0);
+  });
+
 /**
  * Whether a repository's own files lead to another place, by a link or by the
  * objects it borrows: git shows words of what is there, or all of it.
  */
 function leadsOut(git: string, budget: { files: number; end: number }, top = true): boolean {
   if (Date.now() > budget.end) return true;
+  // Asked of by the name git uses, and known by which folder it is: a disk that
+  // tells no `A` from `a` may list it as `Objects`.
+  const at = join(git, "objects");
+  if (top && borrows(at)) return true;
+  const objects = top ? lstatSync(at, { throwIfNoEntry: false }) : undefined;
   return readdirSync(git, { withFileTypes: true }).some((entry) => {
     if (top && NOT_SHOWN.has(entry.name)) return false;
     if (--budget.files < 0 || entry.isSymbolicLink()) return true;
     if (!entry.isDirectory()) return false;
     const path = join(git, entry.name);
-    if (!top || entry.name !== "objects") return leadsOut(path, budget, false);
+    const is = objects && lstatSync(path);
+    if (!is || is.ino !== objects.ino || is.dev !== objects.dev)
+      return leadsOut(path, budget, false);
     // There may be very many, so they are not counted; a link to one shows another repository's.
-    return (
-      readdirSync(path, { withFileTypes: true }).some(
-        (one) =>
-          one.isSymbolicLink() ||
-          Date.now() > budget.end ||
-          (one.isDirectory() &&
-            readdirSync(join(path, one.name), { withFileTypes: true }).some((each) =>
-              each.isSymbolicLink(),
-            )),
-      ) ||
-      ["alternates", "http-alternates"].some((name) => {
-        const found = lstatSync(join(path, "info", name), { throwIfNoEntry: false });
-        return found !== undefined && !(found.isFile() && found.size === 0);
-      })
+    return readdirSync(path, { withFileTypes: true }).some(
+      (one) =>
+        one.isSymbolicLink() ||
+        Date.now() > budget.end ||
+        (one.isDirectory() &&
+          readdirSync(join(path, one.name), { withFileTypes: true }).some((each) =>
+            each.isSymbolicLink(),
+          )),
     );
   });
 }

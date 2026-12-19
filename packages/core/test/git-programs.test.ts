@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { guard } from "../src/sessions/guard.ts";
 import { tempHome } from "./helpers.ts";
@@ -172,6 +173,25 @@ describe("a git that reads, in a repository that may name a program", () => {
     git(join(folder, "sub"), "config", "--unset", "core.fsmonitor");
     git(join(folder, "sub"), "config", "core.worktree", root);
     expect(asks(["git status"])).toEqual(["ask"]);
+  });
+
+  // Only on a disk that tells no `A` from `a`, as a Mac's or /mnt/c: TMPDIR may name one.
+  test("abuse case: objects borrowed under a folder listed as `Objects` are asked about", async () => {
+    const other = join(root, "other");
+    await repository(other);
+    await put(join(other, "a.txt"), "theirs\n");
+    git(other, "commit", "-qam", "theirs");
+    const commit = git(other, "rev-parse", "HEAD").trim();
+    // By another name between: such a disk may take the two for one and leave it as it was.
+    await rename(join(folder, ".git/objects"), join(folder, ".git/moved"));
+    await rename(join(folder, ".git/moved"), join(folder, ".git/Objects"));
+    if (!existsSync(join(folder, ".git/objects"))) return;
+    expect(await readdir(join(folder, ".git"))).toContain("Objects");
+    expect(asks()).toEqual([undefined, undefined, undefined, undefined]);
+    await put(join(folder, ".git/Objects/info/alternates"), `${join(other, ".git/objects")}\n`);
+    // Git does show what is in the other one.
+    expect(git(folder, "show", commit)).toContain("theirs");
+    expect(asks([...READS, `git show ${commit}`])).toEqual(["ask", "ask", "ask", "ask", "ask"]);
   });
 
   test("abuse case: a submodule whose name is no UTF-8 is not passed over", async () => {
