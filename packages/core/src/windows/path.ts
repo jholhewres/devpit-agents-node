@@ -45,6 +45,7 @@ export function windowsFrom(cwd: string, path: string): string {
 
 const under = (folder: string, name: string) =>
   folder.endsWith("/") ? folder + name : `${folder}/${name}`;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const above = (folder: string) => folder.slice(0, Math.max(3, folder.lastIndexOf("/")));
 
 /** The name the disk gives what is there: long, in its own case, and on the drive it really is on. */
@@ -120,7 +121,10 @@ export function windowsCanonical(
     const found = there(odd ? under(real, mapped(name)) : next);
     if (found && odd) throw new NotPlain(path);
     // A junction to a volume by its number is told as a plain folder: it is known by where it leads.
-    passed?.(real, !!found && (found.isSymbolicLink() || above(settled(next)) !== settled(real)));
+    passed?.(
+      real,
+      !!found && (found.isSymbolicLink() || !same(settled(next), under(settled(real), name))),
+    );
     if (!found) {
       if (!odd && standsFor(next)) throw new Error(`Cannot tell which file ${next} is.`);
       missing = true;
