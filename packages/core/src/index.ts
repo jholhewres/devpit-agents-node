@@ -85,5 +85,5 @@ export * from "./watch.ts";
 export * from "./web/address.ts";
 export * from "./web/page.ts";
 export { launcherOfClaude, namedClaude, refusedClaude, windowsClaude } from "./windows/claude.ts";
-export { holdName, imageOf, windowsProcesses } from "./windows/kernel.ts";
+export { holdName, imageOf, ownConsole, windowsProcesses } from "./windows/kernel.ts";
 export * from "./windows/programs.ts";

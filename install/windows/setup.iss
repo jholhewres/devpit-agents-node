@@ -50,8 +50,8 @@ en.GettingClaude=Installing Claude Code...
 ptbr.GettingClaude=Instalando o Claude Code...
 en.Starting=Starting devpit Agents...
 ptbr.Starting=Iniciando o devpit Agents...
-en.NotStarted=devpit Agents was installed but did not start. Run this installer once more.
-ptbr.NotStarted=O devpit Agents foi instalado, mas não iniciou. Rode este instalador de novo.
+en.NotStarted=devpit Agents was installed but did not start.%n%nReason: %1%n%nFix that and run this installer once more.
+ptbr.NotStarted=O devpit Agents foi instalado, mas não iniciou.%n%nMotivo: %1%n%nResolva isso e rode este instalador de novo.
 en.Admin=This installer was opened as administrator, so agents would work with an administrator's powers until you log on again.%n%nBetter: close it and open it with a double click. Go on anyway?
 ptbr.Admin=Este instalador foi aberto como administrador, então os agentes teriam poderes de administrador até você entrar no Windows de novo.%n%nMelhor: feche e abra com dois cliques. Continuar mesmo assim?
 en.GitByHand=Git for Windows was not installed. Its page opens now: install it and keep what it suggests. Agents cannot open sessions until then.
@@ -79,11 +79,11 @@ Name: "{app}\Claude Code login"; Filename: "{app}\current\devpit-node.exe"; Para
 
 [Run]
 Filename: "{app}\current\devpit-node.exe"; Parameters: "login"; Description: "{cm:Login}"; Flags: postinstall skipifsilent; Check: NeedsLogin
-Filename: "{app}\current\devpit-node.exe"; Parameters: "pair --open"; Description: "{cm:Connect}"; Flags: postinstall nowait runhidden skipifsilent
+Filename: "{app}\current\devpit-node.exe"; Parameters: "pair --open"; Description: "{cm:Connect}"; Flags: postinstall nowait runhidden skipifsilent; Check: HasStarted
 
 [Code]
 var
-  LoginAsked, LoginNeeded: Boolean;
+  Started, LoginAsked, LoginNeeded: Boolean;
   Moved: String;
 
 function InitializeSetup: Boolean;
@@ -181,9 +181,15 @@ begin
     Result := -1;
 end;
 
+{ What the last page offers works only with the node in its place and started. }
+function HasStarted: Boolean;
+begin
+  Result := Started;
+end;
+
 function NeedsLogin: Boolean;
 begin
-  if not LoginAsked then
+  if Started and not LoginAsked then
   begin
     LoginAsked := True;
     LoginNeeded := HasClaude and (Node('login --check') <> 0);
@@ -227,6 +233,30 @@ begin
   ShellExec('open', Address, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+{ Starts the node; what it says when it cannot is left in a file, as it has no window. }
+procedure StartNode;
+var
+  Code, I: Integer;
+  Report, Why: String;
+  Lines: TArrayOfString;
+begin
+  Report := ExpandConstant('{tmp}\why.txt');
+  if not Exec(ExpandConstant('{app}\versions\{#Version}\devpit-node.exe'), 'service install --report "' + Report + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Why := SysErrorMessage(Code)
+  else if Code = 0 then
+    Started := True
+  else if LoadStringsFromFile(Report, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      Why := Why + Lines[I] + #13#10;
+  if Started then
+    Exit;
+  Why := Trim(Why);
+  if Why = '' then
+    Why := 'devpit-node.exe: ' + IntToStr(Code);
+  Log('The node did not start: ' + Why);
+  SuppressibleMsgBox(FmtMessage(CustomMessage('NotStarted'), [Why]), mbError, MB_OK, IDOK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
@@ -246,8 +276,7 @@ begin
   end;
   SetPath(True);
   WizardForm.StatusLabel.Caption := CustomMessage('Starting');
-  if not Exec(ExpandConstant('{app}\versions\{#Version}\devpit-node.exe'), 'service install', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    SuppressibleMsgBox(CustomMessage('NotStarted'), mbError, MB_OK, IDOK);
+  StartNode;
   if not HasGit then
   begin
     SuppressibleMsgBox(CustomMessage('GitByHand'), mbInformation, MB_OK, IDOK);

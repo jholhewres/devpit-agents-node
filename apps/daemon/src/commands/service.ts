@@ -549,16 +549,17 @@ async function installSystem(
 
 /** On Windows: the node of this account, from each logon on. */
 async function installWindows(ctx: CommandContext): Promise<number> {
+  const which = ctx.nodeEnv;
+  // The installer runs the version it just put there: from here on that is the one in use.
+  // Before any check: what mends a refused start is a command of this same link.
+  const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+  const own = basename(dirname(process.execPath));
+  if (layout && own !== "current" && own !== (await inUse(layout))) await use(layout, own);
   const problem = await profileProblem(ctx);
   if (problem) {
     ctx.err(`The Claude Code profile cannot be used: ${problem}`);
     return 1;
   }
-  const which = ctx.nodeEnv;
-  // The installer runs the version it just put there: from here on that is the one in use.
-  const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
-  const own = basename(dirname(process.execPath));
-  if (layout && own !== "current" && own !== (await inUse(layout))) await use(layout, own);
   // PATH is asked of Windows at each logon, and not kept as it is now.
   const { PATH: _, LANG: __, ...env } = serviceEnv(ctx);
   const service = { command: selfCommand("--env", which, "run", "--service"), env };

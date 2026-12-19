@@ -23,6 +23,7 @@ const open = () =>
     WaitForSingleObject: { args: ["u64", "u32"], returns: "u32" },
     ReleaseMutex: { args: ["u64"], returns: "i32" },
     CloseHandle: { args: ["u64"], returns: "i32" },
+    GetConsoleProcessList: { args: ["ptr", "u32"], returns: "u32" },
   }).symbols;
 const kernel = () => {
   opened ??= open();
@@ -111,6 +112,10 @@ export function imageOf(pid: number): string | undefined {
     k.CloseHandle(handle);
   }
 }
+
+/** Whether this process is alone in its console: Windows opened one for it, and closes it when it ends. */
+export const ownConsole = (): boolean =>
+  kernel().GetConsoleProcessList(ptr(new Uint32Array(2)), 2) === 1;
 
 /** Ends a process and all it started, at once. */
 export function endTree(pid: number): void {

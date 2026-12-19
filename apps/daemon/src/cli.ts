@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { NODE_ENVS, nodeEnv } from "@devpit/node-core";
 import { approvalsCommand } from "./commands/approvals.ts";
 import { configCommand } from "./commands/config.ts";
@@ -18,6 +19,7 @@ import { teamCommand } from "./commands/team.ts";
 import { terminalCommand } from "./commands/terminal.ts";
 import { updateCommand } from "./commands/update.ts";
 import { type Command, createContext, takeEnvFlag } from "./context.ts";
+import { openedByClick, tellInstaller } from "./opened.ts";
 import { VERSION } from "./version.ts";
 
 const USAGE = `Usage: devpit-node [--env prod|dev] <command> [options]
@@ -114,43 +116,72 @@ const COMMANDS: Record<string, Command> = {
 /** What would make a node of root's own. */
 const ROOTLESS = new Set(["run", "pair", "screen"]);
 
+/**
+ * `service install --report FILE`: the Windows installer runs it with no window,
+ * so what went wrong is also left in that file, for the installer to show.
+ */
+function takeReport(argv: string[]): { argv: string[]; report?: string | undefined } {
+  const at = argv[0] === "service" ? argv.indexOf("--report") : -1;
+  return at < 0 ? { argv } : { argv: argv.toSpliced(at, 2), report: argv[at + 1] };
+}
+
 /** Every command but the two a session's CLI starts (`main.ts`). */
 export async function cli(args: string[]): Promise<number> {
-  const { argv, env } = takeEnvFlag(args);
+  const { argv: named, env } = takeEnvFlag(args);
+  const { argv, report } = takeReport(named);
+  const said: string[] = [];
+  const err = (line: string) => {
+    console.error(line);
+    said.push(line);
+  };
+  const code = await command(argv, env, err);
+  // Marked as UTF-8, which the installer would otherwise take for the system's own.
+  if (report && code) writeFileSync(report, `\uFEFF${said.join("\n").slice(0, 1000)}`);
+  return code;
+}
+
+async function command(
+  argv: string[],
+  env: string | undefined,
+  err: (line: string) => void,
+): Promise<number> {
   if (env !== undefined && !nodeEnv(env)) {
     console.error(`Unknown environment: use --env ${NODE_ENVS.join(" or --env ")}`);
     return 2;
   }
-  const [command, ...rest] = argv;
-  switch (command) {
+  const [name, ...rest] = argv;
+  switch (name) {
     case "--version":
     case "-v":
     case "version":
       console.log(VERSION);
       return 0;
     case undefined:
+      if (openedByClick()) return tellInstaller();
+      console.log(USAGE);
+      return 0;
     case "help":
     case "--help":
     case "-h":
       console.log(USAGE);
       return 0;
   }
-  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  const run = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   if (!run) {
-    console.error(`Unknown command: ${command}\n\n${USAGE}`);
+    console.error(`Unknown command: ${name}\n\n${USAGE}`);
     return 2;
   }
   try {
-    const ctx = await createContext(process.env, undefined, undefined, env);
+    const ctx = await createContext(process.env, undefined, err, env);
     // Root's own home holds no node where a system service runs as another account.
     const owner = process.getuid?.() === 0 ? systemServiceUser(ctx.nodeEnv) : undefined;
-    if (owner && command !== "service" && command !== "update") {
+    if (owner && name !== "service" && name !== "update") {
       const line = `${commandFor(ctx.nodeEnv)} ${argv.join(" ")}`;
       ctx.err(`This computer's node runs as ${owner}. Run: sudo -iu ${owner} ${line}`);
       return 1;
     }
     // Agents would run as root too: never, whatever is installed (ADR-0003).
-    if (process.getuid?.() === 0 && ROOTLESS.has(command)) {
+    if (process.getuid?.() === 0 && ROOTLESS.has(name)) {
       ctx.err(
         "The node does not run as root. Install its service (devpit-node service install), or use an account of its own.",
       );
@@ -158,7 +189,7 @@ export async function cli(args: string[]): Promise<number> {
     }
     return await run(rest, ctx);
   } catch (error) {
-    console.error((error as Error).message);
+    err((error as Error).message);
     return 1;
   }
 }
