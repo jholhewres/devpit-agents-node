@@ -17,7 +17,14 @@ import { fakeBin } from "./fake-bin.ts";
 import { eventually, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 import { specialistBench } from "./specialist-bench.ts";
-import { fakeRelease, pentest, signedList, treeOfFiles } from "./specialist-kit.ts";
+import {
+  fakeRelease,
+  pentest,
+  runGrant,
+  signedList,
+  testKey,
+  treeOfFiles,
+} from "./specialist-kit.ts";
 
 const IMAGE = `node@sha256:${"ab".repeat(32)}`;
 const RUNTIME = { id: "node-22", image: IMAGE, bytes: { x64: 80_000_000 } };
@@ -340,12 +347,40 @@ describe("running", () => {
   });
 
   test("cancelled before its click was used, the same order does not run later", async () => {
-    const done = await bench.start("r1");
+    const approval = runGrant(bench.signer, bench.project, { runId: "r1" });
+    const order = { v: 1, type: "specialist.start", runId: "r1", approval } as const;
+    const first = await bench.next("specialist.done");
+    bench.cloud.send({ ...order, scope: { kind: "free" } });
     bench.cloud.send({ v: 1, type: "specialist.cancel", runId: "r1" });
-    expect(await done()).toMatchObject({ status: "cancelled" });
-    expect(await (await bench.start("r1"))()).toMatchObject({ status: "cancelled" });
+    expect(await first()).toMatchObject({ status: "cancelled" });
+    const again = await bench.next("specialist.done");
+    bench.cloud.send({ ...order, scope: { kind: "free" } });
+    expect(await again()).toMatchObject({ error: { code: "approval_invalid" } });
     expect(await read("devflow.log")).not.toContain("--surface");
   });
+
+  test("runs cancelled with no click of the operator's push no report out", async () => {
+    expect(await (await bench.start("kept"))()).toMatchObject({ status: "ok" });
+    const reports = join(bench.paths.specialists, "reports");
+    const before = await readdir(reports);
+    expect(before).toHaveLength(1);
+    const stranger = testKey("cloud-1");
+    for (let i = 0; i < 21; i++) {
+      const runId = `x${i}`;
+      const done = await bench.next("specialist.done");
+      const approval = runGrant(stranger, bench.project, { runId });
+      bench.cloud.send({
+        v: 1,
+        type: "specialist.start",
+        runId,
+        approval,
+        scope: { kind: "free" },
+      });
+      bench.cloud.send({ v: 1, type: "specialist.cancel", runId });
+      expect(await done()).toMatchObject({ status: "cancelled" });
+    }
+    expect(await readdir(reports)).toEqual(before);
+  }, 60_000);
 
   test("a Docker chosen after it was looked at is not the one used, nor the one asked to clean", async () => {
     await writeFile(at("docker-host"), "unix:///first.sock");

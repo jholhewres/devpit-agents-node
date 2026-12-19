@@ -337,13 +337,17 @@ test("the list that a release before kept still holds", async () => {
   expect(await store.withdraw(signedList(publisher, 1))).toBe(false);
   expect(await code(store.add(signedPackage(publisher)))).toBe("specialist_withdrawn");
   expect(await store.withdraw(signedList(publisher, 3, gone))).toBe(true);
+  // A node that goes back to that release knows of it too.
+  const first = new SpecialistStore(paths.specialists, [publisher.key], publisher.key.id);
+  expect(await first.withdraw(signedList(publisher, 4, gone))).toBe(true);
+  expect(await Bun.file(old).json()).toMatchObject({ withdrawals: { number: 4 } });
   // Broken, it stops what runs until a list comes, and then counts for nothing.
   const other = testKey("specialists-2");
   const both = new SpecialistStore(paths.specialists, [publisher.key, other.key]);
   await writeFile(old, "{");
   const knows = signedPackage(publisher, pentest({ version: "1.1.0", withdrawals: 3 }));
   expect(await code(both.add(knows))).not.toBe("ran");
-  expect(await both.withdraw(signedList(publisher, 4, gone))).toBe(true);
+  expect(await both.withdraw(signedList(publisher, 5, gone))).toBe(true);
   expect((await both.add(knows)).version).toBe("1.1.0");
 });
 

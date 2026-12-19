@@ -443,8 +443,12 @@ export class Specialists {
       return;
     }
     const done = this.doneMessage(runId, ended, since);
-    // Cancelled before its click was used too: the same order may come again.
-    if (run.begun || done.status === "cancelled") await this.keep(done).catch(() => {});
+    if (run.begun) await this.keep(done).catch(() => {});
+    // The same order may come again: its click counts as used, and nothing else is kept of it.
+    else if (stopped === "cancelled")
+      await this.options.admission
+        .drop(order.approval)
+        .catch(() => this.log.warn("a cancelled run's click could not be used up", { runId }));
     // Only now: asked again before, it would be told that it was interrupted.
     this.runs.delete(runId);
     // After its own is kept, so this one counts as the newest.

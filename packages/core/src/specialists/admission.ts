@@ -83,6 +83,11 @@ export class SpecialistAdmission {
   }
 
   /** What a click lets run, and the folder as it really is. */
+  /** Uses the click of a run that was cancelled before it began, so the same order does not run later. */
+  async drop(approval: SignedSpecialistGrant): Promise<void> {
+    await this.options.approvals.claimSpecialist(approval);
+  }
+
   async run(
     approval: SignedSpecialistGrant,
     scope: AgentScope,

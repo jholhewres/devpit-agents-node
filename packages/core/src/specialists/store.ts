@@ -54,6 +54,8 @@ export class SpecialistStore {
     private readonly dir: string,
     /** Others only in tests. */
     private readonly keys: readonly ApprovalKey[] = SPECIALIST_KEYS,
+    /** The one key of the releases that kept a single list. */
+    private readonly oldKey = "specialists-1",
   ) {
     this.packages = join(dir, "packages");
   }
@@ -105,6 +107,9 @@ export class SpecialistStore {
       const now = await this.listBy(signed.keyId).catch(unlessSpoiled);
       if (now && now.number >= signed.withdrawals.number) return false;
       await writePrivateFile(path, `${JSON.stringify(signed)}\n`);
+      // A node that goes back to one of those releases reads only this.
+      if (signed.keyId === this.oldKey)
+        await writePrivateFile(join(this.dir, BEFORE), `${JSON.stringify(signed)}\n`);
       // A spoiled one of an older release says nothing, and would stop another key's.
       await this.before(signed.keyId).catch(async (error) => {
         unlessSpoiled(error);
