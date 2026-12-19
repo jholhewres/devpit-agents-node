@@ -516,12 +516,20 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       choice,
       by: { kind, id: "u1", name: "Op" },
     });
-    const asked = async () =>
-      (await cloud.waitFor("session.state", (m) => m.ask !== undefined, 10_000)).ask as {
+    const asked = async (sessionId = "s1") => {
+      const told = await cloud.waitFor(
+        "session.state",
+        (m) => m.sessionId === sessionId && m.ask !== undefined,
+        10_000,
+      );
+      // A person's word comes later than the prompt, never in its very millisecond.
+      await sleep(5);
+      return told.ask as {
         id: string;
         options: string[];
         action?: { kind: string; inScope: boolean; summary: string };
       };
+    };
     const chose = () => Bun.file(join(root, "claude.chose")).text();
 
     test("an Enter tmux did not confirm is not told as a refusal", async () => {
@@ -1177,13 +1185,9 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         await writeFile(join(root, "outside", "AGENTS.md"), "x");
         sessionEnv.FAKE_COMMAND = `cat ${join(root, "outside", "AGENTS.md")}`;
         cloud.send(chained({ id: "req2", sessionId: "s2" }));
-        const { ask } = await cloud.waitFor(
-          "session.state",
-          (m) => m.sessionId === "s2" && m.ask !== undefined,
-          10_000,
-        );
-        expect(ask?.action).toMatchObject({ inScope: false });
-        cloud.send({ ...byAgent(ask?.id ?? "", "yes", "g2", word(0)), sessionId: "s2" });
+        const ask = await asked("s2");
+        expect(ask.action).toMatchObject({ inScope: false });
+        cloud.send({ ...byAgent(ask.id, "yes", "g2", word(0)), sessionId: "s2" });
         await until(
           () => logged.filter((l) => l.includes("permission prompt answered")).length === 2,
           10_000,
