@@ -48,7 +48,7 @@ test("devflow h6: a folder granted on disk is named in the node's log", async ()
     await node.start();
     await cloud.waitFor("settings.state");
     await new AllowList(paths.allowlist, nodeHome).add(granted);
-    await cloud.waitFor("settings.state", (m) => m.settings.allowList.folders.length === 1);
+    await cloud.waitFor("settings.state", (m) => m.settings.allowList.folders.includes(granted));
     expect(
       lines.some((line) => line.includes(granted))
         ? "recorded"
