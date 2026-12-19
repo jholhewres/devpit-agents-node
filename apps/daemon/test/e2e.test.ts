@@ -238,6 +238,8 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
       cli: "claude",
       purpose: "task",
       brief: "Fix the failing test, then please-report",
+      // The operator's own is not held back when the computer running the tests is busy.
+      priority: "operator",
       project: { id: "p1", name: "App", folder: work },
       mcp: { servers: [], loadCliServers: false },
     });
@@ -364,6 +366,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
       cli: "claude",
       purpose: "task",
       brief: "Wait here",
+      priority: "operator",
       mcp: { servers: [], loadCliServers: false },
     });
     const idle = () =>

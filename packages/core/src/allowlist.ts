@@ -14,6 +14,26 @@ const POLL_MS = 2000;
 
 const stored = z.object({ folders: z.array(z.string()).max(MAX_FOLDERS) });
 
+const identity = (path: string): string | undefined => {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Whether `parent` is `child` or holds it, also by another spelling: a Mac's disk tells no `A` from `a`. */
+function holds(parent: string, child: string): boolean {
+  if (within(child, parent)) return true;
+  const sought = identity(parent);
+  if (sought === undefined) return false;
+  for (let at = child; ; at = dirname(at)) {
+    if (identity(at) === sought) return true;
+    if (at === dirname(at)) return false;
+  }
+}
+
 export type FolderCheck = { ok: true; path: string } | { ok: false; reason: string };
 /** Why a watch reported an error: the file could not be read (the list is now empty), change events are unavailable, or the change callback threw. */
 export type WatchErrorKind = "unreadable" | "unwatched" | "callback";
@@ -69,12 +89,12 @@ export class AllowList {
       return `Not a plain absolute path: ${real}`;
     }
     const home = tryCanonical(this.home) ?? this.home;
-    if (real === home) {
+    if (real === home || (holds(home, real) && holds(real, home))) {
       return "The home folder itself cannot be allowed; allow a folder inside it.";
     }
-    if (within(home, real)) return "A folder holding the home folder cannot be allowed.";
+    if (holds(real, home)) return "A folder holding the home folder cannot be allowed.";
     const nodeHome = tryCanonical(this.nodeHome) ?? this.nodeHome;
-    if (within(nodeHome, real) || within(real, nodeHome)) {
+    if (holds(real, nodeHome) || holds(nodeHome, real)) {
       return "A folder holding the node's own state cannot be allowed.";
     }
     return undefined;

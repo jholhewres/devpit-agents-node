@@ -131,6 +131,8 @@ describe.if(enabled)("a Mac", () => {
     const work = join(dir, "work");
     await mkdir(work);
     expect((await run(node, "folders", "add", work)).code).toBe(0);
+    // The running node has read it once it tells the cloud.
+    await cloud.waitFor("settings.state", (m) => JSON.stringify(m).includes("/work"), 10_000);
     const doctor = await run(node, "doctor");
     expect(doctor.out).not.toContain("FAIL");
     cloud.send({
