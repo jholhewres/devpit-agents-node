@@ -19,6 +19,9 @@ import { agentScope, errorInfo } from "./messages.ts";
  * the node checks devpit's signature with a key of its own build.
  */
 
+/** Announced by both sides; a cloud that does not is sent none of these messages. */
+export const SPECIALISTS = "specialists";
+
 export const specialistId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 /** One spelling only, as a withdrawal names it by its text: no leading zeros. */
 export const specialistVersion = z
@@ -83,7 +86,7 @@ export const specialistPackage = z
     /** What its reader may use. */
     tools: z.array(z.enum(["read"])).max(4),
     install: z.array(specialistTool).max(4),
-    /** Where Docker is the sandbox: one is downloaded only when the operator installs it. */
+    /** Each one is downloaded only when the operator installs it. */
     runtimes: z.array(specialistRuntime).max(16),
     limits: z
       .object({
@@ -236,7 +239,7 @@ export const specialistMissing = z.object({
 export const specialistState = message("specialist.state", {
   specialists: z.array(z.object({ id: specialistId, version: specialistVersion })).max(64),
   /** None when this computer has no isolated environment: nothing then runs. */
-  sandbox: z.enum(["docker", "bwrap"]).nullable(),
+  sandbox: z.enum(["docker"]).nullable(),
   /** Why there is none, and what to do about it. */
   missing: specialistMissing.optional(),
 });

@@ -2005,8 +2005,13 @@ ADRs in `docs/adr/`. Newest last.
 - **2026-12-19 — Specialists are packages devpit signs (ADR-0012).**
   The node checks a package with a public key of its own build, at install and at every
   use, and the operator's click, signed by the cloud, is needed to install and to run.
-  - Nothing is announced to the cloud until a Specialist can run: today's cloud sees no
-    change.
+  - The node sends nothing of Specialists to a cloud that does not announce `specialists`:
+    today's cloud sees no change.
+  - Measured with devflow 0.8.0: killed, it leaves its container running, so the node
+    removes the containers named after its pid. `doctor --attack` also ends with 0 when it
+    tried nothing, so only its last line counts as proof.
+  - Claude Code's `--allowedTools Read` lets it read any file; without it, `dontAsk` keeps
+    reads in the working folder, links followed. The node takes it out of devflow's call.
   - Going back needs no state of its own: a run names its version, and the last three
     installed are kept.
   - The signing key was made on the maintainer's computer with `bun run specialist key`,

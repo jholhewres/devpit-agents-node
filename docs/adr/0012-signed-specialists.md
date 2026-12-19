@@ -17,7 +17,7 @@ environment, with devflow as its engine.
   - the tools its reader may use, from a closed list (`read`);
   - what to install: a tool the node knows, its exact version, and the size and
     SHA-256 of its archive for each platform. The address is the node's own;
-  - where Docker is the sandbox, the container images a project's tests run in:
+  - the container images a project's tests run in:
     Docker's official ones only, each by its exact digest and with its size;
   - its limits: the permission level it needs and the most time a run may take;
   - the number of the newest withdrawal list when it was signed.
@@ -66,6 +66,32 @@ environment, with devflow as its engine.
   names its version, so going back is running the earlier one, with nothing to
   download. A withdrawn version cannot be gone back to.
 
+### Running the attack
+- devflow is downloaded from its own release, by the package's size and SHA-256
+  and by the release's own signed list of checksums. It is kept in the node's
+  folder, in no PATH, with its settings, cache and state in the run's folder: the
+  operator's devflow, its settings and its plugin are never touched.
+- The attack works on a copy of the last commit, with the project's installed
+  dependencies beside it. The project's own devflow, Claude Code and MCP settings
+  are taken out of the copy.
+- The model that reads is the operator's Claude Code, with none of their
+  settings, the tools Read, Grep and Glob, and no reads outside the copy. It has
+  the network it needs to answer; it runs no command.
+- What it writes, the exploit tests, runs only in Docker: no network, read-only
+  but for a throwaway copy and `/tmp`, the operator's own user, no capability,
+  limits of memory, processes and time, and never Docker's socket or the home
+  folder. Go's module cache is seen, read-only.
+- The node uses only a Docker of this computer that its account may already use.
+  It installs none, changes no group and asks for no root. With none, nothing
+  runs. bubblewrap is not used: where the system restricts user namespaces it
+  does not start, and there it could not be proven.
+- Images are Docker's official ones by digest, downloaded only by a click that
+  names them, with their size shown before. A run never downloads one.
+- Before the model is called, a failing and a passing test run in the sandbox: a
+  project whose tests do not run there costs nothing and is told so.
+- Reports stay in the node's folder, the last 20. Findings go to the cloud only
+  when the click said so, and never with code.
+
 ## If the key leaks or is lost
 - **Leaked:** whoever has it can sign a package, but still needs the cloud or
   the operator's click to have one installed, and a package can only name jobs
@@ -83,6 +109,9 @@ environment, with devflow as its engine.
 - A cloud that hides a withdrawal list keeps a computer on the list it has,
   until a newer package or list reaches it.
 - Another program of the same account can change the node itself.
+- A container shares the computer's kernel: a hole in the kernel or in Docker
+  could be used from inside it.
+- The model is sent the code it reads, as in any turn of the operator's agents.
 
 ## Ruled out
 - Trusting the approvals key for packages: the cloud holds it, and a taken-over

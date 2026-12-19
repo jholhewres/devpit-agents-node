@@ -34,7 +34,7 @@ Cloud → node
 
 | Type | Purpose |
 |---|---|
-| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue` and `memory.cloud`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
+| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`, `memory.cloud` and `specialists`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
 | `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory). |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. Since 1.2 the answer to an `ask` names its `questionId`. The agent's answer comes as a `session.send`, typed at the session's next idle prompt. |
@@ -55,7 +55,7 @@ Node → cloud
 
 | Type | Purpose |
 |---|---|
-| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.keep_open` (it takes `keepOpen`), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `cli_profiles` (it takes `cliProfiles`; see CLI profiles), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud` and `memory.summarize` (see Memory). |
+| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.keep_open` (it takes `keepOpen`), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `cli_profiles` (it takes `cliProfiles`; see CLI profiles), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud` and `memory.summarize` (see Memory), `specialists` (see Specialists). |
 | `pong` | Keepalive answer. |
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts and `assistantLevel` how far (`deny`, `reads`, `chat`; a node that sends only the first is at `reads` when it is true), and `cliProfiles` the CLI profiles named there (see CLI profiles), and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. Since 1.2 `limits` are the ones that apply now, and `limits.ceiling` the most this computer takes. |
 | `mcp.state` | Since 1.2: the MCP servers one of the node's CLIs has of its own (`cli`, `servers`: `name`, `transport`, `scope` `user`, `plugin` or `account`), as the CLI lists them, and whether the operator lets turns load them (`allowed`). At most 64, names only: never a command, an address or a credential. On connect and on change; the CLI is asked every 6 hours. |
@@ -253,8 +253,9 @@ settings, an empty folder. It does not take its agent's turn.
 
 ## Specialists (since 1.2)
 
-Ready-made agents devpit signs (ADR-0012). Sent only to a node that announces
-`specialists`. The cloud carries packages, lists and clicks; it signs no package.
+Ready-made agents devpit signs (ADR-0012). Both sides announce `specialists` (in
+`hello` and in `welcome.capabilities`): without it on either, nothing below is
+sent. The cloud carries packages, lists and clicks; it signs no package.
 
 - **Install.** `specialist.install` brings the signed `package`, the newest
   `withdrawals` list and an `approval`: the operator's click, signed by the
@@ -267,11 +268,21 @@ Ready-made agents devpit signs (ADR-0012). Sent only to a node that announces
 - **What stays here.** The code and the whole report. `specialist.done` brings
   `counts`, and `findings` only when the click said `share`: no code in them, and
   their text is data. `notTested` is no good news; show it apart.
-- **Nothing runs without an isolated environment.** `specialist.state` says
-  which there is (`sandbox`), or in `missing` why there is none.
+- **Nothing runs without an isolated environment**: Docker on this computer, that
+  its account may already use. `specialist.state` says whether there is one
+  (`sandbox`), or in `missing` why not. Ask `specialist.check` before the
+  operator clicks: it says all a run needs that is not there, and the `runtime`
+  an install would download.
+- **The last commit is what is attacked.** Changes not committed are not seen;
+  `commit` in `specialist.done` says which it was.
+- What keeps one from running (`missing`, or the `error` of a run): `sandbox`,
+  `sandbox_unproven`, `runtime`, `tool`, `cli`, `cli_login`, `git`,
+  `repository`, `language`, `dependencies`, `path_missing`.
 - Refusals: `approval_invalid`, `specialist_bad_signature`,
-  `specialist_unknown_key`, `specialist_withdrawn`, `permission_mode_refused`,
-  `folder_not_allowed`, `outside_scope`, `download_altered`, `sandbox`.
+  `specialist_unknown_key`, `specialist_withdrawn`, `specialist_missing`,
+  `permission_mode_refused`, `folder_not_allowed`, `outside_scope`, `platform`,
+  `download_altered`, `download_failed`, `tool_failed`. A run also ends with
+  `timeout`, `interrupted` (the node stopped) or `attack_failed`.
 
 ## Memory (since 1.2)
 

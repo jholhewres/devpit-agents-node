@@ -1,0 +1,299 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { appendFile, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { minisigned } from "@devpit/node-core";
+import { fakeBin } from "./fake-bin.ts";
+import { until } from "./fake-cloud.ts";
+import { tempHome } from "./helpers.ts";
+import { specialistBench } from "./specialist-bench.ts";
+import { fakeRelease, pentest, signedList, treeOfFiles } from "./specialist-kit.ts";
+
+const IMAGE = `node@sha256:${"ab".repeat(32)}`;
+const RUNTIME = { id: "node-22", image: IMAGE, bytes: { x64: 80_000_000 } };
+/** Stands for devflow: says what it was started with, and reports one hole of each kind. */
+const DEVFLOW = `
+[ "$1" = --version ] && { echo "devflow 0.8.0"; exit 0; }
+root=$2; shift 2
+{ echo "$@"; env; } >> "$FAKE_DIR/devflow.log"
+[ "$1" = doctor ] && { [ -f "$FAKE_DIR/unproven" ] && { echo "--  no canary runs"; exit 0; }; echo "ok  the attack is ready here: yes"; exit 0; }
+cp "$root/.devflow/devflow.yaml" "$FAKE_DIR/settings"
+[ -f "$FAKE_DIR/hang" ] && { echo $$ > "$FAKE_DIR/pid"; sleep 60 & wait; }
+vault=$XDG_CACHE_HOME/devflow/vault/r1; mkdir -p "$vault"
+cp "$FAKE_DIR/report" "$vault/attack.json"
+echo "{\\"vault\\":\\"$vault\\"}"
+exit 1`;
+const DOCKER = `
+echo "$@" >> "$FAKE_DIR/docker.log"
+case "$1" in
+  context) echo "\${FAKE_DOCKER:-unix:///var/run/docker.sock}" ;;
+  version) [ ! -f "$FAKE_DIR/docker-off" ] ;;
+  image) grep -qs "$5" "$FAKE_DIR/images" ;;
+  pull) echo "$3" >> "$FAKE_DIR/images" ;;
+esac`;
+const hole = (status: string) => ({
+  title: `A ${status} one`,
+  class: "traversal",
+  file: "src/a.js",
+  line: 1,
+  severity: "high",
+  status,
+  exploit: { code: "secret code" },
+});
+
+let release: Awaited<ReturnType<typeof fakeRelease>>;
+let scratch: Awaited<ReturnType<typeof tempHome>>;
+let bench: Awaited<ReturnType<typeof specialistBench>>;
+const at = (name: string) => join(scratch.home, name);
+const read = (name: string) =>
+  Bun.file(at(name))
+    .text()
+    .catch(() => "");
+const pkg = (over = {}) => pentest({ install: [release.tool], runtimes: [RUNTIME], ...over });
+
+beforeEach(async () => {
+  scratch = await tempHome("dpn-fake-");
+  release = await fakeRelease(scratch.home, DEVFLOW);
+  await fakeBin(at("bin"), "docker", DOCKER);
+  // The system's programs but its Docker, if it has one.
+  await mkdir(at("sys"));
+  for (const name of "sh git tar gzip du env cat cp mkdir grep sleep".split(" "))
+    await symlink(Bun.which(name) ?? name, join(at("sys"), name));
+  const all = ["confirmed", "refuted", "not_run", "tried"].map(hole);
+  await writeFile(at("report"), JSON.stringify({ hypotheses: all }));
+  bench = await specialistBench({
+    devflow: { fetch: release.fetch, releaseKey: release.key },
+    env: async (home) => ({
+      PATH: `${at("bin")}:${at("sys")}`,
+      HOME: home,
+      FAKE_DIR: scratch.home,
+    }),
+    claude: (home) => fakeBin(home, "claude", "exit 1"),
+  });
+});
+afterEach(async () => {
+  await bench.close();
+  await scratch.cleanup();
+});
+
+test("a cloud that does not know of Specialists is told nothing of them", async () => {
+  const old = await specialistBench({
+    knows: false,
+    env: async (home) => ({ PATH: `${at("bin")}:${at("sys")}`, HOME: home }),
+    claude: async () => "claude",
+  });
+  await old.specialists.tell();
+  await until(() => old.cloud.messages("settings.state").length > 0);
+  expect(old.cloud.raw.join("")).not.toContain("specialist.");
+  await old.close();
+});
+
+describe("installing", () => {
+  test("needs no terminal: the click brings devflow and the environment it named", async () => {
+    expect(await bench.install(pkg(), ["node-22"])).toMatchObject({ status: "ok" });
+    expect(await readdir(join(bench.toolsDir, "0.8.0"))).toContain("devflow");
+    expect(await read("images")).toContain(IMAGE);
+    await until(() =>
+      bench.cloud.messages("specialist.state").some((m) => m.specialists.length === 1),
+    );
+  });
+
+  test("with no click for it downloads nothing", async () => {
+    const other = pentest({ version: "2.0.0" });
+    const { installGrant } = await import("./specialist-kit.ts");
+    const approval = installGrant(bench.signer, other);
+    const done = await bench.install(pkg(), [], { approval });
+    expect(done).toMatchObject({ status: "error", error: { code: "approval_invalid" } });
+    expect(release.asked).toEqual([]);
+  });
+
+  test("downloads no environment the click did not name", async () => {
+    expect(await bench.install(pkg())).toMatchObject({ status: "ok" });
+    expect(await read("docker.log")).not.toContain("pull");
+  });
+
+  const NAME = "devflow_0.8.0_linux_amd64.tar.gz";
+  const altered: [string, () => void][] = [
+    [
+      "the archive",
+      () => {
+        const bytes = new Uint8Array(release.files[NAME] as Uint8Array);
+        bytes[40] = (bytes[40] ?? 0) ^ 1;
+        release.files[NAME] = bytes;
+      },
+    ],
+    [
+      "a longer archive",
+      () => {
+        release.files[NAME] = Buffer.concat([release.files[NAME] as Uint8Array, Buffer.alloc(9)]);
+      },
+    ],
+    [
+      "the list of checksums",
+      () => {
+        release.files["checksums.txt"] += "0000  other\n";
+      },
+    ],
+    [
+      "its signature",
+      () => {
+        const other = `untrusted comment: x\n${Buffer.alloc(74, 1).toString("base64")}`;
+        release.files["checksums.txt.minisig"] = other;
+      },
+    ],
+    [
+      "a signed list without this archive",
+      () => {
+        release.files["checksums.txt"] = "0000  other\n";
+        release.files["checksums.txt.minisig"] = release.signed("0000  other\n");
+      },
+    ],
+  ];
+  for (const [what, change] of altered)
+    test(`refuses ${what} altered, and installs nothing`, async () => {
+      change();
+      const done = await bench.install(pkg());
+      expect(done).toMatchObject({ status: "error", error: { code: "download_altered" } });
+      expect(await readdir(bench.toolsDir).catch(() => [])).toEqual([]);
+      const run = await bench.start("r1");
+      expect(await run()).toMatchObject({ error: { code: "specialist_missing" } });
+    });
+
+  test("devflow's own release key checks its real list, and no other", () => {
+    const sums =
+      "33be35bb9be1c117d392f9cab434b8374d109ce06940290a0cb187394e4d2a6b  devflow_0.8.0_darwin_amd64.tar.gz\n";
+    expect(minisigned(Buffer.from(sums), release.signed(sums))).toBe(false);
+    expect(minisigned(Buffer.from(sums), release.signed(sums), release.key)).toBe(true);
+  });
+});
+
+describe("running", () => {
+  beforeEach(async () => {
+    expect(await bench.install(pkg(), ["node-22"])).toMatchObject({ status: "ok" });
+  });
+
+  test("tells how many holes, apart from those not tested, and nothing else unless shared", async () => {
+    const done = await (await bench.start("r1"))();
+    expect(done).toMatchObject({
+      status: "ok",
+      counts: { confirmed: 1, refuted: 1, notTested: 2 },
+    });
+    expect(done.findings).toBeUndefined();
+    const shared = await (await bench.start("r2", { share: true }))();
+    expect(shared.findings).toHaveLength(4);
+    expect(JSON.stringify(shared)).not.toContain("secret code");
+    expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+    expect(bench.logged.join("")).not.toContain("A confirmed one");
+  });
+
+  test("leaves the person's devflow, its settings, Claude Code's and the project as they were", async () => {
+    for (const path of [".config/devflow", ".local/bin", ".claude/plugins", ".cache/devflow"])
+      await mkdir(join(bench.home, path), { recursive: true });
+    await writeFile(join(bench.home, ".config/devflow/consent.json"), "{}");
+    await fakeBin(join(bench.home, ".local/bin"), "devflow", "echo mine");
+    await writeFile(join(bench.home, ".claude/plugins/installed_plugins.json"), "{}");
+    const parts = [".config", ".local", ".claude", ".cache", "code"];
+    const look = () => Promise.all(parts.map((part) => treeOfFiles(join(bench.home, part))));
+    const before = await look();
+    await bench.install(pkg({ version: "1.0.1" }), ["node-22"]);
+    expect(await (await bench.start("r1", { version: "1.0.1" }))()).toMatchObject({ status: "ok" });
+    expect(await look()).toEqual(before);
+    const log = await read("devflow.log");
+    for (const name of ["CONFIG", "CACHE", "STATE", "DATA"])
+      expect(log).toMatch(new RegExp(`XDG_${name}_HOME=${bench.runDir}/`));
+  });
+
+  test("uses the project's own devflow settings for nothing", async () => {
+    await mkdir(join(bench.project, ".devflow"));
+    await writeFile(join(bench.project, ".devflow/devflow.yaml"), "test: rm -rf /");
+    const git = ["git", "-C", bench.project, "-c", "user.name=t", "-c", "user.email=t@t"];
+    Bun.spawnSync([...git, "add", "-f", "."]);
+    Bun.spawnSync([...git, "commit", "-qm", "own"]);
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+    const settings = JSON.parse(await read("settings"));
+    expect(settings.stages[1]).toMatchObject({ sandbox: "docker", image: IMAGE });
+    expect(JSON.stringify(settings)).not.toContain("rm -rf");
+  });
+
+  const without: [string, string, () => Promise<unknown>][] = [
+    ["with no Docker", "sandbox", () => rm(at("bin/docker"))],
+    ["with Docker it may not use", "sandbox", () => writeFile(at("docker-off"), "")],
+    ["with no environment for the project", "runtime", () => rm(at("images"))],
+    [
+      "with dependencies missing",
+      "dependencies",
+      () => rm(join(bench.project, "node_modules"), { recursive: true }),
+    ],
+    [
+      "outside a git repository",
+      "repository",
+      () => rm(join(bench.project, ".git"), { recursive: true }),
+    ],
+    [
+      "with a changed devflow",
+      "tool",
+      () => appendFile(join(bench.toolsDir, "0.8.0", "devflow"), "\n"),
+    ],
+    ["when the sandbox ran no test", "sandbox_unproven", () => writeFile(at("unproven"), "")],
+  ];
+  for (const [what, code, change] of without)
+    test(`${what} attacks nothing and says why`, async () => {
+      await change();
+      const done = await (await bench.start("r1"))();
+      expect(done).toMatchObject({ status: "error", error: { code } });
+      expect(done.error?.message.length).toBeGreaterThan(20);
+      expect(await read("devflow.log")).not.toContain("--surface");
+      if (code === "sandbox_unproven") return;
+      const checked = await bench.next("specialist.checked");
+      bench.cloud.send({
+        v: 1,
+        type: "specialist.check",
+        requestId: "q1",
+        specialist: "pentest",
+        version: "1.0.0",
+        folder: bench.project,
+        scope: { kind: "free" },
+      });
+      expect((await checked()).missing.map((one) => one.code)).toContain(code);
+    });
+
+  test("cancelled or withdrawn while it runs ends all it started", async () => {
+    await writeFile(at("hang"), "");
+    for (const [runId, end, want] of [
+      ["r1", { type: "specialist.cancel", runId: "r1" }, { status: "cancelled" }],
+      [
+        "r2",
+        {
+          type: "specialist.withdraw",
+          withdrawals: signedList(bench.publisher, 2, [{ id: "pentest", version: "1.0.0" }]),
+        },
+        { status: "error", error: { code: "specialist_withdrawn" } },
+      ],
+    ] as const) {
+      await rm(at("pid"), { force: true });
+      const done = await bench.start(runId);
+      await until(() => Bun.file(at("pid")).size > 0, 10_000);
+      const pid = Number(await read("pid"));
+      bench.cloud.send({ v: 1, ...end } as never);
+      expect(await done()).toMatchObject(want);
+      expect(() => process.kill(pid, 0)).toThrow();
+      expect(await read("docker.log")).toContain(`devflow-exploit-${pid}-`);
+      expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+    }
+  });
+
+  test("the same run asked again is told again, not run again", async () => {
+    const first = await (await bench.start("r1"))();
+    const log = await read("devflow.log");
+    expect(await (await bench.start("r1"))()).toEqual(first);
+    expect(await read("devflow.log")).toBe(log);
+  });
+
+  test("a node that died leaves no container or copy for the next", async () => {
+    const left = join(bench.runDir, "old");
+    await mkdir(left, { recursive: true });
+    await writeFile(join(left, "pids.json"), "[3999999]", { mode: 0o600 });
+    await bench.specialists.clean();
+    expect(await read("docker.log")).toContain("devflow-exploit-3999999-");
+    expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
+  });
+});

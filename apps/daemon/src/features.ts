@@ -13,6 +13,7 @@ import {
   ConnectionRelay,
   childEnv,
   cloudEndpoint,
+  Devflow,
   type DevpitNode,
   forwardThrough,
   freeNow,
@@ -31,13 +32,18 @@ import {
   Repositories,
   Resources,
   RunTools,
+  Sandboxes,
   SecretStore,
   Sessions,
   SettingSources,
+  SpecialistAdmission,
+  SpecialistStore,
+  Specialists,
   Summaries,
   Supervisor,
   scopedFolders,
   scopeWithin,
+  specialistPlatformOf,
   TerminalInputConsent,
   Terminals,
   Tmux,
@@ -49,7 +55,7 @@ import {
   turnOf,
   watchChanges,
 } from "@devpit/node-core";
-import { MEMORY_CLOUD, MEMORY_SUMMARIZE } from "@devpit/protocol";
+import { MEMORY_CLOUD, MEMORY_SUMMARIZE, SPECIALISTS } from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
@@ -380,6 +386,36 @@ export async function features(
     env: ctx.env,
   });
 
+  const specialistStore = new SpecialistStore(ctx.paths.specialists);
+  const platform = specialistPlatformOf();
+  const specialistsDir = join(ctx.paths.run, "specialists");
+  const specialists =
+    platform &&
+    new Specialists({
+      node,
+      store: specialistStore,
+      admission: new SpecialistAdmission({
+        store: specialistStore,
+        approvals,
+        allowList: node.allowList,
+        permissions: new PermissionPolicy(ctx.paths.permissions),
+      }),
+      devflow: new Devflow({ dir: join(ctx.paths.specialists, "tools", "devflow"), platform }),
+      sandboxes: new Sandboxes({ env: ctx.env }),
+      supervisor,
+      clock,
+      runDir: specialistsDir,
+      reportsDir: join(ctx.paths.specialists, "reports"),
+      claudeBin,
+      profiles,
+      env: ctx.env,
+      logger,
+    });
+  if (specialists) {
+    await specialists.clean();
+    node.announce(SPECIALISTS);
+  }
+
   node.announce("repo");
   const repositories = new Repositories({ node, env: ctx.env, logger });
 
@@ -473,7 +509,7 @@ export async function features(
     await terminals.closeAll();
     await sessions.detach();
     summaries.close();
-    await Promise.all([turns.stopAll(), nanobots.stopAll()]);
+    await Promise.all([turns.stopAll(), nanobots.stopAll(), specialists?.stopAll()]);
     clock.stop();
     mcp.stop();
   };
