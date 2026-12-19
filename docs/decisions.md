@@ -1739,3 +1739,11 @@ ADRs in `docs/adr/`. Newest last.
   is gone from the installer and from `update` (it was for a private
   repository): both take a release over https, or from a folder or address the
   operator names.
+
+- **2026-12-18 — A release carries the protocol as a package.**
+  `devpit-protocol.tgz` is `packages/protocol` packed by Bun, listed in
+  `SHA256SUMS` like the other files. The cloud depends on it by the release's
+  address and builds with no checkout of this repository beside it. A package
+  registry was left out: it needs an account and a token to publish, and the
+  releases are public already. 0.3.10 was published before this and got the file
+  afterwards, packed from its own tag, so its `SHA256SUMS` does not list it.

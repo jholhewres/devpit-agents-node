@@ -109,4 +109,27 @@ describe("release", () => {
     for (const url of ["http://example.com/r", "ftp://example.com/r", "file:///tmp/r"])
       expect(() => releaseSource(url)).toThrow("https");
   });
+
+  test("a release has the protocol as a package the cloud can pin", async () => {
+    const out = join(dir, "out");
+    const script = new URL("../scripts/release.ts", import.meta.url).pathname;
+    const made = Bun.spawnSync([process.execPath, script, "--targets", "linux-x64", "--out", out], {
+      stderr: "pipe",
+    });
+    expect(made.exitCode).toBe(0);
+    expect(await readdir(out)).toContain("devpit-protocol.tgz");
+    const sum = new Bun.CryptoHasher("sha256")
+      .update(await Bun.file(join(out, "devpit-protocol.tgz")).bytes())
+      .digest("hex");
+    expect(checksumOf(await Bun.file(join(out, "SHA256SUMS")).text(), "devpit-protocol.tgz")).toBe(
+      sum,
+    );
+    const packed = await new Bun.Archive(
+      await Bun.file(join(out, "devpit-protocol.tgz")).bytes(),
+    ).files();
+    expect([...packed.keys()]).toContain("package/src/index.ts");
+    expect([...packed.keys()].filter((f) => !/^package\/(package\.json|src\/)/.test(f))).toEqual(
+      [],
+    );
+  }, 120_000);
 });

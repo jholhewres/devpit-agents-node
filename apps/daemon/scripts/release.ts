@@ -1,5 +1,6 @@
 // Builds a release's files into dist/release: `bun run release [--targets linux-x64,linux-arm64] [--out DIR]`.
-// The binaries, VERSION, SHA256SUMS and the installers, as `devpit-node update` and install/node.sh read them.
+// The binaries, VERSION, SHA256SUMS and the installers, as `devpit-node update` and install/node.sh read them,
+// and the protocol as a package, for the cloud to pin by the release's address.
 import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -51,6 +52,19 @@ for (const [from, file] of [
   await chmod(join(out, file), 0o755);
   files.push(file);
 }
+const pack = Bun.spawnSync(
+  [
+    process.execPath,
+    "pm",
+    "pack",
+    "--ignore-scripts",
+    "--filename",
+    join(out, "devpit-protocol.tgz"),
+  ],
+  { cwd: join(root, "packages/protocol"), stdout: "inherit", stderr: "inherit" },
+);
+if (pack.exitCode !== 0) process.exit(pack.exitCode ?? 1);
+files.push("devpit-protocol.tgz");
 await writeFile(join(out, "VERSION"), `${values.version}\n`);
 files.push("VERSION");
 const sums: string[] = [];

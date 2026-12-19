@@ -431,6 +431,10 @@ Building needs [Bun](https://bun.sh) 1.4 or newer. A release is a `v*` tag:
 set the version in `apps/daemon/package.json`, add it to `CHANGELOG.md` and push
 the tag; CI builds and publishes the files.
 
+A release also has `devpit-protocol.tgz`, the wire contract (`packages/protocol`)
+as a package. The cloud pins one by the release's address, so a change to the
+protocol reaches it once a release carries it.
+
 The tmux tests need tmux installed. The server and load tests need Docker. With
 `DEVPIT_TEST_FROM=<folder>`, the files of a published release, the server test
 installs that version and updates it to this one. The end-to-end test builds the binary and
