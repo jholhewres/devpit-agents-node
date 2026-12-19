@@ -1,5 +1,7 @@
 import { type CliInfo, cliInfo, type TmuxInfo, tmuxInfo } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "./exec.ts";
+import { windowsClaude } from "./windows/claude.ts";
+import { windows } from "./windows/path.ts";
 
 export type DetectOptions = {
   env?: Record<string, string | undefined>;
@@ -14,6 +16,7 @@ const VERSION = /\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/;
 const firstLine = (text: string) => (text.split("\n", 1)[0] ?? "").slice(0, 200);
 
 function which(name: string, env: Record<string, string | undefined>): string | undefined {
+  if (windows) return name === "claude" ? windowsClaude(env) : undefined;
   return Bun.which(name, { PATH: env.PATH ?? "" }) ?? undefined;
 }
 
@@ -59,7 +62,9 @@ async function lookAtClaude(
   const run = options.exec ?? defaultExec;
   const path = options.claudeBin ?? which("claude", env);
   if (!path) return { info: { name: "claude", installed: false }, searchesWeb: false };
-  const info: CliInfo = { name: "claude", installed: true, path };
+  // Written as paths travel; Windows opens it all the same.
+  const shown = windows ? path.replaceAll("\\", "/") : path;
+  const info: CliInfo = { name: "claude", installed: true, path: shown };
   let searchesWeb = false;
   try {
     const version = await run([path, "--version"], { env, timeoutMs: 10_000 });
@@ -76,7 +81,9 @@ async function lookAtClaude(
   return { info: wireSafe(info), searchesWeb };
 }
 
+/** What sessions run in. On Windows the node brings it (`HostedPanes`), so it is always there. */
 export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo> {
+  if (windows) return { installed: true };
   const env = options.env ?? process.env;
   const run = options.exec ?? defaultExec;
   const path = which("tmux", env);

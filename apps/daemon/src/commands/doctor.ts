@@ -1,13 +1,22 @@
 import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
-import { cloudEndpoint, detect, exec, isAlive, readRuntimeState } from "@devpit/node-core";
+import {
+  cloudEndpoint,
+  detect,
+  exec,
+  GIT_MISSING,
+  gitBash,
+  isAlive,
+  readRuntimeState,
+} from "@devpit/node-core";
 import type { NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { logPath } from "../launchd.ts";
 import { readLocalState } from "../local.ts";
 import { VERSION } from "../version.ts";
+import { logPath as windowsLog } from "../windows-service.ts";
 import { commandFor, managerOf, serviceState } from "./service.ts";
 
 export type Check = {
@@ -43,7 +52,23 @@ function installCommand(ctx: CommandContext, name: string): string {
   return `install ${name} with your package manager`;
 }
 
+const windows = process.platform === "win32";
+
+/** What Windows has no equivalent of here, said wherever the checks are shown. */
+const ISOLATION: Check = {
+  name: "isolation",
+  ok: false,
+  detail: "commands run with your own account: native Windows does not isolate them",
+  required: false,
+};
+
 async function checkGit(ctx: CommandContext): Promise<Check> {
+  if (windows) {
+    const found = gitBash(ctx.env);
+    const ok = "path" in found;
+    const detail = ok ? found.path : "Git for Windows is not installed";
+    return { name: "git", id: "git", ok, detail, required: true, fix: GIT_MISSING };
+  }
   const path = Bun.which("git", { PATH: ctx.env.PATH ?? "" });
   const shown = path
     ? await exec([path, "--version"], { env: ctx.env, timeoutMs: 5000 }).catch(() => undefined)
@@ -67,7 +92,7 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
       {
         name: "service",
         ok: false,
-        detail: "a service is installed on Linux and macOS only",
+        detail: "a service is installed on Linux, macOS and Windows only",
         required: false,
         fix: `${self} run`,
       },
@@ -105,6 +130,24 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
       },
     ];
   }
+  if (manager === "windows")
+    return [
+      {
+        name: "service",
+        ok: state?.active === "active",
+        detail: state ? `${state.active}, restarted ${state.restarts} times` : "not installed",
+        required: state !== undefined,
+        fix: `${self} service install; its log: ${windowsLog(ctx.paths.home)}`,
+      },
+      {
+        name: "start at logon",
+        id: "boot",
+        ok: state?.atBoot === true,
+        detail: state?.atBoot ? "yes" : "no",
+        required: false,
+        fix: `${self} service install`,
+      },
+    ];
   if (!state) {
     const systemd = hasSystemd();
     return [
@@ -147,7 +190,11 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
 
 /** What the web shows of this computer besides its CLIs, tmux and folders. */
 export async function reportedChecks(ctx: CommandContext): Promise<NodeCheck[]> {
-  const checks = [await checkGit(ctx), ...(await checkService(ctx))];
+  const checks = [
+    await checkGit(ctx),
+    ...(await checkService(ctx)),
+    ...(windows ? [ISOLATION] : []),
+  ];
   return checks.map((c) => ({
     id: c.id ?? c.name,
     ok: c.ok,
@@ -203,9 +250,11 @@ export const doctorCommand: Command = async (_args, ctx) => {
       fix: "restart the node",
     },
     {
-      name: "tmux",
+      name: windows ? "terminal" : "tmux",
       ok: found.tmux.installed,
-      detail: found.tmux.installed
+      detail: windows
+        ? "the node's own"
+        : found.tmux.installed
         ? `tmux ${found.tmux.version ?? "(unknown version)"}`
         : "not found on PATH",
       required: true,
@@ -219,7 +268,9 @@ export const doctorCommand: Command = async (_args, ctx) => {
         ? `${claude.path} ${claude.version ?? ""}`.trim()
         : "not found on PATH",
       required: true,
-      fix: "curl -fsSL https://claude.ai/install.sh | bash",
+      fix: windows
+        ? "in PowerShell: irm https://claude.ai/install.ps1 | iex"
+        : "curl -fsSL https://claude.ai/install.sh | bash",
     },
     {
       name: "claude login",
@@ -257,6 +308,7 @@ export const doctorCommand: Command = async (_args, ctx) => {
       fix: `${self} folders auto`,
     },
     ...service,
+    ...(windows ? [ISOLATION] : []),
   ];
   if (credentials) {
     const { http } = cloudEndpoint(credentials.cloud);

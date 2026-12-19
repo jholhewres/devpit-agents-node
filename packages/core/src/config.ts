@@ -9,18 +9,24 @@ import type { NodeEnv } from "./paths.ts";
 export const DEFAULT_CLOUD_URL = "ws://127.0.0.1:8787/node";
 export const PRODUCTION_CLOUD_URL = "wss://agents.devpit.app/node";
 
+/** A full path, as this computer writes one. */
+const configFolder = z
+  .string()
+  .regex(/^(?:\/|[A-Za-z]:[\\/])/)
+  .max(4096);
+
 export const nodeConfig = z.object({
   cloud: z.string().optional(),
   name: z.string().min(1).max(64).optional(),
   mcpPort: z.number().int().min(0).max(65535).optional(),
   claude: z.string().optional(),
   /** The Claude Code profile agents run with (its CLAUDE_CONFIG_DIR): a folder's name, never read. */
-  claudeConfigDir: z.string().startsWith("/").max(4096).optional(),
+  claudeConfigDir: configFolder.optional(),
   /** Other Claude Code profiles agents may run with, by the operator's name for each. */
   claudeProfiles: z
     .record(
       cliProfileName.refine((name) => name !== DEFAULT_PROFILE),
-      z.string().startsWith("/").max(4096),
+      configFolder,
     )
     .optional(),
 });

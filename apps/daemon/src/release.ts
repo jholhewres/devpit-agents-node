@@ -93,7 +93,7 @@ export function releaseSource(from?: string): Source {
 }
 
 export function assetName(os: string, arch: string): string {
-  return `devpit-node-${os}-${arch}`;
+  return `devpit-node-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
 }
 
 /** The checksum SHA256SUMS gives for a file. */
@@ -109,6 +109,17 @@ async function sha256(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest("hex");
+}
+
+/** Windows' antivirus holds a program that just ran for a moment. */
+async function renamed(from: string, to: string): Promise<void> {
+  for (let left = process.platform === "win32" ? 20 : 0; ; left--)
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      if (!left) throw error;
+      await Bun.sleep(250);
+    }
 }
 
 export type Release = { version: string; source: Source };
@@ -183,7 +194,7 @@ export async function stage(
       throw new Error(`The new binary does not run here as ${version}; nothing was installed.`);
     // The same version again (--force): what was there is replaced whole.
     await rm(to, { recursive: true, force: true });
-    await rename(folder, to);
+    await renamed(folder, to);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

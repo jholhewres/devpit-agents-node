@@ -90,7 +90,12 @@ export async function freeNow(folder?: string): Promise<Free> {
   const disk = folder ? await statfs(folder).catch(() => undefined) : undefined;
   return {
     ...(disk ? { diskBytes: disk.bavail * disk.bsize } : {}),
-    availableBytes: meminfo === undefined ? await darwinAvailable() : linuxAvailable(meminfo),
+    availableBytes:
+      meminfo !== undefined
+        ? linuxAvailable(meminfo)
+        : process.platform === "darwin"
+          ? await darwinAvailable()
+          : freemem(),
     load1: loadavg()[0] ?? 0,
   };
 }

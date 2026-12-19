@@ -43,12 +43,20 @@ export function takeEnvFlag(argv: string[]): { argv: string[]; env?: string } {
   return { argv };
 }
 
+/** Windows calls it `Path`, and a copy of the environment knows it by no other name. */
+function withPath(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(env).map(([key, value]) => [/^path$/i.test(key) ? "PATH" : key, value]),
+  );
+}
+
 export async function createContext(
   env: Record<string, string | undefined> = process.env,
   out: (line: string) => void = (line) => console.log(line),
   err: (line: string) => void = (line) => console.error(line),
   flag?: string,
 ): Promise<CommandContext> {
+  if (process.platform === "win32") env = withPath(env);
   const named = flag ?? (env.DEVPIT_AGENTS_ENV || "prod");
   const which = nodeEnv(named);
   if (!which) throw new Error(`Unknown environment: use --env ${NODE_ENVS.join(" or --env ")}`);

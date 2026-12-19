@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { exec } from "./exec.ts";
+import { windowsProcesses } from "./windows/kernel.ts";
 
 /** One process for as long as the computer runs: a pid used again has another start. */
 export type Root = {
@@ -21,6 +22,7 @@ export type Proc = Root & {
 export type ProcessTable = Map<number, Proc>;
 
 const linux = process.platform === "linux";
+const windows = process.platform === "win32";
 /** Linux counts processor time in hundredths of a second for every program. */
 const TICK_MS = 10;
 const PS = ["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,time=,lstart="];
@@ -72,6 +74,24 @@ function readProc(pid: number): Proc | undefined {
   }
 }
 
+/**
+ * Windows tells no group and no terminal session, and a process keeps the pid
+ * of a parent that ended, which another may have by now: one that started later.
+ */
+function windowsTable(): ProcessTable {
+  const all = windowsProcesses();
+  const started = new Map(all.map((p) => [p.pid, p.started]));
+  return tableOf(
+    all.map((p) => ({
+      pid: p.pid,
+      ppid: (started.get(p.ppid) ?? 0n) > p.started ? 0 : p.ppid,
+      pgrp: p.pid,
+      started: String(p.started),
+      cpuMs: p.cpuMs,
+    })),
+  );
+}
+
 const pids = (): number[] =>
   readdirSync("/proc")
     .filter((name) => /^\d+$/.test(name))
@@ -83,12 +103,13 @@ const pids = (): number[] =>
  */
 export function processes(): ProcessTable {
   if (linux) return tableOf(pids().map(readProc));
+  if (windows) return windowsTable();
   return tableOf(Bun.spawnSync(PS).stdout.toString().split("\n").map(parsePs));
 }
 
 /** The same table for what repeats: elsewhere than on Linux it starts a process, not waited for. */
 export async function lookProcesses(): Promise<ProcessTable> {
-  if (linux) return processes();
+  if (linux || windows) return processes();
   const ps = await exec(PS, { timeoutMs: 10_000 });
   return tableOf(ps.stdout.split("\n").map(parsePs));
 }
@@ -223,6 +244,8 @@ export async function endHeld(look: () => Promise<Proc[]>): Promise<Proc[]> {
 
 /** This start of the computer: pids and start times of another mean nothing now. */
 export function bootId(): string {
+  // There a process starts at a moment no other start of the computer has again.
+  if (windows) return "windows";
   try {
     if (linux) return readFileSync("/proc/sys/kernel/random/boot_id", "latin1").trim();
     return Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"])
@@ -263,7 +286,9 @@ export function nameOf(pid: number): string {
   try {
     const name = linux
       ? readFileSync(`/proc/${pid}/comm`, "utf8")
-      : Bun.spawnSync(["/bin/ps", "-o", "ucomm=", "-p", `${pid}`]).stdout.toString();
+      : windows
+        ? (windowsProcesses().find((p) => p.pid === pid)?.name ?? "")
+        : Bun.spawnSync(["/bin/ps", "-o", "ucomm=", "-p", `${pid}`]).stdout.toString();
     return name.replace(/[^\p{L}\p{N}\p{P}\p{S}]+/gu, " ").trim();
   } catch {
     return "";

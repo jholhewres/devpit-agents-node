@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { isAbsolute } from "node:path";
-import { exec as defaultExec, type Exec, type ExecResult } from "../exec.ts";
+import { rm } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { exec as defaultExec, type Exec, type ExecResult, shellQuote } from "../exec.ts";
 import { writePrivateFile } from "../files.ts";
 import { type Asker, Lane } from "../lane.ts";
+import { SESSION_DIR } from "./close.ts";
+import { type Launch, type Pane, PaneSilent, type Panes, type Snapshot } from "./panes.ts";
 
 const NAME = /^dp-[A-Za-z0-9_-]{1,128}$/;
 const CONF = ["set -g remain-on-exit on", "set -g history-limit 20000", ""].join("\n");
@@ -17,16 +20,6 @@ export function tmuxSocketFor(home: string): string {
   return `devpit-${createHash("sha256").update(home).digest("hex").slice(0, 8)}`;
 }
 
-/** What a session's pane runs, as tmux says. */
-export type Pane = {
-  /** Its process ended; tmux keeps the pane for its last screen. */
-  dead: boolean;
-  pid?: number;
-  status?: number;
-  /** When it last wrote anything, in ms, known to the second. */
-  wroteAt?: number;
-};
-
 const PANE = "#{pane_dead} #{pane_pid} #{window_activity} #{pane_dead_status}";
 
 function parsePane(text: string): Pane {
@@ -40,14 +33,6 @@ function parsePane(text: string): Pane {
   };
 }
 
-/** A pane as a terminal opened on it shows it. */
-export type Snapshot = {
-  /** Its scrollback, then every row of its screen, the blank ones too. */
-  lines: string[];
-  /** Where its cursor is: the column, and how many rows above the screen's last one. */
-  cursor: { column: number; up: number; hidden: boolean };
-};
-
 /** What tmux answers when there is no such session, or no server and so none at all. */
 const NONE = /can't find|no server running|error connecting to/i;
 
@@ -56,17 +41,13 @@ const answered = (result: ExecResult) =>
   !result.timedOut && (result.code === 0 || NONE.test(result.stderr));
 
 /** tmux did not answer. Asked to type, it still may once it wakes up, unless `untouched`. */
-export class TmuxSilent extends Error {
-  constructor(readonly untouched: boolean) {
-    super("tmux did not answer");
-  }
-}
+const silence = (untouched: boolean) => new PaneSilent(untouched, "tmux");
 
 /**
  * tmux on the node's own server (`-L`), always called with an argument list,
  * never a shell, and asked one thing at a time.
  */
-export class Tmux {
+export class Tmux implements Panes {
   /** Called when it stops answering and when it answers again. */
   onSilence: (silent: boolean) => void = () => {};
   private readonly lane = new Lane((silent) => this.onSilence(silent));
@@ -105,6 +86,39 @@ export class Tmux {
   private target(name: string, pane = true): string {
     if (!NAME.test(name)) throw new Error("invalid tmux session name");
     return pane ? `=${name}:0.0` : `=${name}`;
+  }
+
+  async launch({ name, cwd, env, command, dir, exitFile }: Launch): Promise<void> {
+    // Values never go on a command line, which other local accounts can read:
+    // a private file holds them, and the wrapper loads and removes it.
+    const envFile = join(dir, "env.sh");
+    await writePrivateFile(
+      envFile,
+      Object.entries(env)
+        .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+        .map(([k, v]) => `export ${k}=${shellQuote(v)}\n`)
+        .join(""),
+    );
+    // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
+    // `env -i` drops what the long-lived tmux server inherited: the CLI gets env.sh and the terminal type only.
+    // One that was opened before under this id left its own.
+    await rm(exitFile, { force: true });
+    const inner =
+      '. "$1" || exit 97; rm -f "$1"; shift; "$@"; code=$?; printf %s "$code" > "$0"; exit "$code"';
+    const wrapper = [
+      "sh",
+      "-c",
+      'exec env -i TERM="$TERM" "$@"',
+      "sh",
+      // From its start, so this shell is known as the session's too.
+      `${SESSION_DIR}=${dir}`,
+      "/bin/sh",
+      "-c",
+      inner,
+      exitFile,
+      envFile,
+    ];
+    await this.newSession({ name, cwd, env: {}, command: [...wrapper, ...command] });
   }
 
   async newSession(input: {
@@ -231,7 +245,7 @@ export class Tmux {
     const buffer = `${name}-in`;
     const loaded = await this.tmux("type", ["load-buffer", "-b", buffer, "-"], text);
     // The text goes with its sender: a tmux that wakes up later has nothing to paste.
-    if (loaded.timedOut) throw new TmuxSilent(true);
+    if (loaded.timedOut) throw silence(true);
     if (loaded.code !== 0) throw new Error("tmux load-buffer failed");
     if (ready && !(await ready())) return false;
     // -r keeps each LF: tmux would turn it into CR, an Enter that submits the line on its
@@ -246,7 +260,7 @@ export class Tmux {
       "-t",
       this.target(name),
     ]);
-    if (result.timedOut) throw new TmuxSilent(false);
+    if (result.timedOut) throw silence(false);
     if (result.code !== 0) throw new Error("tmux paste-buffer failed");
     return true;
   }
@@ -263,7 +277,7 @@ export class Tmux {
 
   private async press(name: string, ...keys: string[]): Promise<void> {
     const result = await this.tmux("type", ["send-keys", "-t", this.target(name), ...keys]);
-    if (result.timedOut) throw new TmuxSilent(false);
+    if (result.timedOut) throw silence(false);
     if (result.code !== 0) throw new Error("tmux send-keys failed");
   }
 

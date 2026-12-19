@@ -129,10 +129,7 @@ export class DevpitNode {
 
   async start(): Promise<void> {
     await this.load();
-    this.detected = await (
-      this.options.detect ??
-      (() => defaultDetect(this.options.env ? { env: this.options.env } : {}))
-    )();
+    this.detected = await this.detect();
     this.unwatch = this.allowList.watch(
       (change) => {
         // Local log only: which folders agents gained or lost.
@@ -156,6 +153,27 @@ export class DevpitNode {
     this.connection.start();
     const every = (this.options.lookEverySec ?? 60) * 1000;
     this.lookTimer = setInterval(() => this.look(), every);
+  }
+
+  private detect(): Promise<Detected> {
+    const { detect, env } = this.options;
+    return detect ? detect() : defaultDetect(env ? { env } : {});
+  }
+
+  /** Looks for the CLIs again: one may have been installed, or logged in to, since. */
+  async lookAgain(): Promise<void> {
+    const before = this.detected;
+    const now = await this.detect();
+    if (Bun.deepEquals(now, before)) return;
+    this.detected = now;
+    const names = ({ clis }: Detected) => clis.filter((c) => c.installed).map((c) => c.name);
+    if (Bun.deepEquals(names(now), names(before))) {
+      if (this.connection.online) this.sendSettings();
+      return;
+    }
+    // Which CLIs there are is said as the node connects.
+    this.connection.stop();
+    this.connection.start();
   }
 
   async stop(): Promise<void> {

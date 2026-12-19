@@ -6,8 +6,8 @@ import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
 import { watchChanges } from "../watch.ts";
 import { typedKind } from "./keys.ts";
+import type { Panes, Snapshot } from "./panes.ts";
 import type { Sessions } from "./sessions.ts";
-import type { Snapshot, Tmux } from "./tmux.ts";
 
 /** Largest pane chunk sent in one terminal.output, in bytes (the wire allows more). */
 export const TERMINAL_CHUNK_BYTES = 16_384;
@@ -60,7 +60,7 @@ type Stream = {
 
 export type TerminalsOptions = {
   node: DevpitNode;
-  tmux: Tmux;
+  tmux: Panes;
   sessions: Sessions;
   dir: string;
   logger?: Logger;
