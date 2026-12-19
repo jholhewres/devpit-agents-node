@@ -243,6 +243,8 @@ async function handle(text) {
   if (switched) { mode = switched; await hook("UserPromptSubmit"); }
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
   if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
+  const failure = /please-fail (\\w+) (.*)/.exec(text);
+  if (failure) { await hook("StopFailure", { error: failure[1], last_assistant_message: failure[2] }); return; }
   if (text.includes("please-think")) { working = "alone"; boxed = true; return; }
   if (text.includes("please-rest")) { boxed = true; return; }
   if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }

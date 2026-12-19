@@ -1336,6 +1336,27 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(waiting.question).toContain("Allow Bash?");
   }, 40_000);
 
+  test("a turn the CLI's API ended while the node was down is told by the next one", async () => {
+    cloud.send(start());
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+    await sessions.detach();
+    const { postHook } = await import("../src/sessions/hook-client.ts");
+    const dir = join(root, "node", "sessions", "s1");
+    await postHook(
+      {
+        DEVPIT_SESSION_DIR: dir,
+        DEVPIT_NODE_SOCKET: "/none",
+        DEVPIT_SESSION_ID: "s1",
+        DEVPIT_SESSION_TOKEN: "t",
+      },
+      "StopFailure",
+      JSON.stringify({ error: "billing_error" }),
+    );
+    await restarted().restore();
+    const told = await cloud.waitFor("session.state", (m) => m.interrupted !== undefined);
+    expect(told).toMatchObject({ state: "idle", interrupted: { by: "cli", code: "usage_limit" } });
+  }, 40_000);
+
   test("a session whose folder leaves the allow-list is ended", async () => {
     cloud.send(start());
     await until(() => sessions.tmuxName("s1") !== undefined, 5000);

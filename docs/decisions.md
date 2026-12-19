@@ -1838,3 +1838,10 @@ ADRs in `docs/adr/`. Newest last.
   asks. So does a submodule whose name is no UTF-8, which would be passed over.
   Hooks that are links do not. Of 460 repositories here, five more ask, all of
   them with borrowed objects.
+
+- **2026-12-19 — A session says when the CLI itself stopped.** Claude Code fires
+  `StopFailure` in place of `Stop` when its API ends a turn (checked with 2.1.353
+  against a local API that only answers errors). The hook sends the node a code,
+  `usage_limit` or `api_error`, and none of what the API said. The CLI names an
+  account's limit and too many requests at once alike (`rate_limit`); only the
+  second is shown as `API Error`, and that is what tells them apart.

@@ -103,6 +103,7 @@ export type CloudMemoryBridge = {
 export type HookEvent =
   | "SessionStart"
   | "Stop"
+  | "StopFailure"
   | "Notification"
   | "UserPromptSubmit"
   | "PreToolUse"
@@ -110,6 +111,7 @@ export type HookEvent =
 export const HOOK_EVENTS: readonly HookEvent[] = [
   "SessionStart",
   "Stop",
+  "StopFailure",
   "Notification",
   "UserPromptSubmit",
   "PreToolUse",

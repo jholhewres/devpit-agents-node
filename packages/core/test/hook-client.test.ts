@@ -120,6 +120,25 @@ describe("a session's PermissionRequest hook", () => {
     expect(received).toHaveLength(3);
   });
 
+  test("a turn the CLI's API ended is told by a code, and by nothing the API said", async () => {
+    const told = async (error: unknown, said?: string, more = {}) => {
+      received = [];
+      const body = { error, last_assistant_message: said, ...more };
+      await postHook(env, "StopFailure", JSON.stringify(body));
+      return received[0]?.body;
+    };
+    const limit = { failed: "usage_limit" };
+    const api = { failed: "api_error" };
+    expect(await told("rate_limit", "You've hit your session limit · resets 3pm")).toEqual(limit);
+    expect(await told("billing_error", "Credit balance is too low")).toEqual(limit);
+    // Too many at once is not the account's limit.
+    expect(await told("rate_limit", "API Error: Request rejected (429)")).toEqual(api);
+    expect(await told("server_error", "API Error: 529 Overloaded")).toEqual(api);
+    expect(await told(7)).toEqual(api);
+    // A subagent's: the turn goes on.
+    expect(await told("server_error", "x", { agent_id: "a1" })).toBeUndefined();
+  });
+
   test("a request no node took is not kept for a later node: its dialog would be gone", async () => {
     server?.stop(true);
     await postHook(env, "PermissionRequest", request({ command: "ls" }));

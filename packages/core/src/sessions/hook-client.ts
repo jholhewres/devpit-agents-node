@@ -71,6 +71,11 @@ export async function postHook(
     // The mode the operator has the session in. A subagent runs in its own, which says nothing of it.
     if (typeof data.permission_mode === "string" && data.agent_id === undefined)
       body.permission_mode = data.permission_mode.slice(0, 64);
+    if (event === "StopFailure") {
+      // A subagent's: the turn goes on without it.
+      if (data.agent_id !== undefined) return;
+      body.failed = failureOf(data);
+    }
     if (event === "PermissionRequest") Object.assign(body, requestOf(data));
     // Idle at its prompt, it may still wait on work of its own that will wake it.
     if (event === "Stop") {
@@ -94,6 +99,17 @@ export async function postBarred(
 ): Promise<void> {
   const to = nodeOf(env);
   if (to) await post(to, "PreToolUse", barred, 1000);
+}
+
+/**
+ * Why Claude Code ended a turn by itself, as a code: what its API said stays here.
+ * It calls both the account's limit and too many requests at once `rate_limit`,
+ * and shows only the second as an API error.
+ */
+function failureOf(data: Record<string, unknown>): "usage_limit" | "api_error" {
+  if (data.error === "billing_error") return "usage_limit";
+  const said = String(data.last_assistant_message ?? "");
+  return data.error === "rate_limit" && !said.startsWith("API Error") ? "usage_limit" : "api_error";
 }
 
 type Node = { socket: string; id: string; token: string };
@@ -137,6 +153,7 @@ async function keepMissed(
     JSON.stringify({
       event,
       ...(message ? { message } : {}),
+      ...(body.failed ? { failed: body.failed } : {}),
       ...(body.background ? { background: body.background } : {}),
     }),
   ).catch(() => {});

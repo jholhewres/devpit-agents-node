@@ -796,7 +796,8 @@ export const sessionInterrupted = z.object({
   /**
    * What stopped it, as a code. Known today: `key` (a key or a tap in the
    * session's terminal), `refused` (a No to its permission prompt, given from
-   * the web or by an agent) and `unknown`. More may come.
+   * the web or by an agent), `usage_limit` and `api_error` (the CLI by itself: its
+   * account's limit, or its API did not answer) and `unknown`. More may come.
    */
   code: name(40),
 });

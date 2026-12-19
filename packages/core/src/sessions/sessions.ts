@@ -232,6 +232,7 @@ type Saved = z.infer<typeof savedState>;
 /** The session's state as the hook it last fired says, for one the node did not see. */
 const HOOK_STATE: Record<string, SessionStateKind> = {
   Stop: "idle",
+  StopFailure: "idle",
   Notification: "waiting",
   UserPromptSubmit: "busy",
 };
@@ -456,6 +457,13 @@ function stoppedBy(s: Live, at: number, local: number): Interrupted {
   if (near(local)) return { ...when, by: "operator", via: "computer", code: "key" };
   return { ...when, by: "unknown", code: "unknown" };
 }
+
+/** The CLI ended a turn by itself: its usage limit, or its API did not answer. */
+const failedAt = (at: number, failed: unknown): Interrupted => ({
+  at: new Date(at).toISOString(),
+  by: "cli",
+  code: failed === "usage_limit" ? "usage_limit" : "api_error",
+});
 
 /** The profile goes with project memory: only to a session the node bound to its project. */
 function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean {
@@ -1151,10 +1159,17 @@ export class Sessions {
   }
 
   /** The state the last hook no node took says, once: the file is removed. */
-  private async missedHook(
-    id: string,
-  ): Promise<{ state: SessionStateKind; question?: string; background: number } | undefined> {
+  private async missedHook(id: string): Promise<
+    | {
+        state: SessionStateKind;
+        question?: string;
+        background: number;
+        interrupted?: Interrupted;
+      }
+    | undefined
+  > {
     const path = join(this.options.sessionsDir, id, "hook-missed.json");
+    const at = (await stat(path).catch(() => undefined))?.mtimeMs ?? Date.now();
     const missed = await readJson(path).catch(() => undefined);
     if (missed === undefined) return undefined;
     await rm(path, { force: true }).catch(() => {});
@@ -1163,11 +1178,14 @@ export class Sessions {
         event: z.string(),
         message: z.string().max(4000).optional(),
         background: z.number().int().min(0).optional(),
+        failed: z.string().optional(),
       })
       .safeParse(missed);
     const state = hook.success ? HOOK_STATE[hook.data.event] : undefined;
     if (!state || !hook.success) return undefined;
     const background = hook.data.background ?? 0;
+    if (hook.data.event === "StopFailure")
+      return { state, background, interrupted: failedAt(at, hook.data.failed) };
     return state === "waiting" && hook.data.message
       ? { state, question: hook.data.message, background }
       : { state, background };
@@ -1364,10 +1382,12 @@ export class Sessions {
       // From `/`, never the repository: a runtime there could load the repository's files.
       const hook = `cd / && ${this.options.hookCommand.map(shellQuote).join(" ")}`;
       const hooks = Object.fromEntries(
-        (["SessionStart", "Stop", "Notification", "UserPromptSubmit"] as const).map((event) => [
-          event,
-          [{ hooks: [{ type: "command", command: `${hook} ${event}`, timeout: 10 }] }],
-        ]),
+        (["SessionStart", "Stop", "StopFailure", "Notification", "UserPromptSubmit"] as const).map(
+          (event) => [
+            event,
+            [{ hooks: [{ type: "command", command: `${hook} ${event}`, timeout: 10 }] }],
+          ],
+        ),
       );
       // The exact call behind each permission prompt: the screen only shows it, and a command can draw on it.
       Object.assign(hooks, {
@@ -1948,6 +1968,16 @@ export class Sessions {
           typeof body.background === "number" ? body.background : 0,
           "turn_end",
         );
+        return;
+      }
+      // Claude Code fires it in place of `Stop`.
+      case "StopFailure": {
+        s.interrupted = failedAt(Date.now(), body.failed);
+        this.log.info("the CLI ended a turn by itself", {
+          sessionId: s.start.sessionId,
+          code: s.interrupted.code,
+        });
+        await this.turnOver(s, 0, "cli_failed");
         return;
       }
     }

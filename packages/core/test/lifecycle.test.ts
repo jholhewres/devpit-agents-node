@@ -591,6 +591,23 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     expect(states().at(-1)).not.toHaveProperty("interrupted");
   }, 40_000);
 
+  test("it says when the CLI stopped by itself: its usage limit, or no answer from the model", async () => {
+    await open();
+    for (const [said, code] of [
+      ["rate_limit You've hit your session limit", "usage_limit"],
+      ["server_error API Error: 529 Overloaded, sekrit", "api_error"],
+    ] as const) {
+      send(`please-fail ${said}`);
+      await until(() => why() === `cli ${code}`, 5000);
+      expect(lastState()).toBe("idle");
+    }
+    expect(logged.join("\n")).toContain('why="cli_failed"');
+    expect(logged.join("\n")).not.toContain("sekrit");
+    send("hello");
+    await shows("GOT<<hello>>");
+    await until(() => lastState() === "idle" && why() === "", 5000);
+  }, 30_000);
+
   test("the log says what happened and why, and nothing that was typed or shown", async () => {
     await open();
     send("please-work on the sekrit plan");
