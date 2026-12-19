@@ -26,7 +26,12 @@ function asOther(script: string): string {
     $c = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\\$env:DPN_OTHER", $p)
     $a = '/d /c "(${script}) > ${out} 2>&1"'
     Start-Process cmd.exe -ArgumentList $a -Credential $c -WorkingDirectory C:\\ -Wait -WindowStyle Hidden`;
-  const ran = spawnSync("powershell.exe", ["-NoProfile", "-Command", run], { encoding: "utf8" });
+  const ran = spawnSync("powershell.exe", ["-NoProfile", "-Command", run], {
+    encoding: "utf8",
+    timeout: 20_000,
+    // That of the PowerShell the tests were started from is of another version.
+    env: { ...process.env, PSModulePath: "" },
+  });
   if (!existsSync(out)) throw new Error(`the other account did not run: ${ran.stderr}`);
   return readFileSync(out, "utf8");
 }

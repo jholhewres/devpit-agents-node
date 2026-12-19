@@ -1,6 +1,6 @@
 import { statSync, watch } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { absolutePath } from "@devpit/protocol";
 import { z } from "zod";
 import { isRoot, resolveOrWhy, tryCanonical, within } from "./canonical.ts";

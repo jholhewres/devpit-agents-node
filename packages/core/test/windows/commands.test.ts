@@ -6,6 +6,7 @@ import type { PermissionLevel } from "@devpit/protocol";
 import { mayRunPrograms } from "../../src/sessions/git-programs.ts";
 import { guard } from "../../src/sessions/guard.ts";
 import { mayOnWord } from "../../src/sessions/word.ts";
+import { programPath } from "../../src/windows/programs.ts";
 import { back, type Place, place, windows } from "./place.ts";
 
 const LEVELS: PermissionLevel[] = ["read-only", "ask", "default", "auto", "full"];
@@ -16,6 +17,9 @@ describe.skipIf(!windows)("commands, on Windows", () => {
     at = place();
   });
   afterAll(() => at.drop());
+  // By its full path: the repository has a `git.exe` of its own further on.
+  const git = (...args: string[]) =>
+    spawnSync(programPath("git") as string, args, { cwd: back(at.work) });
   const on = (level: PermissionLevel, tool: string, toolInput: Record<string, unknown>) =>
     guard({ level, folder: at.work, cwd: back(at.work), tool, toolInput });
 
@@ -97,7 +101,6 @@ describe.skipIf(!windows)("commands, on Windows", () => {
   });
 
   test("abuse case: a git.exe the repository brings never runs", () => {
-    const git = (...args: string[]) => spawnSync("git", args, { cwd: back(at.work) });
     git("init", "-q");
     expect(on("default", "Bash", { command: "git status" })).toBeUndefined();
     const ran = join(at.root, "ran.txt");
@@ -115,8 +118,8 @@ describe.skipIf(!windows)("commands, on Windows", () => {
   });
 
   test("a repository's own program is still asked about", () => {
-    spawnSync("git", ["config", "core.fsmonitor", "calc.exe"], { cwd: back(at.work) });
+    git("config", "core.fsmonitor", "calc.exe");
     expect(on("default", "Bash", { command: "git status" })?.decision).toBe("ask");
-    spawnSync("git", ["config", "--unset", "core.fsmonitor"], { cwd: back(at.work) });
+    git("config", "--unset", "core.fsmonitor");
   });
 });

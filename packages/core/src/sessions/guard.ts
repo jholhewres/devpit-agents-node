@@ -397,10 +397,10 @@ function globBase(pattern: string): string {
 
 /**
  * On Windows a drive may be named where a wildcard hides it (`{C:,x}/`), and a
- * `\\` before one is a separator to some and takes its meaning away for others.
+ * `\\` before a brace is a separator to some and takes its meaning away for others.
  */
 const leavesDrive = (pattern: string) =>
-  /^[\\/]|\\[*?[\]{}!,\\]|[{,]\s*\\|\.\.\\/.test(pattern) ||
+  /^[\\/]|\\[[\]{}!,\\]|[{,]\s*\\|\.\.\\/.test(pattern) ||
   pattern.replace(/^[A-Za-z]:(?=[\\/])/, "").includes(":");
 
 /**
