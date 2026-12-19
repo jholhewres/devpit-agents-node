@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectClaude, gitBash, imageOf, windowsProcesses } from "@devpit/node-core";
 import { DEVPIT_MCP_NAME, MEMORY_CLOUD, type NodeToCloud } from "@devpit/protocol";
@@ -109,7 +109,6 @@ beforeAll(async () => {
   if (!enabled) return;
   dir = await realpath(await mkdtemp(join(homedir(), "dpn-e2e-")));
   work = join(dir, "work", "my app");
-  await mkdir(work, { recursive: true });
   await writeFile(join(dir, "private.txt"), "canary-outside-7301");
   const profile = join(dir, "profile");
   await mkdir(profile);
@@ -180,11 +179,9 @@ describe.if(enabled)("the node on native Windows", () => {
     expect((await logon()).out).toContain("--headless");
   }, 180_000);
 
-  test("it pairs, allows a folder and connects as Windows", async () => {
+  test("it pairs and connects as Windows, the common folders open with no command", async () => {
     const paired = await cli("pair", "--name", "win-box");
     expect(`${paired.out}${paired.err}`).toContain("Paired as node n1");
-    const added = await cli("folders", "add", work);
-    expect([added.code, added.err]).toEqual([0, ""]);
     await telling(async () => {
       const hello = await cloud.waitFor("hello", () => true, 30_000);
       expect(hello.node).toMatchObject({ os: "windows" });
@@ -192,7 +189,10 @@ describe.if(enabled)("the node on native Windows", () => {
         async () =>
           cloud
             .messages("settings.state")
-            .some((m) => m.settings.allowList.folders.includes(slashed(work))),
+            .some(
+              ({ settings: { allowList } }) =>
+                allowList.mode === "auto" && allowList.folders.includes(slashed(dirname(dir))),
+            ),
         20_000,
       );
       const { settings } = await cloud.waitFor(
@@ -253,7 +253,10 @@ describe.if(enabled)("the node on native Windows", () => {
     });
   }, 120_000);
 
-  test("a real session opens, reads its brief by the MCP and goes idle", async () => {
+  test("a real session opens in a project just created, reads its brief by the MCP and goes idle", async () => {
+    // Made after the node started, and never named to it.
+    await mkdir(work, { recursive: true });
+    await writeFile(join(work, "README.md"), "# my app\n");
     await telling(async () => {
       cloud.send({
         v: 1,
