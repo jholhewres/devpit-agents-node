@@ -12,6 +12,57 @@
   page. A server's node is not updated by itself: devpit Agents shows when a
   version is out.
 
+## 0.3.15
+
+Update as soon as you can, above all if you open projects other people write to:
+until 0.3.14, a project's own settings could make a session send its requests,
+with your login, to an address the project chose.
+
+- A project's own Claude Code settings no longer change the account, the
+  address, the provider or the proxy a session uses. The session says which
+  names of which file were ignored. What you, or your company, set outside the
+  project goes on. If you want a project's own, accept it on this computer with
+  `devpit-node config set project-accounts.add FOLDER`, or in the local page
+  under Advanced; when those settings change, accept them again. It has no
+  effect on a login chosen by name.
+  - A project that sets a token or a key you set too opens no session until you
+    remove it there or accept it.
+  - One limit: a token or a key you set yourself is not copied by the node. If a
+    project writes its own while a session is open, that session may use it, at
+    your address, and says so at the next message.
+- If you let the Assistant approve what you say yes to in the chat
+  (`assistant-answers chat`), it can now do so in any session, yours and other
+  agents' too. In a session it did not start, it answers only what you told it
+  to in the chat after the prompt showed. What it may approve is the same:
+  pushes, pull requests, deploys, production, deletions, root and secrets are
+  always asked of you.
+- A long message no longer stays in a session's input when the computer is busy.
+- An answer to a permission prompt counts once the prompt closes. One that was
+  lost comes back with its command, instead of reading as answered.
+- What an agent keeps in memory after a NanoBot brought it something is never
+  marked as free of outside text, also in later messages of the conversation.
+- A git repository that borrows objects from another is asked about also on
+  disks that ignore case, as a project under `/mnt/c` in WSL2 or on a Mac.
+
+## 0.3.14
+
+- Agents can use other Claude Code logins of this computer, such as a work
+  account. Log in to each in a folder of its own and name it with
+  `devpit-node config set claude-profiles.add work=$HOME/.claude-work`, or in
+  the local page. devpit Agents is told the names and whether each is logged in,
+  never the folder or the account. Work that asks for a login this computer does
+  not have is refused, never run on another account, also when a usage limit is
+  reached. It needs devpit Agents to support it.
+- The local page has the look of devpit Agents, dark or light, in English or
+  Portuguese. It shows the computer's state first, with the settings and what
+  stays where on pages of their own.
+- Folders and addresses can be typed in the local page's lists. Before, only
+  pasting with the mouse worked.
+- A pairing that cannot reach devpit Agents says so, instead of reading as refused.
+- Messages of the protocol that no node ever used were removed.
+- Known issue: on a very busy computer, a long message may stay in a session's
+  input without being sent. Press Enter in its terminal to send it.
+
 ## 0.3.13
 
 - A session no longer stops to ask about a line of several plain reads, such as
