@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
+import { reportedChecks } from "../src/commands/doctor.ts";
 import { restartService, serviceFile, serviceState } from "../src/commands/service.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
 import { launchAgent, parseAgent, trimLog } from "../src/launchd.ts";
@@ -56,6 +57,28 @@ const context = (): Promise<CommandContext> =>
     () => {},
     () => {},
   );
+
+test("what a Mac is told to run is a Mac's: no apt-get, no systemctl, and the node where it is", async () => {
+  // Found here, and still not a Mac's.
+  await fakeBin(join(dir, "bin"), "apt-get", "exit 0");
+  env.PATH = join(dir, "bin");
+  const fixes = async () =>
+    Object.fromEntries((await reportedChecks(await context())).map((c) => [c.id, c.fix]));
+  expect(await fixes()).toEqual({
+    git: "brew install git",
+    service: "devpit-node service install",
+  });
+  await mkdir(join(dir, ".local/bin"), { recursive: true });
+  await writeFile(join(dir, ".local/bin/devpit-node"), "");
+  expect((await fixes()).service).toBe("~/.local/bin/devpit-node service install");
+  env.PATH = `${join(dir, "bin")}:/usr/bin:/bin`;
+  expect(cli("service", "install").code).toBe(0);
+  await rm(join(dir, "loaded"));
+  // The web parts the command from the log by these very words.
+  expect((await fixes()).service).toBe(
+    `~/.local/bin/devpit-node service install; its log: ${join(dir, "Library/Logs/devpit-node.log")}`,
+  );
+});
 
 test("on a Mac the service is a login agent of the account, started again whatever ends it", async () => {
   const r = cli("service", "install");
