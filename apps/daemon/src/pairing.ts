@@ -6,6 +6,7 @@ import {
   loadCredentials,
   nameOf,
   namesOf,
+  type PairFailure,
   type PairingCode,
   type PairResult,
   pair,
@@ -36,7 +37,8 @@ export type PairNode = {
 
 export type Paired =
   | (Extract<PairResult, { ok: true }> & { warning?: string })
-  | { ok: false; message: string };
+  /** `reason` is of the pairing itself; none when this computer refused to start one. */
+  | { ok: false; message: string; reason?: PairFailure };
 
 /** The sessions an unpair ended, those that may go on, and the processes that do. */
 type EndedSessions = { sessions: number; unsure: number; still?: string };
@@ -107,7 +109,7 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
     onCode: options.onCode,
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  if (!result.ok) return { ok: false, message: result.message };
+  if (!result.ok) return { ok: false, message: result.message, reason: result.reason };
   if (existing && existing.accountId !== result.credentials.accountId) await endSessions(ctx);
   // Pairing already succeeded: what fails from here on only warns.
   const warnings: string[] = [];

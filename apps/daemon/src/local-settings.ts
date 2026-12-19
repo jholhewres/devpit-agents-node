@@ -202,7 +202,7 @@ const CHANGES: Record<string, Change> = {
     // Claude Code runs the hooks this folder's settings name.
     if (value !== "default") {
       try {
-        if (!(await ownProfile(value))) return no(`${value} does not exist.`);
+        if (!(await ownProfile(value))) return no(`The folder does not exist: ${value}`);
       } catch (error) {
         return no((error as Error).message);
       }
@@ -221,7 +221,7 @@ const CHANGES: Record<string, Change> = {
     if (!isProfileName(name))
       return no("A name has letters, digits, dots and dashes, at most 64, and is not default.");
     try {
-      if (!(await ownProfile(dir))) return no(`${dir} does not exist.`);
+      if (!(await ownProfile(dir))) return no(`The folder does not exist: ${dir}`);
     } catch (error) {
       return no((error as Error).message);
     }

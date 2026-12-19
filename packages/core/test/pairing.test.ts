@@ -245,7 +245,7 @@ describe("bounds", () => {
     const endpoint = cloudEndpoint("ws://127.0.0.1:8787/node");
     const started = Date.now();
     const result = await pair({ ...options(endpoint, []), fetch: silent, requestTimeoutMs: 50 });
-    expect(result).toMatchObject({ ok: false, reason: "refused" });
+    expect(result).toMatchObject({ ok: false, reason: "unreachable" });
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

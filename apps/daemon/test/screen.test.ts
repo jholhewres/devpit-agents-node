@@ -583,6 +583,48 @@ describe("the local screen", () => {
       ).rejects.toThrow();
   }, 20_000);
 
+  test("the language and theme chosen on the page are there at its next start, and begin as the web's", async () => {
+    const first = await open();
+    const html = async (base: string) => (await fetch(base)).text();
+    expect(await html(first.base)).toContain('<html lang="en" data-theme="dark">');
+    const choose = async (look: unknown) => (await first.call("/api/look", look)).json();
+    expect(await choose({ lang: "pt-BR", theme: "light" })).toMatchObject({ ok: true });
+    for (const bad of [{ lang: "xx", theme: "dark" }, { lang: '"><script>', theme: "dark" }, {}])
+      expect(await choose(bad)).toMatchObject({ ok: false });
+    screen?.stop();
+    const second = await open();
+    expect(await html(second.base)).toContain('<html lang="pt-BR" data-theme="light">');
+    // A file it cannot read costs the choice, never the page.
+    await writeFile(join(home, "page.json"), "{", { mode: 0o600 });
+    expect(await html(second.base)).toContain('<html lang="en" data-theme="dark">');
+  });
+
+  test("the page brings all it is drawn with: nothing is asked of another address", async () => {
+    const { base } = await open();
+    const page = await fetch(base);
+    const html = await page.text();
+    const asked = [...html.matchAll(/(?:src: ?|href: ?|src=|url\()"?(\/[a-z0-9-]+\.[a-z0-9]+)/g)];
+    const files = [...new Set(asked.map(([, path = ""]) => path))];
+    expect(files.sort()).toEqual(["/figure.webp", "/inter.woff2", "/mark.png"]);
+    for (const path of files) {
+      const file = await fetch(new URL(path, base));
+      expect(file.status).toBe(200);
+      expect((await file.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+    }
+    expect(html).not.toMatch(/(?:src|href)="https?:|@import|url\("?https?:/);
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("font-src 'self'; img-src 'self'; connect-src 'self'");
+    expect(csp).not.toContain("http");
+  });
+
+  test("a pairing that fails says which kind of failure it is, for the page's own words", async () => {
+    const { call, state } = await open();
+    await call("/api/pair", { cloud: "http://127.0.0.1:1" });
+    let shown = await state();
+    while (!shown.pairing?.error) shown = await state();
+    expect(shown.pairing).toMatchObject({ why: "unreachable" });
+  }, 20_000);
+
   test("it closes by itself when no page uses it", async () => {
     const { base } = await open({ idleMs: 200 });
     await screen?.closed;

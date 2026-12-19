@@ -1,244 +1,472 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
 <title>devpit node</title>
+<link rel="icon" href="/mark.png">
 <style nonce="__NONCE__">
+/* The tokens of devpit Agents' web (its apps/web/src/styles/tokens.css): the same values and names. */
 :root {
-  color-scheme: dark light;
-  --pane: light-dark(#fbfaf8, #1b1b1b);
+  color-scheme: dark;
+  --frame: light-dark(#ebe8e2, #0b0b0b);
+  --side: light-dark(#f5f3f0, #151515);
   --raised: light-dark(#ffffff, #232323);
-  --sunken: light-dark(#ebe9e4, #151515);
-  --line: light-dark(rgb(23 23 22 / 0.13), rgb(255 255 255 / 0.12));
+  --sunken: light-dark(#ebe9e4, #0f0f0f);
+  --glass-solid: light-dark(#fbfaf8, #262626);
+  --line: light-dark(rgb(23 23 22 / 0.08), rgb(255 255 255 / 0.07));
+  --line-2: light-dark(rgb(23 23 22 / 0.13), rgb(255 255 255 / 0.12));
   --line-strong: light-dark(#82827d, #71716c);
   --ink: light-dark(#151514, #e9e9e7);
+  --ink-2: light-dark(#2a2a28, #d6d6d2);
   --muted: light-dark(#50504c, #a8a8a3);
+  --faint: light-dark(#61615c, #94948e);
   --on-ink: light-dark(#fbfaf8, #151514);
   --accent: light-dark(#ac492a, #e2795b);
   --ok: light-dark(#1c7340, #62c987);
+  --warn: light-dark(#925600, #e0b36a);
   --danger: light-dark(#b42a20, #e2726a);
-  font: 15px/1.5 system-ui, sans-serif;
+  --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+  --warn-ink: color-mix(in srgb, var(--warn) 70%, var(--ink));
+  --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
+  --plate: light-dark(rgb(127 127 127 / 0.1), rgb(127 127 127 / 0.14));
+  --e1: 0 1px 2px light-dark(rgb(28 24 20 / 0.07), rgb(0 0 0 / 0.45)), 0 0 0 1px var(--line);
+  --e2: 0 2px 4px light-dark(rgb(28 24 20 / 0.05), rgb(0 0 0 / 0.3)),
+    0 10px 24px -10px light-dark(rgb(28 24 20 / 0.18), rgb(0 0 0 / 0.65)), 0 0 0 1px var(--line);
+  --e3: 0 4px 10px light-dark(rgb(28 24 20 / 0.06), rgb(0 0 0 / 0.35)),
+    0 22px 50px -14px light-dark(rgb(28 24 20 / 0.26), rgb(0 0 0 / 0.75)), 0 0 0 1px var(--line-2);
+  --top: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.05));
+  --focus-ring: 0 0 0 2px var(--side), 0 0 0 4px var(--line-strong);
+  --field-ring: 0 0 0 3px color-mix(in srgb, var(--ink) 12%, transparent);
+  --font: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --page-x: 24px;
+  --ease: cubic-bezier(0.25, 0.85, 0.3, 1);
 }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin: 0; background: var(--pane); color: var(--ink); }
-main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 32px; }
-header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-h1 { font-size: 20px; margin: 0; }
-h2 { font-size: 16px; margin: 0 0 4px; }
-h3 { font-size: 14px; margin: 16px 0 4px; }
-p { margin: 0; }
-.muted { color: var(--muted); font-size: 14px; }
-.badge { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--sunken); color: var(--muted); }
-.state::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: var(--line-strong); }
-.state.on::before { background: var(--ok); }
-section, #paired, #unpaired, #waiting { display: grid; gap: 12px; justify-items: start; }
-section > * { width: 100%; }
-#cloud-field { width: 100%; display: grid; gap: 4px; }
-.rows { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
-.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 12px 16px; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="system"] { color-scheme: light dark; }
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/inter.woff2") format("woff2");
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--frame); color: var(--ink); font: 15px/22px var(--font); font-feature-settings: "cv11", "ss01", "tnum"; -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 650; letter-spacing: -0.011em; }
+h1 { font-size: 24px; line-height: 32px; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+h2 { font-size: 15px; line-height: 20px; }
+h3 { font-size: 13px; line-height: 18px; }
+ul { list-style: none; }
+code { font-family: var(--mono); font-size: 0.92em; overflow-wrap: anywhere; }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+h1:focus, h2:focus { outline: none; box-shadow: none; }
+.sprite { display: none; }
+.icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.page { position: relative; display: grid; grid-template-rows: auto 1fr; min-height: 100%; padding: 12px var(--page-x) 64px; }
+.top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px 16px; min-height: 40px; }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.brand img { border-radius: 30%; }
+.tabs { display: flex; gap: 4px; grid-column: 2; }
+.prefs { display: flex; gap: 4px; grid-column: 3; justify-self: end; }
+main { display: grid; align-content: start; justify-items: center; gap: 16px; padding-top: 32px; }
+main > * { width: min(100%, 640px); }
+main[data-alone] { align-content: center; padding: 0 0 12px; }
+main[data-alone] > * { width: min(100%, 400px); }
+.head { display: grid; gap: 4px; margin-bottom: 8px; }
+.lead { color: var(--muted); }
+.hint { color: var(--muted); font-size: 13px; line-height: 18px; }
+
+.card { display: grid; gap: 16px; padding: 24px; border-radius: 18px; background: var(--side); box-shadow: var(--e1), var(--top); }
+.card.sign { justify-items: center; padding: 32px 24px 24px; box-shadow: var(--e3), var(--top); text-align: center; }
+.card.sign > .wide { width: 100%; }
+.figure { width: 96px; height: 96px; filter: drop-shadow(0 10px 24px color-mix(in srgb, var(--accent) 35%, transparent)); }
+.who { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.who .figure { width: 56px; height: 56px; flex: none; }
+.who > div { display: grid; gap: 4px; min-width: 0; }
+.name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.fine { color: var(--faint); font-size: 12px; line-height: 16px; text-align: center; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 14px; border: 0; border-radius: 999px; background: var(--raised); box-shadow: var(--e1), var(--top); color: var(--ink); font-size: 13px; font-weight: 600; line-height: 18px; text-decoration: none; cursor: pointer; }
+.btn:hover { box-shadow: var(--e2), var(--top); }
+.btn.big { min-height: 40px; padding: 4px 18px; font-size: 14px; }
+.btn.primary { background: linear-gradient(color-mix(in srgb, var(--ink) 82%, var(--side)), var(--ink)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--on-ink) 22%, transparent), 0 1px 2px rgb(0 0 0 / 0.18), 0 6px 14px -6px rgb(0 0 0 / 0.45); color: var(--on-ink); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; box-shadow: none; color: var(--muted); }
+.btn.ghost:hover { background: var(--plate); color: var(--ink); }
+.btn.ghost[aria-current] { background: var(--plate); color: var(--ink); }
+.btn.danger { background: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent), var(--top); color: var(--danger); }
+.btn.ghost.danger { box-shadow: none; }
+.btn:focus-visible { box-shadow: var(--focus-ring); }
+.btn[data-busy] { position: relative; color: transparent; cursor: progress; }
+.btn[data-busy]::after { position: absolute; inset: 0; width: 14px; height: 14px; margin: auto; border: 2px solid var(--on-ink); border-bottom-color: transparent; border-radius: 50%; content: ""; }
+.icon-btn { position: relative; display: inline-grid; flex: none; width: 40px; height: 40px; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.icon-btn .icon { width: 18px; height: 18px; }
+.icon-btn.small { width: 32px; height: 32px; }
+.icon-btn.small .icon { width: 16px; height: 16px; }
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--plate); color: var(--ink); }
+[data-tip]::after { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; width: max-content; max-width: 240px; padding: 4px 8px; border-radius: 12px; background: var(--ink); color: var(--on-ink); font-size: 12px; font-weight: 400; line-height: 16px; opacity: 0; pointer-events: none; content: attr(data-tip); }
+[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; }
+[data-tip][aria-expanded="true"]::after { opacity: 0; }
+
+.menu-anchor { position: relative; }
+.menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: grid; gap: 2px; min-width: 168px; padding: 4px; border-radius: 12px; background: var(--glass-solid); box-shadow: var(--e3); }
+.menu button { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 500; text-align: left; cursor: pointer; }
+.menu button .icon { color: var(--muted); }
+.menu button .icon:last-child { margin-left: auto; color: var(--ink); }
+.menu button:hover, .menu button:focus-visible { background: var(--plate); box-shadow: none; }
+
+.state { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 7px; border-radius: 999px; background: var(--plate); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.state::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
+.state[data-tone="ok"] { background: var(--ok-soft); color: color-mix(in srgb, var(--ok) 85%, var(--ink)); }
+.state[data-tone="warn"] { background: var(--warn-soft); color: var(--warn-ink); }
+.state[data-tone="bad"] { background: var(--danger-soft); color: var(--danger); }
+.chip { height: 20px; padding: 0 8px; border-radius: 999px; background: var(--plate); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 20px; }
+.alert { padding: 12px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; line-height: 18px; }
+.alert[data-tone="bad"] { background: var(--danger-soft); color: var(--danger); }
+
+.well { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 4px 4px 4px 14px; border-radius: 12px; background: var(--sunken); box-shadow: 0 0 0 1px var(--line); text-align: left; }
+.well code { font-size: 13px; }
+.well .code { flex: 1; font: 600 28px/48px var(--mono); letter-spacing: 0.06em; text-align: center; white-space: nowrap; }
+
+.rows { display: grid; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; padding: 16px 0; }
+.row:first-child { padding-top: 0; }
+.row:last-child { padding-bottom: 0; }
 .row + .row { border-top: 1px solid var(--line); }
-.row .wide { grid-column: 1 / -1; }
-.row label, .row .name { font-weight: 550; }
-code, .code { font-family: ui-monospace, monospace; }
-code { font-size: 13px; overflow-wrap: anywhere; }
-.code { font-size: 36px; letter-spacing: 0.08em; font-weight: 600; }
-button, select, input[type="text"], input[type="number"] { font: inherit; min-height: 36px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); padding: 4px 12px; }
-input[type="text"] { width: 100%; min-width: 0; }
-input[type="number"] { width: 96px; }
-button { cursor: pointer; }
-button.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
-button.danger { color: var(--danger); border-color: var(--danger); }
-button:disabled { opacity: 0.5; cursor: default; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); }
-a { color: var(--accent); }
-.add { display: flex; gap: 8px; }
-ul { list-style: none; margin: 0; padding: 0; }
-li.item { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 4px 0; }
-.now { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-.now dt { color: var(--muted); }
-.now dd { margin: 0; font-variant-numeric: tabular-nums; }
-.now dd.bad { color: var(--danger); }
-.places { display: grid; gap: 8px; }
-.places ul { list-style: disc; padding-left: 20px; }
-.said { min-height: 24px; }
-.said.bad { color: var(--danger); }
-.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row > .words { display: grid; gap: 2px; }
+.row .title { font-size: 14px; font-weight: 600; line-height: 20px; }
+.row > .wide { grid-column: 1 / -1; display: grid; gap: 8px; }
+.wrong { color: var(--danger); font-size: 13px; line-height: 18px; }
+.value { color: var(--ink-2); }
+.value[data-tone="warn"] { color: var(--warn-ink); }
+
+.input, .select { height: 40px; border: 0; border-radius: 12px; background-color: var(--raised); box-shadow: 0 0 0 1px var(--line-2); font-size: 14px; }
+.input { width: 100%; min-width: 0; padding: 0 14px; }
+.input.number { width: 88px; }
+.input::placeholder { color: var(--faint); }
+.input:hover, .select:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+.input:focus, .select:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--line-strong), var(--field-ring); }
+.input[aria-invalid="true"] { box-shadow: 0 0 0 1px var(--danger); }
+.select-box { position: relative; display: grid; }
+.select { width: 100%; max-width: 300px; padding: 0 40px 0 14px; appearance: none; text-overflow: ellipsis; cursor: pointer; }
+.select-box .icon { position: absolute; top: 12px; right: 12px; color: var(--muted); pointer-events: none; }
+.select option { background: var(--glass-solid); color: var(--ink); }
+.switch { position: relative; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 999px; background: var(--line-strong); appearance: none; cursor: pointer; }
+.switch::after { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: light-dark(#ffffff, #232323); content: ""; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(16px); }
+.add { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.items { display: grid; gap: 4px; }
+.items li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 4px 4px 4px 14px; border-radius: 12px; background: var(--sunken); }
+.items li > span { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 0; }
+.items .icon { color: var(--muted); }
+
+details.fold { border-radius: 18px; background: var(--side); box-shadow: var(--e1), var(--top); }
+details.fold > summary { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-radius: 18px; list-style: none; cursor: pointer; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary > span { display: grid; flex: 1; gap: 2px; }
+details.fold > summary .icon { color: var(--muted); }
+details.fold[open] > summary .icon { transform: rotate(180deg); }
+details.fold > .in { display: grid; gap: 32px; padding: 8px 24px 24px; }
+.in section { display: grid; gap: 12px; }
+.in section > h2 { color: var(--muted); font-size: 13px; line-height: 18px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 24px; font-size: 13px; line-height: 18px; }
+.facts dt { color: var(--muted); }
+.plain summary { width: fit-content; margin: 0 auto; padding: 2px 8px; border-radius: 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.plain p { margin-top: 8px; overflow-wrap: anywhere; }
+.where { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.list { display: grid; gap: 8px; font-size: 14px; line-height: 20px; }
+.list li { display: grid; grid-template-columns: 6px minmax(0, 1fr); gap: 12px; }
+.list li::before { width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--line-strong); content: ""; }
+.list[data-tone="ok"] li::before { background: var(--ok); }
+.titled { display: flex; align-items: center; gap: 8px; }
+.titled .icon { color: var(--muted); }
+.titled[data-tone="ok"] .icon { color: var(--ok); }
+
+#toast { position: fixed; bottom: 24px; left: 50%; z-index: 70; max-width: min(480px, calc(100vw - 32px)); padding: 8px 16px; border-radius: 20px; background: var(--ink); box-shadow: var(--e3); color: var(--on-ink); font-size: 13px; line-height: 18px; text-align: center; transform: translateX(-50%); }
+#toast:empty { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .icon-btn, .input, .select { transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 160ms var(--ease); }
+  .switch, .switch::after { transition: background-color 120ms var(--ease), transform 200ms cubic-bezier(0.3, 1.3, 0.6, 1); }
+  [data-tip]::after { transition: opacity 120ms var(--ease); }
+  .btn[data-busy]::after { animation: spin 0.8s linear infinite; }
+  #toast, .menu { animation: rise 160ms var(--ease); }
+}
+@keyframes spin { to { rotate: 360deg; } }
+@keyframes rise { from { opacity: 0; translate: 0 6px; } }
+@media (max-width: 640px) {
+  :root { --page-x: 16px; }
+  .top { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .brand { flex-wrap: wrap; gap: 4px 8px; }
+  .prefs { grid-column: 2; grid-row: 1; }
+  .tabs { grid-column: 1 / -1; grid-row: 2; min-width: 0; margin: 0 -4px; padding: 4px; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  .tabs .btn { flex: none; padding-inline: 9px; font-size: 13px; }
+  main { padding-top: 16px; }
+  .card { padding: 20px 16px; }
+  .card.sign { padding: 28px 20px 20px; }
+  details.fold > summary { padding: 16px; }
+  details.fold > .in { padding: 8px 16px 20px; }
+  .row:has(.select) { grid-template-columns: minmax(0, 1fr); }
+  .select { max-width: none; }
+  .where { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .facts dd { margin-bottom: 8px; }
+}
+/* A finger needs 44. */
+@media (pointer: coarse) {
+  .btn, .icon-btn, .icon-btn.small, .menu button { min-width: 44px; min-height: 44px; }
+}
 </style>
 </head>
 <body>
-<main id="app" hidden>
-  <header>
-    <h1>devpit node</h1>
-    <span class="badge" id="env"></span>
-    <span class="muted" id="version"></span>
-  </header>
-  <p class="said" id="said" role="status" aria-live="polite"></p>
-
-  <section id="pairing" aria-labelledby="h-pairing">
-    <h2 id="h-pairing" data-t="pairing">Pairing</h2>
-    <div id="paired" hidden>
-      <p class="state" id="connection"></p>
-      <p class="muted"><span data-t="nodeId">Node</span> <code id="node-id"></code></p>
-      <p class="muted"><span data-t="cloud">Cloud</span> <code id="cloud"></code></p>
-      <div class="actions">
-        <button type="button" class="danger" id="unpair" data-t="unpair">Unpair this computer</button>
-        <span id="unpair-ask" hidden class="actions">
-          <span data-t="unpairAsk">Its sessions end, and its token and key are deleted.</span>
-          <button type="button" class="danger" id="unpair-yes" data-t="unpairYes">Unpair</button>
-          <button type="button" id="unpair-no" data-t="cancel">Cancel</button>
-        </span>
-      </div>
-    </div>
-    <div id="unpaired" hidden>
-      <p class="muted" data-t="unpairedLead">This computer is not paired yet. Pairing shows a short code to approve in devpit Agents, from any device.</p>
-      <p id="cloud-field" hidden><label for="cloud-url" data-t="cloudUrl">Address of the local devpit Agents</label>
-        <input type="text" id="cloud-url" value="http://127.0.0.1:8787" spellcheck="false"></p>
-      <button type="button" class="primary" id="pair" data-t="pair">Pair this computer</button>
-    </div>
-    <div id="waiting" hidden>
-      <p data-t="codeLead">Check this code in devpit Agents and approve it:</p>
-      <p class="code" id="code"></p>
-      <p id="link"></p>
-      <p class="muted" id="expires"></p>
-      <button type="button" id="pair-cancel" data-t="cancel">Cancel</button>
-    </div>
-  </section>
-
-  <section id="now" aria-labelledby="h-now" hidden>
-    <h2 id="h-now" data-t="now">This node now</h2>
-    <dl class="now" id="now-rows"></dl>
-  </section>
-
-  <section aria-labelledby="h-settings">
-    <div>
-      <h2 id="h-settings" data-t="settings">Settings of this node</h2>
-      <p class="muted" data-t="settingsLead">Only this computer changes these. The web shows what it needs and cannot change them.</p>
-    </div>
-    <div class="rows" id="settings"></div>
-  </section>
-
-  <section aria-labelledby="h-places">
-    <div>
-      <h2 id="h-places" data-t="places">Where things live</h2>
-      <p class="muted" data-t="placesLead">What never leaves this computer, and what devpit Agents keeps.</p>
-    </div>
-    <div class="places" id="places"></div>
-  </section>
-</main>
-<main id="shut" hidden><p data-t="shut">This page is closed. Run devpit-node screen again and open the new link.</p></main>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+  <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+  <symbol id="i-dark" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+  <symbol id="i-system" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 7h10v10M7 17 17 7"/></symbol>
+</svg>
+<div class="page">
+  <header class="top"><div class="brand" id="brand"></div><nav class="tabs" id="tabs"></nav><div class="prefs" id="prefs"></div></header>
+  <main id="app"></main>
+</div>
+<p id="live" class="unseen" role="status"></p>
+<p id="toast" role="status"></p>
 <script nonce="__NONCE__">
 "use strict";
-const EN = {
-  pairing: "Pairing", nodeId: "Node", cloud: "Cloud", unpair: "Unpair this computer",
-  unpairAsk: "Its sessions end, and its token and key are deleted.", unpairYes: "Unpair", cancel: "Cancel",
-  unpairedLead: "This computer is not paired yet. Pairing shows a short code to approve in devpit Agents, from any device.",
-  cloudUrl: "Address of the local devpit Agents", pair: "Pair this computer",
-  codeLead: "Check this code in devpit Agents and approve it:", expires: "Expires at",
-  now: "This node now", sessionsNow: "Sessions", waitingNow: "Waiting to start", costs: "The node itself", short: "Short of",
-  ofCore: "of a core", late: "ms late at most",
-  starting: "starting", busy: "working", idle: "idle", waiting: "waiting for you",
-  operator: "yours", agent: "agents'", schedule: "scheduled", background: "NanoBots",
-  pressure: { memory: "Memory: nothing new starts until some is free", load: "Processor: only what you ask for starts", tmux: "tmux does not answer: sessions cannot be read or typed in", disk: "Disk: full, so nothing new starts" },
-  settings: "Settings of this node", settingsLead: "Only this computer changes these. The web shows what it needs and cannot change them.",
-  places: "Where things live", placesLead: "What never leaves this computer, and what devpit Agents keeps.",
-  shut: "This page is closed. Run devpit-node screen again and open the new link.",
-  connected: "Connected", notConnected: "Not connected", notRunning: "Paired, but the node is not running",
-  saved: "Saved.", unpaired: "Unpaired.", notRevoked: "The token was not revoked in devpit Agents. Revoke this computer there too.",
-  stillRunning: "A node is still running with that pairing. Stop it: it can still open sessions.",
-  maybeOpen: "Some sessions may not have ended. Run “devpit-node unpair” here to end them and see why.",
-  add: "Add", remove: "Remove", none: "None", usual: "Claude Code's default",
-  folders: ["Allowed folders", "Agents open sessions only inside these.", "/home/you/project"],
-  "permissions.ceiling": ["Permission ceiling", "The most a session may do without asking. A request above it is refused."],
-  "permissions.default": ["Default permission", "For sessions that name no level."],
-  "assistant-answers": ["Assistant answers for you", "With your yes in the chat, this computer takes devpit Agents' word that you gave it: it cannot see your chat. Pushes, deploys, production, deletions and root always ask you.", { deny: "Nothing", reads: "Plain reads", chat: "Also what I approve in the chat" }],
-  "terminal-input": ["Typing from the web", "The web may type in live terminals."],
-  "claude-profile": ["Claude Code profile", "The folder of the Claude Code login agents use. Applies when the node starts again.", "/home/you/.claude-work"],
-  "claude-profiles": ["Named Claude Code profiles", "Other logins agents may run with, each with your name for it. The web sees the name, never the folder.", "work=/home/you/.claude-work"],
-  "setting-sources": ["Claude Code settings", "Which settings files sessions load.", { user: "Yours only", all: "Yours and the folder's" }],
-  "mcp.cli-servers": ["MCPs of your Claude Code", "Agents' MCP profiles may load the servers already in your Claude Code."],
-  "mcp.origins": ["MCP addresses", "Web MCP servers profiles may reach from this computer.", "https://mcp.example.com"],
-  "mcp.commands": ["MCP commands", "Programs MCP profiles may start here. Add one with devpit-node mcp allow."],
-  secrets: ["Secrets", "Names only. Set one with devpit-node secrets set."],
-  "limits.sessions": ["Sessions at once", "The most this computer runs, worked out from it. The web may choose less. Empty for the usual."],
-  "limits.turns": ["Agent turns at once", "As above. The rest wait their turn."],
-  "limits.extractions": ["Memory extractions at once", "As above."],
-  local: "Only on this computer", shown: "Set here, shown on the web", cloudKeeps: "Kept in devpit Agents", relayed: "Passes through while you watch",
-  cli_login: "Your Claude Code login. The node never reads it.", node_private_key: "This node's private key and token",
-  secretsPlace: "Values of secrets", mcp_commands: "MCP commands and addresses you allowed", project_files: "Your project files, except the parts listed under agents' activity",
-  cli_transcripts: "Claude Code's full transcripts", memory: "Agents' memory", node_choices: "The other settings on this page",
-  foldersPlace: "Allowed folders", terminal_input: "Whether the web may type in terminals", permission_choices: "Permission ceiling and default, and whether the Assistant answers for you", detected_tools: "What this computer has: versions, Claude Code login state and the service",
-  agents_tasks: "Agents, tasks and schedules", projects: "Projects: name, folder path and what a learn session found out about them", conversations: "Conversations with agents",
-  turn_activity: "Agents' activity: what they say, the tools they use, and the file and command text those return",
-  session_state: "Sessions: folder, state, messages, the prompt it waits on, and the last lines of the screen when it ends",
-  mcp_profiles: "MCP profiles, with secrets by name only", cli_servers: "Names of the MCP servers in your Claude Code, never what they run nor their credentials", node_name_limits: "This computer's name and limits", approvals: "Approval requests, who decided them and when, and the signed approvals", nanobots: "NanoBots: what they collect from your connections, their results and questions", connections: "Connected services (Gmail, GitHub), their keys, which agents may use them, and which tool each call used, never its content", node_token_hash: "A hash of this computer's token, its public key and the address it paired from",
-  live_terminal: "The live terminal", repository: "A repository's branch, latest commits and pull requests, when you open its project", session_screen: "A session's screen when asked for, except the last lines kept when it ends",
+const many = (n, one, more) => n + " " + (n === 1 ? one : more);
+const TEXTS = {
+  en: {
+    language: "Language", theme: "Theme", themes: { dark: "Dark", light: "Light", system: "Same as this computer" },
+    sections: "Sections", home: "This computer", settings: "Settings", places: "What stays where", dev: "Development",
+    connect: "Connect this computer",
+    connectLead: "Your agents work here, with the tools you already use. You approve a short code in devpit Agents, and this page asks for no password.",
+    connectNow: "Connect", newCode: "Get a new code", again: "Try again", cancel: "Cancel", cloudUrl: "Address of the local devpit Agents",
+    approve: "Approve this code", approveLead: "Open devpit Agents and check that it shows this same code.",
+    open: "Open devpit Agents", until: (time) => "Waiting for your approval. The code is good until " + time + ".",
+    copyCode: "Copy the code", copy: "Copy the command", copied: "Copied.", more: "See what happened",
+    failed: {
+      expired: ["The code expired", "Nobody approved it in time. Nothing changed on this computer."],
+      denied: ["The code was refused", "Someone refused it in devpit Agents. Nothing changed on this computer."],
+      unreachable: ["No connection", "This computer could not reach devpit Agents. Check its internet and try again."],
+      other: ["It did not work", "This computer could not be connected."],
+    },
+    status: {
+      online: ["Online", "Your agents can work on this computer."],
+      offline: ["Offline", "This computer cannot reach devpit Agents. It keeps trying by itself, and open sessions go on."],
+      revoked: ["Removed", "This computer was removed in devpit Agents. Disconnect it here to connect it again."],
+      outdated: ["Outdated", "devpit Agents no longer takes this version of the node. Update it in a terminal with devpit-node update."],
+      refused: ["Refused", "devpit Agents does not take this computer's pairing any more. Disconnect it here to connect it again."],
+      stopped: ["Stopped", "The node is not running, so your agents cannot use this computer. Start it in a terminal:"],
+    },
+    allows: "What your agents may do here", change: "Change",
+    foldersNow: ["Folders", (n) => (n ? many(n, "folder", "folders") : "None yet, so no session can open")],
+    typingNow: ["Typing from the web", "On", "Off"],
+    sessionsNow: ["Now", (n) => (n ? many(n, "session open", "sessions open") : "No session open")],
+    waitingNow: "Waiting to start",
+    starting: "starting", busy: "working", idle: "idle", waiting: "waiting for you",
+    operator: "yours", agent: "agents'", schedule: "scheduled", background: "NanoBots",
+    pressure: { memory: "This computer is short of memory. Nothing new starts until some is free.", load: "The processor is busy. Only what you ask for starts.", tmux: "tmux does not answer, so sessions cannot be read or typed in.", disk: "The disk is full. Nothing new starts until there is room." },
+    details: "Details", detailsLead: "Account, address, version and what the node itself uses",
+    account: "Account", nodeId: "Computer", cloud: "Address", version: "Version", costs: "The node itself",
+    cost: (mb, cpu, late) => mb + " MB, " + cpu + "% of a processor core, at most " + late + " ms late",
+    disconnect: "Disconnect this computer", disconnectAsk: "Its open sessions end, and its key is deleted from this computer. To use it again, you connect it again.", disconnectYes: "Disconnect",
+    gone: "Disconnected.", notRevoked: "devpit Agents was not told. Remove this computer there too.",
+    stillRunning: "A node still runs with the old connection. Stop it, because it can still open sessions.",
+    maybeOpen: "Some sessions may not have ended. Run devpit-node unpair in a terminal to end them and see why.",
+    settingsLead: "Only this computer changes these. devpit Agents shows some of them and cannot change any.",
+    permissions: "Permissions", advanced: "Advanced", advancedLead: "Claude Code, MCP servers, secrets and limits. Most people never change these.",
+    claude: "Claude Code", mcp: "MCP servers and secrets", limits: "Limits of this computer",
+    saved: "Saved.", notSaved: "Not saved.", add: "Add", remove: "Remove", none: "None",
+    levels: {
+      "read-only": ["Read only", "Reads and plans. Changes nothing."],
+      ask: ["Ask for everything", "Every edit and every command waits for you."],
+      default: ["Edits, asks for commands", "Edits files in its folder. Commands wait for you."],
+      auto: ["Automatic", "Claude Code decides what is safe to run without asking."],
+      full: ["Full access", "Runs anything without asking. Only for folders you can throw away."],
+    },
+    options: {
+      folders: ["Folders", "Agents open sessions only inside these folders.", "/home/you/project", "No folder yet. Agents cannot open a session until you add one."],
+      "permissions.default": ["Usual level", "How a session works when nobody chose a level for it."],
+      "permissions.ceiling": ["Highest level", "A session that asks for more than this is refused."],
+      "assistant-answers": ["Answers by the Assistant", "What the Assistant may answer for you when a session asks for permission.", { deny: ["Nothing", "Every request waits for you."], reads: ["Simple reads", "It may approve simple reads and say no. Everything else still waits for you."], chat: ["Also what you approve in the chat", "It may also approve an edit, a test or a commit you said yes to in the chat. This computer does not see your chat: it takes devpit Agents' word for it. Pushes, deploys, production, deletions and root always wait for you."] }],
+      "terminal-input": ["Typing from the web", "When on, you can type in this computer's open terminals from devpit Agents."],
+      "claude-profile": ["Claude Code folder", "Where the Claude Code your agents use keeps its login. Leave it empty for the usual folder. A change applies when the node starts again.", "/home/you/.claude-work"],
+      "claude-profiles": ["Other Claude Code logins", "Other accounts your agents may use, each with a name you choose. devpit Agents sees the name and whether it is logged in, never the folder.", "work=/home/you/.claude-work", "No other login. Your agents use the folder above."],
+      "setting-sources": ["Claude Code settings", "Which of its settings files Claude Code reads in a session.", { user: ["Only yours", "The files in your Claude Code folder."], all: ["Yours and the folder's", "Your files, and those of the folder the session opens in."] }],
+      "mcp.cli-servers": ["Your Claude Code's MCP servers", "When on, your agents' MCP profiles may use the servers already set up in your Claude Code."],
+      "mcp.origins": ["MCP servers on the web", "The addresses MCP profiles may reach from this computer.", "https://mcp.example.com", "No address yet."],
+      "mcp.commands": ["MCP programs", "The programs MCP profiles may start on this computer. To add one, run devpit-node mcp allow in a terminal.", "", "No program yet."],
+      secrets: ["Secrets", "Keys that MCP servers need. Only their names show here. To add one, run devpit-node secrets set in a terminal.", "", "No secret yet."],
+      "limits.sessions": ["Sessions at the same time", "The most sessions open on this computer. devpit Agents may choose fewer. Clear the field for the usual number."],
+      "limits.turns": ["Agents answering at the same time", "The most agents working on an answer. The others wait their turn. devpit Agents may choose fewer. Clear the field for the usual number."],
+      "limits.extractions": ["NanoBots at the same time", "The most NanoBots running on this computer. The others wait their turn. devpit Agents may choose fewer. Clear the field for the usual number."],
+    },
+    placesLead: "In short, then the full list.", seeDetails: "See details", seeDetailsLead: "Everything, item by item",
+    staysTitle: "Never leaves this computer",
+    stays: ["Your Claude Code login and this computer's key", "The values of your secrets", "Your project files, except the parts your agents read, write or quote as they work", "Claude Code's full transcripts"],
+    goesTitle: "Goes to devpit Agents",
+    goes: ["Your conversations, agents, tasks and projects, and your agents' memory", "What your agents do: what they say, the tools they use, and the text of files and commands those return", "Each session's folder, state, messages and last lines on screen", "Your connected services and their keys, NanoBots and approvals", "The live terminal, only while you watch it"],
+    lists: { local: "Only on this computer", shown: "Set here and shown on the web", cloud: "Kept in devpit Agents", relayed: "Passes through and is not kept" },
+    items: {
+      cli_login: "Your Claude Code login. The node never reads it.", node_private_key: "This computer's private key and token",
+      secrets: "The values of your secrets", mcp_commands: "The MCP programs and addresses you allowed", project_files: "Your project files, except the parts listed under your agents' activity",
+      cli_transcripts: "Claude Code's full transcripts", memory: "Your agents' memory", node_choices: "The other settings on this page, with its language and theme",
+      folders: "The folders agents may open", terminal_input: "Whether the web may type in terminals", permission_choices: "The usual and the highest level, and what the Assistant may answer", detected_tools: "What this computer has: versions, the names of your Claude Code logins and whether each is logged in, and the service",
+      agents_tasks: "Agents, tasks and schedules", projects: "Projects: name, folder path and what a learning session found out about them", conversations: "Conversations with your agents",
+      turn_activity: "Your agents' activity: what they say, the tools they use, and the text of files and commands those return",
+      session_state: "Sessions: folder, state, messages, the question they wait on, and the last lines of the screen when they end",
+      mcp_profiles: "MCP profiles, with secrets by name only", cli_servers: "The names of your Claude Code's MCP servers, never what they run nor their keys", node_name_limits: "This computer's name and limits", approvals: "Approval requests, who decided them and when, and the signed approvals", nanobots: "NanoBots: what they collect from your connections, their results and their questions", connections: "Connected services such as Gmail and GitHub, their keys, which agents may use them, and which tool each call used, never its content", node_token_hash: "A hash of this computer's token, its public key and the address it connected from",
+      live_terminal: "The live terminal", repository: "A repository's branch, latest commits and pull requests, when you open its project", session_screen: "A session's screen when someone asks for it, except the last lines kept when it ends",
+    },
+    shut: "This page is closed", shutLead: "To open it again, run this in a terminal:",
+    broken: "The settings cannot be read", brokenLead: "The node refuses one of its own files, so this page shows nothing until it is put right.",
+  },
+  "pt-BR": {
+    language: "Idioma", theme: "Tema", themes: { dark: "Escuro", light: "Claro", system: "Igual ao deste computador" },
+    sections: "Seções", home: "Este computador", settings: "Configurações", places: "O que fica onde", dev: "Desenvolvimento",
+    connect: "Conecte este computador",
+    connectLead: "Seus agentes trabalham aqui, com as ferramentas que você já usa. Você aprova um código curto no devpit Agents, e esta página não pede senha.",
+    connectNow: "Conectar", newCode: "Pedir um novo código", again: "Tentar de novo", cancel: "Cancelar", cloudUrl: "Endereço do devpit Agents local",
+    approve: "Aprove este código", approveLead: "Abra o devpit Agents e confira se ele mostra este mesmo código.",
+    open: "Abrir o devpit Agents", until: (time) => "Esperando a sua aprovação. O código vale até " + time + ".",
+    copyCode: "Copiar o código", copy: "Copiar o comando", copied: "Copiado.", more: "Ver o que aconteceu",
+    failed: {
+      expired: ["O código expirou", "Ninguém aprovou a tempo. Nada mudou neste computador."],
+      denied: ["O código foi recusado", "Alguém recusou no devpit Agents. Nada mudou neste computador."],
+      unreachable: ["Sem conexão", "Este computador não conseguiu falar com o devpit Agents. Confira a internet dele e tente de novo."],
+      other: ["Não deu certo", "Não foi possível conectar este computador."],
+    },
+    status: {
+      online: ["Online", "Seus agentes podem trabalhar neste computador."],
+      offline: ["Offline", "Este computador não consegue falar com o devpit Agents. Ele continua tentando sozinho, e as sessões abertas seguem."],
+      revoked: ["Removido", "Este computador foi removido no devpit Agents. Desconecte aqui para conectar de novo."],
+      outdated: ["Desatualizado", "O devpit Agents não aceita mais esta versão do nó. Atualize em um terminal com devpit-node update."],
+      refused: ["Recusado", "O devpit Agents não aceita mais o pareamento deste computador. Desconecte aqui para conectar de novo."],
+      stopped: ["Parado", "O nó não está rodando, então seus agentes não conseguem usar este computador. Inicie em um terminal:"],
+    },
+    allows: "O que seus agentes podem fazer aqui", change: "Alterar",
+    foldersNow: ["Pastas", (n) => (n ? many(n, "pasta", "pastas") : "Nenhuma ainda, então nenhuma sessão abre")],
+    typingNow: ["Digitação pela web", "Ligada", "Desligada"],
+    sessionsNow: ["Agora", (n) => (n ? many(n, "sessão aberta", "sessões abertas") : "Nenhuma sessão aberta")],
+    waitingNow: "Esperando a vez",
+    starting: "iniciando", busy: "trabalhando", idle: "sem tarefa", waiting: "esperando você",
+    operator: "seus", agent: "de agentes", schedule: "agendados", background: "NanoBots",
+    pressure: { memory: "Falta memória neste computador. Nada novo começa até liberar.", load: "O processador está ocupado. Só começa o que você pedir.", tmux: "O tmux não responde, então não dá para ler as sessões nem digitar nelas.", disk: "O disco está cheio. Nada novo começa até haver espaço." },
+    details: "Detalhes", detailsLead: "Conta, endereço, versão e o que o próprio nó consome",
+    account: "Conta", nodeId: "Computador", cloud: "Endereço", version: "Versão", costs: "O próprio nó",
+    cost: (mb, cpu, late) => mb + " MB, " + cpu + "% de um núcleo do processador, no máximo " + late + " ms de atraso",
+    disconnect: "Desconectar este computador", disconnectAsk: "As sessões abertas nele terminam e a chave dele é apagada daqui. Para usar de novo, você conecta outra vez.", disconnectYes: "Desconectar",
+    gone: "Desconectado.", notRevoked: "O devpit Agents não foi avisado. Remova este computador lá também.",
+    stillRunning: "Um nó ainda roda com a conexão antiga. Pare esse nó, porque ele ainda pode abrir sessões.",
+    maybeOpen: "Algumas sessões podem não ter terminado. Rode devpit-node unpair em um terminal para encerrar e ver o motivo.",
+    settingsLead: "Só este computador muda estas opções. O devpit Agents mostra algumas e não altera nenhuma.",
+    permissions: "Permissões", advanced: "Avançado", advancedLead: "Claude Code, servidores MCP, segredos e limites. Quase ninguém precisa mudar.",
+    claude: "Claude Code", mcp: "Servidores MCP e segredos", limits: "Limites deste computador",
+    saved: "Salvo.", notSaved: "Não foi salvo.", add: "Adicionar", remove: "Remover", none: "Nenhum",
+    levels: {
+      "read-only": ["Só leitura", "Lê e planeja. Não muda nada."],
+      ask: ["Perguntar tudo", "Toda edição e todo comando esperam por você."],
+      default: ["Edita, pergunta comandos", "Edita arquivos na pasta da sessão. Comandos esperam por você."],
+      auto: ["Automático", "O Claude Code decide o que é seguro rodar sem perguntar."],
+      full: ["Acesso total", "Roda qualquer coisa sem perguntar. Só para pastas descartáveis."],
+    },
+    options: {
+      folders: ["Pastas", "Os agentes só abrem sessões dentro destas pastas.", "/home/voce/projeto", "Nenhuma pasta ainda. Os agentes não abrem sessão até você adicionar uma."],
+      "permissions.default": ["Nível usual", "Como uma sessão trabalha quando ninguém escolheu um nível para ela."],
+      "permissions.ceiling": ["Nível máximo", "Uma sessão que pede mais do que isto é recusada."],
+      "assistant-answers": ["Respostas do Assistente", "O que o Assistente pode responder por você quando uma sessão pede permissão.", { deny: ["Nada", "Todo pedido espera por você."], reads: ["Leituras simples", "Ele pode aprovar leituras simples e dizer não. O resto continua esperando por você."], chat: ["Também o que você aprovar no chat", "Ele também pode aprovar uma edição, um teste ou um commit a que você disse sim no chat. Este computador não vê o seu chat: confia na palavra do devpit Agents. Push, deploy, produção, apagar e root sempre esperam por você."] }],
+      "terminal-input": ["Digitação pela web", "Ligada, você pode digitar nos terminais abertos deste computador pelo devpit Agents."],
+      "claude-profile": ["Pasta do Claude Code", "Onde o Claude Code que os agentes usam guarda o login. Deixe vazio para a pasta de sempre. A mudança vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
+      "claude-profiles": ["Outros logins do Claude Code", "Outras contas que os agentes podem usar, cada uma com um nome que você escolhe. O devpit Agents vê o nome e se há login, nunca a pasta.", "trabalho=/home/voce/.claude-trabalho", "Nenhum outro login. Os agentes usam a pasta acima."],
+      "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração o Claude Code lê em uma sessão.", { user: ["Só as suas", "Os arquivos da sua pasta do Claude Code."], all: ["As suas e as da pasta", "Os seus arquivos e os da pasta em que a sessão abre."] }],
+      "mcp.cli-servers": ["Servidores MCP do seu Claude Code", "Ligado, os perfis de MCP dos agentes podem usar os servidores que já estão no seu Claude Code."],
+      "mcp.origins": ["Servidores MCP na web", "Os endereços que os perfis de MCP podem acessar deste computador.", "https://mcp.exemplo.com", "Nenhum endereço ainda."],
+      "mcp.commands": ["Programas de MCP", "Os programas que os perfis de MCP podem iniciar neste computador. Para adicionar, rode devpit-node mcp allow em um terminal.", "", "Nenhum programa ainda."],
+      secrets: ["Segredos", "Chaves de que os servidores MCP precisam. Aqui aparecem só os nomes. Para adicionar, rode devpit-node secrets set em um terminal.", "", "Nenhum segredo ainda."],
+      "limits.sessions": ["Sessões ao mesmo tempo", "O máximo de sessões abertas neste computador. O devpit Agents pode escolher menos. Apague o número para voltar ao usual."],
+      "limits.turns": ["Agentes respondendo ao mesmo tempo", "O máximo de agentes trabalhando em uma resposta. Os outros esperam a vez. O devpit Agents pode escolher menos. Apague o número para voltar ao usual."],
+      "limits.extractions": ["NanoBots ao mesmo tempo", "O máximo de NanoBots rodando neste computador. Os outros esperam a vez. O devpit Agents pode escolher menos. Apague o número para voltar ao usual."],
+    },
+    placesLead: "Primeiro o resumo, depois a lista completa.", seeDetails: "Ver detalhes", seeDetailsLead: "Tudo, item por item",
+    staysTitle: "Nunca sai deste computador",
+    stays: ["O seu login do Claude Code e a chave deste computador", "Os valores dos seus segredos", "Os arquivos dos projetos, menos os trechos que os agentes leem, escrevem ou citam ao trabalhar", "As transcrições completas do Claude Code"],
+    goesTitle: "Vai para o devpit Agents",
+    goes: ["Suas conversas, agentes, tarefas e projetos, e a memória dos agentes", "O que os agentes fazem: o que dizem, as ferramentas que usam e o texto de arquivos e comandos que elas devolvem", "A pasta, o estado, as mensagens e as últimas linhas da tela de cada sessão", "Seus serviços conectados e as chaves deles, NanoBots e aprovações", "O terminal ao vivo, só enquanto você assiste"],
+    lists: { local: "Só neste computador", shown: "Definido aqui e mostrado na web", cloud: "Guardado no devpit Agents", relayed: "Só passa e não é guardado" },
+    items: {
+      cli_login: "O seu login do Claude Code. O nó nunca lê.", node_private_key: "A chave privada e o token deste computador",
+      secrets: "Os valores dos seus segredos", mcp_commands: "Os programas e endereços de MCP que você permitiu", project_files: "Os arquivos dos projetos, menos os trechos citados na atividade dos agentes",
+      cli_transcripts: "As transcrições completas do Claude Code", memory: "A memória dos agentes", node_choices: "As outras configurações desta página, com o idioma e o tema dela",
+      folders: "As pastas que os agentes podem abrir", terminal_input: "Se a web pode digitar nos terminais", permission_choices: "O nível usual e o máximo, e o que o Assistente pode responder", detected_tools: "O que este computador tem: versões, os nomes dos seus logins do Claude Code e se cada um está ativo, e o serviço",
+      agents_tasks: "Agentes, tarefas e agendamentos", projects: "Projetos: nome, caminho da pasta e o que uma sessão de aprendizado descobriu deles", conversations: "Conversas com os agentes",
+      turn_activity: "Atividade dos agentes: o que dizem, as ferramentas que usam e o texto de arquivos e comandos que elas devolvem",
+      session_state: "Sessões: pasta, estado, mensagens, a pergunta em que estão paradas e as últimas linhas da tela quando terminam",
+      mcp_profiles: "Perfis de MCP, com os segredos só pelo nome", cli_servers: "Os nomes dos servidores MCP do seu Claude Code, nunca o que eles executam nem as chaves", node_name_limits: "O nome e os limites deste computador", approvals: "Pedidos de aprovação, quem decidiu e quando, e as aprovações assinadas", nanobots: "NanoBots: o que eles coletam das suas conexões, os resultados e as perguntas", connections: "Serviços conectados, como Gmail e GitHub, as chaves deles, quais agentes podem usá-los e qual ferramenta cada chamada usou, nunca o conteúdo", node_token_hash: "Um hash do token deste computador, a chave pública dele e o endereço de onde foi conectado",
+      live_terminal: "O terminal ao vivo", repository: "O branch, os últimos commits e os pull requests de um repositório, quando você abre o projeto dele", session_screen: "A tela de uma sessão quando alguém pede, menos as últimas linhas guardadas quando ela termina",
+    },
+    shut: "Esta página foi encerrada", shutLead: "Para abrir de novo, rode isto em um terminal:",
+    broken: "Não dá para ler as configurações", brokenLead: "O nó recusa um dos próprios arquivos, então esta página não mostra nada até isso ser corrigido.",
+  },
 };
-const PT = {
-  pairing: "Pareamento", nodeId: "Nó", cloud: "Nuvem", unpair: "Desparear este computador",
-  unpairAsk: "As sessões dele terminam, e o token e a chave são apagados.", unpairYes: "Desparear", cancel: "Cancelar",
-  unpairedLead: "Este computador ainda não está pareado. O pareamento mostra um código curto para aprovar no devpit Agents, em qualquer aparelho.",
-  cloudUrl: "Endereço do devpit Agents local", pair: "Parear este computador",
-  codeLead: "Confira este código no devpit Agents e aprove:", expires: "Expira às",
-  now: "Este nó agora", sessionsNow: "Sessões", waitingNow: "Esperando a vez", costs: "O próprio nó", short: "Em falta",
-  ofCore: "de um núcleo", late: "ms de atraso no máximo",
-  starting: "iniciando", busy: "trabalhando", idle: "paradas", waiting: "esperando você",
-  operator: "seus", agent: "de agentes", schedule: "agendados", background: "NanoBots",
-  pressure: { memory: "Memória: nada novo começa até liberar", load: "Processador: só começa o que você pedir", tmux: "O tmux não responde: não dá para ler as sessões nem digitar nelas", disk: "Disco: cheio, então nada novo começa" },
-  settings: "Configurações deste nó", settingsLead: "Só este computador muda estas opções. A web mostra o que precisa e não as altera.",
-  places: "O que fica onde", placesLead: "O que nunca sai deste computador e o que o devpit Agents guarda.",
-  shut: "Esta página foi encerrada. Rode devpit-node screen de novo e abra o novo link.",
-  connected: "Conectado", notConnected: "Sem conexão", notRunning: "Pareado, mas o nó não está rodando",
-  saved: "Salvo.", unpaired: "Despareado.", notRevoked: "O token não foi revogado no devpit Agents. Revogue este computador lá também.",
-  stillRunning: "Um nó ainda roda com esse pareamento. Pare-o: ele ainda pode abrir sessões.",
-  maybeOpen: "Algumas sessões podem não ter terminado. Rode “devpit-node unpair” aqui para encerrá-las e ver por quê.",
-  add: "Adicionar", remove: "Remover", none: "Nenhum", usual: "Padrão do Claude Code",
-  folders: ["Pastas permitidas", "Os agentes só abrem sessões dentro delas.", "/home/voce/projeto"],
-  "permissions.ceiling": ["Teto de permissão", "O máximo que uma sessão pode fazer sem perguntar. Um pedido acima disso é recusado."],
-  "permissions.default": ["Permissão padrão", "Para sessões que não dizem o nível."],
-  "assistant-answers": ["Assistente responde por você", "Com o seu sim no chat, este computador confia na palavra do devpit Agents de que você autorizou: ele não vê o seu chat. Push, deploy, produção, apagar e root sempre perguntam a você.", { deny: "Nada", reads: "Leituras simples", chat: "Também o que eu autorizar no chat" }],
-  "terminal-input": ["Digitação pela web", "A web pode digitar nos terminais ao vivo."],
-  "claude-profile": ["Perfil do Claude Code", "A pasta do login do Claude Code que os agentes usam. Vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
-  "claude-profiles": ["Perfis do Claude Code com nome", "Outros logins que os agentes podem usar, cada um com o nome que você der. A web vê o nome, nunca a pasta.", "trabalho=/home/voce/.claude-trabalho"],
-  "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração as sessões carregam.", { user: "Só as suas", all: "As suas e as da pasta" }],
-  "mcp.cli-servers": ["MCPs do seu Claude Code", "Os perfis de MCP dos agentes podem carregar os servidores que já estão no seu Claude Code."],
-  "mcp.origins": ["Endereços de MCP", "Servidores MCP da web que os perfis podem acessar deste computador.", "https://mcp.exemplo.com"],
-  "mcp.commands": ["Comandos de MCP", "Programas que os perfis de MCP podem iniciar aqui. Adicione com devpit-node mcp allow."],
-  secrets: ["Segredos", "Só os nomes. Defina um com devpit-node secrets set."],
-  "limits.sessions": ["Sessões ao mesmo tempo", "O máximo que este computador roda, calculado a partir dele. A web pode escolher menos. Vazio para o padrão."],
-  "limits.turns": ["Turnos de agente ao mesmo tempo", "Como acima. Os demais esperam a vez."],
-  "limits.extractions": ["Extrações de memória ao mesmo tempo", "Como acima."],
-  local: "Só neste computador", shown: "Definido aqui, mostrado na web", cloudKeeps: "Guardado no devpit Agents", relayed: "Só passa enquanto você assiste",
-  cli_login: "Seu login do Claude Code. O nó nunca o lê.", node_private_key: "A chave privada e o token deste nó",
-  secretsPlace: "Os valores dos segredos", mcp_commands: "Os comandos e endereços de MCP que você permitiu", project_files: "Os arquivos dos projetos, menos os trechos citados na atividade dos agentes",
-  cli_transcripts: "As transcrições completas do Claude Code", memory: "A memória dos agentes", node_choices: "As outras configurações desta página",
-  foldersPlace: "Pastas permitidas", terminal_input: "Se a web pode digitar nos terminais", permission_choices: "Teto e padrão de permissão, e se o Assistente responde por você", detected_tools: "O que este computador tem: versões, se há login no Claude Code e o serviço",
-  agents_tasks: "Agentes, tarefas e agendamentos", projects: "Projetos: nome, caminho da pasta e o que uma sessão de aprendizado descobriu deles", conversations: "Conversas com os agentes",
-  turn_activity: "Atividade dos agentes: o que dizem, as ferramentas que usam e o texto de arquivos e comandos que elas devolvem",
-  session_state: "Sessões: pasta, estado, mensagens, a pergunta em que está parada e as últimas linhas da tela quando termina",
-  mcp_profiles: "Perfis de MCP, com os segredos só pelo nome", cli_servers: "Nomes dos servidores MCP do seu Claude Code, nunca o que eles executam nem as credenciais", node_name_limits: "Nome e limites deste computador", approvals: "Pedidos de aprovação, quem decidiu e quando, e as aprovações assinadas", nanobots: "NanoBots: o que eles coletam das suas conexões, os resultados e as perguntas", connections: "Serviços conectados (Gmail, GitHub), as chaves deles, que agentes podem usá-los e qual ferramenta cada chamada usou, nunca o conteúdo", node_token_hash: "Um hash do token deste computador, a chave pública dele e o endereço de onde foi pareado",
-  live_terminal: "O terminal ao vivo", repository: "O branch, os últimos commits e os pull requests de um repositório, quando você abre o projeto dele", session_screen: "A tela de uma sessão quando pedida, menos as últimas linhas guardadas quando ela termina",
-};
-const pt = (navigator.language || "").toLowerCase().startsWith("pt");
-const T = pt ? PT : EN;
-document.documentElement.lang = pt ? "pt-BR" : "en";
+/** What the node answers, by how it starts, in words of the page. Where `rest`, what follows is kept. */
+const SAID = [
+  { starts: "The folder does not exist: ", rest: true, en: "This folder does not exist: ", "pt-BR": "Esta pasta não existe: " },
+  { starts: "Not a folder: ", rest: true, en: "This is not a folder: ", "pt-BR": "Isto não é uma pasta: " },
+  { starts: "A folder is an absolute path.", en: "Write the whole path, starting with /.", "pt-BR": "Escreva o caminho inteiro, começando com /." },
+  { starts: "The filesystem root cannot be allowed.", en: "The whole disk cannot be added. Choose a folder in it.", "pt-BR": "O disco inteiro não pode ser adicionado. Escolha uma pasta dele." },
+  { starts: "The home folder itself cannot be allowed", en: "Your whole home folder cannot be added. Choose a folder in it.", "pt-BR": "A sua pasta pessoal inteira não pode ser adicionada. Escolha uma pasta dentro dela." },
+  { starts: "A folder holding the home folder cannot be allowed.", en: "This folder holds your home folder, so it cannot be added.", "pt-BR": "Esta pasta contém a sua pasta pessoal, então não pode ser adicionada." },
+  { starts: "A folder holding the node's own state cannot be allowed.", en: "This folder holds the node's own files, so it cannot be added.", "pt-BR": "Esta pasta contém os arquivos do próprio nó, então não pode ser adicionada." },
+  { starts: "A profile is an absolute folder, or default.", en: "Write the whole path, starting with /. Leave it empty for the usual folder.", "pt-BR": "Escreva o caminho inteiro, começando com /. Deixe vazio para a pasta de sempre." },
+  { starts: "A named profile is NAME=FOLDER", en: "Write a name, = and the whole path of its folder, like work=/home/you/.claude-work.", "pt-BR": "Escreva um nome, = e o caminho inteiro da pasta, como trabalho=/home/voce/.claude-trabalho." },
+  { starts: "A name has letters, digits", en: "Use letters, numbers, dots and dashes in the name, at most 64. It cannot be default.", "pt-BR": "Use letras, números, pontos e traços no nome, até 64. Ele não pode ser default." },
+  { starts: "That is the default profile already.", en: "Your agents already use this folder.", "pt-BR": "Os agentes já usam esta pasta." },
+  { starts: "A session that runs with it goes on", en: "A session that already uses it goes on until it ends.", "pt-BR": "Uma sessão que já usa este login segue até terminar." },
+  { starts: "Not an http(s) origin.", en: "Write an address that starts with http:// or https://.", "pt-BR": "Escreva um endereço que comece com http:// ou https://." },
+  { starts: "A limit is a whole number from 1 to ", en: "Write a whole number of at least 1. The highest is 64, and 8 for NanoBots.", "pt-BR": "Escreva um número inteiro a partir de 1. O maior é 64, e 8 para NanoBots." },
+  { starts: "The default cannot go past the ceiling.", en: "The usual level cannot be above the highest one.", "pt-BR": "O nível usual não pode passar do máximo." },
+  { starts: "The default is ", en: "The usual level came down with it.", "pt-BR": "O nível usual desceu junto." },
+  { starts: "More than the ", en: "It is more than this computer is thought to take.", "pt-BR": "É mais do que este computador costuma aguentar." },
+  { starts: "It applies when the node starts again.", en: "It applies when the node starts again, and agents begin new conversations there.", "pt-BR": "Vale quando o nó reiniciar, e os agentes começam conversas novas." },
+];
+
 const $ = (id) => document.getElementById(id);
-for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
+const root = document.documentElement;
+let look = { lang: root.lang, theme: root.dataset.theme };
+let T = TEXTS[look.lang];
+const said = (text) => {
+  const known = SAID.find(({ starts }) => text.startsWith(starts));
+  return known ? known[look.lang] + (known.rest ? text.slice(known.starts.length) : "") : text;
+};
 
 // The token comes after the #, which browsers send to no one; it leaves the address bar at once.
 // A link the node opened by itself carries a code instead, good for one exchange.
 const given = location.hash.slice(1);
 const code = given.startsWith("open.") ? given.slice("open.".length) : "";
 let token = (code ? "" : given) || sessionStorage.getItem("token") || "";
-history.replaceState(null, "", location.pathname);
+history.replaceState({ view: "home" }, "", location.pathname);
 async function enter() {
   if (code) token = (await api("/api/open", { code })).token;
   sessionStorage.setItem("token", token);
 }
-
 async function api(path, body) {
   const answer = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
@@ -248,172 +476,377 @@ async function api(path, body) {
   if (answer.status === 401 || answer.status === 403) throw new Error("shut");
   return answer.json();
 }
-function say(text, bad) {
-  $("said").textContent = text || "";
-  $("said").classList.toggle("bad", !!bad);
-}
-function el(tag, props, ...children) {
-  const made = Object.assign(document.createElement(tag), props);
-  made.append(...children);
+
+/** One element. Text only ever goes in as text. */
+function h(tag, props = {}, ...children) {
+  const made = document.createElement(tag);
+  const { value, ...rest } = props;
+  for (const [name, set] of Object.entries(rest)) {
+    if (set === undefined || set === false) continue;
+    if (name.startsWith("on")) made[name] = set;
+    else made.setAttribute(name, set === true ? "" : set);
+  }
+  made.append(...children.flat().filter((child) => child !== undefined && child !== false && child !== ""));
+  if (value !== undefined) made.value = value;
   return made;
 }
-async function act(path, body, done) {
-  try {
-    const r = await api(path, body);
-    if (r.ok === false) say(r.reason, true);
-    else say(done ? done(r) : [T.saved, r.note].filter(Boolean).join(" "));
-  } catch (error) {
-    return shut(error);
-  }
-  drawn = "";
-  await refresh();
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
 }
-const set = (key, value) => act("/api/settings", { key, value });
+const figure = () => h("img", { class: "figure", src: "/figure.webp", alt: "", width: 96, height: 96 });
+const heading = (text) => h("h1", { id: "title", tabindex: -1 }, text);
+const button = (id, kind, text, onclick) => h("button", { type: "button", id, class: "btn " + kind, onclick }, text);
+/** An address is a link only where it is one of the web, whatever the cloud answered. */
+const webLink = (uri) => (/^https?:\/\//.test(uri || "") ? uri : undefined);
 
-const LEVELS = ["read-only", "ask", "default", "auto", "full"];
-const FLAGS = ["terminal-input", "mcp.cli-servers"];
-const LISTS = { folders: true, "claude-profiles": true, "mcp.origins": true, "mcp.commands": false, secrets: null };
-const ORDER = ["folders", "permissions.ceiling", "permissions.default", "assistant-answers", "terminal-input",
-  "claude-profile", "claude-profiles", "setting-sources", "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets",
-  "limits.sessions", "limits.turns", "limits.extractions"];
-
-function pick(id, value, options, change) {
-  const select = el("select", { id }, ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
-  select.value = value;
-  select.onchange = () => change(select.value);
-  return select;
+let state;
+let view = "home";
+/** What of the page is open or asked, and why the last change was refused. */
+const opened = new Set();
+let asking = false;
+let connecting = false;
+let wrong;
+let closed = false;
+let toastTimer;
+function toast(...parts) {
+  $("toast").textContent = parts.filter(Boolean).join(" ");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").replaceChildren(), 6000);
 }
-function row(key, value) {
-  const [title, lead, extra] = T[key];
-  const id = "s-" + key;
-  const name = el("label", { textContent: title, htmlFor: id });
-  const note = el("p", { className: "muted wide", textContent: lead });
-  const made = el("div", { className: "row" }, name);
-  if (FLAGS.includes(key)) {
-    const box = el("input", { type: "checkbox", id, checked: value });
-    box.onchange = () => set(key, box.checked ? "allow" : "deny");
-    made.append(box, note);
-  } else if (key.startsWith("permissions.")) {
-    made.append(pick(id, value, LEVELS.map((l) => [l, l]), (v) => set(key, v)), note);
-  } else if (key === "setting-sources" || key === "assistant-answers") {
-    made.append(pick(id, value, Object.entries(extra), (v) => set(key, v)), note);
-  } else if (key.startsWith("limits.")) {
-    const max = key === "limits.extractions" ? 8 : 64;
-    const field = el("input", { type: "number", id, value, min: 1, max, step: 1 });
-    field.onchange = () => set(key, field.value.trim() || "default");
-    made.append(field, note);
-  } else if (key === "claude-profile") {
-    const field = el("input", { type: "text", id, value: value || "", placeholder: T.usual, spellcheck: false });
-    field.onchange = () => set(key, field.value.trim() || "default");
-    field.className = "wide";
-    made.append(note, field);
-  } else {
-    made.replaceChildren(el("span", { className: "name", textContent: title }), note);
-    const list = el("ul", { className: "wide" });
-    for (const item of value) {
-      const line = el("li", { className: "item" }, el("code", { textContent: item }));
-      if (LISTS[key] !== null) {
-        const gone = el("button", { textContent: T.remove });
-        gone.setAttribute("aria-label", T.remove + " " + item);
-        gone.onclick = () => set(key + ".remove", item);
-        line.append(gone);
-      }
-      list.append(line);
-    }
-    if (!value.length) list.append(el("li", { className: "muted", textContent: T.none }));
-    made.append(list);
-    if (LISTS[key]) {
-      const field = el("input", { type: "text", id, placeholder: extra, spellcheck: false });
-      field.setAttribute("aria-label", title);
-      const add = el("button", { textContent: T.add });
-      add.onclick = () => field.value.trim() && set(key + ".add", field.value.trim());
-      field.onkeydown = (e) => {
-        if (e.key === "Enter") add.click();
-      };
-      made.append(el("div", { className: "add wide" }, field, add));
-    }
-  }
+
+function copyable(text, label, className) {
+  const copy = h("button", { type: "button", id: "copy", class: "icon-btn small", "aria-label": label, "data-tip": label }, icon("copy"));
+  copy.onclick = () => navigator.clipboard.writeText(text).then(() => toast(T.copied), () => {});
+  return h("div", { class: "well wide" }, h("code", { class: className }, text), copy);
+}
+function fold(id, title, lead, ...inside) {
+  const made = h("details", { class: "fold", open: opened.has(id) },
+    h("summary", { id: "fold-" + id }, h("span", {}, h("h2", {}, title), h("p", { class: "hint" }, lead)), icon("down")),
+    h("div", { class: "in" }, ...inside));
+  made.ontoggle = () => (made.open ? opened.add(id) : opened.delete(id));
   return made;
 }
 
-const counts = (of) => Object.entries(of).filter(([, n]) => n).map(([what, n]) => n + " " + T[what]).join(", ");
-function drawNow({ running, sessions, runtime }) {
-  $("now").hidden = !running || !runtime;
-  if ($("now").hidden) return;
-  const number = (n, digits) => n.toLocaleString(document.documentElement.lang, { maximumFractionDigits: digits });
-  const waits = counts(runtime.queue);
-  const rows = [
-    [T.sessionsNow, sessions ? counts(runtime.sessionsByState) || String(sessions) : T.none],
-    ...(waits ? [[T.waitingNow, waits]] : []),
-    [T.costs, number(runtime.memoryBytes / 1048576, 0) + " MB, " + number(runtime.cpuPercent, 1) + "% " + T.ofCore + ", " + number(runtime.loopDelayMs.max, 0) + " " + T.late],
-    ...(runtime.pressure || []).map((what) => [T.short, T.pressure[what] || what, "bad"]),
+/** Where this computer is in being connected, in one word. */
+function phase(s) {
+  if (s.ok === false) return "broken";
+  if (s.paired) return "paired";
+  if (s.pairing?.code) return "code";
+  return s.pairing?.error ? "failed" : "unpaired";
+}
+function time(at) {
+  return new Date(at).toLocaleTimeString(look.lang, { hour: "2-digit", minute: "2-digit" });
+}
+const others = () => h("div", { class: "foot" }, button("go-settings", "ghost", T.settings, () => go("settings")), button("go-places", "ghost", T.places, () => go("places")));
+const about = (s) => h("p", { class: "fine" }, "devpit node " + s.version + (s.env === "dev" ? " · " + T.dev : ""));
+
+function connectCard(s) {
+  const { error, why } = s.pairing || {};
+  const known = T.failed[why];
+  const [title, lead] = error ? known || T.failed.other : [T.connect, T.connectLead];
+  const busy = connecting || (s.pairing !== undefined && !error);
+  const go = button("connect", "primary big wide", why === "expired" || why === "denied" ? T.newCode : error ? T.again : T.connectNow, connect);
+  if (busy) for (const name of ["data-busy", "disabled"]) go.setAttribute(name, "");
+  return [h("section", { class: "card sign" }, figure(), heading(title), h("p", { class: "lead" }, lead),
+    error && !known && h("p", { class: "alert wide", "data-tone": "bad" }, said(error)),
+    s.env === "dev" && h("div", { class: "wide row" }, h("label", { class: "title wide", for: "cloud-url" }, T.cloudUrl), h("input", { class: "input wide", type: "text", id: "cloud-url", value: cloudUrl, spellcheck: "false", oninput: (e) => { cloudUrl = e.target.value; } })),
+    go,
+    error && why === "unreachable" && h("details", { class: "plain wide" }, h("summary", {}, T.more), h("p", { class: "hint" }, error)),
+    others(), about(s))];
+}
+function codeCard(s) {
+  const { code, uri, expiresAt } = s.pairing;
+  const link = webLink(uri);
+  return [h("section", { class: "card sign" }, figure(), heading(T.approve), h("p", { class: "lead" }, T.approveLead),
+    copyable(code, T.copyCode, "code"),
+    link ? h("a", { id: "open", class: "btn primary big wide", href: link, target: "_blank", rel: "noreferrer" }, T.open, icon("out")) : h("p", { class: "hint" }, uri),
+    h("p", { class: "hint" }, T.until(time(expiresAt))),
+    button("cancel", "ghost", T.cancel, () => act("/api/pair/cancel", {})))];
+}
+function computerCards(s) {
+  const which = s.connected ? "online" : !s.running ? "stopped" : T.status[s.refused] ? s.refused : s.refused ? "refused" : "offline";
+  const [word, lead] = T.status[which];
+  const cloud = /^wss:\/\/([^/]+)/.exec(s.cloud || "");
+  const settings = s.settings;
+  const level = T.levels[settings["permissions.default"]];
+  const fact = (title, value, target, tone) => h("div", { class: "row" },
+    h("div", { class: "words" }, h("p", { class: "title" }, title), h("p", { class: "value", "data-tone": tone }, value)),
+    target && h("button", { type: "button", id: "change-" + target, class: "btn ghost", "aria-label": T.change + ": " + title, onclick: () => go("settings", target) }, T.change));
+  const counts = (of) => Object.entries(of).filter(([, n]) => n).map(([what, n]) => n + " " + T[what]).join(", ");
+  const number = (n, digits) => n.toLocaleString(look.lang, { maximumFractionDigits: digits });
+  const { runtime } = s;
+  // Counted once a minute: left out when sessions came or went since.
+  const states = runtime && Object.values(runtime.sessionsByState).reduce((a, b) => a + b, 0) === s.sessions ? counts(runtime.sessionsByState) : "";
+  const queue = runtime ? counts(runtime.queue) : "";
+  const detail = (title, value) => (value ? [h("dt", {}, title), h("dd", {}, h("code", {}, value))] : []);
+  return [
+    h("section", { class: "card" },
+      h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
+      which === "stopped" && copyable(s.start, T.copy),
+      ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
+      which === "online" && cloud && h("div", { class: "actions" }, h("a", { id: "open", class: "btn primary", href: "https://" + cloud[1] + "/", target: "_blank", rel: "noreferrer" }, T.open, icon("out")))),
+    h("section", { class: "card" }, h("h2", {}, T.allows), h("div", { class: "rows" },
+      fact(T.foldersNow[0], T.foldersNow[1](settings.folders.length), "folders", settings.folders.length ? undefined : "warn"),
+      fact(T.permissions, level ? level[0] : "", "permissions.default"),
+      fact(T.typingNow[0], T.typingNow[settings["terminal-input"] ? 1 : 2], "terminal-input"),
+      s.running && fact(T.sessionsNow[0], T.sessionsNow[1](s.sessions || 0) + (states ? ": " + states : "")),
+      queue && fact(T.waitingNow, queue))),
+    fold("details", T.details, T.detailsLead, h("dl", { class: "facts" },
+      ...detail(T.account, s.accountId), ...detail(T.nodeId, s.nodeId), ...detail(T.cloud, s.cloud), ...detail(T.version, s.version + (s.env === "dev" ? " · " + T.dev : "")),
+      ...(runtime ? detail(T.costs, T.cost(number(runtime.memoryBytes / 1048576, 0), number(runtime.cpuPercent, 1), number(runtime.loopDelayMs.max, 0))) : []))),
+    asking
+      ? h("section", { class: "card", "aria-labelledby": "ask" }, h("div", { class: "head" }, h("h2", { id: "ask" }, T.disconnect), h("p", { class: "hint" }, T.disconnectAsk)),
+        h("div", { class: "actions" }, button("disconnect-yes", "danger", T.disconnectYes, disconnect), button("disconnect-no", "", T.cancel, () => { asking = false; render("disconnect"); })))
+      : h("div", { class: "foot" }, button("disconnect", "ghost danger", T.disconnect, () => { asking = true; render("disconnect-no"); })),
   ];
-  $("now-rows").replaceChildren(...rows.flatMap(([name, text, className = ""]) => [el("dt", { textContent: name }), el("dd", { textContent: text, className })]));
+}
+
+const LISTS = { folders: "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.commands": "remove", secrets: "show" };
+const FLAGS = ["terminal-input", "mcp.cli-servers"];
+const LEVELS = ["read-only", "ask", "default", "auto", "full"];
+/** One setting: its words, its control and why its last change was refused. */
+function option(key, settings) {
+  const [title, lead, extra, empty] = T.options[key];
+  const value = settings[key];
+  const id = "s-" + key;
+  const says = [id + "-lead"];
+  const refused = wrong && wrong.key === key ? wrong.text : "";
+  if (refused) says.push(id + "-wrong");
+  const about = { id, "aria-describedby": says.join(" ") };
+  const why = refused && h("p", { id: id + "-wrong", class: "wrong wide", role: "alert" }, T.notSaved + " " + refused);
+  const words = (note) => h("div", { class: "words" }, LISTS[key] ? h("p", { class: "title", id: id + "-title" }, title) : h("label", { class: "title", for: id }, title), h("p", { class: "hint", id: id + "-lead" }, lead), note && h("p", { class: "hint value" }, note));
+  const choose = (now, options, change) => {
+    const select = h("select", { ...about, class: "select", value: now, onchange: (e) => change(e.target.value) }, ...options.map(([v, [name], disabled]) => h("option", { value: v, disabled }, name)));
+    return h("div", { class: "row" }, words((options.find(([v]) => v === now) || [0, []])[1][1]), h("div", { class: "select-box" }, select, icon("down")), why);
+  };
+  if (FLAGS.includes(key))
+    return h("div", { class: "row" }, words(), h("input", { ...about, type: "checkbox", role: "switch", class: "switch", checked: value, onchange: (e) => save(key, e.target.checked ? "allow" : "deny") }), why);
+  if (key.startsWith("permissions.")) {
+    const top = LEVELS.indexOf(settings["permissions.ceiling"]);
+    return choose(value, LEVELS.map((level, i) => [level, T.levels[level], key === "permissions.default" && i > top]), (v) => save(key, v));
+  }
+  if (key === "assistant-answers") return choose(value, Object.entries(extra), (v) => save(key, v));
+  if (key === "setting-sources") return choose(value, Object.entries(extra), (v) => save(key, v));
+  const typed = { ...about, class: "input", spellcheck: "false", autocomplete: "off", "aria-invalid": refused ? "true" : undefined };
+  if (key.startsWith("limits."))
+    return h("div", { class: "row" }, words(), h("input", { ...typed, class: "input number", type: "number", min: 1, max: key === "limits.extractions" ? 8 : 64, step: 1, value, onchange: (e) => save(key, e.target.value.trim() || "default") }), why);
+  if (key === "claude-profile")
+    return h("div", { class: "row" }, words(), h("div", { class: "wide" }, h("input", { ...typed, type: "text", placeholder: extra, value: value || "", onchange: (e) => save(key, e.target.value.trim() || "default") })), why);
+  const items = value.map((item, i) => h("li", {}, h("span", {}, key === "folders" && icon("folder"), h("code", {}, item)),
+    LISTS[key] !== "show" && h("button", { type: "button", id: id + "-" + i, class: "icon-btn small", "aria-label": T.remove + " " + item, "data-tip": T.remove, onclick: () => save(key, item, ".remove") }, icon("x"))));
+  const field = LISTS[key] === "add" && h("input", { ...typed, type: "text", placeholder: extra, "aria-labelledby": id + "-title", onkeydown: (e) => { if (e.key === "Enter") add(); } });
+  const add = () => field.value.trim() && save(key, field.value.trim(), ".add");
+  return h("div", { class: "row" }, words(), h("div", { class: "wide" },
+    items.length ? h("ul", { class: "items" }, ...items) : h("p", { class: "hint" }, empty),
+    field && h("div", { class: "add" }, field, button(id + "-add", "", T.add, add))), why);
+}
+function settingsCards({ settings }) {
+  const rows = (...keys) => h("div", { class: "rows" }, ...keys.map((key) => option(key, settings)));
+  const group = (title, ...keys) => h("section", {}, h("h2", {}, title), rows(...keys));
+  return [
+    h("div", { class: "head" }, heading(T.settings), h("p", { class: "lead" }, T.settingsLead)),
+    h("section", { class: "card" }, rows("folders")),
+    h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers")),
+    h("section", { class: "card" }, rows("terminal-input")),
+    fold("advanced", T.advanced, T.advancedLead,
+      group(T.claude, "claude-profile", "claude-profiles", "setting-sources"),
+      group(T.mcp, "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets"),
+      group(T.limits, "limits.sessions", "limits.turns", "limits.extractions")),
+  ];
+}
+function placesCards({ places }) {
+  const list = (items, tone) => h("ul", { class: "list", "data-tone": tone }, ...items.map((item) => h("li", {}, item)));
+  const part = (name, title, items, tone) => h("section", { class: "card" }, h("div", { class: "titled", "data-tone": tone }, icon(name), h("h2", {}, title)), list(items, tone));
+  return [
+    h("div", { class: "head" }, heading(T.places), h("p", { class: "lead" }, T.placesLead)),
+    h("div", { class: "where" }, part("lock", T.staysTitle, T.stays, "ok"), part("cloud", T.goesTitle, T.goes)),
+    fold("places", T.seeDetails, T.seeDetailsLead, ...Object.entries(places).map(([place, items]) =>
+      h("section", {}, h("h2", {}, T.lists[place]), list(items.map((item) => T.items[item] || item), place === "local" ? "ok" : undefined)))),
+  ];
 }
 
 let drawn = "";
-function draw(s) {
-  drawNow(s);
-  $("env").textContent = s.env;
-  $("version").textContent = s.version;
-  $("paired").hidden = !s.paired;
-  $("waiting").hidden = s.paired || !s.pairing?.code;
-  $("unpaired").hidden = s.paired || !!s.pairing?.code;
-  $("cloud-field").hidden = s.env !== "dev";
-  $("pair").disabled = !!s.pairing && !s.pairing.error;
-  if (s.paired) {
-    $("node-id").textContent = s.nodeId || "";
-    $("cloud").textContent = s.cloud || "";
-    $("connection").textContent = s.connected ? T.connected : s.running ? T.notConnected : T.notRunning;
-    $("connection").classList.toggle("on", s.connected);
+let shown;
+/** Drawn again only when something it shows changed, so a field being typed in is left alone. */
+function render(focus) {
+  if (closed || !state) return;
+  const now = phase(state);
+  const bare = state.ok === false || (view === "home" && !state.paired);
+  const { settings, places, ...rest } = state;
+  const key = JSON.stringify([view, look, asking, connecting, wrong, settings, view === "home" ? rest : state.paired]);
+  if (key !== drawn || focus) {
+    drawn = key;
+    const held = focus || document.activeElement?.id;
+    const within = $("app").contains(document.activeElement);
+    const typed = [...document.querySelectorAll("#app input.input")].filter((field) => field.value !== field.dataset.was).map((field) => [field.id, field.value]);
+    $("brand").replaceChildren(...(bare ? [] : [h("img", { src: "/mark.png", alt: "", width: 24, height: 24 }), "devpit node", state.env === "dev" ? h("span", { class: "chip" }, T.dev) : ""]));
+    $("tabs").setAttribute("aria-label", T.sections);
+    $("tabs").replaceChildren(...(bare ? [] : ["home", "settings", "places"].map((name) => {
+      const tab = button("tab-" + name, "ghost", T[name], () => go(name));
+      if (name === view) tab.setAttribute("aria-current", "page");
+      return tab;
+    })));
+    // On a narrow screen the tabs scroll sideways: the one in use is kept whole in view.
+    $("tab-" + view)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    $("app").toggleAttribute("data-alone", bare);
+    $("app").replaceChildren(...(now === "broken" ? brokenCard(state) : view === "settings" ? settingsCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
+    for (const field of document.querySelectorAll("#app input.input")) field.dataset.was = field.value;
+    for (const [id, value] of typed) if ($(id) && id !== fresh) $(id).value = value;
+    fresh = undefined;
+    document.title = $("title").textContent + " · devpit node";
+    if (held && $(held)) $(held).focus({ preventScroll: !focus });
+    else if (within) $("title").focus({ preventScroll: true });
   }
-  if (s.pairing?.code) {
-    $("code").textContent = s.pairing.code;
-    // Only a web address is ever a link, whatever the cloud answered.
-    const uri = /^https?:\/\//.test(s.pairing.uri) ? s.pairing.uri : "";
-    if ($("link").textContent !== s.pairing.uri)
-      $("link").replaceChildren(uri ? el("a", { href: uri, target: "_blank", rel: "noreferrer", textContent: uri }) : s.pairing.uri);
-    $("expires").textContent = T.expires + " " + new Date(s.pairing.expiresAt).toLocaleTimeString();
-  }
-  if (s.pairing?.error) say(s.pairing.error, true);
-  // Redrawn only when something changed, so a field being typed in is left alone.
-  const now = JSON.stringify(s.settings);
-  if (now !== drawn) {
-    drawn = now;
-    const focused = document.activeElement?.id;
-    $("settings").replaceChildren(...ORDER.map((key) => row(key, s.settings[key])));
-    if (focused) $(focused)?.focus();
-  }
-  if (!$("places").childElementCount) {
-    const titles = { local: T.local, shown: T.shown, cloud: T.cloudKeeps, relayed: T.relayed };
-    for (const [place, items] of Object.entries(s.places)) {
-      const text = (item) => (item === "secrets" || item === "folders" ? T[item + "Place"] : T[item]);
-      $("places").append(el("div", {}, el("h3", { textContent: titles[place] }),
-        el("ul", {}, ...items.map((item) => el("li", { textContent: text(item) })))));
-    }
-  }
+  if (shown !== undefined && shown !== now) $("live").textContent = $("title").textContent;
+  shown = now;
 }
-let closed = false;
+/** The field whose last change was kept: what was typed in it is not put back. */
+let fresh;
+const brokenCard = (s) => [h("section", { class: "card sign" }, figure(), heading(T.broken), h("p", { class: "lead" }, T.brokenLead), h("p", { class: "alert wide", "data-tone": "bad" }, s.reason || ""))];
+
+/** Another part of the page, with the control to change in hand when one is named. */
+function go(name, key, back) {
+  view = name;
+  asking = false;
+  wrong = undefined;
+  if (!back) history.pushState({ view, key }, "", location.pathname);
+  render(key ? "s-" + key : "title");
+  if (!key) scrollTo(0, 0);
+}
+window.onpopstate = (e) => go(e.state?.view || "home", undefined, true);
+
+function drawPrefs() {
+  const pick = (id, label, sign, options, value, change) => {
+    const name = label + ": " + options.find(([v]) => v === value)[1];
+    const trigger = h("button", { type: "button", id, class: "icon-btn", "aria-label": name, "aria-haspopup": "menu", "aria-expanded": "false", "data-tip": name }, icon(sign));
+    const menu = h("div", { class: "menu", role: "menu", "aria-label": label, hidden: true });
+    const anchor = h("div", { class: "menu-anchor" }, trigger, menu);
+    const close = (back) => {
+      menu.remove();
+      trigger.setAttribute("aria-expanded", "false");
+      if (back) trigger.focus();
+    };
+    const open = () => {
+      menu.hidden = false;
+      anchor.append(menu);
+      trigger.setAttribute("aria-expanded", "true");
+      (menu.querySelector("[aria-checked=true]") || menu.firstElementChild).focus();
+    };
+    menu.append(...options.map(([v, text, mark, lang]) => {
+      const item = h("button", { type: "button", role: "menuitemradio", "aria-checked": String(v === value), lang }, mark && icon(mark), text, v === value && icon("check"));
+      item.onclick = () => change(v);
+      return item;
+    }));
+    menu.onkeydown = (e) => {
+      const items = [...menu.children];
+      const at = items.indexOf(document.activeElement);
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+      if (e.key === "Escape") close(true);
+      if (e.key === "Tab") close();
+      if (to === undefined) return;
+      e.preventDefault();
+      items.at(to % items.length).focus();
+    };
+    trigger.onclick = () => (menu.isConnected ? close() : open());
+    trigger.onkeydown = (e) => {
+      if (e.key !== "ArrowDown" || menu.isConnected) return;
+      e.preventDefault();
+      open();
+    };
+    anchor.onfocusout = (e) => e.relatedTarget && !anchor.contains(e.relatedTarget) && menu.isConnected && close();
+    anchor.close = close;
+    menu.remove();
+    return anchor;
+  };
+  $("prefs").replaceChildren(
+    pick("pick-lang", T.language, "globe", [["en", "English", undefined, "en"], ["pt-BR", "Português", undefined, "pt-BR"]], look.lang, (lang) => choose({ lang }, "pick-lang")),
+    pick("pick-theme", T.theme, look.theme, ["dark", "light", "system"].map((v) => [v, T.themes[v], v]), look.theme, (theme) => choose({ theme }, "pick-theme")),
+  );
+}
+document.addEventListener("pointerdown", (e) => {
+  for (const anchor of $("prefs").children) if (!anchor.contains(e.target)) anchor.close();
+});
+/** The page changes at once; this computer keeps the choice for the next time it opens. */
+async function choose(change, back) {
+  look = { ...look, ...change };
+  T = TEXTS[look.lang];
+  root.lang = look.lang;
+  root.dataset.theme = look.theme;
+  $("toast").replaceChildren();
+  drawPrefs();
+  render();
+  $(back).focus();
+  const answer = await ask("/api/look", look);
+  if (answer?.ok === false) toast(T.notSaved, said(answer.reason));
+}
+
 function shut() {
   closed = true;
   sessionStorage.removeItem("token");
-  $("app").hidden = true;
-  $("shut").hidden = false;
+  for (const id of ["brand", "tabs", "prefs"]) $(id).replaceChildren();
+  $("app").toggleAttribute("data-alone", true);
+  $("app").replaceChildren(h("section", { class: "card sign" }, figure(), heading(T.shut), h("p", { class: "lead" }, T.shutLead), copyable("devpit-node " + (state?.env === "dev" ? "--env dev " : "") + "screen --open", T.copy)));
+  $("live").textContent = T.shut;
 }
-async function refresh() {
+async function ask(path, body) {
   try {
-    draw(await api("/api/state"));
-    $("app").hidden = false;
-  } catch (error) {
-    shut(error);
+    return await api(path, body);
+  } catch {
+    shut();
   }
 }
-$("pair").onclick = () => act("/api/pair", $("cloud-field").hidden ? {} : { cloud: $("cloud-url").value.trim() }, () => "");
-$("pair-cancel").onclick = () => act("/api/pair/cancel", {}, () => "");
-$("unpair").onclick = () => { $("unpair").hidden = true; $("unpair-ask").hidden = false; $("unpair-no").focus(); };
-const unasked = () => { $("unpair").hidden = false; $("unpair-ask").hidden = true; };
-$("unpair-no").onclick = unasked;
-$("unpair-yes").onclick = () => { unasked(); act("/api/unpair", {}, (r) => [T.unpaired, r.revoked ? "" : T.notRevoked, r.running ? T.stillRunning : "", r.unsure ? T.maybeOpen : ""].filter(Boolean).join(" ")); };
+async function refresh() {
+  const next = await ask("/api/state");
+  if (!next || closed) return;
+  const first = !state;
+  state = next;
+  if (first) drawPrefs();
+  render();
+}
+async function act(path, body) {
+  const answer = await ask(path, body);
+  if (answer) await refresh();
+  return answer;
+}
+async function save(key, value, how = "") {
+  const answer = await ask("/api/settings", { key: key + how, value });
+  if (!answer) return;
+  wrong = answer.ok ? undefined : { key, text: said(answer.reason) };
+  if (answer.ok) {
+    toast(T.saved, answer.note && said(answer.note));
+    if (how !== ".remove") fresh = "s-" + key;
+  }
+  // Drawn again even when nothing changed: a refused switch goes back to what it was.
+  drawn = "";
+  await refresh();
+}
+let cloudUrl = "http://127.0.0.1:8787";
+async function connect() {
+  connecting = true;
+  render();
+  const answer = await act("/api/pair", state.env === "dev" ? { cloud: cloudUrl.trim() } : {});
+  // Soon after the click, so the browser lets the page be opened; its button is there when not.
+  for (let i = 0; answer && !closed && i < 16 && phase(state) === "unpaired"; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    await refresh();
+  }
+  connecting = false;
+  render();
+  const link = !closed && webLink(state.pairing?.uri);
+  if (link) window.open(link, "_blank", "noopener,noreferrer");
+}
+async function disconnect() {
+  asking = false;
+  const r = await act("/api/unpair", {});
+  if (r?.ok) toast(T.gone, !r.revoked && T.notRevoked, r.running && T.stillRunning, r.unsure && T.maybeOpen);
+  else if (r) toast(said(r.reason));
+}
 (async () => {
   await enter().catch(shut);
   while (!closed) {

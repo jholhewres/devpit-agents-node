@@ -1974,3 +1974,17 @@ ADRs in `docs/adr/`. Newest last.
   - An agent that still says `interrupt` by habit has its message typed at the next
     idle prompt, as it already was.
   - `task_stage`, the stages of a development flow, had no code here: it is not built.
+
+- **2026-12-19 — The local page looks like devpit Agents and shows one subject at a time.**
+  Not connected, connecting is the screen; connected, the computer's state comes first,
+  then what agents may do, with the everyday settings on a second page and the rest
+  folded under Advanced. What may be set, its defaults and the page's protections are
+  the same.
+  - Everything is in the binary (font, pictures, icons), with their licences beside
+    them in the source. The page's policy lets it ask nothing of another address.
+  - Language and theme are kept in `page.json`, not in the browser: the page has
+    another port, so another origin, at each start. They begin as the web's do.
+  - "What stays where" is a short summary, with the full list (`DATA_PLACES`) under it.
+    The agents' memory was still listed as only here; the cloud has kept it since 0.3.4.
+  - A failed pairing now says when the cloud could not be reached (`unreachable`),
+    which was told as a refusal.

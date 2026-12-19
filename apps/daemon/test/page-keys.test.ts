@@ -39,6 +39,8 @@ test.if(CHROME !== undefined)(
     await mkdir(login, { mode: 0o700 });
     const page = await browse(screen.url);
     tab = page;
+    await eventually(() => page.read(`!!document.getElementById("go-settings")`), 10_000);
+    await page.read(`document.getElementById("go-settings").click()`);
     for (const [key, text] of [
       ["folders", folder],
       ["claude-profiles", `work=${login}`],

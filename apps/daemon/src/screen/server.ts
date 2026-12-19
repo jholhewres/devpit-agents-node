@@ -1,16 +1,27 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { httpOrigin } from "@devpit/node-core";
+import { httpOrigin, type PairFailure, SettingsStore } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
 import { readLocalState } from "../local.ts";
 import { changeSetting, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
+import { defaultName } from "../platform.ts";
 import { VERSION } from "../version.ts";
+import figure from "./assets/figure.webp" with { type: "file" };
+import inter from "./assets/inter.woff2" with { type: "file" };
+import mark from "./assets/mark.png" with { type: "file" };
+import { readLook, saveLook } from "./look.ts";
 import pageText from "./page.html" with { type: "text" };
 import { peerUid } from "./peer.ts";
 
 const PAGE = pageText as unknown as string;
+/** What the page is drawn with: the same for everyone, so it needs no token. */
+const ASSETS: Record<string, [path: string, type: string]> = {
+  "GET /inter.woff2": [inter, "font/woff2"],
+  "GET /figure.webp": [figure, "image/webp"],
+  "GET /mark.png": [mark, "image/png"],
+};
 /** Closed by itself when no page has asked for anything this long. */
 const IDLE_MS = 15 * 60_000;
 /** How long a browser has to open its link. */
@@ -35,7 +46,25 @@ function field(body: unknown, name: string): string | undefined {
   return value;
 }
 
-type Pairing = { code?: string; uri?: string; expiresAt?: number; error?: string };
+/** `why` is the kind of `error` the page has words of its own for. */
+type Pairing = {
+  code?: string;
+  uri?: string;
+  expiresAt?: number;
+  error?: string;
+  why?: PairFailure;
+};
+
+/** This computer as devpit Agents names it. */
+async function nameOf({ paths, config }: CommandContext): Promise<string> {
+  const settings = new SettingsStore(paths.settings);
+  await settings.load().catch(() => {});
+  return settings.name ?? config.name ?? defaultName();
+}
+
+/** What starts the node of this page again, and keeps it running where it can. */
+const startCommand = ({ nodeEnv }: CommandContext) =>
+  `devpit-node ${nodeEnv === "prod" ? "" : `--env ${nodeEnv} `}${process.platform === "linux" ? "service install" : "run"}`;
 
 export type Screen = {
   /** With the token after the `#`. */
@@ -104,7 +133,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     })
       .then((result) => {
         if (mine.signal.aborted) return;
-        set(result.ok ? undefined : { error: result.message });
+        set(result.ok ? undefined : { error: result.message, why: result.reason });
         if (result.ok) options.onPaired?.(result.credentials.nodeId);
         else options.onPairError?.(result.message);
       })
@@ -121,12 +150,17 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       return {
         env: ctx.nodeEnv,
         version: VERSION,
+        name: await nameOf(ctx),
         // A file the node refuses is still a pairing to undo.
         paired: local.credentials !== undefined || local.credentialsError !== undefined,
         nodeId: local.credentials?.nodeId,
+        accountId: local.credentials?.accountId,
         cloud: local.credentials?.cloud ?? local.credentialsError,
         running: status.report.running,
         connected: status.report.connected,
+        // While it runs: what a stopped node wrote last may be of another pairing.
+        ...(status.report.running ? { refused: status.state?.refusedReason } : {}),
+        start: startCommand(ctx),
         sessions: status.report.sessions,
         runtime: status.report.runtime,
         ...(state ? { pairing: state } : {}),
@@ -146,6 +180,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
           : ` ${value}`;
       if (changed.ok) options.log?.(`Changed from the page: ${key}${told}`);
       return changed;
+    },
+    "POST /api/look": async (body) => {
+      if (!(await saveLook(ctx.paths.home, body))) throw new BadRequest();
+      return { ok: true };
     },
     "POST /api/pair": async (body) => {
       const cloud = field(body, "cloud");
@@ -194,7 +232,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       const nonce = randomBytes(16).toString("base64");
       const headers: Record<string, string> = {
         "cache-control": "no-store",
-        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         "cross-origin-resource-policy": "same-origin",
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
@@ -214,11 +252,22 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         if (uid === undefined || !uids.has(uid))
           return refuse(403, `it came from another account (uid ${uid ?? "unknown"})`);
       }
-      if (req.method === "GET" && url.pathname === "/")
-        return new Response(PAGE.replaceAll("__NONCE__", nonce), {
+      const route = `${req.method} ${url.pathname}`;
+      if (route === "GET /") {
+        const { lang, theme } = await readLook(ctx.paths.home);
+        const page = PAGE.replaceAll("__NONCE__", nonce).replace(
+          '<html lang="en" data-theme="dark">',
+          `<html lang="${lang}" data-theme="${theme}">`,
+        );
+        return new Response(page, {
           headers: { ...headers, "content-type": "text/html; charset=utf-8" },
         });
-      const route = `${req.method} ${url.pathname}`;
+      }
+      const asset = Object.hasOwn(ASSETS, route) ? ASSETS[route] : undefined;
+      if (asset)
+        return new Response(Bun.file(asset[0]), {
+          headers: { ...headers, "content-type": asset[1] },
+        });
       if (route === "POST /api/open") {
         const body: unknown = await req.json().catch(() => undefined);
         // Read once the body is in, with nothing awaited until it is spent: two

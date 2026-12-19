@@ -353,9 +353,9 @@ node's local page and the web both show it.
 
 | Place | What |
 |---|---|
-| Only on the computer | The CLI login (never read by the node), the node's private key and token, secret values, allowed MCP commands and origins, project files, full CLI transcripts, agents' memory, the node's other choices |
-| Set on the computer, shown on the web | Allowed folders, web typing, permission levels, the Assistant's consent, what was detected (`clis`, `tmux`, `checks`) |
-| Kept in the cloud | Agents, tasks and schedules; projects (name, folder path, repository address, learned profile); conversations; turn activity, with the text tools returned; sessions (folder, state, messages, the prompt waited on, the last lines of the screen at the end); approvals; connected services, which agents may use them and what each call was, without its content; MCP profiles with secrets by name; the node's name and limits; a hash of its token, its public key and the address it paired from |
+| Only on the computer | The CLI login (never read by the node), the node's private key and token, secret values, allowed MCP commands and origins, project files, full CLI transcripts, the node's other choices with the local page's language and theme |
+| Set on the computer, shown on the web | Allowed folders, web typing, permission levels, the Assistant's consent, what was detected (`clis`, `cliProfiles`, `tmux`, `checks`) |
+| Kept in the cloud | Agents, tasks and schedules; projects (name, folder path, repository address, learned profile); conversations; the agents' memory; turn activity, with the text tools returned; sessions (folder, state, messages, the prompt waited on, the last lines of the screen at the end); approvals; connected services, which agents may use them and what each call was, without its content; MCP profiles with secrets by name; the node's name and limits; a hash of its token, its public key and the address it paired from |
 | Passes through, not kept | The live terminal, a session's screen when asked for, and a repository's branch, commits and pull requests when its project is opened |
 
 ## Signatures

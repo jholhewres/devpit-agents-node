@@ -39,7 +39,13 @@ export type PairOptions = {
   requestTimeoutMs?: number;
 };
 
-export type PairFailure = "denied" | "expired" | "refused" | "invalid_response" | "cancelled";
+export type PairFailure =
+  | "denied"
+  | "expired"
+  | "unreachable"
+  | "refused"
+  | "invalid_response"
+  | "cancelled";
 export type PairResult =
   | { ok: true; credentials: Credentials }
   | { ok: false; reason: PairFailure; message: string };
@@ -167,7 +173,7 @@ export async function pair(options: PairOptions): Promise<PairResult> {
     grant = parsed.value;
   } catch (error) {
     if (options.signal?.aborted) return CANCELLED();
-    return fail("refused", `Could not reach the cloud: ${(error as Error).message}`);
+    return fail("unreachable", `Could not reach the cloud: ${(error as Error).message}`);
   }
 
   options.onCode({

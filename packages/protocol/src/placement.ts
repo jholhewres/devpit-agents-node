@@ -11,7 +11,6 @@ export const DATA_PLACES = {
     "mcp_commands",
     "project_files",
     "cli_transcripts",
-    "memory",
     "node_choices",
   ],
   /** Set only on this computer; the cloud keeps a copy to show. */
@@ -21,6 +20,7 @@ export const DATA_PLACES = {
     "agents_tasks",
     "projects",
     "conversations",
+    "memory",
     "turn_activity",
     "session_state",
     "approvals",

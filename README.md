@@ -367,7 +367,8 @@ devpit-node unpair            # revokes the token and deletes it and the key
 
 The page listens on 127.0.0.1 only and needs the token in its link, new each
 time. It shows the pairing, edits the settings and lists what stays on the
-computer and what devpit Agents keeps. On a server, reach it with
+computer and what devpit Agents keeps, in English or Portuguese, light or dark;
+it loads nothing from the internet. On a server, reach it with
 `ssh -L 8790:127.0.0.1:8790 HOST` and `devpit-node screen --port 8790`.
 
 ### Claude Code profiles
