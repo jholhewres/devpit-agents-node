@@ -1,6 +1,16 @@
+import { dlopen, type Pointer, ptr } from "bun:ffi";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ownEntry, ownProfile, privateDir, readJson, writePrivateFile } from "../../src/files.ts";
 import { nodePaths } from "../../src/paths.ts";
@@ -17,23 +27,24 @@ const icacls = (...args: string[]) => {
   if (ran.status !== 0) throw new Error(ran.stdout + ran.stderr);
 };
 
-/** What the other account gets when it reads a file, and whether it could write there. */
-function asOther(script: string): string {
-  const out = `${BASE}\\out\\said.txt`;
-  rmSync(out, { force: true });
-  const run = `
-    $p = ConvertTo-SecureString $env:DPN_OTHER_PASS -AsPlainText -Force
-    $c = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\\$env:DPN_OTHER", $p)
-    $a = '/d /c "(${script}) > ${out} 2>&1"'
-    Start-Process cmd.exe -ArgumentList $a -Credential $c -WorkingDirectory C:\\ -Wait -WindowStyle Hidden`;
-  const ran = spawnSync("powershell.exe", ["-NoProfile", "-Command", run], {
-    encoding: "utf8",
-    timeout: 20_000,
-    // That of the PowerShell the tests were started from is of another version.
-    env: { ...process.env, PSModulePath: "" },
-  });
-  if (!existsSync(out)) throw new Error(`the other account did not run: ${ran.stderr}`);
-  return readFileSync(out, "utf8");
+/** Runs `look` as the other account: what this thread opens meanwhile is opened with its rights. */
+function asOther<T>(look: () => T): T {
+  const { LogonUserW, ImpersonateLoggedOnUser, RevertToSelf } = dlopen("advapi32.dll", {
+    LogonUserW: { args: ["ptr", "ptr", "ptr", "u32", "u32", "ptr"], returns: "i32" },
+    ImpersonateLoggedOnUser: { args: ["ptr"], returns: "i32" },
+    RevertToSelf: { args: [], returns: "i32" },
+  }).symbols;
+  const wide = (text = "") => ptr(Buffer.from(`${text}\0`, "utf16le"));
+  const token = new BigUint64Array(1);
+  const NETWORK = 3;
+  if (!LogonUserW(wide(other), wide("."), wide(pass), NETWORK, 0, ptr(token)))
+    throw new Error("the other account did not log on");
+  if (!ImpersonateLoggedOnUser(Number(token[0]) as Pointer)) throw new Error("not the other one");
+  try {
+    return look();
+  } finally {
+    RevertToSelf();
+  }
 }
 
 test.skipIf(!windows)("who may use a file is read from its list, or not at all", () => {
@@ -86,15 +97,16 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
       expect(othersMay(path).any, sddlOf(path)).toBe(false);
     if (!other || !pass) return;
     writeFileSync(`${BASE}\\open.txt`, "anybody-reads");
-    expect(asOther(`type ${BASE}\\open.txt`)).toContain("anybody-reads");
+    // It is another account, that reads what it may.
+    expect(asOther(() => readFileSync(`${BASE}\\open.txt`, "utf8"))).toBe("anybody-reads");
     for (const path of [paths.credentials, paths.secrets, join(paths.run, "later")]) {
-      const said = asOther(`type ${path} & echo x >> ${path} & echo done`);
-      expect(said).toContain("done");
-      expect(said).not.toContain("very-secret");
+      expect(() => asOther(() => readFileSync(path, "utf8")), path).toThrow("EPERM");
+      expect(() => asOther(() => appendFileSync(path, "x")), path).toThrow("EPERM");
     }
-    expect(asOther(`dir /b ${home} & echo done`)).not.toContain("credentials");
+    expect(() => asOther(() => readdirSync(home))).toThrow("EPERM");
+    expect(() => asOther(() => writeFileSync(join(home, "new"), "x"))).toThrow("EPERM");
     expect(await readJson(paths.credentials)).toEqual({ token: "very-secret" });
-  }, 60_000);
+  });
 
   test("abuse case: a home others could read is closed, with what is in it", async () => {
     const home = `${BASE}\\old`;
