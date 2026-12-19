@@ -332,44 +332,91 @@ describe("abuse case: a file the project encrypts is never kept as it is", () =>
     for (const repo of [sub, app]) expect(kept(repo)).not.toContain("secret");
   }, 20_000);
 
-  test("by an extension of Git LFS, which still runs", async () => {
-    // Stands for Git LFS: keeps what its extension gives, and gives git a pointer to it.
-    await mkdir(join(home, "bin"));
-    await writeFile(
-      join(home, "bin", "git-lfs"),
-      `#!/bin/sh
-[ "$1" = clean ] || exit 1
-mkdir -p .git/lfs/objects
-sh -c "$(git config lfs.extension.x.clean)" > .git/lfs/new || exit 1
-oid=$(sha256sum < .git/lfs/new | cut -d' ' -f1)
-mv .git/lfs/new .git/lfs/objects/$oid
-echo "oid sha256:$oid"
-`,
-      { mode: 0o700 },
-    );
-    git(app, {}, "init", "-q");
-    for (const [key, value] of Object.entries({
-      "filter.lfs.clean": "git-lfs clean -- %f",
-      "filter.lfs.smudge": "git-lfs smudge -- %f",
-      "filter.lfs.required": "true",
-      "lfs.extension.x.clean": ROT,
-      "lfs.extension.x.smudge": ROT,
-      "lfs.extension.x.priority": "0",
-    }))
-      git(app, {}, "config", key, value);
-    await writeFile(join(app, ".gitattributes"), "*.key filter=lfs");
-    await writeFile(join(app, "a.key"), "secret");
-    const quiet = quietGit(app, {});
-    expect(git(app, quiet, "add", "-A").success).toBe(true);
-    expect(git(app, quiet, "commit", "-qm", "one").success).toBe(true);
-    expect(kept(app)).toContain("oid sha256:");
-    expect(kept(app)).not.toContain("secret");
-    const objects = join(app, ".git", "lfs", "objects");
-    const stored = await Promise.all(
-      (await readdir(objects)).map((name) => readFile(join(objects, name), "utf8")),
-    );
-    expect(stored).toEqual(["frperg"]);
-  }, 20_000);
+  // Stands for Git LFS: keeps what its extension gives, and gives git a pointer to it.
+  const LFS = `#!${process.execPath}
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
+const clean = (input) => {
+  const extension = Bun.spawnSync(["git", "config", "lfs.extension.x.clean"]).stdout.toString();
+  const kept = Bun.spawnSync(["sh", "-c", extension], { stdin: input }).stdout;
+  const oid = createHash("sha256").update(kept).digest("hex");
+  mkdirSync(".git/lfs/objects", { recursive: true });
+  writeFileSync(".git/lfs/objects/" + oid, kept);
+  return "oid sha256:" + oid + "\\n";
+};
+const take = (size) => {
+  const into = Buffer.alloc(size);
+  for (let at = 0; at < size; ) {
+    const read = readSync(0, into, at, size - at, null);
+    if (!read) process.exit(0);
+    at += read;
+  }
+  return into;
+};
+const packets = () => {
+  const all = [];
+  for (;;) {
+    const size = Number.parseInt(take(4).toString(), 16);
+    if (!size) return all;
+    all.push(take(size - 4));
+  }
+};
+const say = (...lines) => {
+  for (const line of lines) writeSync(1, (line.length + 4).toString(16).padStart(4, "0") + line);
+  writeSync(1, "0000");
+};
+if (process.argv[2] === "clean") writeSync(1, clean(readFileSync(0)));
+else if (process.argv[2] === "filter-process") {
+  writeFileSync(".git/asked-by-process", "");
+  packets();
+  say("git-filter-server\\n", "version=2\\n");
+  packets();
+  say("capability=clean\\n");
+  for (;;) {
+    packets();
+    const pointer = clean(Buffer.concat(packets()));
+    say("status=success\\n");
+    say(pointer);
+    say();
+  }
+} else process.exit(1);
+`;
+
+  test.each([
+    ["one file at a time", {}],
+    ["all in one process", { "filter.lfs.process": "git-lfs filter-process" }],
+  ])(
+    "by an extension of Git LFS, which still runs, %s",
+    async (_, more) => {
+      await mkdir(join(home, "bin"));
+      await writeFile(join(home, "bin", "git-lfs"), LFS, { mode: 0o700 });
+      git(app, {}, "init", "-q");
+      for (const [key, value] of Object.entries({
+        "filter.lfs.clean": "git-lfs clean -- %f",
+        "filter.lfs.smudge": "git-lfs smudge -- %f",
+        "filter.lfs.required": "true",
+        "lfs.extension.x.clean": ROT,
+        "lfs.extension.x.smudge": ROT,
+        "lfs.extension.x.priority": "0",
+        ...more,
+      }))
+        git(app, {}, "config", key, value);
+      await writeFile(join(app, ".gitattributes"), "*.key filter=lfs");
+      await writeFile(join(app, "a.key"), "secret");
+      const quiet = quietGit(app, {});
+      expect(git(app, quiet, "add", "-A").success).toBe(true);
+      expect(git(app, quiet, "commit", "-qm", "one").success).toBe(true);
+      expect(existsSync(join(app, ".git", "asked-by-process"))).toBe("filter.lfs.process" in more);
+      expect(kept(app)).toContain("oid sha256:");
+      expect(kept(app)).not.toContain("secret");
+      const objects = join(app, ".git", "lfs", "objects");
+      const stored = await Promise.all(
+        (await readdir(objects)).map((name) => readFile(join(objects, name), "utf8")),
+      );
+      expect(stored).toEqual(["frperg"]);
+    },
+    20_000,
+  );
 });
 
 test("abuse case: a read of git's in a folder nobody trusts calls no hook of the index", async () => {
