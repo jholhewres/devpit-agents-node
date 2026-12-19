@@ -81,6 +81,13 @@ environment, with devflow as its engine.
   but for a throwaway copy and `/tmp`, the operator's own user, no capability,
   limits of memory, processes and time, and never Docker's socket or the home
   folder. Go's module cache is seen, read-only.
+- On the computer itself nothing of the project's runs: the copy is made with git's
+  hooks, filters and shared settings off, and devflow finds only the few programs
+  the node gives it, as some tools run a repository's code when only asked a
+  question.
+- A run is held to 1 GB of source, 2 GB of dependencies and 2 GB of what its
+  tests write, looked at every second, and ends when the disk has less than
+  1 GB free.
 - The node uses only a Docker of this computer that its account may already use.
   It installs none, changes no group and asks for no root. With none, nothing
   runs. bubblewrap is not used: where the system restricts user namespaces it

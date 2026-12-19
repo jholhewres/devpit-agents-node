@@ -277,12 +277,13 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
   `commit` in `specialist.done` says which it was.
 - What keeps one from running (`missing`, or the `error` of a run): `sandbox`,
   `sandbox_unproven`, `runtime`, `tool`, `cli`, `cli_login`, `git`,
-  `repository`, `language`, `dependencies`, `path_missing`.
+  `repository`, `language`, `dependencies`, `path_missing`, `too_large`.
 - Refusals: `approval_invalid`, `specialist_bad_signature`,
   `specialist_unknown_key`, `specialist_withdrawn`, `specialist_missing`,
   `permission_mode_refused`, `folder_not_allowed`, `outside_scope`, `platform`,
   `download_altered`, `download_failed`, `tool_failed`. A run also ends with
-  `timeout`, `interrupted` (the node stopped) or `attack_failed`.
+  `timeout`, `disk` (it used too much of it), `interrupted` (the node stopped) or
+  `attack_failed`.
 
 ## Memory (since 1.2)
 
