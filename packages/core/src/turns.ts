@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import {
+  CHAT_SEARCH,
   type ConnectorUse,
   cliToken,
   type ErrorInfo,
@@ -742,7 +743,13 @@ export class Turns {
         nodeId: this.options.nodeId,
         dir: filesDir,
         root: person ? dirname(filesDir) : this.options.runDir,
-        systemPrompt: turnSystemPrompt({ ...message, connectors: use }),
+        systemPrompt: turnSystemPrompt(
+          { ...message, connectors: use },
+          {
+            finds: engine.capabilities.turnTools.length > 0,
+            searchesChat: this.options.node.cloudCan(CHAT_SEARCH),
+          },
+        ),
         logger: this.log,
         apart: person !== undefined,
         ...(message.connections ? { connections: message.connections } : {}),
@@ -816,6 +823,8 @@ export class Turns {
       let renewed = false;
       /** How its CLI's own servers are, when it may use them. */
       let ready = "";
+      // What was said on another CLI: never to a conversation that was to go on, even when it is gone.
+      const carried = agent.cliSessionId ? undefined : message.carried;
       const userOf = (resumeId: string | undefined) => {
         const told = block
           ? renewed || (!resumeId && agent.cliSessionId)
@@ -830,6 +839,7 @@ export class Turns {
             : "",
           told ? markData(told, "devpit:memory") : "",
           ready ? markData(ready, "devpit:connectors") : "",
+          carried && !resumeId ? markData(carried.text, "devpit:earlier") : "",
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -877,7 +887,7 @@ export class Turns {
             ? true
             : resumeId
               ? await engine.readOutside(configDir, resumeId, person !== undefined)
-              : false;
+              : carried !== undefined && carried.outside !== false;
         // The file may lag behind what its process did.
         if (resumeId && running.outside === false)
           running.outside = await this.outside.of(resumeId);

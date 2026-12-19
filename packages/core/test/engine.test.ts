@@ -204,7 +204,7 @@ describe("the node with an engine that is not Claude Code", () => {
       engines: [engine],
     });
     const runDir = join(paths.run, "nanobots");
-    const nanobots = new Nanobots({ ...none, clock: new Clock(), runDir, engine });
+    const nanobots = new Nanobots({ ...none, clock: new Clock(), runDir, engines: [engine] });
     await node.start();
     await until(() => node.connection.online);
     close = async () => {
@@ -268,12 +268,40 @@ describe("the node with an engine that is not Claude Code", () => {
     });
   });
 
-  test("a NanoBot runs", async () => {
+  test("a turn is given what was said on another CLI, as data, and only when its conversation begins", async () => {
+    const said = (turnId: string, carried: { text: string }, cliSessionId?: string) => {
+      cloud.send({
+        v: 1,
+        type: "turn.start",
+        turnId,
+        agent: {
+          id: "a1",
+          type: "normal",
+          name: "A",
+          prompt: "p",
+          cli: "codex",
+          ...(cliSessionId ? { cliSessionId } : {}),
+        },
+        input: { source: "operator", text: "go on" },
+        mcp: { servers: [], loadCliServers: false },
+        carried,
+      });
+      return cloud.waitFor("turn.done", (m) => m.turnId === turnId);
+    };
+    const first = await said("t1", { text: "We chose blue." });
+    expect(engine.told[0]).toContain("We chose blue.");
+    expect(engine.told[0]).toContain("devpit:earlier");
+    await said("t2", { text: "We chose blue." }, first.cliSessionId);
+    expect(engine.told[1]).toBe("go on");
+  });
+
+  test("a NanoBot runs, and never on another CLI than the one named", async () => {
     engine.answer = '{"kind":"result","summary":"Nothing new.","items":[]}';
     cloud.send({
       v: 1,
       type: "nanobot.start",
       runId: "r1",
+      cli: "codex",
       nanobot: { id: "b1", name: "B" },
       model: "m",
       instruction: "Look.",
@@ -286,5 +314,19 @@ describe("the node with an engine that is not Claude Code", () => {
       outcome: { kind: "result", summary: "Nothing new." },
     });
     expect(engine.launched[0]?.kind).toBe("bare");
+    cloud.send({
+      v: 1,
+      type: "nanobot.start",
+      runId: "r2",
+      nanobot: { id: "b1", name: "B" },
+      model: "m",
+      instruction: "Look.",
+      fields: [],
+      items: [],
+      answers: [],
+    });
+    const other = await cloud.waitFor("nanobot.done", (m) => m.runId === "r2");
+    expect(other.error?.code).toBe("cli_unsupported");
+    expect(engine.launched).toHaveLength(1);
   });
 });

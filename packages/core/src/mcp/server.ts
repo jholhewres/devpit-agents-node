@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   AGENTS_PLACEMENT,
   type AgentScope,
+  CHAT_SEARCH,
   type CloudMemoryTool,
   type ConnectionServer,
   cloudMemoryArgs,
@@ -118,11 +119,12 @@ export function processTools(
   category: ToolCategory,
   checkOnly = false,
   onlyReads = false,
+  /** Whether the cloud answers `chat_search`. */
+  searchesChat = false,
 ): ToolName[] {
-  // Only a node that runs another CLI than Claude Code offers it, and none does yet.
   const names = toolsFor(category).filter(
     (name) =>
-      name !== "chat_search" &&
+      (searchesChat || name !== "chat_search") &&
       !OPTIONAL.has(name) &&
       !STANDING.has(name) &&
       (onlyReads || name !== "read_folders"),
@@ -388,7 +390,12 @@ export class McpServer {
   ): ToolName[] {
     const optional = toolsFor(identity.category).filter((name) => this.installed.get(name)?.());
     return [
-      ...processTools(identity.category, identity.checkOnly, identity.onlyReads),
+      ...processTools(
+        identity.category,
+        identity.checkOnly,
+        identity.onlyReads,
+        this.options.cloudCan?.(CHAT_SEARCH),
+      ),
       ...optional,
       ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
         ? toolsFor(identity.category).filter((name) => STANDING.has(name))
