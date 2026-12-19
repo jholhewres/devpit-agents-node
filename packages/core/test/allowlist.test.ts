@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, type Credentials, DevpitNode, nodePaths } from "@devpit/node-core";
@@ -40,6 +41,15 @@ describe("allow-list", () => {
     expect(list.check(join(root, "work")).ok).toBe(false);
     expect(list.check(join(root, "secret")).ok).toBe(false);
     expect(list.check("relative/path").ok).toBe(false);
+  });
+
+  test("abuse case: on a disk that tells no case apart, remove drops every spelling of a folder", async () => {
+    const other = join(root, "work", "APP");
+    if (!existsSync(other)) return;
+    expect((await list.add(join(root, "work", "app"))).ok).toBe(true);
+    expect((await list.add(other)).ok).toBe(true);
+    expect(await list.remove(other)).toBe(true);
+    expect(list.list()).toEqual([]);
   });
 
   test("remove drops a folder", async () => {
