@@ -164,6 +164,24 @@ const systemctl = (scope: Scope, ...args: string[]) => [
 ];
 
 /**
+ * The program a service runs, as systemd has it: a drop-in may put another in
+ * place of the one its file names. From the file where systemd does not say.
+ */
+export async function serviceBinary(
+  ctx: CommandContext,
+  state: ServiceState,
+  which: NodeEnv,
+): Promise<string | undefined> {
+  const { binary } = serviceFile(ctx, state, which);
+  if (managerOf(ctx) === "launchd") return binary;
+  const shown = await exec(systemctl(state.scope, "show", state.unit, "-p", "ExecStart"), {
+    env: ctx.env,
+    timeoutMs: 10_000,
+  }).catch(() => undefined);
+  return /^ExecStart=\{ path=(.+?) ; argv\[\]=/m.exec(shown?.stdout ?? "")?.[1] ?? binary;
+}
+
+/**
  * What root passes to a command it runs as the node's account: agents run as
  * that account too and can read its processes' environment, so never root's own.
  */

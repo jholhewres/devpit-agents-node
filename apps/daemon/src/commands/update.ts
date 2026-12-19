@@ -25,6 +25,7 @@ import {
   lastEnd,
   restartService,
   type ServiceState,
+  serviceBinary,
   serviceFile,
   serviceState,
 } from "./service.ts";
@@ -87,7 +88,7 @@ async function running(ctx: CommandContext, layout: Layout): Promise<Running[]> 
   for (const which of NODE_ENVS) {
     const state = await serviceState(ctx, which);
     if (!state || (state.active !== "active" && state.active !== "activating")) continue;
-    if (serviceFile(ctx, state, which).binary !== layout.binary) continue;
+    if ((await serviceBinary(ctx, state, which)) !== layout.binary) continue;
     found.push({ which, state, before: await report(ctx, layout, which, state) });
   }
   return found;

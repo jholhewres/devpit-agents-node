@@ -352,6 +352,31 @@ case "$(readlink ${layout().current})" in *${NEW}) date +NRestarts=%s ;; *) echo
     expect(await restarts()).toBe(2);
   }, 40_000);
 
+  test("a service a drop-in makes run a checkout is left alone, whatever its file says", async () => {
+    await release(NEW);
+    const { binary: installed } = layout();
+    const unit = `ExecStart="${installed}" "run"\n`;
+    await writeFile(join(dir, "config/systemd/user/devpit-node-dev.service"), unit);
+    // Running, and on a version of its own.
+    const dev = { running: true, connected: true, idle: true, version: "9.9.9" };
+    await writeFile(join(dir, "dev-status"), JSON.stringify(dev));
+    const runs = (path: string) =>
+      `ExecStart={ path=${path} ; argv[]=${path} run --service ; ignore_errors=no ; pid=1 }`;
+    // The other one has a drop-in too, for something else: it still runs what is installed.
+    await fakeBin(
+      join(dir, "bin"),
+      "systemctl",
+      `echo "$@" >> ${dir}/systemctl
+echo ActiveState=active
+echo NRestarts=0
+case "$*" in *node-dev.service*) echo '${runs("/opt/bun dir/bun")}' ;; *) echo '${runs(installed)}' ;; esac`,
+    );
+    expect(await updateAlone(ctx, layout(), NEW, keys)).toBe(0);
+    expect(await now()).toBe(`versions/${NEW}`);
+    const asked = await Bun.file(join(dir, "systemctl")).text();
+    expect(asked.match(/.*restart .*/g)).toEqual(["--user restart devpit-node.service"]);
+  }, 40_000);
+
   test("abuse case: let out by the project but signed by another, or changed since, it installs nothing", async () => {
     const other = await newKey(dir, "other");
     await release(NEW, binary(NEW), other.file);
