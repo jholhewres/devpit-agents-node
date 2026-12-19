@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bringsServers, FolderTrust, quietGit, untrustedNotice } from "@devpit/node-core";
+import { answeredNotice, bringsServers, FolderTrust, untrustedNotice } from "@devpit/node-core";
+import { quietGit } from "../src/sessions/git-programs.ts";
 import { tempHome } from "./helpers.ts";
 
 let tmp: Awaited<ReturnType<typeof tempHome>>;
@@ -162,13 +164,59 @@ test("a project's MCP servers are seen from any folder of it", async () => {
   expect(bringsServers(join(app, "src"))).toBe(true);
 });
 
-test("git is told to run no program of the repository's, after what it was told already", () => {
-  expect(quietGit({})).toMatchObject({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_VALUE_0: "false" });
-  expect(quietGit({ GIT_CONFIG_COUNT: "2" })).toEqual({
-    GIT_CONFIG_COUNT: "3",
-    GIT_CONFIG_KEY_2: "core.fsmonitor",
-    GIT_CONFIG_VALUE_2: "false",
+test("abuse case: git in a folder nobody trusts runs no program of the repository's", async () => {
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: app, env: { PATH: process.env.PATH, ...quiet } });
+  let quiet: Record<string, string> = {};
+  git("init", "-q");
+  expect(quietGit(app, {})).toEqual({
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "core.fsmonitor",
+    GIT_CONFIG_VALUE_0: "false",
   });
+  await writeFile(join(app, "a.txt"), "one");
+  git("add", "a.txt");
+  const ran = join(home, "ran");
+  const program = join(home, "program");
+  await writeFile(program, `#!/bin/sh\necho x >> ${ran}\ncat\n`, { mode: 0o700 });
+  await writeFile(join(app, ".gitattributes"), "*.txt filter=x");
+  await writeFile(
+    join(app, ".git", "hooks", "post-index-change"),
+    `#!/bin/sh\necho x >> ${ran}\n`,
+    {
+      mode: 0o700,
+    },
+  );
+  git("config", "filter.x.clean", program);
+  git("config", "core.fsmonitor", program);
+  await writeFile(join(app, "a.txt"), "two");
+  // As it is with nothing said to git: the programs are there to run.
+  expect(git("status").success).toBe(true);
+  expect(existsSync(ran)).toBe(true);
+  await rm(ran);
+
+  quiet = quietGit(app, { GIT_CONFIG_COUNT: "0" });
+  await writeFile(join(app, "a.txt"), "six");
+  expect(git("status").success).toBe(true);
+  expect(existsSync(ran)).toBe(false);
+  expect(quietGit(app, { GIT_CONFIG_COUNT: "2" }).GIT_CONFIG_KEY_2).toBe("core.fsmonitor");
+});
+
+test("abuse case: a project that names another's checkout as its own is not believed", async () => {
+  const other = join(home, "code", "other");
+  await mkdir(join(other, ".git", "worktrees", "w"), { recursive: true });
+  await writeFile(join(app, ".git"), `gitdir: ${other}/.git/worktrees/w\n`);
+  expect(await trust.answering(app, env)).toBe(app);
+  await writeFile(join(other, ".git", "worktrees", "w", "gitdir"), `${join(app, ".git")}\n`);
+  expect(await trust.answering(app, env)).toBe(other);
+  expect(answeredNotice(app, "/x\u001b[2Jy")).not.toContain("\u001b");
+});
+
+test("a home that is a repository is not written down, so what the person trusts in it counts", async () => {
+  await mkdir(join(home, ".git"));
+  expect(await trust.answering(join(app, "src"), env)).toBe(join(app, "src"));
+  await marked(join(home, "code", "other"));
+  expect(await trust.has(join(home, "code", "other"), env)).toBe(true);
 });
 
 test("a session says what was left out, the person's own servers too", () => {

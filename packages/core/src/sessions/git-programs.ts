@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { canonical } from "../canonical.ts";
 
@@ -175,4 +175,47 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
   } catch {
     return true;
   }
+}
+
+/**
+ * What git is given in a session of a folder nobody trusts, after the settings
+ * `env` has, so that a mere `git status` of Claude Code's runs no program of the
+ * repository at `root`: its watcher and, when it may have others, its content
+ * filters, its hooks and what is in its submodules. Git LFS's own filters stay.
+ */
+export function quietGit(
+  root: string,
+  env: Record<string, string | undefined>,
+): Record<string, string> {
+  const set: [string, string][] = [["core.fsmonitor", "false"]];
+  if (existsSync(join(root, ".git")) && mayRunPrograms(root)) {
+    set.push(["core.hooksPath", "/dev/null"], ["diff.ignoreSubmodules", "all"]);
+    const told = Bun.spawnSync(["git", ...QUIET, "config", "--show-scope", "-z", "--list"], {
+      cwd: root,
+      stdin: "ignore",
+      stderr: "ignore",
+      timeout: GIT_MS,
+      maxBuffer: MAX_OUTPUT,
+    })
+      .stdout.toString()
+      .split("\0");
+    const filters = new Set<string>();
+    for (let i = 0; i + 1 < told.length; i += 2) {
+      if (/^(?:system|global|command)$/.test(told[i] ?? "")) continue;
+      const [key = "", ...value] = (told[i + 1] ?? "").split("\n");
+      const name = /^filter\.(.*)\.(?:clean|smudge|process)$/s.exec(key)?.[1];
+      if (name !== undefined && !inert(key, value.join("\n"))) filters.add(name);
+    }
+    for (const name of filters)
+      for (const part of ["clean", "smudge", "process"]) set.push([`filter.${name}.${part}`, ""]);
+    for (const name of filters) set.push([`filter.${name}.required`, "false"]);
+  }
+  const at = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
+  return Object.fromEntries([
+    ["GIT_CONFIG_COUNT", String(at + set.length)],
+    ...set.flatMap(([key, value], i) => [
+      [`GIT_CONFIG_KEY_${at + i}`, key],
+      [`GIT_CONFIG_VALUE_${at + i}`, value],
+    ]),
+  ]);
 }

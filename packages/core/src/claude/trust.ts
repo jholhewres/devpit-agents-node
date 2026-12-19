@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { alone } from "../alone.ts";
 import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
+import { stripControl } from "../sessions/text.ts";
 import { repositoryRoots, textOf } from "./project-account.ts";
 
 type Env = Record<string, string | undefined>;
@@ -51,6 +52,18 @@ async function marks(env: Env): Promise<(folder: string) => boolean> {
       .map(([folder]) => folder),
   );
   return (folder) => trusted.has(folder);
+}
+
+/** Whether `main` has the repository at `root` as a worktree of its own. */
+function ownsWorktree(main: string, root: string): boolean {
+  const kept = join(main, ".git", "worktrees");
+  try {
+    return readdirSync(kept).some(
+      (name) => readFileSync(join(kept, name, "gitdir"), "utf8").trim() === join(root, ".git"),
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -127,12 +140,16 @@ export class FolderTrust {
   async answering(folder: string, env: Env): Promise<string> {
     const { root, main } = await repositoryRoots(folder);
     const marked = await marks(env);
-    const more = [root, main].filter((at) => !marked(at));
+    // A mark on the home never counts, and one written here for it would undo all in it.
+    const above = new Set(upFrom(tryCanonical(this.home) ?? this.home));
+    const more = [root, main].filter((at) => !marked(at) && !above.has(at));
     await this.change((kept) => ({
       ...kept,
       answered: [...new Set([...kept.answered, folder, ...more])],
     }));
-    return more.at(-1) ?? folder;
+    // The project itself says which its main checkout is: told only when that one agrees.
+    const told = more.filter((at) => at !== main || at === root || ownsWorktree(main, root));
+    return told.at(-1) ?? folder;
   }
 
   /** What is written here of it or of a folder that holds it, a person's word first; undefined when nothing is. */
@@ -166,19 +183,6 @@ export class FolderTrust {
 export const bringsServers = (folder: string): boolean =>
   [...upFrom(folder)].some((at) => existsSync(join(at, ".mcp.json")));
 
-/**
- * Settings for git in a session of a folder nobody trusts, after those `env` has:
- * the repository's own config may name a program that a mere `git status` runs.
- */
-export function quietGit(env: Env): Record<string, string> {
-  const at = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
-  return {
-    GIT_CONFIG_COUNT: String(at + 1),
-    [`GIT_CONFIG_KEY_${at}`]: "core.fsmonitor",
-    [`GIT_CONFIG_VALUE_${at}`]: "false",
-  };
-}
-
 /** The folder's trust, its list or its MCP servers changed while its session was opening. */
 export class TrustChanged extends Error {
   readonly code = "trust_changed";
@@ -206,4 +210,4 @@ export const untrustedNotice = (
 export const answeredNotice = (folder: string, marked: string): string =>
   marked === folder
     ? `Claude Code now takes this folder as trusted: opened here by you, it no longer asks.`
-    : `Claude Code now takes the whole repository as trusted (${marked}), not only this folder: opened by you anywhere in it, it no longer asks.`;
+    : `Claude Code now takes the whole repository as trusted (${stripControl(marked)}), not only this folder: opened by you anywhere in it, it no longer asks.`;

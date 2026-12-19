@@ -33,6 +33,7 @@ import {
   holdAccount,
   ProjectAccountConflict,
   type ProjectAccounts,
+  repositoryRoots,
 } from "../claude/project-account.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
@@ -40,7 +41,6 @@ import {
   answeredNotice,
   bringsServers,
   type FolderTrust,
-  quietGit,
   TrustChanged,
   untrustedNotice,
 } from "../claude/trust.ts";
@@ -97,6 +97,7 @@ import {
   worksBehind,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
+import { quietGit } from "./git-programs.ts";
 import { GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
@@ -291,6 +292,7 @@ const meta = z.object({
   login: sessionLogin.optional(),
   account: z.object({ unheld: z.array(z.string()), alone: z.boolean() }).optional(),
   untrusted: z.object({ tell: z.boolean(), noServers: z.boolean() }).optional(),
+  trustAnswered: z.string().optional(),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -1012,6 +1014,7 @@ export class Sessions {
         login: data.login,
         account: data.account,
         untrusted: data.untrusted,
+        ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: data.level ?? "default",
         ending: false,
@@ -1535,6 +1538,9 @@ export class Sessions {
       if (await abandoned(false)) return;
       const accountPath = held && join(dir, "account.json");
       if (accountPath) await writePrivateFile(accountPath, JSON.stringify(held.unasked));
+      const quiet = live.untrusted
+        ? quietGit((await repositoryRoots(folder)).root, childEnv(login.env))
+        : {};
       if (kept) {
         const renewed = await this.options.toolRefresh?.renew({
           conversation: kept.id,
@@ -1548,7 +1554,7 @@ export class Sessions {
           spawn: (cmd) =>
             work.spawn(cmd, {
               cwd: folder,
-              env: { ...headlessEnv(login.env), ...RESUME_WHOLE },
+              env: { ...headlessEnv(login.env), ...RESUME_WHOLE, ...quiet },
             }),
         });
         if (renewed) live.compacted = { at: new Date().toISOString() };
@@ -1615,7 +1621,7 @@ export class Sessions {
         ...childEnv(login.env),
         ...NO_SUGGESTION,
         ...(resume ? RESUME_WHOLE : {}),
-        ...(live.untrusted ? quietGit(login.env) : {}),
+        ...quiet,
         DEVPIT_NODE_SOCKET: this.channel.path,
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
@@ -2768,6 +2774,7 @@ export class Sessions {
           ...(s.login ? { login: s.login } : {}),
           ...(s.account ? { account: s.account } : {}),
           ...(s.untrusted ? { untrusted: s.untrusted } : {}),
+          ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -3198,7 +3205,11 @@ export class Sessions {
       // It may have been answered meanwhile: an Enter now would be for what shows next.
       if (trustKey(await this.options.tmux.screen(s.name)) !== "Enter") return;
       s.menuAt = Date.now();
-      if (s.trustNoted) s.trustAnswered = s.trustNoted;
+      if (s.trustNoted && s.trustAnswered !== s.trustNoted) {
+        s.trustAnswered = s.trustNoted;
+        // The next node may be the one that tells it.
+        await this.record(s);
+      }
       this.log.info("answered the folder trust menu", {
         sessionId: s.start.sessionId,
         folder: s.start.folder,

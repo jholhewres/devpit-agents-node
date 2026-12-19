@@ -236,10 +236,13 @@ The node writes down its answer in listed and trusted folders too, so taking a f
 off takes its trust with it. In a folder inside a repository the question is about the
 repository, which Claude Code then marks: the node writes that one down as well, and the
 session says that all of it is trusted there now, for a listed folder too. What it cannot tell: in a folder taken off the list before
-0.3.16 the node had answered without a note, so that mark reads as the person's; so do
+0.3.16, and in the rest of a repository that has a folder listed before it, the node
+had answered without a note, so that mark reads as the person's; so do
 all its marks once `trusted-folders.json` is deleted, and those another node of the
-same account left. In a folder nobody trusts git is told not to run the program the
-repository's own config may name for `git status` (`core.fsmonitor`).
+same account left. In a folder nobody trusts git is told to run no program a
+repository may name for `git status`: its watcher and, where it has others, its content
+filters (Git LFS's own stay), its hooks and what is in its submodules. There, a commit
+of the session's runs none of the project's hooks either.
 
 Measured on 2.1.353, opened with `--setting-sources user --strict-mcp-config` and
 answered yes: the person's own hook ran; the project's hook, its MCP server and its
