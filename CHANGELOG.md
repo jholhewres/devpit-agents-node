@@ -5,8 +5,9 @@
 This version has security fixes: update every computer.
 
 - You choose whether the node starts with the computer: on its local page, with
-  `devpit-node config set autostart off`, or as you install it with
-  `--no-autostart`. `devpit-node service start`, `stop` and `restart` are new.
+  `devpit-node config set autostart off`, or with
+  `devpit-node service install --no-autostart`. `devpit-node service start`, `stop`
+  and `restart` are new.
 - A message that went into a session while somebody typed there is not sent over
   their text. devpit Agents holds it again, and it goes in later unless they sent it.
   Text you left in a session's input is yours: a message waits until you send or
