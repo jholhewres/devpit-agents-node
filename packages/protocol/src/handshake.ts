@@ -2,7 +2,7 @@ import { z } from "zod";
 import { approvalKey } from "./approvals.ts";
 import { entityId, label, message, protocolVersion } from "./envelope.ts";
 
-export const nodeOs = z.enum(["linux", "darwin"]);
+export const nodeOs = z.enum(["linux", "darwin", "windows"]);
 export const nodeArch = z.enum(["x64", "arm64"]);
 
 const capabilities = z.array(z.string().regex(/^[a-z0-9_.-]{1,64}$/)).max(64);
