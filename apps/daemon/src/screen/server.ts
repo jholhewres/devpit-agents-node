@@ -3,10 +3,10 @@ import { detect, gitBash, httpOrigin, type PairFailure, SettingsStore } from "@d
 import { DATA_PLACES } from "@devpit/protocol";
 import { readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
+import { selfCommand } from "../install.ts";
 import { readLocalState } from "../local.ts";
 import { changeSetting, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
-import { selfCommand } from "../install.ts";
 import { defaultName } from "../platform.ts";
 import { VERSION } from "../version.ts";
 import figure from "./assets/figure.webp" with { type: "file" };

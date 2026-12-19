@@ -1,11 +1,5 @@
 import { Database } from "bun:sqlite";
-import {
-  appendFile,
-  chmod,
-  mkdtemp,
-  readdir,
-  rm,
-} from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -21,8 +15,8 @@ import {
   accountEnv,
   lastEnd,
   restartService,
-  serviceFile,
   type ServiceState,
+  serviceFile,
   serviceState,
 } from "./service.ts";
 import type { StatusReport } from "./status.ts";

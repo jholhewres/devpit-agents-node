@@ -17,7 +17,12 @@ export const loginCommand: Command = async (args, ctx) => {
     ctx.err("Claude Code is not installed on this computer.");
     return 1;
   }
-  const env = { ...ctx.env, ...(ctx.config.claudeConfigDir ? { CLAUDE_CONFIG_DIR: ctx.config.claudeConfigDir } : {}) };
-  return Bun.spawn([claude.path, "auth", "login"], { env, stdio: ["inherit", "inherit", "inherit"] })
-    .exited;
+  const env = {
+    ...ctx.env,
+    ...(ctx.config.claudeConfigDir ? { CLAUDE_CONFIG_DIR: ctx.config.claudeConfigDir } : {}),
+  };
+  return Bun.spawn([claude.path, "auth", "login"], {
+    env,
+    stdio: ["inherit", "inherit", "inherit"],
+  }).exited;
 };

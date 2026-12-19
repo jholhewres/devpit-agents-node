@@ -27,7 +27,10 @@ const AGAIN_MS = 5_000;
 const STOP_MS = 10_000;
 const MAX_LOG = 5 * 1024 * 1024;
 
-const installed = z.object({ command: z.array(z.string()).min(1), env: z.record(z.string(), z.string()) });
+const installed = z.object({
+  command: z.array(z.string()).min(1),
+  env: z.record(z.string(), z.string()),
+});
 export type Installed = z.infer<typeof installed>;
 
 const root = z.object({ pid: z.number().int().min(2), started: z.string().min(1) });
@@ -72,7 +75,17 @@ export async function installService(
   await stopService(home);
   await writePrivateFile(installedPath(home), `${JSON.stringify(service, null, 2)}\n`);
   const value = logonCommand(supervisor);
-  const added = await reg("add", RUN_KEY, "/v", entryName(which), "/t", "REG_SZ", "/d", value, "/f");
+  const added = await reg(
+    "add",
+    RUN_KEY,
+    "/v",
+    entryName(which),
+    "/t",
+    "REG_SZ",
+    "/d",
+    value,
+    "/f",
+  );
   if (added.code !== 0)
     throw new Error(`Windows did not take the start at logon: ${added.stderr.trim()}`);
   const [program = "", ...args] = supervisor;
@@ -82,8 +95,7 @@ export async function installService(
     windowsHide: true,
     stdio: ["ignore", "ignore", "ignore"],
   }).unref();
-  if (!(await nodeUp(home)))
-    throw new Error(`The node did not start. Its log: ${logPath(home)}`);
+  if (!(await nodeUp(home))) throw new Error(`The node did not start. Its log: ${logPath(home)}`);
 }
 
 /** Waits for a node other than `before` to run. */

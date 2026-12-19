@@ -8,10 +8,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # The version of this build's installer: above any release there is.
+  SETUP_VERSION: 0.3.17
+
 jobs:
   node:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -20,15 +24,40 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
+      - name: The installer
+        shell: pwsh
+        run: |
+          bun apps/daemon/scripts/build.ts --version $env:SETUP_VERSION --outfile "$pwd\dist\devpit-node.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$env:SETUP_VERSION" "/DBinary=$pwd\dist\devpit-node.exe" "/O$pwd\dist" install\windows\setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-FileHash dist\devpit-agents-setup.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: devpit-agents-setup
+          path: dist/devpit-agents-setup.exe
+          retention-days: 7
+          compression-level: 0
       - name: Claude Code, as its makers install it
         shell: pwsh
         run: irm https://claude.ai/install.ps1 | iex
+      - name: Another account of the computer
+        shell: pwsh
+        run: |
+          $pass = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | % { [char]$_ }) + "aA1!"
+          echo "::add-mask::$pass"
+          New-LocalUser -Name dpnother -Password (ConvertTo-SecureString $pass -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member dpnother
+          "DPN_OTHER=dpnother", "DPN_OTHER_PASS=$pass" >> $env:GITHUB_ENV
+      - name: Paths, commands and private files
+        if: success() || failure()
+        run: bun test packages/protocol/test/paths.test.ts packages/core/test/windows
       - name: A session's terminal
         if: success() || failure()
         run: bun test packages/core/test/hosted.test.ts
-      - name: The node with the real Claude Code
+      - name: Installed, paired, at work, updated and uninstalled
         if: success() || failure()
-        run: bun test apps/daemon/test/windows
-        env:
-          DEVPIT_TEST_WINDOWS: "1"
+        shell: pwsh
+        run: |
+          $env:DEVPIT_TEST_SETUP = "$pwd\dist\devpit-agents-setup.exe"
+          bun test apps/daemon/test/windows

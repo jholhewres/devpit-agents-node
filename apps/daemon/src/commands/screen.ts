@@ -9,7 +9,11 @@ import { OPEN_MS, type Screen, type ScreenOptions, startScreen } from "../screen
 function openLink(ctx: CommandContext, url: string): boolean {
   if (process.platform === "win32") {
     // What opens a link or a page in the account's own browser, with no shell to read the address.
-    const rundll = join(ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows", "System32", "rundll32.exe");
+    const rundll = join(
+      ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows",
+      "System32",
+      "rundll32.exe",
+    );
     Bun.spawn([rundll, "url.dll,FileProtocolHandler", url], {
       stdio: ["ignore", "ignore", "ignore"],
     }).unref();

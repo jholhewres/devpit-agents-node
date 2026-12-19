@@ -37,8 +37,7 @@ export class FakeAnthropic {
                 .join("\n");
         const tools = (body.tools ?? []).map((t) => t.name);
         this.asked.push(said);
-        // Without tools it is the CLI's own small question, as for a title.
-        const answer = tools.length ? act(said, tools) : { text: "ok" };
+        const answer = act(said, tools);
         const id = ++next;
         const block =
           "text" in answer

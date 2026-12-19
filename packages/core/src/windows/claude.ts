@@ -15,8 +15,7 @@ const isProgram = (path: string) => {
 };
 
 /** npm's `claude` is a script, which runs this program of its package. */
-const inNpm = (dir: string) =>
-  `${dir}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+const inNpm = (dir: string) => `${dir}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
 
 /** What winget keeps its portable programs in: the package's name, then its source's. */
 function wingetPackages(local: string): string[] {
@@ -42,7 +41,12 @@ export function windowsClaude(env: Env = process.env): string | undefined {
   const local = variable(env, "LOCALAPPDATA");
   const folders = (variable(env, "PATH") ?? "")
     .split(";")
-    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1").replace(/[\\/]+$/, ""))
+    .map((dir) =>
+      dir
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .replace(/[\\/]+$/, ""),
+    )
     .filter((dir) => /^[A-Za-z]:[\\/]/.test(dir));
   return [
     `${homedir()}\\.local\\bin\\claude.exe`,
