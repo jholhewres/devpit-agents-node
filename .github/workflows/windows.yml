@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The version of this build's installer: above any release there is.
-  SETUP_VERSION: 0.3.17
+  SETUP_VERSION: 0.3.18
 
 jobs:
   node:
