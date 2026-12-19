@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.16
 
 - With `setting-sources user`, a project's `.mcp.json` is left out too. Until now Claude
   Code still offered its MCP servers. Where the folder or one above it has that file, a
