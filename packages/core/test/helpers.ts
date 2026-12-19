@@ -59,7 +59,9 @@ export async function tempHome(
   prefix = "devpit-node-test-",
 ): Promise<{ home: string; cleanup: () => Promise<void> }> {
   sweep(prefix);
-  const home = await mkdtemp(join(tmpdir(), `${prefix}${process.pid}-${space}-`));
+  // A Mac's temporary folder has a long name already, and a socket's path may have 103 characters.
+  const whose = process.platform === "linux" ? `${process.pid}-${space}-` : "";
+  const home = await mkdtemp(join(tmpdir(), `${prefix}${whose}`));
   if (!open.size) for (const signal of SIGNALS) process.on(signal, interrupted);
   open.add(home);
   return {
