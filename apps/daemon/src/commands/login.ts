@@ -14,7 +14,7 @@ export const loginCommand: Command = async (args, ctx) => {
   if (claude?.loggedIn) return 0;
   if (values.check) return 1;
   if (!claude?.path) {
-    ctx.err(claudeMissing("this computer"));
+    ctx.err(claudeMissing("this computer", ctx.env));
     return 1;
   }
   const env = {

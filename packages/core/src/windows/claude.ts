@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { onlyOurs, onPath, variable } from "./programs.ts";
+import { windows } from "./path.ts";
+import { isFile, onlyOurs, onPath, programPath, variable } from "./programs.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -50,6 +51,29 @@ function places(env: Env): string[] {
  */
 export const windowsClaude = (env: Env = process.env): string | undefined =>
   places(env).find(onlyOurs);
+
+/**
+ * What stands for Claude Code where its program is not: the script npm leaves, or
+ * the small program another installer puts on `PATH`. Neither is run: a script's
+ * arguments are read again by `cmd`.
+ */
+export function launcherOfClaude(env: Env = process.env): string | undefined {
+  if (places(env).length) return undefined;
+  const roaming = variable(env, "APPDATA");
+  return [
+    ...["claude.exe", "claude.cmd", "claude.bat"].flatMap((name) => onPath(name, env)),
+    ...(roaming ? [`${roaming}\\npm\\claude.cmd`] : []),
+  ].find(isFile);
+}
+
+/** The program of the Claude Code the operator named: for npm's script, the one of its package. */
+export function namedClaude(path: string, env: Env = process.env): string | undefined {
+  if (!windows) return path;
+  const script = /^(.*)[\\/][^\\/]+\.(?:cmd|bat|ps1)$/i.exec(path);
+  if (!script) return programPath(path, env);
+  const program = inNpm(script[1] ?? "");
+  return isProgram(program) && onlyOurs(program) ? program : undefined;
+}
 
 /** One that is there and not run, as another account could change it; undefined when one may run. */
 export function refusedClaude(env: Env = process.env): string | undefined {

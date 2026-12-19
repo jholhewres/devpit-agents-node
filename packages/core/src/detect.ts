@@ -1,6 +1,6 @@
 import { type CliInfo, cliInfo, type TmuxInfo, tmuxInfo } from "@devpit/protocol";
 import { exec as defaultExec, type Exec } from "./exec.ts";
-import { windowsClaude } from "./windows/claude.ts";
+import { namedClaude, windowsClaude } from "./windows/claude.ts";
 import { windows } from "./windows/path.ts";
 
 export type DetectOptions = {
@@ -60,7 +60,8 @@ async function lookAtClaude(
 ): Promise<{ info: CliInfo; searchesWeb: boolean }> {
   const env = options.env ?? process.env;
   const run = options.exec ?? defaultExec;
-  const path = options.claudeBin ?? which("claude", env);
+  const { claudeBin } = options;
+  const path = claudeBin ? namedClaude(claudeBin, env) : which("claude", env);
   if (!path) return { info: { name: "claude", installed: false }, searchesWeb: false };
   // Written as paths travel; Windows opens it all the same.
   const shown = windows ? path.replaceAll("\\", "/") : path;

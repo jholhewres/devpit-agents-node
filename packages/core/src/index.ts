@@ -84,6 +84,6 @@ export * from "./unpair.ts";
 export * from "./watch.ts";
 export * from "./web/address.ts";
 export * from "./web/page.ts";
-export { refusedClaude, windowsClaude } from "./windows/claude.ts";
+export { launcherOfClaude, namedClaude, refusedClaude, windowsClaude } from "./windows/claude.ts";
 export { holdName, imageOf, windowsProcesses } from "./windows/kernel.ts";
 export * from "./windows/programs.ts";

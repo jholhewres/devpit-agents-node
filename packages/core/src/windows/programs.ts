@@ -85,7 +85,12 @@ export function runnable(
 ): string[] {
   const [name = "", ...args] = cmd;
   const program = programPath(name, env);
-  if (!program) throw new Error(`${name} was not found on this computer.`);
+  if (!program)
+    throw new Error(
+      windows && /\.(?:cmd|bat|ps1)$/i.test(name)
+        ? `${name} is a script, which the node does not run: name the program itself, an .exe.`
+        : `${name} was not found on this computer.`,
+    );
   return [program, ...args];
 }
 

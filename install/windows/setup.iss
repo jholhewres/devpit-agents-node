@@ -42,6 +42,8 @@ en.Git=Install Git for Windows, which agents run commands with
 ptbr.Git=Instalar o Git for Windows, com que os agentes rodam comandos
 en.Claude=Install Claude Code, from its makers
 ptbr.Claude=Instalar o Claude Code, direto do fabricante
+en.ClaudeLauncher=Install Claude Code with its official installer: the one here only launches it, and agents need the program itself
+ptbr.ClaudeLauncher=Instalar o Claude Code pelo instalador oficial: o que há aqui só o inicia, e os agentes precisam do programa em si
 en.GettingGit=Installing Git for Windows...
 ptbr.GettingGit=Instalando o Git for Windows...
 en.GettingClaude=Installing Claude Code...
@@ -65,7 +67,7 @@ ptbr.DeleteData=Apagar também a conexão e os ajustes deste computador?%n%nSim:
 
 [Tasks]
 Name: "git"; Description: "{cm:Git}"; GroupDescription: "{cm:Needs}"; Check: not HasGit
-Name: "claude"; Description: "{cm:Claude}"; GroupDescription: "{cm:Needs}"; Check: not HasClaude
+Name: "claude"; Description: "{code:ClaudeTask}"; GroupDescription: "{cm:Needs}"; Check: not HasClaude
 
 [Files]
 Source: "{#Binary}"; DestDir: "{app}\versions\{#Version}"; DestName: "devpit-node.exe"; Flags: ignoreversion
@@ -127,12 +129,25 @@ begin
 end;
 
 { On PATH, in a place of this account or of the system: elsewhere another account may have put it. }
-function OnPath(Name: String): Boolean;
-var
-  Found: String;
+function OnPath(Name: String): String;
 begin
-  Found := Lowercase(FileSearch(Name, GetEnv('PATH')));
-  Result := (Pos(Lowercase(ExpandConstant('{%USERPROFILE}\')), Found) = 1) or (Pos(Lowercase(ExpandConstant('{commonpf64}\')), Found) = 1);
+  Result := Lowercase(FileSearch(Name, GetEnv('PATH')));
+  if (Pos(Lowercase(ExpandConstant('{%USERPROFILE}\')), Result) <> 1) and (Pos(Lowercase(ExpandConstant('{commonpf64}\')), Result) <> 1) then
+    Result := '';
+end;
+
+{ Not a launcher, nor the text npm leaves in place of a program it could not bring. }
+function IsProgram(Path: String): Boolean;
+var
+  Size: Integer;
+begin
+  Result := (Path <> '') and FileSize(Path, Size) and (Size > 1024 * 1024);
+end;
+
+{ npm's `claude.cmd` runs this program of its package, where there is one. }
+function InNpm(Script: String): Boolean;
+begin
+  Result := (Script <> '') and IsProgram(ExtractFilePath(Script) + 'node_modules\@anthropic-ai\claude-code\bin\claude.exe');
 end;
 
 { As `windowsClaude` looks: its own installer, winget and npm. }
@@ -142,13 +157,22 @@ var
 begin
   Result := FileExists(ExpandConstant('{%USERPROFILE}\.local\bin\claude.exe'))
     or FileExists(ExpandConstant('{localappdata}\Microsoft\WinGet\Links\claude.exe'))
-    or FileExists(ExpandConstant('{userappdata}\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe'))
-    or OnPath('claude.exe') or OnPath('claude.cmd');
+    or InNpm(ExpandConstant('{userappdata}\npm\claude.cmd'))
+    or IsProgram(OnPath('claude.exe')) or InNpm(OnPath('claude.exe')) or InNpm(OnPath('claude.cmd'));
   if not Result and FindFirst(ExpandConstant('{localappdata}\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_*'), Found) then
   begin
     Result := True;
     FindClose(Found);
   end;
+end;
+
+{ What the box to install it says, also where something only launches it. }
+function ClaudeTask(Param: String): String;
+begin
+  if FileExists(ExpandConstant('{userappdata}\npm\claude.cmd')) or (OnPath('claude.cmd') <> '') or (OnPath('claude.exe') <> '') then
+    Result := CustomMessage('ClaudeLauncher')
+  else
+    Result := CustomMessage('Claude');
 end;
 
 function Node(Args: String): Integer;

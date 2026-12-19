@@ -5,6 +5,7 @@ import {
   detect,
   gitBash,
   httpOrigin,
+  launcherOfClaude,
   type PairFailure,
   refusedClaude,
   SettingsStore,
@@ -76,8 +77,15 @@ async function nameOf({ paths, config }: CommandContext): Promise<string> {
 }
 
 const MISSING_MS = 10_000;
-/** `at` is where it was found and not used, as other accounts can change it there. */
-type Missing = { what: "git" | "claude" | "login"; at?: string | undefined };
+/**
+ * `at` is where it was found and not used, as other accounts can change it there;
+ * `launcher`, what only starts it.
+ */
+type Missing = {
+  what: "git" | "claude" | "login";
+  at?: string | undefined;
+  launcher?: string | undefined;
+};
 
 /** What agents cannot work without and this Windows does not have; asking Claude Code takes a moment. */
 function missingHere(ctx: CommandContext): () => Missing[] {
@@ -89,7 +97,12 @@ function missingHere(ctx: CommandContext): () => Missing[] {
     const claude = clis.find((c) => c.name === "claude");
     const git = gitBash(ctx.env);
     const next: Missing[] = "missing" in git ? [{ what: "git", at: git.refused }] : [];
-    if (!claude?.installed) next.push({ what: "claude", at: refusedClaude(ctx.env) });
+    if (!claude?.installed)
+      next.push({
+        what: "claude",
+        at: refusedClaude(ctx.env),
+        launcher: launcherOfClaude(ctx.env),
+      });
     else if (!claude.loggedIn) next.push({ what: "login" });
     found = next;
   };

@@ -25,6 +25,7 @@ import {
   Meter,
   NanobotOperations,
   Nanobots,
+  namedClaude,
   onlyOurs,
   outsideScope,
   PermissionPolicy,
@@ -303,7 +304,8 @@ export async function features(
   const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
   const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () => {
-    if (ctx.config.claude) return ctx.config.claude;
+    const { claude } = ctx.config;
+    if (claude) return namedClaude(claude, ctx.env);
     const path = node.detection.clis.find((c) => c.name === "claude" && c.installed)?.path;
     // Found a while ago: who may change it is asked again at each use.
     return path && process.platform === "win32" && !onlyOurs(path) ? undefined : path;

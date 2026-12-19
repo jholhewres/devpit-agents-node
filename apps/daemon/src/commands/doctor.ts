@@ -292,7 +292,9 @@ export const doctorCommand: Command = async (_args, ctx) => {
       detail: claude?.installed
         ? `${claude.path} ${claude.version ?? ""}`.trim()
         : windows
-          ? claudeMissing("this computer")
+          ? ctx.config.claude
+            ? `${ctx.config.claude}, named in the node's config, is not a program it can run`
+            : claudeMissing("this computer", ctx.env)
           : "not found on PATH",
       required: true,
       fix: windows
