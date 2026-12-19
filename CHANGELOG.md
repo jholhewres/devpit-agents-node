@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.3.18
+## 0.3.19
+
+0.3.18 was never published: what it was to bring is here.
 
 This version has security fixes: update every computer.
 
