@@ -1100,23 +1100,32 @@ describe("a turn the cloud sends again", () => {
     });
   };
 
-  test("one that ended does not run again, and is told how it ended", async () => {
+  test("one that ended does not run again, and its answer is said as often as it is sent", async () => {
     cloud.send(start());
-    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok" });
-    cloud.send(start());
-    await until(() => answers().length === 2);
-    expect(answers()[1]).toMatchObject({
-      status: "error",
-      error: { code: "already_ran", message: expect.stringContaining("It finished") },
-    });
-    expect(await runs()).toBe(1);
-    // As often as it is sent: the first end is the one that counts.
-    cloud.send(start());
-    await until(() => answers().length === 3);
-    expect(answers()[2]?.error?.message).toContain("It finished");
-    expect(await runs()).toBe(1);
+    const first = await cloud.waitFor("turn.done");
+    expect(first).toMatchObject({ status: "ok", result: "Hello" });
+    for (const times of [2, 3]) {
+      cloud.send(start());
+      await until(() => answers().length === times);
+      expect(answers().at(-1)).toMatchObject({ status: "ok", result: "Hello" });
+      expect(await runs()).toBe(1);
+    }
     const kept = await Bun.file(ranFile()).text();
     expect(JSON.parse(kept)).toEqual([{ id: "turn1", end: "ok" }]);
+  });
+
+  test("one whose answer is no longer held, as after a restart, is told how it ended", async () => {
+    await ran.began("turn1");
+    ran.ended("turn1", "ok");
+    for (const times of [1, 2]) {
+      cloud.send(start());
+      await until(() => answers().length === times);
+      expect(answers().at(-1)).toMatchObject({
+        status: "error",
+        error: { code: "already_ran", message: expect.stringContaining("It finished") },
+      });
+    }
+    expect(await runs()).toBe(0);
   });
 
   test("one whose link dropped while it ran does not run again after the reconnect", async () => {
@@ -1186,7 +1195,7 @@ describe("a turn the cloud sends again", () => {
     expect(ran.failing).toBe(false);
     cloud.send(start());
     await until(() => answers().length === 3);
-    expect(answers()[2]?.error?.code).toBe("already_ran");
+    expect(answers()[2]?.status).toBe("ok");
     expect(await runs()).toBe(1);
   });
 

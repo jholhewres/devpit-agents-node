@@ -455,11 +455,13 @@ export class Turns {
     let started = Date.now();
     const { turnId, agent } = message;
     // Sent again because the cloud did not hear how it ended.
-    const ended = this.kept.repeat(turnId);
+    const ended = this.ran.get(turnId) && this.kept.repeat(turnId);
     if (ended) {
       this.send(ended);
       return;
     }
+    // One whose CLI was never given the message runs now: its old end is not to be said over this.
+    this.kept.drop(turnId);
     if (!ID.test(agent.id) || !ID.test(turnId)) {
       this.done(turnId, "error", started, {
         error: { code: "invalid_id", message: "Invalid agent or turn id." },

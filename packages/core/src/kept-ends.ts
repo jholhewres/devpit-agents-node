@@ -51,7 +51,7 @@ export class KeptEnds {
     this.chars = 0;
   }
 
-  private drop(turnId: string): void {
+  drop(turnId: string): void {
     this.chars -= this.ends.get(turnId)?.size ?? 0;
     this.ends.delete(turnId);
   }
