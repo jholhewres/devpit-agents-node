@@ -266,6 +266,145 @@
         }
       ],
       "lang": "pt-BR"
+    },
+    "specialist.install": {
+      "v": 1,
+      "type": "specialist.install",
+      "requestId": "req_1",
+      "package": {
+        "package": {
+          "kind": "specialist.package",
+          "format": 1,
+          "id": "pentest",
+          "version": "1.0.0",
+          "name": "Pentest",
+          "about": "Looks for holes and proves them.",
+          "instructions": "Read the code.",
+          "job": "devflow.attack",
+          "tools": ["read"],
+          "install": [
+            {
+              "tool": "devflow",
+              "version": "0.8.0",
+              "archives": {
+                "linux-x64": {
+                  "sha256": "abababababababababababababababababababababababababababababababab",
+                  "bytes": 4133133
+                }
+              }
+            }
+          ],
+          "runtimes": [
+            {
+              "id": "node-22",
+              "image": "node@sha256:abababababababababababababababababababababababababababababababab",
+              "bytes": {
+                "x64": 79973632
+              }
+            }
+          ],
+          "limits": {
+            "level": "read-only",
+            "seconds": 3600
+          },
+          "withdrawals": 0,
+          "issuedAt": "2026-12-19T12:00:00.000Z"
+        },
+        "keyId": "specialists-1",
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "withdrawals": {
+        "withdrawals": {
+          "kind": "specialist.withdrawals",
+          "number": 0,
+          "versions": [],
+          "issuedAt": "2026-12-19T12:00:00.000Z"
+        },
+        "keyId": "specialists-1",
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "approval": {
+        "grant": {
+          "id": "click_1",
+          "nodeId": "node_1",
+          "specialist": "pentest",
+          "version": "1.0.0",
+          "basis": {
+            "kind": "click",
+            "ref": "card_1",
+            "by": "user_1"
+          },
+          "issuedAt": "2026-12-19T12:00:00.000Z",
+          "expiresAt": "2026-12-19T12:05:00.000Z",
+          "kind": "specialist.install",
+          "digest": "abababababababababababababababababababababababababababababababab",
+          "runtimes": ["node-22"]
+        },
+        "keyId": "k1",
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    "specialist.withdraw": {
+      "v": 1,
+      "type": "specialist.withdraw",
+      "withdrawals": {
+        "withdrawals": {
+          "kind": "specialist.withdrawals",
+          "number": 0,
+          "versions": [],
+          "issuedAt": "2026-12-19T12:00:00.000Z"
+        },
+        "keyId": "specialists-1",
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    "specialist.check": {
+      "v": 1,
+      "type": "specialist.check",
+      "requestId": "req_2",
+      "specialist": "pentest",
+      "version": "1.0.0",
+      "folder": "/home/op/app",
+      "scope": {
+        "kind": "free"
+      }
+    },
+    "specialist.start": {
+      "v": 1,
+      "type": "specialist.start",
+      "runId": "run_1",
+      "approval": {
+        "grant": {
+          "id": "click_1",
+          "nodeId": "node_1",
+          "specialist": "pentest",
+          "version": "1.0.0",
+          "basis": {
+            "kind": "click",
+            "ref": "card_1",
+            "by": "user_1"
+          },
+          "issuedAt": "2026-12-19T12:00:00.000Z",
+          "expiresAt": "2026-12-19T12:05:00.000Z",
+          "kind": "specialist.run",
+          "runId": "run_1",
+          "agentId": "agent_1",
+          "folder": "/home/op/app",
+          "paths": ["src"],
+          "share": false
+        },
+        "keyId": "k1",
+        "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "scope": {
+        "kind": "free"
+      },
+      "model": "opus"
+    },
+    "specialist.cancel": {
+      "v": 1,
+      "type": "specialist.cancel",
+      "runId": "run_1"
     }
   },
   "nodeToCloud": {
@@ -520,6 +659,66 @@
         "outputTokens": 12
       },
       "durationMs": 2100
+    },
+    "specialist.state": {
+      "v": 1,
+      "type": "specialist.state",
+      "specialists": [
+        {
+          "id": "pentest",
+          "version": "1.0.0"
+        }
+      ],
+      "sandbox": "docker"
+    },
+    "specialist.installed": {
+      "v": 1,
+      "type": "specialist.installed",
+      "requestId": "req_1",
+      "specialist": "pentest",
+      "version": "1.0.0",
+      "status": "ok"
+    },
+    "specialist.checked": {
+      "v": 1,
+      "type": "specialist.checked",
+      "requestId": "req_2",
+      "missing": [
+        {
+          "code": "runtime",
+          "message": "The environment node-22 is not downloaded yet."
+        }
+      ],
+      "runtime": "node-22"
+    },
+    "specialist.progress": {
+      "v": 1,
+      "type": "specialist.progress",
+      "runId": "run_1",
+      "stage": "attacking"
+    },
+    "specialist.done": {
+      "v": 1,
+      "type": "specialist.done",
+      "runId": "run_1",
+      "status": "ok",
+      "counts": {
+        "confirmed": 1,
+        "refuted": 2,
+        "notTested": 0
+      },
+      "findings": [
+        {
+          "title": "A path leaves the folder",
+          "severity": "high",
+          "status": "confirmed",
+          "class": "path-traversal",
+          "file": "src/a.ts",
+          "line": 12
+        }
+      ],
+      "commit": "abababababababababababababababababababab",
+      "durationMs": 60000
     }
   }
 }
