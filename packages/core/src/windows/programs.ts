@@ -75,6 +75,20 @@ export function programPath(
   return onPath(file, env).find((path) => isFile(path) && onlyOurs(path));
 }
 
+/**
+ * A command as it may be started, its program by its full path. All that the node
+ * starts by a name goes through here, whatever folder it is started in.
+ */
+export function runnable(
+  cmd: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const [name = "", ...args] = cmd;
+  const program = programPath(name, env);
+  if (!program) throw new Error(`${name} was not found on this computer.`);
+  return [program, ...args];
+}
+
 /** The full path of a program on `PATH`, on every system; undefined when there is none to run. */
 export const programOf = (
   name: string,

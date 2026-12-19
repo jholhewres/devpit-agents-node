@@ -1,6 +1,6 @@
 import { endTree } from "./windows/kernel.ts";
 import { windows } from "./windows/path.ts";
-import { programPath } from "./windows/programs.ts";
+import { runnable } from "./windows/programs.ts";
 
 export type ExecResult = {
   code: number;
@@ -77,10 +77,7 @@ export function limited(run: Exec, most: number): Exec {
 
 /** Runs a command without a shell; each output stream is bounded and the process killed on timeout. */
 export const exec: Exec = async (cmd, options = {}) => {
-  const [name = "", ...args] = cmd;
-  const program = programPath(name, options.env);
-  if (!program) throw new Error(`${name} was not found on this computer.`);
-  const proc = Bun.spawn([program, ...args], {
+  const proc = Bun.spawn(runnable(cmd, options.env), {
     stdout: "pipe",
     stderr: "pipe",
     stdin: options.input !== undefined ? new TextEncoder().encode(options.input) : "ignore",

@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { claudeMissing, detect } from "@devpit/node-core";
+import { claudeMissing, detect, runnable } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 
 /**
@@ -21,7 +21,7 @@ export const loginCommand: Command = async (args, ctx) => {
     ...ctx.env,
     ...(ctx.config.claudeConfigDir ? { CLAUDE_CONFIG_DIR: ctx.config.claudeConfigDir } : {}),
   };
-  return Bun.spawn([claude.path, "auth", "login"], {
+  return Bun.spawn(runnable([claude.path, "auth", "login"], env), {
     env,
     stdio: ["inherit", "inherit", "inherit"],
   }).exited;

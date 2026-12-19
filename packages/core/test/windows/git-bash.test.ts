@@ -2,13 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { canonical } from "../../src/canonical.ts";
 import { exec } from "../../src/exec.ts";
 import { GIT_MISSING, gitBash, guarded } from "../../src/git-bash.ts";
 import type { DevpitNode } from "../../src/node.ts";
 import { Repositories } from "../../src/repo.ts";
+import { HostedPanes } from "../../src/sessions/hosted.ts";
+import { Supervisor } from "../../src/supervisor.ts";
 import { childEnv, claudeTurnArgs } from "../../src/turns.ts";
 import { programOf, programPath } from "../../src/windows/programs.ts";
+import { eventually } from "../fake-cloud.ts";
 import { back, type Place, place, windows } from "./place.ts";
 
 describe.skipIf(!windows)("Git for Windows", () => {
@@ -83,6 +87,53 @@ describe.skipIf(!windows)("Git for Windows", () => {
     expect(programPath("whoami", { Path: `.;"${SYSTEM}\\"` })).toBe(`${SYSTEM}\\whoami.exe`);
     await expect(exec(["only-here"], { cwd: back(at.work) })).rejects.toThrow("not found");
   });
+
+  test("abuse case: nothing the node starts is taken from the project it is started in", async () => {
+    const cwd = back(at.work);
+    for (const name of ["whoami", "claude"]) {
+      copyFileSync(`${SYSTEM}\\hostname.exe`, join(at.work, `${name}.exe`));
+      for (const end of ["cmd", "bat", "com"])
+        writeFileSync(join(at.work, `${name}.${end}`), "@echo THEIRS\r\n");
+    }
+    const env = { ...childEnv(process.env), PATH: SYSTEM };
+    const supervisor = new Supervisor({ limit: () => 1, graceMs: 500 });
+    const main = fileURLToPath(new URL("../../../../apps/daemon/src/main.ts", import.meta.url));
+    const panes = new HostedPanes(back(join(at.root, "panes")), [
+      process.execPath,
+      main,
+      "session-host",
+    ]);
+    const launch = (name: string, program: string) =>
+      panes.launch({
+        name,
+        cwd,
+        env,
+        command: [program],
+        dir: cwd,
+        exitFile: back(join(at.root, `${name}.ended`)),
+      });
+    const me = /^[^\\\s]+\\[^\\\s]+$/;
+    const before = process.cwd();
+    const work = supervisor.adopt("turn", "t1", "a1");
+    process.chdir(at.work);
+    try {
+      expect((await exec(["whoami"], { cwd, env })).stdout.trim()).toMatch(me);
+      const ran = await work.spawn(["whoami"], { cwd, env });
+      expect((await new Response(ran.stdout).text()).trim()).toMatch(me);
+      await expect(exec(["claude"], { cwd, env })).rejects.toThrow("not found");
+      await expect(work.spawn(["claude"], { cwd, env })).rejects.toThrow("not found");
+      await launch("dp-mine", "whoami");
+      await eventually(async () => (await panes.panesOf("dp-mine"))?.[0]?.dead === true, 15_000);
+      expect((await panes.capture("dp-mine", 50)).join("").trim()).toMatch(me);
+      await launch("dp-theirs", "claude").catch(() => {});
+      const said = await panes.capture("dp-theirs", 50).catch(() => []);
+      expect(said.join("")).not.toMatch(/^\S+$/);
+    } finally {
+      process.chdir(before);
+      for (const name of ["dp-mine", "dp-theirs"]) await panes.kill(name).catch(() => {});
+      await work.close();
+    }
+  }, 60_000);
 
   const other = process.env.DPN_OTHER;
   test.if(other !== undefined)(

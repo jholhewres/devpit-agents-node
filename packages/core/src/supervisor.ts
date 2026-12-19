@@ -16,6 +16,7 @@ import {
 import { type Ask, type Entry, type Room, StartQueue, type WorkKind } from "./queue.ts";
 import { DISK_FULL, type Resources, type Shortage } from "./resources.ts";
 import { endTree, Job } from "./windows/kernel.ts";
+import { runnable } from "./windows/programs.ts";
 
 const recorded = z.object({
   boot: z.string(),
@@ -84,7 +85,7 @@ export class Work {
    * could not be written down is ended, and this fails.
    */
   async spawn(cmd: string[], options: SpawnOptions) {
-    const proc = Bun.spawn(cmd, {
+    const proc = Bun.spawn(runnable(cmd, options.env), {
       ...options,
       ...APART,
       stdin: "pipe",

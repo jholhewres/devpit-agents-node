@@ -241,6 +241,18 @@ const CASES: Case[] = [
     edits: [["windows/programs.ts", "if (!windows) return name;", "if (name) return name;"]],
   },
   {
+    without: "naming by its full path each program the node starts",
+    test: "git-bash.test.ts",
+    fails: ["nothing the node starts is taken from the project it is started in"],
+    edits: [
+      [
+        "windows/programs.ts",
+        '  const [name = "", ...args] = cmd;\n  const program = programPath(name, env);\n',
+        '  const [name = "", ...args] = cmd;\n  if (name) return [name, ...args];\n  const program = programPath(name, env);\n',
+      ],
+    ],
+  },
+  {
     without: "asking who may change a program",
     test: "git-bash.test.ts",
     fails: ["a program in a folder another account writes in is not run"],

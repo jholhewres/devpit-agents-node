@@ -3,6 +3,7 @@ import { closeSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import xterm, { type IBufferCell, type IBufferLine } from "@xterm/headless";
 import { Job } from "../windows/kernel.ts";
+import { runnable } from "../windows/programs.ts";
 import type { Pane, Snapshot } from "./panes.ts";
 
 /** What the node writes on a host's stdin: the session's program, and how the node reaches it. */
@@ -109,7 +110,7 @@ export async function hostSession(hosted: Hosted): Promise<void> {
 
   let program: ReturnType<typeof start> | undefined;
   const start = () =>
-    Bun.spawn(hosted.command, {
+    Bun.spawn(runnable(hosted.command, hosted.env), {
       cwd: hosted.cwd,
       env: { TERM: "xterm-256color", ...hosted.env },
       terminal: {
