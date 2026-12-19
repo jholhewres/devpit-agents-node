@@ -145,8 +145,9 @@ describe("a node that died", () => {
     const all = [...a.pids, ...b.pids];
     expect(all.map(runs)).toEqual([true, true, true]);
     // Nothing is said to the first: it is gone, as after a `kill -9`.
-    expect(await make().reconcile()).toBe(2);
-    expect(all.map(runs)).toEqual([false, false, false]);
+    // Elsewhere than on Linux a group that lost its leader is not known for sure, so it is left.
+    expect(await make().reconcile()).toBe(linux ? 2 : 1);
+    expect(all.map(runs)).toEqual([false, false, !linux]);
     expect((await recorded()).groups).toEqual([]);
     expect(await make().reconcile()).toBe(0);
   });

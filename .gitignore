@@ -8,3 +8,8 @@ dist/
 .devpit/
 .devflow/
 bin/
+
+apps/desktop/.hutch/
+apps/desktop/build/
+apps/desktop/.cottontail-tmp/
+apps/desktop/artifacts/

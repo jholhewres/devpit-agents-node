@@ -4,7 +4,6 @@ import {
   chmod,
   mkdtemp,
   readdir,
-  readFile,
   readlink,
   rename,
   rm,
@@ -15,6 +14,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
 import { AutoUpdateConsent, autoSource, NOTHING, noteFailed, offered } from "../auto-update.ts";
+import { awake } from "../awake.ts";
 import type { Command, CommandContext } from "../context.ts";
 import { isCompiled, type Layout, layoutOf } from "../install.ts";
 import { nodeArch, nodeOs } from "../platform.ts";
@@ -25,8 +25,8 @@ import {
   lastEnd,
   restartService,
   type ServiceState,
+  serviceFile,
   serviceState,
-  unitPath,
 } from "./service.ts";
 import type { StatusReport } from "./status.ts";
 
@@ -57,8 +57,7 @@ async function report(
   which: NodeEnv,
   state: ServiceState,
 ): Promise<StatusReport | undefined> {
-  const unit = await readFile(unitPath(ctx, state.scope, which), "utf8").catch(() => "");
-  const home = /^Environment="DEVPIT_NODE_HOME=([^"\\%]+)"$/m.exec(unit)?.[1];
+  const { home } = serviceFile(ctx, state, which);
   let env: Record<string, string | undefined> = {
     ...ctx.env,
     DEVPIT_AGENTS_ENV: undefined,
@@ -88,8 +87,7 @@ async function running(ctx: CommandContext, layout: Layout): Promise<Running[]> 
   for (const which of NODE_ENVS) {
     const state = await serviceState(ctx, which);
     if (!state || (state.active !== "active" && state.active !== "activating")) continue;
-    const unit = await readFile(unitPath(ctx, state.scope, which), "utf8").catch(() => "");
-    if (!unit.includes(`ExecStart="${layout.binary}"`)) continue;
+    if (serviceFile(ctx, state, which).binary !== layout.binary) continue;
     found.push({ which, state, before: await report(ctx, layout, which, state) });
   }
   return found;
@@ -102,18 +100,18 @@ async function healthy(
   service: Running,
   version: string,
 ): Promise<boolean> {
-  const started = Date.now();
+  const waited = awake();
   const first = (await serviceState(ctx, service.which))?.restarts ?? 0;
-  while (Date.now() - started < HEALTH_MS) {
+  while (waited() < HEALTH_MS) {
     await Bun.sleep(1000);
     const state = await serviceState(ctx, service.which);
-    // Started again by systemd: the new version does not stay up.
+    // Started again by the system: the new version does not stay up.
     if (!state || state.active === "failed" || state.restarts > first) return false;
     const now = await report(ctx, layout, service.which, service.state);
     const up = state.active === "active" && (!now?.running || now.version === version);
     if (service.before?.connected) {
       if (up && now?.running && now.connected) return true;
-    } else if (up && Date.now() - started >= STEADY_MS) return true;
+    } else if (up && waited() >= STEADY_MS) return true;
   }
   return false;
 }
@@ -130,9 +128,10 @@ async function switchTo(
   for (const service of services) {
     ctx.out(`Restarting ${service.state.unit}; its open sessions keep running...`);
     const ok =
-      (await restartService(ctx, service.state)) && (await healthy(ctx, layout, service, version));
+      (await restartService(ctx, service.state, service.which)) &&
+      (await healthy(ctx, layout, service, version));
     if (!ok) {
-      bad.push(`${service.state.unit} (${await lastEnd(ctx, service.state)})`);
+      bad.push(`${service.state.unit} (${await lastEnd(ctx, service.state, service.which)})`);
       break;
     }
   }

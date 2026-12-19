@@ -23,7 +23,7 @@ export type ProcessTable = Map<number, Proc>;
 const linux = process.platform === "linux";
 /** Linux counts processor time in hundredths of a second for every program. */
 const TICK_MS = 10;
-const PS = ["ps", "-axo", "pid=,ppid=,pgid=,stat=,time=,lstart="];
+const PS = ["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,time=,lstart="];
 
 /** One `/proc/<pid>/stat`; undefined for a process that ended and only waits to be collected. */
 export function parseStat(pid: number, text: string): Proc | undefined {
@@ -225,7 +225,9 @@ export async function endHeld(look: () => Promise<Proc[]>): Promise<Proc[]> {
 export function bootId(): string {
   try {
     if (linux) return readFileSync("/proc/sys/kernel/random/boot_id", "latin1").trim();
-    return Bun.spawnSync(["sysctl", "-n", "kern.bootsessionuuid"]).stdout.toString().trim();
+    return Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"])
+      .stdout.toString()
+      .trim();
   } catch {
     return "";
   }
@@ -259,9 +261,10 @@ export async function matching(
 /** A process's name, to be shown: the process chose it, so nothing in it may move a terminal's cursor. */
 export function nameOf(pid: number): string {
   try {
-    return readFileSync(`/proc/${pid}/comm`, "utf8")
-      .replace(/[^\p{L}\p{N}\p{P}\p{S}]+/gu, " ")
-      .trim();
+    const name = linux
+      ? readFileSync(`/proc/${pid}/comm`, "utf8")
+      : Bun.spawnSync(["/bin/ps", "-o", "ucomm=", "-p", `${pid}`]).stdout.toString();
+    return name.replace(/[^\p{L}\p{N}\p{P}\p{S}]+/gu, " ").trim();
   } catch {
     return "";
   }

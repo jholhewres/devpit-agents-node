@@ -14,13 +14,16 @@ import type { Command, CommandContext } from "../context.ts";
 import { warnExposed } from "../exposed.ts";
 import { features } from "../features.ts";
 import { holdInstance } from "../instance.ts";
+import { logPath, trimLog } from "../launchd.ts";
 import { profileProblem } from "../local-settings.ts";
 import { defaultName, nodeArch, nodeOs } from "../platform.ts";
 import { VERSION } from "../version.ts";
-import { commandFor, EXIT_CONFIG } from "./service.ts";
+import { commandFor, EXIT_CONFIG, managerOf } from "./service.ts";
 
 /** How often a node looks at whether the node was paired, paired again or unpaired. */
 const PAIRING_POLL_MS = 2000;
+/** How long a Mac waits to start a node whose settings are wrong again. */
+const RETRY_MS = 5 * 60_000;
 
 /** The stored pairing; a file the node refuses counts as none, said once. */
 async function pairing(
@@ -92,6 +95,16 @@ async function watchPairing(
   return undefined;
 }
 
+/** launchd would start it again at once, for ever, where systemd stops at this exit code. */
+async function misconfigured(ctx: CommandContext, stop: AbortSignal): Promise<number> {
+  if (managerOf(ctx) === "launchd" && !stop.aborted)
+    await new Promise<void>((done) => {
+      const timer = setTimeout(done, RETRY_MS);
+      stop.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
+    });
+  return EXIT_CONFIG;
+}
+
 export const runCommand: Command = async (args, ctx) => {
   const { values } = parseArgs({
     args,
@@ -101,6 +114,7 @@ export const runCommand: Command = async (args, ctx) => {
       service: { type: "boolean", default: false },
     },
   });
+  if (values.service && process.platform === "darwin") await trimLog(logPath(ctx, ctx.nodeEnv));
   const level = new LogLevel(ctx.paths.diagnosis, values.debug);
   const logger = streamLogger(undefined, level.get);
   const look = () => level.look(logger);
@@ -131,7 +145,7 @@ export const runCommand: Command = async (args, ctx) => {
     ctx.err(
       `This node is paired with ${credentials.cloud}, not ${cloudEndpoint(named).ws}. To move it, run: devpit-node pair --cloud ${named} --force`,
     );
-    return values.service ? EXIT_CONFIG : 1;
+    return values.service ? misconfigured(ctx, ending.signal) : 1;
   }
   // Checked at each start, wherever it was named: the CLI runs the hooks its settings name.
   const problem = await profileProblem(ctx);
@@ -139,7 +153,7 @@ export const runCommand: Command = async (args, ctx) => {
     ctx.err(
       `The Claude Code profile cannot be used: ${problem} Fix it, or choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
     );
-    return values.service ? EXIT_CONFIG : 1;
+    return values.service ? misconfigured(ctx, ending.signal) : 1;
   }
   const instance = await holdInstance(ctx.paths.home);
   if (instance === "held") {

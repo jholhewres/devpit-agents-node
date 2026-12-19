@@ -189,15 +189,15 @@ describe("service", () => {
     expect(await Bun.file(unitPath).exists()).toBe(false);
   });
 
-  test("service install off Linux is refused without writing anything", async () => {
+  test("service install on neither Linux nor macOS is refused without writing anything", async () => {
     const calls = join(dir, "calls.log");
     await fakeBin(bin, "systemctl", `echo "$@" >> ${calls}`);
     await fakeBin(bin, "launchctl", `echo "$@" >> ${calls}`);
-    const env = { DEVPIT_NODE_PLATFORM: "darwin", XDG_CONFIG_HOME: join(dir, "config") };
+    const env = { DEVPIT_NODE_PLATFORM: "freebsd", XDG_CONFIG_HOME: join(dir, "config") };
     for (const action of ["install", "uninstall"]) {
       const r = cli(["service", action], env);
       expect(r.code).toBe(1);
-      expect(r.err).toContain("Linux only");
+      expect(r.err).toContain("Linux and macOS only");
     }
     expect(await Bun.file(calls).exists()).toBe(false);
     expect(await Bun.file(join(dir, "config")).exists()).toBe(false);
