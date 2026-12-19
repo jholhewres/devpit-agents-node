@@ -44,19 +44,37 @@ export function inputAtRest(screen: string[]): string | undefined {
   return INPUT.exec(screen[at] ?? "")?.[1] ?? "";
 }
 
+/** A long paste as Claude Code 2.1 shows it: "[Pasted text #1 +3 lines]", or with no count for one line. */
+const FOLDED = /^[❯›>]\s(\[Pasted text #\d+(?: \+(\d+) lines?)?\])\s*$/u;
+
+/** Whether the CLI may fold `text`: it did from three line breaks or 800 characters up. */
+export const mayFold = (text: string): boolean => text.length > 800 || text.split("\n").length > 3;
+
+/** How the input, just pasted into, shows `text` folded; nothing when it shows anything else. */
+export function foldOf(screen: string[], text: string): string | undefined {
+  if (!mayFold(text) || !inputAtRest(screen)) return undefined;
+  const folded = screen.flatMap((row) => FOLDED.exec(row) ?? []);
+  const [, shown, lines] = folded;
+  if (!shown || Number(lines ?? 0) !== text.split("\n").length - 1) return undefined;
+  return inputShows(screen, text, shown) ? shown : undefined;
+}
+
 /**
  * Whether the CLI's input, at rest in its box, shows exactly `text`: line by
- * line, broken only where the CLI breaks a line too long for its box. Anything
- * it shows otherwise, as a long paste it folds, does not count. The Enter that
- * came before the CLI read its keys one by one is there as one newline at the end.
+ * line, broken only where the CLI breaks a line too long for its box. Or the one
+ * line it folded that very paste into (`fold`, from `foldOf`): the CLI numbers
+ * each paste. The Enter that came before the CLI read its keys one by one is
+ * there as one newline at the end.
  */
-export function inputShows(screen: string[], text: string): boolean {
+export function inputShows(screen: string[], text: string, fold?: string): boolean {
   if (!text.trim() || inputAtRest(screen) === undefined) return false;
   const at = screen.findLastIndex((l, i) => INPUT.test(l) && RULE.test(screen[i - 1] ?? ""));
   const end = screen.findIndex((l, i) => i > at && RULE.test(l));
   let rest = text.trimEnd();
   const rows = screen.slice(at, end);
   if (rows.length > 1 && !rows.at(-1)?.trim()) rows.pop();
+  const folded = rows.length === 1 && FOLDED.exec(rows[0] ?? "");
+  if (folded) return folded[1] === fold;
   for (const [i, row] of rows.entries()) {
     // Under the prompt sign and its space, each line starts two columns in.
     if (!(i ? /^(?:\s{2}|\s*$)/ : /^[❯›>](?:\s|$)/u).test(row)) return false;

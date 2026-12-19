@@ -343,7 +343,8 @@ const draw = () =>
   );
 let sent = "";
 let folded;
-const FOLD = "[Pasted text #1 +9 lines]";
+let fold = "";
+let pastes = 0;
 /** Stopped before its answer began: the prompt is back in the input, and nothing is written down. */
 function takenBack() {
   working = "";
@@ -355,7 +356,7 @@ function key(part) {
     input = "";
     return draw();
   }
-  if (part === "\\r" && input.includes("please-lose") && (!boxed || input.includes("please-lose-always"))) {
+  if (part === "\\r" && (folded ?? input).includes("please-lose") && (!boxed || (folded ?? input).includes("please-lose-always"))) {
     boxed = true;
     return draw();
   }
@@ -374,7 +375,7 @@ function key(part) {
   process.stdout.write(boxed ? "\\x1b[2J\\x1b[H" : "\\r\\n");
   boxed = alwaysBoxed;
   sent = text;
-  const whole = folded === undefined ? text : text.replace(FOLD, folded);
+  const whole = folded === undefined ? text : text.replace(fold, () => folded);
   folded = undefined;
   lines = lines.then(() => handle(whole)).then(() => {
     process.stdin.setRawMode(true);
@@ -391,9 +392,9 @@ process.stdin.on("data", (data) => {
     }
     if (working && String(data) === "\\x1b") return boxed ? takenBack() : interrupted();
     let typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
-    if (process.env.FAKE_FOLD === "1" && typed.split("\\n").length > 5) {
+    if (process.env.FAKE_FOLD === "1" && typed.split("\\n").length > 3) {
       folded = typed;
-      typed = FOLD;
+      typed = fold = "[Pasted text #" + ++pastes + " +" + (typed.split("\\n").length - 1) + " lines]";
     }
     if (typed.includes("please-over")) {
       question().then(draw);
