@@ -25,7 +25,7 @@ exit 1`;
 const DOCKER = `
 echo "$@" >> "$FAKE_DIR/docker.log"
 case "$1" in
-  context) echo "\${FAKE_DOCKER:-unix:///var/run/docker.sock}" ;;
+  context) cat "$FAKE_DIR/docker-host" 2>/dev/null || echo unix:///var/run/docker.sock ;;
   version) [ ! -f "$FAKE_DIR/docker-off" ] ;;
   image) grep -qs "$5" "$FAKE_DIR/images" ;;
   pull) echo "$3" >> "$FAKE_DIR/images" ;;
@@ -217,6 +217,11 @@ describe("running", () => {
   const without: [string, string, () => Promise<unknown>][] = [
     ["with no Docker", "sandbox", () => rm(at("bin/docker"))],
     ["with Docker it may not use", "sandbox", () => writeFile(at("docker-off"), "")],
+    [
+      "with Docker on another computer",
+      "sandbox",
+      () => writeFile(at("docker-host"), "tcp://build.example:2376\n"),
+    ],
     ["with no environment for the project", "runtime", () => rm(at("images"))],
     [
       "with dependencies missing",
