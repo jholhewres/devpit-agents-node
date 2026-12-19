@@ -1863,6 +1863,11 @@ export class Sessions {
       s.queue.push(taken);
       this.save(s);
     }
+    const { keepOpen } = message;
+    if (keepOpen !== undefined && keepOpen !== (s.start.keepOpen ?? false)) {
+      s.start = { ...s.start, keepOpen };
+      await this.record(s);
+    }
     const kept = await s.kept;
     // Without an id nothing can be said of it: it stays held while this node lives.
     if (!id || s.ending || taken.refused) return;
@@ -2576,7 +2581,7 @@ export class Sessions {
   /** Closes a session that sat idle past its limit, unless it is in use after all. */
   private async closeIdle(s: Live): Promise<void> {
     const minutes = s.start.limits?.idleMinutes;
-    if (s.state !== "idle" || minutes === null) return;
+    if (s.state !== "idle" || s.start.keepOpen || minutes === null) return;
     const limit = (minutes ?? IDLE_MINUTES) * (this.options.minuteMs ?? MINUTE_MS);
     const now = Date.now();
     if (now - Math.max(s.since, s.typedAt ?? 0) < limit || now < (s.lookAgainAt ?? 0)) return;

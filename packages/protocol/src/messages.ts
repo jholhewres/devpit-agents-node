@@ -547,6 +547,11 @@ export const sessionStart = message("session.start", {
    * for this long; null is never, absent the node's 30.
    */
   limits: z.object({ idleMinutes: z.number().int().min(5).max(1440).nullish() }).optional(),
+  /**
+   * Since 1.2, to a node that announces `session.keep_open`: the node does not
+   * close it for sitting idle, whatever `limits` says. False when absent.
+   */
+  keepOpen: z.boolean().optional(),
   /** Since 1.2: `agent` when absent. */
   priority: workPriority.optional(),
   /** Since 1.2, to a node that announces `memory.cloud`: what the session starts with. */
@@ -597,6 +602,8 @@ export const sessionSend = message("session.send", {
   kind: z.enum(["operator", "agent", "peer"]),
   text: typedText(32_000),
   from: sender.optional(),
+  /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
+  keepOpen: z.boolean().optional(),
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */

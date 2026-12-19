@@ -496,6 +496,12 @@ export const TOOLS = {
         projectId: entityId.optional(),
         companyId: entityId.optional(),
         model: cliToken.optional(),
+        keepOpen: z
+          .boolean()
+          .optional()
+          .describe(
+            "true keeps the session open once its work is done or it sits idle, for a follow-up you expect; close it with session_stop. Default false.",
+          ),
       })
       .refine((a) => (a.purpose === "learn" ? a.projectId !== undefined : a.brief !== undefined), {
         message: "a task needs a brief; learn names its project",
@@ -533,6 +539,12 @@ export const TOOLS = {
       text: typedText(32_000),
       questionId: entityId.optional(),
       interrupt: z.boolean().optional(),
+      keepOpen: z
+        .boolean()
+        .optional()
+        .describe(
+          "true keeps the session open from now on, false undoes it; left out, nothing changes.",
+        ),
     }),
     categories: ["technical"],
     local: false,

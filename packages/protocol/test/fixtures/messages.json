@@ -144,7 +144,8 @@
           "token": "ttttttttttttttttttttttttttttttttttttttttttt"
         }
       ],
-      "priority": "agent"
+      "priority": "agent",
+      "keepOpen": true
     },
     "session.stop": {
       "v": 1,
@@ -164,7 +165,8 @@
         "kind": "session",
         "id": "sess2",
         "name": "api"
-      }
+      },
+      "keepOpen": false
     },
     "terminal.open": {
       "v": 1,

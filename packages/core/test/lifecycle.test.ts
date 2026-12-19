@@ -38,7 +38,7 @@ import {
   tmuxSocketFor,
   writePrivateFile,
 } from "@devpit/node-core";
-import type { SessionStart } from "@devpit/protocol";
+import type { SessionSend, SessionStart } from "@devpit/protocol";
 import { ToolRefresh } from "../src/claude/tool-refresh.ts";
 import { processTools } from "../src/mcp/server.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
@@ -332,6 +332,60 @@ describe.if(hasTmux)("a session's end", () => {
     expect(ended.reason).toBe("idle");
     expect(await tmux.list()).toEqual([]);
   }, 30_000);
+
+  test("kept open it is not closed for being idle, also by the next node, until a message undoes it", async () => {
+    const say = (text: string, over: Partial<SessionSend> = {}) =>
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "agent", text, ...over });
+    /** The session took one more message and is idle again. */
+    const told = async (text: string, over: Partial<SessionSend> = {}) => {
+      const before = states().length;
+      say(text, over);
+      await until(() => {
+        const since = states().slice(before);
+        return since.some((m) => m.state === "busy") && since.at(-1)?.state === "idle";
+      }, 10_000);
+    };
+    await open({ limits: { idleMinutes: 5 }, keepOpen: true });
+    await sleep(2500);
+    // Without the field a message changes nothing.
+    await told("go on");
+    await sleep(2500);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    await sessions.detach();
+    sessions = newSessions();
+    await sessions.restore();
+    await sleep(2500);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect(await tmux.list()).toEqual(["dp-s1"]);
+    say("that was all", { keepOpen: false });
+    expect((await cloud.waitFor("session.ended", undefined, 15_000)).reason).toBe("idle");
+  }, 60_000);
+
+  test("a message may keep it open, and that outlives the node; sent again it undoes nothing", async () => {
+    const say = (id: string, keepOpen: boolean) =>
+      cloud.send({
+        v: 1,
+        type: "session.send",
+        id,
+        sessionId: "s1",
+        kind: "agent",
+        text: `said ${id}`,
+        keepOpen,
+      });
+    const confirmed = (id: string) => states().filter((m) => m.re === id).length;
+    await open({ limits: { idleMinutes: null } });
+    say("m1", false);
+    await until(() => confirmed("m1") === 1, 10_000);
+    say("m2", true);
+    await until(() => confirmed("m2") === 1, 10_000);
+    say("m1", false);
+    await until(() => confirmed("m1") === 2, 10_000);
+    const record = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    expect(record.start.keepOpen).toBe(true);
+    // The operator still closes it.
+    stop("operator");
+    expect((await cloud.waitFor("session.ended", undefined, 15_000)).reason).toBe("stopped");
+  }, 40_000);
 
   test("a tmux that does not answer holds up no process's end, and the session ends once it does", async () => {
     env.FAKE_CHILDREN = "deaf";

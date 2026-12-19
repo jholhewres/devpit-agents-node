@@ -1892,3 +1892,10 @@ ADRs in `docs/adr/`. Newest last.
   `settings.state`; its limits are those of the computer, set on the node. What the
   node costs stays in `devpit-node status`. An older node goes on sending
   `node.health`: a cloud with this protocol drops it as a type it does not know.
+
+- **2026-12-19 — An agent may ask that a session stays open.** `keepOpen` in
+  `session_start` and `session_message` goes to the cloud in the `tool.call`, and
+  comes back in `session.start` and `session.send`: the node's own idle clock then
+  leaves that session alone. It is kept with the session, so the next node knows it.
+  A stop, the operator and the limit on sessions still close it. A cloud that does
+  not know the field drops it, and sessions close as before.

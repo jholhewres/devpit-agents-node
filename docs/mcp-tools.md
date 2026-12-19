@@ -78,11 +78,11 @@ A session's context gets the project and company memory of its folder.
 | `nodes_list` | Nodes this agent may use. |
 | `projects_list` | Projects and companies, with their folders. |
 | `folders_list` | Folders in the node's allow-list, cut down to the caller's scope. (local) |
-| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. |
+| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. `keepOpen: true` asks that it stay open once its work is done or it sits idle; the cloud decides, and passes it on. |
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
-| `session_message` | Queue a message, typed at the session's next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`; with `interrupt`, the session stops what it is doing first (`session.interrupt`). |
+| `session_message` | Queue a message, typed at the session's next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`; with `interrupt`, the session stops what it is doing first (`session.interrupt`). `keepOpen` changes that from then on; left out, nothing changes. |
 | `session_activity` | Since 1.2: what a session did (turns, commands and tools with their result, errors, summaries), as data; `since` a seq, up to 200. |
 | `session_stop` | Stop a session. |
 | `task_get` | The task this agent is working on. |

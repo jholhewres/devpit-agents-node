@@ -321,7 +321,7 @@ export class DevpitNode {
   }
 
   private capabilities(): string[] {
-    const caps: string[] = ["mcp", "session.resume", "session.idle_close"];
+    const caps: string[] = ["mcp", "session.resume", "session.idle_close", "session.keep_open"];
     for (const [capability, when] of this.features) if (when()) caps.push(capability);
     if (this.detected.tmux.installed) caps.push("tmux");
     for (const cli of this.detected.clis) if (cli.installed) caps.push(cli.name);
