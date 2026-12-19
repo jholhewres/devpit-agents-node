@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { Clock, freeNow, Meter, Resources } from "@devpit/node-core";
-import { nodeRuntime } from "@devpit/protocol";
+import { Clock, freeNow, Meter, nodeRuntime, Resources } from "@devpit/node-core";
 
 const told = {
   sessionsByState: { starting: 0, busy: 1, idle: 0, waiting: 0 },

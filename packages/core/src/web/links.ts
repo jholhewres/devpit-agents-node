@@ -1,4 +1,3 @@
-import { isIP } from "node:net";
 import { ADDRESSES, withoutEnd } from "./address.ts";
 
 /**
@@ -128,52 +127,6 @@ export function sameAddress(one: string, other: string): boolean {
   return a.href === b.href;
 }
 
-/** Of what a model sent, as much as is read for the sites it names. */
-const MAX_ASKED = 16 * 1024;
-/** What is no part of a site's name, however it is spelled: its dots may be fullwidth or ideographic. */
-const NOT_NAME = /[^\p{L}\p{N}\p{M}.\-\u3002\uff0e\uff61]+/u;
-
-/**
- * The sites named in what a model sent to a service, as a URL reads them: an
- * answer may repeat them, with what the model put after them.
- */
-export class Asked {
-  private readonly sites = new Set<string>();
-  /** It sent more than is read: no answer gives an address. */
-  private over = false;
-
-  add(text: string): void {
-    if (text.length > MAX_ASKED) this.over = true;
-    if (this.over) return;
-    let read = text;
-    try {
-      read = decodeURIComponent(text);
-    } catch {}
-    // As an answer is read, and every run of what may be a name, wherever it is in a word.
-    const named = [...`${text} ${read}`.matchAll(ADDRESSES)].map(([written]) => urlOf(written));
-    for (const run of `${text} ${read}`.split(NOT_NAME)) named.push(urlOf(`http://${run}`));
-    for (const url of named)
-      for (const site of domainsOf(url?.hostname ?? "")) this.sites.add(site);
-  }
-
-  /** Whether an answer's address may repeat what was sent: on a site named, or at a bare IP address. */
-  names(address: string): boolean {
-    const host = urlOf(address)?.hostname ?? "";
-    return (
-      this.over ||
-      isIP(host.replace(/^\[|\]$/g, "")) !== 0 ||
-      domainsOf(host).some((site) => this.sites.has(site))
-    );
-  }
-}
-
-/** A site's name and the names it is under, down to two labels; `a.example.` is `a.example`. */
-function domainsOf(host: string): string[] {
-  if (!host) return [];
-  const labels = host.replace(/\.$/, "").split(".");
-  return labels.slice(0, Math.max(1, labels.length - 1)).map((_, i) => labels.slice(i).join("."));
-}
-
 /** The addresses a run was given, each kept as it was first given. */
 export class Given {
   private readonly all = new Map<string, string>();
@@ -183,11 +136,11 @@ export class Given {
     if (key && !this.all.has(key)) this.all.set(key, address);
   }
 
-  /** Every address of the web in a text that the model did not write, but those `unless` names. */
-  addIn(text: string, unless?: (address: string) => boolean): void {
+  /** Every address of the web in a text that the model did not write. */
+  addIn(text: string): void {
     for (const [written] of text.matchAll(ADDRESSES))
       for (const address of [written, withoutEnd(written)]) {
-        if (plain(address) === undefined || unless?.(address)) continue;
+        if (plain(address) === undefined) continue;
         this.add(address);
       }
   }

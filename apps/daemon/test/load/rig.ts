@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type NodeRuntime, nodePaths, nodeRuntime } from "@devpit/node-core";
 import type { CloudToNode, NodeToCloud } from "@devpit/protocol";
 import { FakeCloud, until } from "../../../../packages/core/test/fake-cloud.ts";
 import { type Plan, say } from "./plan.ts";
@@ -262,6 +263,16 @@ export class Rig {
     return counts;
   }
 
+  /** What the node says of itself, from the file `devpit-node status` reads. */
+  runtime(): NodeRuntime | undefined {
+    try {
+      const said = JSON.parse(readFileSync(nodePaths(NODE_HOME).state, "utf8"));
+      return nodeRuntime.safeParse(said.runtime).data;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** What the node costs while `seconds` pass; over a minute, so it reports its own delay. */
   async measure(name: string, seconds: number): Promise<Measured> {
     const look = () => {
@@ -279,23 +290,21 @@ export class Rig {
       this.cloud.received.length,
       performance.now(),
     ];
-    const healths = this.cloud.messages("node.health").length;
+    const loops: NodeRuntime["loopDelayMs"][] = [];
     const memory: number[] = [];
     const processes: number[] = [];
     while (performance.now() - from < seconds * 1000) {
       const now = look();
       memory.push(now.node?.rssBytes ?? 0);
       processes.push(now.count);
+      const delay = this.runtime()?.loopDelayMs;
+      if (delay) loops.push(delay);
       await Bun.sleep(1000);
     }
     const [end, countedNow] = [look(), this.commands()];
     const passed = performance.now() - from;
     const percent = (a?: Run, b?: Run) =>
       round((((b?.cpuMs ?? 0) - (a?.cpuMs ?? 0)) / passed) * 100, 100);
-    const loops = this.cloud
-      .messages("node.health")
-      .slice(healths)
-      .flatMap((m) => (m.runtime ? [m.runtime.loopDelayMs] : []));
     const measured: Measured = {
       seconds: Math.round(passed / 1000),
       memoryMb: mb(memory.reduce((a, b) => a + b, 0) / memory.length),

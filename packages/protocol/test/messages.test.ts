@@ -104,7 +104,7 @@ describe("a session's life (since 1.2)", () => {
 
 describe("a full node (since 1.2)", () => {
   const { "turn.start": turn, "session.start": start } = messages.cloudToNode;
-  const { "settings.state": settings, "node.health": health } = messages.nodeToCloud;
+  const { "settings.state": settings } = messages.nodeToCloud;
   const cloud = (m: object) => decodeCloudToNode(JSON.stringify(m));
   const node = (m: object) => decodeNodeToCloud(JSON.stringify(m));
 
@@ -136,27 +136,11 @@ describe("a full node (since 1.2)", () => {
     }
   });
 
-  test("the ceiling is the node's to report; the web cannot set it", () => {
+  test("the limits are the node's to report", () => {
     const limits = { maxSessions: 2, maxTurns: 1 };
     expect(node({ ...settings, settings: { ...settings.settings, limits } })).toMatchObject({
       ok: true,
     });
-    const set = (limits: object) =>
-      cloud({ v: 1, type: "settings.set", version: 2, settings: { limits } });
-    expect(set({ maxExtractions: 8 })).toMatchObject({ ok: true });
-    expect(set({ maxExtractions: 9 })).toMatchObject({ ok: false });
-    const sneaked = set({ maxTurns: 4, ceiling: { maxSessions: 64, maxTurns: 64 } });
-    expect(JSON.stringify(sneaked)).not.toContain("ceiling");
-  });
-
-  test("the node's own numbers are numbers: nothing else gets through", () => {
-    const { runtime } = health;
-    expect(node({ ...health, runtime: undefined })).toMatchObject({ ok: true });
-    expect(node({ ...health, runtime: { ...runtime, pressure: ["hunger"] } })).toMatchObject({
-      ok: false,
-    });
-    const extra = node({ ...health, runtime: { ...runtime, command: "claude --secret" } });
-    expect(JSON.stringify(extra)).not.toContain("--secret");
   });
 });
 
@@ -316,14 +300,17 @@ describe("connections and their approvals (since 1.2)", () => {
 });
 
 describe("boundaries", () => {
-  test("settings.set cannot carry the allow-list", () => {
-    const raw = JSON.stringify({
-      v: 1,
-      type: "settings.set",
-      version: 9,
-      settings: { name: "x", allowList: { folders: ["/"], signed: true } },
+  test("the node's settings and its folders are not the cloud's to change (ADR-0003)", () => {
+    // Nor is there a message that reads a screen, or one that tells the node's health.
+    for (const type of ["settings.set", "allowlist.set", "session.read"])
+      expect(decodeCloudToNode(JSON.stringify({ v: 1, type }))).toMatchObject({
+        ok: false,
+        error: { code: "unknown_type" },
+      });
+    expect(decodeNodeToCloud('{"v":1,"type":"node.health"}')).toMatchObject({
+      ok: false,
+      error: { code: "unknown_type" },
     });
-    expect(decodeCloudToNode(raw)).toMatchObject({ ok: false, error: { code: "invalid_message" } });
   });
 
   test("a session folder must be an absolute path", () => {
@@ -565,12 +552,6 @@ describe("boundaries", () => {
       { permissions: { default: "root", ceiling: "full" } },
     ])
       expect(decode(bad)).toMatchObject({ ok: false });
-    // None of it is the web's to change (ADR-0003).
-    const set = messages.cloudToNode["settings.set"];
-    for (const [key, value] of Object.entries(local))
-      expect(
-        decodeCloudToNode(JSON.stringify({ ...set, settings: { [key]: value } })),
-      ).toMatchObject({ ok: false });
   });
 
   test("settings.state may say whether the web may type into terminals (since 1.2)", () => {
@@ -666,17 +647,15 @@ describe("refusals name what was refused", () => {
   test("an unexpected key is named when it is a plain name, and shown as * otherwise", () => {
     const decoded = decodeCloudToNode(
       JSON.stringify({
-        v: 1,
-        type: "settings.set",
-        version: 2,
-        settings: { allowList: ["/"], "x/../../y": 1 },
+        ...messages.cloudToNode["approval.grant"],
+        grant: { ...messages.cloudToNode["approval.grant"].grant, extra: 1, "x/../../y": 1 },
       }),
     );
     expect(decoded.ok).toBe(false);
     if (decoded.ok) return;
     expect(decoded.error.issues).toEqual([
-      { path: "settings.allowList", code: "unrecognized_keys" },
-      { path: "settings.*", code: "unrecognized_keys" },
+      { path: "grant.extra", code: "unrecognized_keys" },
+      { path: "grant.*", code: "unrecognized_keys" },
     ]);
   });
 });

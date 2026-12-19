@@ -206,7 +206,7 @@ describe.if(hasTmux)("a session that waits for a place", () => {
   const of = (id: string) => cloud.messages("session.state").filter((m) => m.sessionId === id);
   /** A node that takes one session, taken by s1; s2 waits. */
   async function full(overrides: Partial<SessionStart> = {}): Promise<void> {
-    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 1 } } });
+    node.settings.ceiling = { ...node.settings.ceiling, maxSessions: 1 };
     await open();
     cloud.send(start({ id: "req2", sessionId: "s2", ...overrides }));
     await until(() => of("s2").length > 0);
@@ -1584,15 +1584,4 @@ describe.if(hasTmux)("looking after sessions", () => {
     expect(asked.mock.calls.length).toBeLessThanOrEqual(8);
     expect([read.mock.calls.length, one.mock.calls.length]).toEqual([0, 0]);
   }, 60_000);
-
-  test("health tells what each session uses, with all it started", async () => {
-    env.FAKE_CHILDREN = "child";
-    await open();
-    await sleep(500);
-    await node.sendHealth();
-    await node.sendHealth();
-    const health = await cloud.waitFor("node.health", (m) => (m.sessionUse?.length ?? 0) > 0);
-    expect(health.sessionUse?.[0]?.sessionId).toBe("s1");
-    expect(health.sessionUse?.[0]?.memoryBytes).toBeGreaterThan(1_000_000);
-  }, 30_000);
 });

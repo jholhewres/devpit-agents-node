@@ -310,7 +310,7 @@ describe.if(hasTmux)("a message is taken once, and said to be", () => {
   }, 40_000);
 
   test("and for one that waited to start when its node stopped", async () => {
-    await node.settings.apply({ version: 1, settings: { limits: { maxSessions: 1 } } });
+    node.settings.ceiling = { ...node.settings.ceiling, maxSessions: 1 };
     await open();
     cloud.send(start({ id: "req2", sessionId: "s2" }));
     await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.queued !== undefined);

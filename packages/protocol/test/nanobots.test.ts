@@ -91,26 +91,9 @@ describe("NanoBots (since 1.2)", () => {
 
   test("a run brings the tools it may use, and one without them has none", () => {
     expect(cloud({})).toMatchObject({ ok: true });
-    for (const tools of [
-      {},
-      { web: true },
-      { web: true, since: "2026-12-12T00:00:00Z" },
-      { services },
-      // Refused by the node, which says why: a message that cannot be read is never answered.
-      { web: true, services },
-    ])
+    for (const tools of [{}, { web: true }, { web: true, since: "2026-12-12T00:00:00Z" }])
       expect(cloud({ tools })).toMatchObject({ ok: true, message: { tools } });
-    for (const tools of [
-      { web: "yes" },
-      { web: false },
-      { web: true, since: "yesterday" },
-      { services: { ...services, tools: [] } },
-      { services: { ...services, tools: Array(41).fill("A") } },
-      { services: { ...services, tools: ["a tool"] } },
-      { services: { ...services, token: "short" } },
-      { services: { ...services, name: "devpit" } },
-      { services: { ...services, url: "https://user:pass@agents.devpit.app/mcp" } },
-    ])
+    for (const tools of [{ web: "yes" }, { web: false }, { web: true, since: "yesterday" }])
       expect(cloud({ tools })).toMatchObject({ ok: false });
   });
 

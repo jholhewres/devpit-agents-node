@@ -1,6 +1,12 @@
 import { parseArgs } from "node:util";
-import { isAlive, leftRunning, nameOf, namesOf, readRuntimeState } from "@devpit/node-core";
-import type { NodeRuntime } from "@devpit/protocol";
+import {
+  isAlive,
+  leftRunning,
+  type NodeRuntime,
+  nameOf,
+  namesOf,
+  readRuntimeState,
+} from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { askInstance, instanceSocket, type Problem } from "../instance.ts";
 import { readLocalState } from "../local.ts";
@@ -12,7 +18,7 @@ export type StatusReport = {
   connected: boolean;
   version?: string;
   sessions?: number;
-  /** What the node itself costs, as of its last report. */
+  /** What the node itself costs, as of its last look. */
   runtime?: NodeRuntime;
   /** What the node could not do, as it says itself. */
   problems?: Problem[];

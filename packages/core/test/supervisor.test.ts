@@ -217,15 +217,14 @@ describe("the process table", () => {
   });
 
   test("ps lines are read as macOS prints them", () => {
-    expect(parsePs("  501   1   501  2048 Ss   1:02.50 Fri Dec 11 10:00:01 2026")).toEqual({
+    expect(parsePs("  501   1   501 Ss   1:02.50 Fri Dec 11 10:00:01 2026")).toEqual({
       pid: 501,
       ppid: 1,
       pgrp: 501,
       cpuMs: 62_500,
-      memoryBytes: 2048 * 1024,
       started: "Fri Dec 11 10:00:01 2026",
     });
-    expect(parsePs("501 1 501 0 Z 0:00.00 Fri Dec 11 10:00:01 2026")).toBeUndefined();
+    expect(parsePs("501 1 501 Z 0:00.00 Fri Dec 11 10:00:01 2026")).toBeUndefined();
     expect(parsePs("")).toBeUndefined();
     expect(psTime("2-03:04:05")).toBe((2 * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000);
   });

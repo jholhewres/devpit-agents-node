@@ -253,10 +253,9 @@ sessions, today's polls cost 13%.
 
 **When tmux does not answer (built).** All questions to it go through one lane, in this
 order: ending a session, typing, the node's own reads, then reads for the cloud.
-A sweep still waiting is not asked again, and a session has one `session.read`
-waiting at most; another gets `busy`. A question gives up after 10 s. From then
+A sweep still waiting is not asked again. A question gives up after 10 s. From then
 on every question fails at once, and one asked 5 s later is tried, until tmux
-answers; health says `tmux` in `pressure` meanwhile. No session is called lost
+answers; the status says `tmux` in `pressure` meanwhile. No session is called lost
 because tmux was silent. A message it did not take is typed once it answers.
 One it may still type (a stopped tmux runs what a dead client asked, measured
 on 3.4) is not typed again: the session shows as waiting, and says why.
@@ -311,13 +310,11 @@ could take while the node is down. `curl` may not be installed.
 
 ## What the node says about itself
 
-`node.health` has an optional `runtime` (built): the node's memory, CPU, threads and
-open files; the loop's delay (p99 and worst since the last report); sessions by
-state; the queue by class; and `pressure`: `memory`, `load`, `tmux` or `disk`. Each
-session's memory and CPU go in `sessionUse` (card #3). All come from one look
-per report, every 60 s. `devpit-node status` and the local page show the same
-numbers, from the state file, which is written again only when they would read
-differently.
+One look every 60 s (built): the node's memory, CPU, threads and open files; the
+loop's delay (p99 and worst since the last look); sessions by state; the queue by
+class; and `pressure`: `memory`, `load`, `tmux` or `disk`. `devpit-node status` and
+the local page show them from the state file, which is written again only when
+they would read differently. The cloud is not told: it never used them.
 
 ## The desktop app (card #9)
 

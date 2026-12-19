@@ -1,6 +1,26 @@
-import { nodeRuntime } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "./files.ts";
+
+const count = z.number().int().min(0);
+/** What the node itself costs and what it runs. Counts and numbers only, never a path or a command. */
+export const nodeRuntime = z.object({
+  memoryBytes: count,
+  /** Since the last look; 100 is one core in full. */
+  cpuPercent: z.number().min(0),
+  threads: count.optional(),
+  openFiles: count.optional(),
+  /** How late the node's own timers ran since the last look. */
+  loopDelayMs: z.object({ p99: z.number().min(0), max: z.number().min(0) }),
+  sessionsByState: z.object({ starting: count, busy: count, idle: count, waiting: count }),
+  /** What waits to start, by priority. */
+  queue: z.object({ operator: count, agent: count, schedule: count, background: count }),
+  /** What the node is short of now. */
+  pressure: z
+    .array(z.enum(["memory", "load", "tmux", "disk"]))
+    .max(8)
+    .optional(),
+});
+export type NodeRuntime = z.infer<typeof nodeRuntime>;
 
 /** What a running node writes for `devpit-node status`; no secrets. */
 export const runtimeState = z.object({
@@ -14,7 +34,7 @@ export const runtimeState = z.object({
   refusedReason: z.string().optional(),
   sessions: z.number().int().min(0),
   turns: z.number().int().min(0),
-  /** What the node itself costs, as of its last report. */
+  /** What the node itself costs, as of its last look. */
   runtime: nodeRuntime.optional(),
 });
 export type RuntimeState = z.infer<typeof runtimeState>;

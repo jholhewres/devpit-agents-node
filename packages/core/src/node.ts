@@ -1,11 +1,8 @@
-import { freemem, loadavg, totalmem } from "node:os";
 import {
   type CloudToNode,
   type ErrorInfo,
   type Limits,
   type McpState,
-  type NodeHealth,
-  type NodeRuntime,
   type NodeSettings,
   type NodeToCloud,
   PROTOCOL_MAJOR,
@@ -19,7 +16,7 @@ import { type Detected, detect as defaultDetect } from "./detect.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { NodePaths } from "./paths.ts";
 import { type LocalReport, SettingsStore } from "./settings.ts";
-import { writeRuntimeState } from "./state.ts";
+import { type NodeRuntime, writeRuntimeState } from "./state.ts";
 
 /** Handles one kind of cloud message; registered by the node's features. */
 export type MessageHandler = (message: CloudToNode) => void | Promise<void>;
@@ -37,12 +34,10 @@ export type NodeOptions = {
   /** What the CLIs are looked for and asked with; the process's own by default. */
   env?: Record<string, string | undefined>;
   createSocket?: SocketFactory;
-  healthEverySec?: number;
+  /** How often what the node costs is looked at. */
+  lookEverySec?: number;
   backoff?: { baseMs: number; maxMs: number };
 };
-
-/** What one session's processes use. */
-export type SessionUse = NonNullable<NodeHealth["sessionUse"]>[number];
 
 /** As many as the wire takes. */
 const MAX_CLI_SERVERS = 64;
@@ -57,10 +52,9 @@ export class DevpitNode {
   private local: LocalReport = {};
   private handlers = new Map<string, MessageHandler>();
   private counters = { sessions: () => 0, turns: () => 0 };
-  private use: () => Promise<SessionUse[]> = async () => [];
   private runtime: (() => Promise<NodeRuntime>) | undefined;
   private lastRuntime: NodeRuntime | undefined;
-  private healthTimer: ReturnType<typeof setInterval> | undefined;
+  private lookTimer: ReturnType<typeof setInterval> | undefined;
   private unwatch: (() => void) | undefined;
   private allowListListeners = new Set<(change: AllowListChange) => void>();
   private readonly startedAt = Date.now();
@@ -94,7 +88,7 @@ export class DevpitNode {
         for (const listener of this.welcomeListeners) listener(welcome);
         this.sendSettings();
         this.sendCliServers();
-        this.sendHealth();
+        this.look();
       },
       onState: (state) => {
         const was = this.lastState.kind;
@@ -105,14 +99,6 @@ export class DevpitNode {
         this.persistState(state);
       },
       onMessage: (message) => this.dispatch(message),
-    });
-    this.on("settings.set", (m) => this.onSettingsSet(m));
-    this.on("allowlist.set", (m) => {
-      this.log.warn("refused an allow-list sent by the cloud");
-      this.sendError(
-        { code: "refused", message: "The allow-list is set on the node itself." },
-        m.id,
-      );
     });
   }
 
@@ -155,12 +141,12 @@ export class DevpitNode {
       },
     );
     this.connection.start();
-    const every = (this.options.healthEverySec ?? 60) * 1000;
-    this.healthTimer = setInterval(() => this.sendHealth(), every);
+    const every = (this.options.lookEverySec ?? 60) * 1000;
+    this.lookTimer = setInterval(() => this.look(), every);
   }
 
   async stop(): Promise<void> {
-    if (this.healthTimer) clearInterval(this.healthTimer);
+    if (this.lookTimer) clearInterval(this.lookTimer);
     this.unwatch?.();
     this.connection.stop();
     this.written = undefined;
@@ -198,17 +184,12 @@ export class DevpitNode {
     this.handlers.set(type, handler as MessageHandler);
   }
 
-  /** Lets the sessions report what each one's processes use, for health. */
-  measure(get: () => Promise<SessionUse[]>): void {
-    this.use = get;
-  }
-
-  /** Lets the node report what it costs itself, for health and status. */
+  /** Lets the node report what it costs itself, for status. */
   describe(get: () => Promise<NodeRuntime>): void {
     this.runtime = get;
   }
 
-  /** Lets features report what they run, for health and status. */
+  /** Lets features report what they run, for status. */
   count(kind: "sessions" | "turns", get: () => number): void {
     this.counters[kind] = get;
   }
@@ -316,39 +297,23 @@ export class DevpitNode {
     });
   }
 
-  async sendHealth(): Promise<void> {
-    const sessionUse = await this.use().catch(() => []);
+  /** Looks at what the node costs now, and what it is short of. */
+  async look(): Promise<void> {
     const runtime = await this.runtime?.().catch(() => undefined);
     if (runtime) this.noteRuntime(runtime);
-    const [load1] = loadavg();
-    this.send({
-      v: PROTOCOL_MAJOR,
-      type: "node.health",
-      uptimeSec: Math.floor((Date.now() - this.startedAt) / 1000),
-      ...(load1 !== undefined ? { load1 } : {}),
-      memory: {
-        totalMb: Math.floor(totalmem() / 1048576),
-        freeMb: Math.floor(freemem() / 1048576),
-      },
-      clis: this.detected.clis,
-      tmux: this.detected.tmux,
-      sessions: this.counters.sessions(),
-      turns: this.counters.turns(),
-      sessionUse: sessionUse.slice(0, 64),
-      ...(runtime ? { runtime } : {}),
-    });
   }
 
   /** Kept for `devpit-node status`; written only when it would read differently there. */
   private noteRuntime(runtime: NodeRuntime): void {
     const before = this.lastRuntime;
-    const coarse = ({ memoryBytes, cpuPercent, sessionsByState, queue, pressure }: NodeRuntime) =>
+    const coarse = ({ memoryBytes, cpuPercent, loopDelayMs, ...told }: NodeRuntime) =>
       JSON.stringify([
         Math.round(memoryBytes / 2 ** 23),
         Math.round(cpuPercent),
-        sessionsByState,
-        queue,
-        pressure,
+        Math.round(loopDelayMs.p99 / 10),
+        told.sessionsByState,
+        told.queue,
+        told.pressure,
       ]);
     if (before && coarse(before) === coarse(runtime)) return;
     this.lastRuntime = runtime;
@@ -361,25 +326,6 @@ export class DevpitNode {
     if (this.detected.tmux.installed) caps.push("tmux");
     for (const cli of this.detected.clis) if (cli.installed) caps.push(cli.name);
     return caps;
-  }
-
-  private async onSettingsSet(
-    message: Extract<CloudToNode, { type: "settings.set" }>,
-  ): Promise<void> {
-    const applied = await this.settings.apply(message);
-    this.log.info(applied ? "settings changed" : "ignored an older settings change", {
-      version: message.version,
-      fields: Object.keys(message.settings).join(","),
-    });
-    const { ceiling } = this.settings;
-    const asked = Object.entries(message.settings.limits ?? {}) as [keyof Limits, number][];
-    const over = asked.filter(([limit, value]) => value > ceiling[limit]);
-    if (applied && over.length)
-      this.log.warn("the cloud asked for more than this computer's limits: they hold", {
-        asked: over.map(([limit, value]) => `${limit} ${value}`).join(", "),
-        hold: over.map(([limit]) => `${limit} ${ceiling[limit]}`).join(", "),
-      });
-    this.sendSettings(message.id);
   }
 
   private dispatch(message: CloudToNode): void {

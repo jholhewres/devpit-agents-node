@@ -183,9 +183,9 @@ export class Nanobots {
       return;
     }
     if (this.closed || this.runs.has(key)) return;
-    const { web, services } = order.tools ?? {};
+    const web = order.tools?.web;
     // A page may carry instructions: what reads it has nothing to give away.
-    if (web && (services || order.items.length || order.answers.length))
+    if (web && (order.items.length || order.answers.length))
       return this.done(
         order,
         asked,
@@ -200,7 +200,7 @@ export class Nanobots {
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
     const run: Run = { key, order };
-    if (order.agent || (!web && !services && order.limits?.tokens)) run.spent = new Map();
+    if (order.agent || (!web && order.limits?.tokens)) run.spent = new Map();
     this.runs.set(key, run);
     const work = await this.options.supervisor.place({
       kind: "extraction",
@@ -227,12 +227,11 @@ export class Nanobots {
     const started = Date.now();
     const { order, key } = run;
     this.log.info("nanobot started", { runId: order.runId, nanobotId: order.nanobot.id });
-    const { web = false, services } = order.tools ?? {};
+    const web = order.tools?.web;
     const limits = { ...NANOBOT_LIMITS, ...order.limits };
     if (!order.operation) run.given = givenBy(order);
-    if (web || services)
+    if (web)
       run.tools = new ToolRun({
-        web,
         job: order.instruction,
         given: run.given,
         limits,
@@ -320,7 +319,7 @@ export class Nanobots {
     if (tools) {
       if (!this.options.tools)
         throw new RunRefused("no_tools", "This node gives a NanoBot no tools.");
-      await this.options.tools.open(tools, order);
+      this.options.tools.open(tools);
     }
     const folder = join(dir, "empty");
     await mkdir(folder, { mode: 0o500 });
@@ -332,7 +331,6 @@ export class Nanobots {
     if (given) await writePrivateFile(settingsPath, JSON.stringify(given.settings));
     const told = tools && {
       names: tools.names,
-      web: tools.web,
       calls: order.limits?.calls ?? NANOBOT_LIMITS.calls,
       today: new Date(this.options.clock.now()).toLocaleDateString("sv"),
     };
@@ -347,7 +345,7 @@ export class Nanobots {
     let taken = 0;
     const reading = {
       link: (address: string) => (tools ? tools.link(address) : run.given?.get(address)),
-      web: tools?.web ?? false,
+      web: tools !== undefined,
       taken: () => taken++,
     };
     let usage: StreamResult["usage"];
@@ -374,7 +372,7 @@ export class Nanobots {
       return tools && attempt++ === 0 ? nanobotAgain(wrong) : undefined;
     };
     for (; attempt < 2 && !outcome && !run.stopped; attempt++) {
-      const text = tools?.web ? "Do the job now." : nanobotInput(order, wrong);
+      const text = tools ? "Do the job now." : nanobotInput(order, wrong);
       const result = await this.ask(run, work, cmd, folder, text, judge, shapeOf(tools));
       if (result?.usage) usage = plus(usage, result.usage);
       // What the CLI says of it may quote what it was given.
@@ -421,13 +419,12 @@ export class Nanobots {
     if (tools) {
       if (!this.options.tools)
         throw new RunRefused("no_tools", "This node gives a NanoBot no tools.");
-      await this.options.tools.open(tools, order);
+      this.options.tools.open(tools);
     }
     const folder = join(dir, "empty");
     await mkdir(folder, { mode: 0o500 });
     const told = tools && {
       names: tools.names,
-      web: tools.web,
       calls: order.limits?.calls ?? NANOBOT_LIMITS.calls,
       today: new Date(this.options.clock.now()).toLocaleDateString("sv"),
     };
@@ -473,7 +470,7 @@ export class Nanobots {
         await writePrivateFile(settingsPath, JSON.stringify(given.settings));
       }
       const servers = [...prepared.servers, ...(given ? [RUN_SERVER] : [])];
-      const builtIn = tools?.web ? [CLI_SEARCH] : [];
+      const builtIn = tools ? [CLI_SEARCH] : [];
       // The devpit MCP has no tools here and the connection relay only permits reads.
       const connections = (agent.connections ?? []).map((s) => s.name);
       const whole = mission ? [DEVPIT_MCP_NAME, ...connections] : servers;
@@ -489,7 +486,7 @@ export class Nanobots {
       });
       const reading = {
         link: (address: string) => (tools ? tools.link(address) : run.given?.get(address)),
-        web: tools?.web ?? false,
+        web: tools !== undefined,
         agent: true,
       };
       let usage: StreamResult["usage"];
@@ -629,7 +626,7 @@ export class Nanobots {
         if (item.kind === "event" && item.event.kind === "tool_use") {
           const { name, toolUseId } = item.event;
           if (shape.none) more(item.event.kind);
-          else if (name === CLI_SEARCH && tools?.web) {
+          else if (name === CLI_SEARCH && tools) {
             searches.add(toolUseId);
             tools.calling(name, item.event.input, toolUseId);
           } else if (!shape.fits(name)) outside.add(toolUseId);
@@ -677,7 +674,7 @@ export class Nanobots {
 
   /** Ends a run whose CLI does not have the tools it was to have. */
   private without(run: Run, has: string[]): void {
-    const searchless = run.tools?.web === true && !has.includes(CLI_SEARCH);
+    const searchless = run.tools !== undefined && !has.includes(CLI_SEARCH);
     this.log.warn("the CLI did not start with a nanobot's tools", {
       runId: run.order.runId,
       searchless,
@@ -778,7 +775,7 @@ function cliFiles(run: ToolRun, tools: RunTools) {
   const hook = { type: "http", url: urls.search, headers, timeout: 10 };
   return {
     servers: { [RUN_SERVER]: { type: "http", url: urls.mcp, headers } },
-    settings: run.web ? { hooks: { PreToolUse: [{ matcher: CLI_SEARCH, hooks: [hook] }] } } : {},
+    settings: { hooks: { PreToolUse: [{ matcher: CLI_SEARCH, hooks: [hook] }] } },
   };
 }
 
@@ -815,11 +812,8 @@ const AGENT_RUNS_OFF = "This node does not run a NanoBot as its agent.";
 
 /** Why a run as its agent is refused before it starts; undefined when it may start. */
 function agentRefusal(agent: NanobotAgent, order: NanobotStart, can: boolean): Ended | undefined {
-  if (order.items.length || order.answers.length || order.tools?.services)
-    return fails(
-      "agent_with_items",
-      "A NanoBot's run as its agent brings no items, answers or services.",
-    );
+  if (order.items.length || order.answers.length)
+    return fails("agent_with_items", "A NanoBot's run as its agent brings no items or answers.");
   if (!can) return fails("no_agent_runs", AGENT_RUNS_OFF);
   if (agent.mission !== undefined) {
     if (!nanobotAgent.safeParse(agent).success || order.tools?.since)

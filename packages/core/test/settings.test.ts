@@ -6,7 +6,6 @@ import {
   type Logger,
   nodePaths,
   readRuntimeState,
-  SettingsStore,
 } from "@devpit/node-core";
 import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
@@ -58,9 +57,8 @@ afterEach(async () => {
 });
 
 describe("settings", () => {
-  test("settings.state is sent on connect, then node.health", async () => {
+  test("settings.state is sent on connect", async () => {
     const state = await cloud.waitFor("settings.state");
-    await cloud.waitFor("node.health");
     expect(state.version).toBe(0);
     expect(state.settings).toMatchObject({
       name: "studio",
@@ -73,48 +71,7 @@ describe("settings", () => {
       limits: { maxSessions: 8, maxTurns: 4 },
     });
     const types = cloud.received.map((r) => r.message.type);
-    expect(types.slice(0, 3)).toEqual(["hello", "settings.state", "node.health"]);
-  });
-
-  test("a newer settings.set is applied and acknowledged, an older one ignored", async () => {
-    cloud.send({
-      v: 1,
-      type: "settings.set",
-      id: "s1",
-      version: 3,
-      settings: { name: "desk", limits: { maxSessions: 2 } },
-    });
-    const ack = await cloud.waitFor("settings.state", (m) => m.re === "s1");
-    expect(ack.version).toBe(3);
-    expect(ack.settings.name).toBe("desk");
-    expect(ack.settings.limits).toEqual({
-      maxSessions: 2,
-      maxTurns: 4,
-      maxExtractions: 1,
-      ceiling: { maxSessions: 8, maxTurns: 4, maxExtractions: 1 },
-    });
-
-    cloud.send({ v: 1, type: "settings.set", id: "s2", version: 2, settings: { name: "old" } });
-    const ignored = await cloud.waitFor("settings.state", (m) => m.re === "s2");
-    expect(ignored.version).toBe(3);
-    expect(ignored.settings.name).toBe("desk");
-    expect(await Bun.file(join(home.home, "settings.json")).json()).toMatchObject({
-      version: 3,
-      name: "desk",
-    });
-  });
-
-  test("two settings changes in flight at once: only the newer one stays", async () => {
-    const store = new SettingsStore(join(home.home, "settings.json"));
-    await store.load();
-    const [newer, older] = await Promise.all([
-      store.apply({ version: 3, settings: { name: "three" } }),
-      store.apply({ version: 2, settings: { name: "two" } }),
-    ]);
-    expect([newer, older]).toEqual([true, false]);
-    const again = new SettingsStore(join(home.home, "settings.json"));
-    await again.load();
-    expect([again.version, again.name]).toEqual([3, "three"]);
+    expect(types.slice(0, 2)).toEqual(["hello", "settings.state"]);
   });
 
   test("the node writes its state for status, without the token", async () => {
@@ -149,22 +106,18 @@ describe("what runs, in the state file", () => {
 });
 
 describe("abuse cases", () => {
-  test("a settings.set that carries the allow-list is refused and changes nothing", async () => {
+  test("a message that would change the node's settings or its folders is none it knows", async () => {
     await cloud.waitFor("settings.state");
-    cloud.sendRaw(
-      JSON.stringify({
-        v: 1,
-        type: "settings.set",
-        id: "evil",
-        version: 9,
-        settings: { name: "pwned", allowList: { folders: ["/"], signed: true } },
-      }),
-    );
+    for (const message of [
+      { type: "settings.set", version: 9, settings: { name: "pwned", limits: { maxTurns: 1 } } },
+      { type: "allowlist.set", version: 9, folders: ["/"], deviceId: "d1", nonce: "n" },
+    ])
+      cloud.sendRaw(JSON.stringify({ v: 1, id: message.type, ...message }));
     cloud.send({ v: 1, type: "ping", id: "after" });
     await cloud.waitFor("pong", (m) => m.re === "after");
-    expect(cloud.messages("settings.state").some((m) => m.re === "evil")).toBe(false);
+    expect(cloud.messages("settings.state").length).toBe(1);
     expect(node.settings.version).toBe(0);
-    expect(node.snapshot().name).toBe("studio");
+    expect(node.snapshot()).toMatchObject({ name: "studio", limits: { maxTurns: 4 } });
     expect(node.allowList.list()).toEqual([]);
     expect(await Bun.file(join(home.home, "settings.json")).exists()).toBe(false);
   });

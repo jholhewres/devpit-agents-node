@@ -247,7 +247,7 @@ describe("resolution and reload", () => {
 });
 
 describe("node", () => {
-  test("folders add from another process sends a new settings.state; allowlist.set is refused", async () => {
+  test("folders add from another process sends a new settings.state", async () => {
     const cloud = new FakeCloud();
     const paths = nodePaths(nodeHome);
     const credentials: Credentials = {
@@ -281,21 +281,6 @@ describe("node", () => {
         signed: false,
       });
 
-      cloud.send({
-        v: 1,
-        type: "allowlist.set",
-        id: "a1",
-        version: 5,
-        folders: ["/etc"],
-        deviceId: "d1",
-        nonce: "n",
-        signature: "s",
-      });
-      const refused = await cloud.waitFor("error", (m) => m.re === "a1");
-      expect(refused.code).toBe("refused");
-      // A round trip after the refusal, then both the list and the file are unchanged.
-      cloud.send({ v: 1, type: "ping", id: "after" });
-      await cloud.waitFor("pong", (m) => m.re === "after");
       expect(node.allowList.list()).toEqual([join(root, "work", "app")]);
       expect(JSON.parse(await readFile(paths.allowlist, "utf8")).folders).toEqual([
         join(root, "work", "app"),

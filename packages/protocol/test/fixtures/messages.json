@@ -35,28 +35,6 @@
       "type": "nanobot.cancel",
       "runId": "run1"
     },
-    "settings.set": {
-      "v": 1,
-      "type": "settings.set",
-      "id": "s1",
-      "version": 4,
-      "settings": {
-        "name": "studio",
-        "limits": {
-          "maxSessions": 3
-        }
-      }
-    },
-    "allowlist.set": {
-      "v": 1,
-      "type": "allowlist.set",
-      "id": "a1",
-      "version": 2,
-      "folders": ["/home/op/work/app"],
-      "deviceId": "dev1",
-      "nonce": "n1",
-      "signature": "sig"
-    },
     "turn.start": {
       "v": 1,
       "type": "turn.start",
@@ -187,13 +165,6 @@
         "id": "sess2",
         "name": "api"
       }
-    },
-    "session.read": {
-      "v": 1,
-      "type": "session.read",
-      "id": "ss4",
-      "sessionId": "sess1",
-      "lines": 80
     },
     "terminal.open": {
       "v": 1,
@@ -379,59 +350,6 @@
             "maxExtractions": 3
           }
         }
-      }
-    },
-    "node.health": {
-      "v": 1,
-      "type": "node.health",
-      "uptimeSec": 360,
-      "load1": 0.4,
-      "memory": {
-        "totalMb": 32000,
-        "freeMb": 12000
-      },
-      "clis": [
-        {
-          "name": "claude",
-          "installed": true,
-          "loggedIn": true
-        }
-      ],
-      "tmux": {
-        "installed": true,
-        "version": "3.4"
-      },
-      "sessions": 1,
-      "turns": 0,
-      "sessionUse": [
-        {
-          "sessionId": "sess1",
-          "memoryBytes": 412000000,
-          "cpuPercent": 12.5
-        }
-      ],
-      "runtime": {
-        "memoryBytes": 61000000,
-        "cpuPercent": 0.4,
-        "threads": 14,
-        "openFiles": 42,
-        "loopDelayMs": {
-          "p99": 1.2,
-          "max": 8
-        },
-        "sessionsByState": {
-          "starting": 0,
-          "busy": 1,
-          "idle": 0,
-          "waiting": 0
-        },
-        "queue": {
-          "operator": 0,
-          "agent": 2,
-          "schedule": 0,
-          "background": 0
-        },
-        "pressure": ["memory"]
       }
     },
     "mcp.state": {

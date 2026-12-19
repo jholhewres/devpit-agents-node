@@ -302,9 +302,7 @@ export async function features(
     operations,
     tools: new RunTools({
       mcp,
-      cloud: cloudEndpoint(credentials.cloud).http,
       version: VERSION,
-      logger,
       outside: () => outside,
     }),
     // A NanoBot's run as its agent has what that agent's turns have, in a conversation of its own.
@@ -319,7 +317,6 @@ export async function features(
     env: ctx.env,
     logger,
   });
-  node.announce("nanobots.services");
   node.announce("nanobots.operation");
   node.announce("nanobots.agent", () => nanobots.runsAgents);
   node.announce("nanobots.mission", () => nanobots.runsAgents);

@@ -36,8 +36,6 @@ Cloud → node
 |---|---|
 | `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue` and `memory.cloud`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
-| `settings.set` | A settings change made in the web (name, limits: `maxSessions`, `maxTurns` and since 1.2 `maxExtractions`), with its version. Never the allow-list, and no limit goes past the node's own `ceiling`. |
-| `allowlist.set` | A device-signed allow-list. The MVP node refuses it with `error` (folders are added on the node). |
 | `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory). |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. Since 1.2 the answer to an `ask` names its `questionId`: the node holds a call made with `wait` until the `ask.answer` for it, up to 10 minutes. |
 | `repo.query` | Since 1.2, only to a node that announces `repo`: the state of the repository a folder is in, for its project's page. |
@@ -46,7 +44,6 @@ Cloud → node
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `read-only`, `ask`, `default`, `auto` or `full`, run as the CLI's `plan`, `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `priority` (since 1.2, `agent` when absent) orders it when the node is full. `memory` (since 1.2, to a node that announces `memory.cloud`) is what it starts with (see Memory). `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). Since 1.2, to a node that announces `session.send.once`, its `id` is typed once: the node writes it down, then answers `session.state` with `re`, also when the text waits its turn, and answers the same again when the id comes again. An `error` with `re` says it was not typed, and the id may be sent again; a session that ends with a text it took and did not type says so (`session_ended`) before its `session.ended`. |
 | `session.answer` | Since 1.2: the operator's answer (`yes`, `yes_auto`, `no`) to the permission prompt `askId` the session waits on, taken whatever the web-typing setting. The node re-reads the screen, moves the CLI's own selection to that option and presses Enter; it never types text. Refused with `error`: `ask_closed` (no such prompt open any more, or its id is stale), `choice_not_offered`, `above_ceiling` (`yes_auto` switches to a mode past the node's ceiling), `not_operator` (`by` is not the operator, or an agent's answer lacks `onBehalfOf` or `basis`), `needs_operator` (since 1.2: an agent's answer the node does not take; the cloud asks the operator in the web). The node logs who answered and what. Since 1.2 an agent may answer for the operator (`by.kind: agent`, `onBehalfOf` the operator, `basis {kind: chat\|rule, ref}`), and the node takes it only when `devpit-node permissions assistant-answers allow` was run there, the session carries `chain: assistant`, the choice is `yes` or `no` (never `yes_auto`), and for `yes` the prompt is a plain read in the folder (an edit always goes to the operator, see ADR-0003). The node reads `action` from Claude Code's PermissionRequest hook, the exact call, bound to the dialog only when the screen shows that same command or file; otherwise the prompt is `other`. |
-| `session.read` | Read the screen; answered with `session.screen`. One at a time per session: another while it is read gets the error `busy`. |
 | `ask.answer` | Since 1.2: the agent's answer (`text`, `choice`, `from`) to the session's `ask` `questionId`: the result of the tool call the session holds, or, when it no longer waits, typed at its next idle prompt as the agent's. |
 | `session.interrupt` | Since 1.2: the agent stops what the session is doing (Esc), then `text`, if any, is typed at its idle prompt as the agent's. |
 | `approval.answer` | Since 1.2: the node's `approval.request` `requestId` has no approval yet: `asked` (the operator has the card) or `refused`, with a `message` the agent gets as it is. |
@@ -60,7 +57,6 @@ Node → cloud
 | `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.activity` (it sends that message) and `session.talk` (`ask` held for its `ask.answer`, `session.interrupt`, `progress`), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud` and `memory.summarize` (see Memory). |
 | `pong` | Keepalive answer. |
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts, and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. Since 1.2 `limits` are the ones that apply now, and `limits.ceiling` the most this computer takes. |
-| `node.health` | Uptime, load, memory, CLI and tmux state, counts of sessions and turns; since 1.2 `sessionUse`, the memory and CPU of each session's processes, and `runtime`, the node itself: memory, CPU, threads, open files, how late its timers run, sessions by state, what waits to start by priority, and `pressure` (`memory`, `load`, `tmux`, `disk`). Numbers only. |
 | `mcp.state` | Since 1.2: the MCP servers one of the node's CLIs has of its own (`cli`, `servers`: `name`, `transport`, `scope` `user`, `plugin` or `account`), as the CLI lists them, and whether the operator lets turns load them (`allowed`). At most 64, names only: never a command, an address or a credential. On connect and on change; the CLI is asked every 6 hours. |
 | `turn.event` / `turn.done` | Streamed events (`init`, since 1.2 with the MCP servers the CLI started with, their status and tools; `text_delta`, `text`, `tool_use`, `tool_result`, and since 1.2 `queued`, and `compacted` to a cloud that announces `memory.cloud`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. Since 0.3.1 the node runs no turn twice: a `turn.start` for one whose CLI was already given the message ends with the error `already_ran`, whose text says how it ended here. It is final: only `busy` and `limit` are worth sending again. One that runs now is left to run, without an answer; one that only waited runs. |
 | `repo.state` | Since 1.2: the answer, with the same `queryId`: branch, head, upstream, how many paths changed, up to 20 commits, the remote (host and path only) and up to 10 pull requests as `gh` lists them. Nothing is fetched or written. `refused: not_allowed` for a folder not on the allow-list; `git: false` for one in no repository, in one whose root is not allowed, or in one part of whose history or config is. `dirty` is counted with every content filter off, and absent for a partial clone. Data. |
@@ -69,7 +65,7 @@ Node → cloud
 | `nanobot.done` | Since 1.2: how a NanoBot's run ended (`ok`, `error`, `cancelled`), with its `outcome` (a `result` in the fields asked for, or a question to `ask`), tokens and duration. The outcome is data. |
 | `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. Since 1.2 a `memory_*` call or a session's `report`, to a cloud that announces `memory.cloud`, carries `memory {outside, project}`, what only the node knows of the caller (see Memory). |
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`; since 1.2 with the `permission` level it runs at, sent again when the level changes though the state did not, and after each `welcome` once for every open session. Since 1.2 also `interrupted {at, by, via, code}`, with `idle` and until the next turn starts, when the last turn stopped before its end: `by` is `operator` (with `via` `web` or `computer`), `agent`, `cli`, or `unknown` when the node cannot tell, and `code` is `key` (a key or a tap in its terminal), `refused` (a No to its prompt, from the web or by an agent), `usage_limit` or `api_error` (the CLI by itself: its account's limit, or its API did not answer) or `unknown` today. It carries nothing that was typed or shown. And `ask {id, kind: "permission", options}` while the screen shows a permission dialog the node reads: a new id per prompt; `yes_auto` only for a "switch to accept edits / auto mode" option within the ceiling, never for one that saves a standing rule. A state without `ask` means no prompt is open. `queued {reason, ahead}` (since 1.2) says a `starting` session waits for a place. Since 1.2 `ask.action {kind, inScope, summary}` is the node's reading of what the prompt would let happen: `read`, `test`, `edit`, `commit`, `push`, `pr`, `deploy`, `destructive`, `production`, or `other` when unsure; a command that names more than one is the worst of them. `ask.request` is the call itself, for the operator to read: `tool`, `description`, `command`, `file`, `diff` or `input`, `folder`, `branch`, `worktree`, what did not fit (`cut`), whether the screen shows only part of it (`partly`) and what made it ask (`why {level, rule}`). Its secrets are hidden on the node, but a command is whole or not there: one that may hold a secret, or is too long, has no `request`, and `ask.action.summary` says so. `ask.withheld` (`secret` or `too_long`) says why what the call would do was not sent, with no `request` or with one that lacks what its `cut` names. It is absent too when the node cannot tell which call the prompt shows. Either way the operator reads it in the session. `ask.grants` is the level `yes_auto` turns on. |
-| `session.screen` | The screen asked for by `session.read`. |
+| `session.screen` | A session's screen. No node sends it since 0.3.12. |
 | `session.activity` | Since 1.2: what a session did, batched (1 to 50 events, `seq` rising per session): `turn.start` (who typed), `tool` (name, the command's first line or the file's path, ok or failed, exit code, duration, one line of output; reads folded into one event with a count), `turn.end` (status and the CLI's last message, one line), `error`, `dropped`. Secrets redacted on the node; never file content. Data. |
 | `session.ended` | Exit reason (`exited`, `stopped`, `lost`, and since 1.2 `idle`: the node closed it, idle past its limit) and code and the screen tail (feeds automatic reports). |
 | `terminal.output` / `terminal.closed` | Pane bytes for an open terminal, in order, the first chunk a snapshot (at most 16 KiB a chunk); the stream's end (`closed`, `session_ended`, or `error` when the pane could not be piped or passed 64 MiB of output: open a new stream). |
@@ -175,28 +171,17 @@ announced `nanobots` to.
 every other one is refused, the CLI's own included. Each kind is a capability of
 its own, announced by a node where it works.
 
-- `nanobots.web` and `nanobots.services`, below, are announced by no released
-  node yet.
 - `nanobots.web`: `tools.web` lets the run search the web and open pages.
   `since` asks for what was published from then on. A page is opened by the
   node, over http(s), never at an address of the computer or of a private
   network, after a redirect either, and only one that a search or a page gave, or
   that is on a site the instruction names: what the model knows could leave in one
   it puts together. Nothing private goes with it: an order with
-  `web` and `items`, `answers` or `services` ends with `web_with_private`, and
+  `web` and `items` or `answers` ends with `web_with_private`, and
   such a run never ends with `ask`. `no_web`: the CLI here cannot search, or
   does not ask the node before it does; the node's next `hello` no longer
   announces it.
-- `nanobots.services`: `tools.services` is one MCP server of the cloud's, with a
-  token for this run, and the names of the tools it may call. The node forwards
-  only those, and only the ones that read: a write is never asked about, it is
-  refused. One that goes to the web or to an address it is given (by its name, or
-  an input such as `url`) is left out too, as private items could leave with it;
-  the node tells by names, so do not offer one that does it under another name.
-  What they return is cut at 40,000 characters and is text alone.
-  `service_unreachable`: the server did not answer. `mcp_not_allowed`: it is not
-  at the cloud this node is paired with.
-- `no_tools`: none of the tools named is there and reads, or the CLI did not take them.
+- `no_tools`: the CLI did not take the run's tools.
 - `limits` are `calls` (20), `seconds` (600) and `tokens` (200,000): what the
   model reads for the first time and what it writes, not what it reads again. At
   one no call is made any more and the run is told to answer with what it has;
@@ -206,8 +191,8 @@ its own, announced by a node where it works.
   `no_answer`: it went on calling. `usage.inputTokens` of a run with tools counts
   the same way.
 - `calls` in `nanobot.done` counts each tool's calls that were made, never what
-  went in or out: `web_search` and `web_open` for the web, a service's tool by
-  its own name.
+  went in or out: `web_search` and `web_open` for the web, an MCP
+  server's tool by its own name.
 
 **A run as its agent** (`nanobots.agent`). An order with `agent` runs as that
 agent: its `prompt` after the CLI's own system prompt, then the job; its MCP
@@ -223,8 +208,8 @@ settings, an empty folder. It does not take its agent's turn.
 - Of a connection it sees only the tools that read, and a write is refused,
   never asked about. The cloud's relay refuses it too.
 - With nothing private (no `connections`, no profile servers) it may also have
-  `tools.web`; otherwise `web_with_private`. It never brings `items`,
-  `answers` or `tools.services`: `agent_with_items`.
+  `tools.web`; otherwise `web_with_private`. It never brings `items` or
+  `answers`: `agent_with_items`.
 - It answers a `result`, or `unable` with a `reason` when the job cannot be
   done; it cannot `ask`. An answer of another shape is asked for once more.
 - `limits` hold as for a run with tools, except that at `tokens` the run is
@@ -308,7 +293,7 @@ comes: send it again.
 
 Refused with `disk_full`: anything that asks to start, or waits to, while the
 computer has no room to write its files. It is an end like any other error.
-`node.health` `runtime.pressure` names what the computer is short of.
+`devpit-node status` names what the computer is short of.
 
 ## Pairing (ADR-0011)
 

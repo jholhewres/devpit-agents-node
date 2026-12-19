@@ -177,7 +177,7 @@ beforeEach(async () => {
       clock: new Clock(),
       runDir,
       claudeBin: () => bin,
-      tools: new RunTools({ mcp, cloud: CLOUD, version: "0.1.0", logger, fetch: fetchFake }),
+      tools: new RunTools({ mcp, version: "0.1.0" }),
       ...(agents
         ? {
             agents: {
@@ -395,17 +395,10 @@ describe("a NanoBot's run as its agent", () => {
     ).toMatchObject({ status: "error", error: { code: "web_with_private" } });
   });
 
-  test("abuse case: what the cloud read, answers or services never go with an agent's run", async () => {
-    const services_ = {
-      name: "composio",
-      url: `${CLOUD}/mcp/connections`,
-      token: services.token,
-      tools: ["GMAIL_FETCH"],
-    };
+  test("abuse case: what the cloud read, or answers, never go with an agent's run", async () => {
     const bad: Partial<NanobotStart>[] = [
       { items: [{ subject: "x" }] },
       { answers: [{ question: "q", answer: "a" }] },
-      { tools: { services: services_ } },
     ];
     for (const [n, over] of bad.entries()) {
       expect(await run({ runId: `bad${n}`, ...over })).toMatchObject({

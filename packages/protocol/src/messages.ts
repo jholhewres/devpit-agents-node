@@ -45,12 +45,6 @@ export const limits = z.object({
   maxExtractions: z.number().int().min(1).max(8).optional(),
 });
 
-/** What the web may change on a node. Never the allow-list (ADR-0003). */
-export const editableSettings = z.object({
-  name: z.string().trim().pipe(name(64)).optional(),
-  limits: limits.partial().optional(),
-});
-
 /** One thing the node needs on its computer, as `devpit-node doctor` finds it. */
 export const nodeCheck = z.object({
   /** `git`, `service`, `boot`, `memory`; others may come. */
@@ -94,25 +88,10 @@ export const nodeSettings = z.object({
   checks: z.array(nodeCheck).max(16).optional(),
 });
 
-/** Cloud → node: a settings change made on the web. Applied when `version` is newer. */
-export const settingsSet = message("settings.set", {
-  version: z.number().int().min(0),
-  settings: editableSettings.strict(),
-});
-
 /** Node → cloud: the node's settings, on connect and on every change. */
 export const settingsState = message("settings.state", {
   version: z.number().int().min(0),
   settings: nodeSettings,
-});
-
-/** Cloud → node: a device-signed allow-list. The MVP node refuses it (no passkeys yet). */
-export const allowlistSet = message("allowlist.set", {
-  version: z.number().int().min(0),
-  folders: z.array(absolutePath).max(256),
-  deviceId: entityId,
-  nonce: z.string().max(128),
-  signature: z.string().max(4096),
 });
 
 /**
@@ -131,58 +110,6 @@ const queued = {
   reason: z.enum(["limit", "memory", "load"]),
   ahead: z.number().int().min(0).max(1000),
 };
-
-const count = z.number().int().min(0);
-export const nodeRuntime = z.object({
-  memoryBytes: count,
-  /** Since the last report; 100 is one core in full. */
-  cpuPercent: z.number().min(0),
-  threads: count.optional(),
-  openFiles: count.optional(),
-  /** How late the node's own timers ran since the last report. */
-  loopDelayMs: z.object({ p99: z.number().min(0), max: z.number().min(0) }),
-  sessionsByState: z.object({
-    starting: count,
-    busy: count,
-    idle: count,
-    waiting: count,
-  }),
-  /** What waits to start, by priority. */
-  queue: z.object({ operator: count, agent: count, schedule: count, background: count }),
-  /** What the node is short of now. */
-  pressure: z
-    .array(z.enum(["memory", "load", "tmux", "disk"]))
-    .max(8)
-    .optional(),
-});
-export type NodeRuntime = z.infer<typeof nodeRuntime>;
-
-/** Node → cloud: load and resources. */
-export const nodeHealth = message("node.health", {
-  uptimeSec: z.number().int().min(0),
-  load1: z.number().min(0).optional(),
-  memory: z
-    .object({ totalMb: z.number().int().min(0), freeMb: z.number().int().min(0) })
-    .optional(),
-  clis: z.array(cliInfo).max(8),
-  tmux: tmuxInfo,
-  sessions: z.number().int().min(0),
-  turns: z.number().int().min(0),
-  /** Since 1.2: what each session's processes use, the CLI and all it started. */
-  sessionUse: z
-    .array(
-      z.object({
-        sessionId: entityId,
-        memoryBytes: z.number().int().min(0),
-        /** Since the last report; 100 is one core in full. */
-        cpuPercent: z.number().min(0),
-      }),
-    )
-    .max(64)
-    .optional(),
-  /** Since 1.2: the node itself. Counts and numbers only, never a path or a command. */
-  runtime: nodeRuntime.optional(),
-});
 
 /* --------------------------------------------------------------- MCP config */
 
@@ -776,12 +703,6 @@ export const sessionAnswer = message("session.answer", {
   basis: z.object({ kind: z.enum(["chat", "rule"]), ref: entityId }).optional(),
 });
 
-/** Cloud → node: read the session's screen; answered by `session.screen` with `re`. */
-export const sessionRead = message("session.read", {
-  sessionId: entityId,
-  lines: z.number().int().min(1).max(2000).default(80),
-});
-
 export const sessionStateKind = z.enum(["starting", "busy", "idle", "waiting", "ended", "error"]);
 
 /**
@@ -865,7 +786,7 @@ export const sessionActivity = message("session.activity", {
   message: "seq rises within a batch",
 });
 
-/** Node → cloud: the screen asked for by `session.read`. Data. */
+/** Node → cloud: a session's screen. No node sends it since 0.3.12. Data. */
 export const sessionScreen = message("session.screen", {
   sessionId: entityId,
   lines: z.array(text(4000)).max(2000),
@@ -1003,19 +924,14 @@ export type RepoQuery = z.infer<typeof repoQuery>;
 export type RepoState = z.infer<typeof repoState>;
 export type FolderSeen = z.infer<typeof folderSeen>;
 export type NodeSettings = z.infer<typeof nodeSettings>;
-export type EditableSettings = z.infer<typeof editableSettings>;
 export type CliInfo = z.infer<typeof cliInfo>;
 export type TmuxInfo = z.infer<typeof tmuxInfo>;
 export type Limits = z.infer<typeof limits>;
-export type SettingsSet = z.infer<typeof settingsSet>;
 export type SettingsState = z.infer<typeof settingsState>;
-export type AllowlistSet = z.infer<typeof allowlistSet>;
-export type NodeHealth = z.infer<typeof nodeHealth>;
 export type CliServer = z.infer<typeof cliServer>;
 export type McpState = z.infer<typeof mcpState>;
 export type TurnCancel = z.infer<typeof turnCancel>;
 export type SessionStop = z.infer<typeof sessionStop>;
-export type SessionRead = z.infer<typeof sessionRead>;
 export type SessionState = z.infer<typeof sessionState>;
 export type SessionEnded = z.infer<typeof sessionEnded>;
 export type TerminalOpen = z.infer<typeof terminalOpen>;

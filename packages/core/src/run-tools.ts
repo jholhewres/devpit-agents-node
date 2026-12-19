@@ -1,14 +1,11 @@
 import { randomBytes } from "node:crypto";
-import type { NanobotDone, NanobotLimits, NanobotStart } from "@devpit/protocol";
+import type { NanobotDone, NanobotLimits } from "@devpit/protocol";
 import { toolPrefix } from "./claude/servers.ts";
-import type { Logger } from "./logger.ts";
-import { McpConfigError } from "./mcp/config.ts";
-import { type ConnectionAnswer, ConnectionRelay, goesAnywhere } from "./mcp/connections.ts";
 import { markData } from "./mcp/data.ts";
 import { bearerOf, rpcError, rpcRequest, rpcResult, rpcWelcome } from "./mcp/rpc.ts";
 import type { McpServer } from "./mcp/server.ts";
 import { withoutEnd } from "./web/address.ts";
-import { Asked, Given, plain, sameAddress, textsIn } from "./web/links.ts";
+import { Given, plain, sameAddress } from "./web/links.ts";
 import { openPage, type Page, PageError, type PageOptions } from "./web/page.ts";
 
 /** The one MCP server a run has: the node, with the tools its order brings. */
@@ -25,13 +22,12 @@ const OPENED = "web_open";
 const TOLD_MS = 1000;
 
 /**
- * Of one answer, a page's or a service's. Claude Code writes a longer one than
+ * Of one page. Claude Code writes a longer one than
  * 50,000 to disk (measured with 2.1.346), and the model has no tool to read it there.
  */
 const ANSWER_TEXT = 40_000;
 /** Refusals of one run that are logged: it may go on asking. */
 const MAX_LOGGED = 10;
-const MAX_ABOUT = 4000;
 /** Pages of one run read at once; the others wait. */
 const PAGES_AT_ONCE = 3;
 /** A run that calls on in this many of its messages after a limit will not answer. */
@@ -86,8 +82,6 @@ export class ToolRun {
    * together: it may tell of them, but what it put there could be in them.
    */
   private readonly shown = new Given();
-  /** The sites named in what it sent to a service, in any of its calls. */
-  private readonly asked = new Asked();
   private readonly closing = new AbortController();
   private readonly lanes: Promise<unknown>[] = Array(PAGES_AT_ONCE).fill(Promise.resolve());
   private readonly sites = new Set<string>();
@@ -103,7 +97,6 @@ export class ToolRun {
 
   constructor(
     private readonly options: {
-      web: boolean;
       /** The operator's words: the sites they name may be opened. */
       job: string;
       /** The addresses its order gave it, in its items and answers too. */
@@ -125,10 +118,6 @@ export class ToolRun {
     }
   }
 
-  get web(): boolean {
-    return this.options.web;
-  }
-
   private refused(why: string, fields?: Record<string, string>): void {
     if (this.logged++ < MAX_LOGGED) this.options.onRefused(why, fields);
   }
@@ -140,7 +129,7 @@ export class ToolRun {
   /** Every tool the CLI may say it started with, by the CLI's names. */
   get names(): string[] {
     const mine = this.tools.map((tool) => `${toolPrefix(RUN_SERVER)}${tool.name}`);
-    return this.web ? [CLI_SEARCH, ...mine] : mine;
+    return [CLI_SEARCH, ...mine];
   }
 
   /** Its time or its tokens are up: from now on no call is made. */
@@ -185,7 +174,7 @@ export class ToolRun {
   /** Whether the CLI may make the search it asks about; a returned text is why not. */
   async maySearch(body: unknown): Promise<string | undefined> {
     const { tool_name, tool_use_id } = Object(body) as Record<string, unknown>;
-    if (!this.web || tool_name !== CLI_SEARCH || typeof tool_use_id !== "string") {
+    if (tool_name !== CLI_SEARCH || typeof tool_use_id !== "string") {
       this.refused("a search it may not make");
       return "Not one of this run's tools.";
     }
@@ -252,16 +241,6 @@ export class ToolRun {
           resolve();
         });
       });
-  }
-
-  /** Takes note of the addresses in a service's answer, but of none on a site any of its calls named. */
-  heard(answer: Answered, args: Record<string, unknown>): void {
-    this.asked.add(textsIn(args).join("\n"));
-    for (const part of answer.content) {
-      const { type, text } = Object(part) as Record<string, unknown>;
-      if (type === "text" && typeof text === "string")
-        this.seen.addIn(text, (address) => this.asked.names(address));
-    }
   }
 
   private named(address: string): boolean {
@@ -354,39 +333,21 @@ const pageText = ({ url, title, published, text, links, cut }: Page) =>
 /**
  * The tools of NanoBots' runs (docs/protocol.md, Tools of a run). Each run has a
  * token of its own, good while it runs, and reaches with it what its order
- * brought and nothing else. Pages are opened here, and a service's tools are
- * called through a relay of their own that never asks for an approval: a run
- * only reads.
+ * brought and nothing else. Pages are opened here: a run only reads.
  */
 export class RunTools {
   private readonly runs = new Map<string, ToolRun>();
-  private readonly relay: ConnectionRelay;
 
   constructor(
     private readonly options: {
       mcp: McpServer;
-      /** The cloud this node is paired with: the only place services may be. */
-      cloud: string;
       version: string;
-      logger: Logger;
-      fetch?: typeof fetch;
-      timeoutMs?: number;
       /** The address the internet sees this node at, when the cloud says it. */
       outside?: () => string | undefined;
       /** Reads a page (tests). */
       openPage?: typeof openPage;
     },
   ) {
-    const { cloud, version, logger, fetch, timeoutMs } = options;
-    this.relay = new ConnectionRelay({
-      cloud,
-      version,
-      logger,
-      textMax: ANSWER_TEXT,
-      permit: async () => ({ ok: false, message: "Not done: a NanoBot only reads." }),
-      ...(fetch ? { fetch } : {}),
-      ...(timeoutMs ? { timeoutMs } : {}),
-    });
     options.mcp.onRun((req, path) => this.answer(req, path));
   }
 
@@ -395,87 +356,33 @@ export class RunTools {
     return { search: this.options.mcp.runUrl("search"), mcp: this.options.mcp.runUrl("mcp") };
   }
 
-  /** Opens to `run` the tools its order brings; they are there once this settles. */
-  async open(run: ToolRun, order: NanobotStart): Promise<void> {
+  /** Opens to `run` its tools. */
+  open(run: ToolRun): void {
     // Stopped before it began: its token is never good.
     if (run.signal.aborted) throw new RunRefused("cancelled", "The run was stopped.");
     this.runs.set(run.token, run);
     run.signal.addEventListener("abort", () => {
       this.runs.delete(run.token);
-      this.relay.close(run.token);
     });
-    if (run.web)
-      run.tools = [
-        {
-          name: OPENED,
-          description:
-            "Opens one page of the web and gives its text, the day it says it was published and where its links go. It opens no file, nothing behind a login and no address that is not on the public web.",
-          inputSchema: {
-            type: "object",
-            properties: { url: { type: "string", description: "The page's whole address" } },
-            required: ["url"],
-            additionalProperties: false,
-          },
-          call: (args) =>
-            run.open(args, (url, options) => {
-              const outside = this.options.outside?.();
-              const read = this.options.openPage ?? openPage;
-              return read(url, outside ? { ...options, outside } : options);
-            }),
+    run.tools = [
+      {
+        name: OPENED,
+        description:
+          "Opens one page of the web and gives its text, the day it says it was published and where its links go. It opens no file, nothing behind a login and no address that is not on the public web.",
+        inputSchema: {
+          type: "object",
+          properties: { url: { type: "string", description: "The page's whole address" } },
+          required: ["url"],
+          additionalProperties: false,
         },
-      ];
-    const { services } = order.tools ?? {};
-    if (services) run.tools = await this.serviceTools(run, order.nanobot.id, services);
-  }
-
-  private async serviceTools(
-    run: ToolRun,
-    agentId: string,
-    services: NonNullable<NonNullable<NanobotStart["tools"]>["services"]>,
-  ): Promise<Tool[]> {
-    const { tools: wanted, ...server } = services;
-    try {
-      this.relay.open(run.token, [server]);
-    } catch (error) {
-      if (error instanceof McpConfigError) throw new RunRefused(error.code, error.message);
-      throw error;
-    }
-    const ask = (method: string, params: Record<string, unknown>) =>
-      this.relay.answer(run.token, server.name, { agentId }, method, params);
-    const listed = await ask("tools/list", {});
-    if ("error" in listed)
-      throw new RunRefused("service_unreachable", "The services' tools could not be listed.");
-    const all = listed.result.tools as {
-      name: string;
-      description?: string;
-      inputSchema: unknown;
-      annotations: { readOnlyHint: boolean };
-    }[];
-    const open = all.filter(
-      (each) => wanted.includes(each.name) && each.annotations.readOnlyHint && !goesAnywhere(each),
-    );
-    const names = open.map((each) => each.name);
-    const left = wanted.filter((name) => !names.includes(name));
-    if (left.length)
-      this.options.logger.warn(
-        "left out tools of a nanobot that do not only read, go to any address, or are not there",
-        {
-          nanobotId: agentId,
-          tools: left.join(","),
-        },
-      );
-    if (!open.length)
-      throw new RunRefused("no_tools", "None of the order's tools is there and only reads.");
-    return open.map(({ name, description, inputSchema }) => ({
-      name,
-      ...(description ? { description: description.slice(0, MAX_ABOUT) } : {}),
-      inputSchema,
-      call: async (args) => {
-        const answer = answered(await ask("tools/call", { name, arguments: args }));
-        run.heard(answer, args);
-        return answer;
+        call: (args) =>
+          run.open(args, (url, options) => {
+            const outside = this.options.outside?.();
+            const read = this.options.openPage ?? openPage;
+            return read(url, outside ? { ...options, outside } : options);
+          }),
       },
-    }));
+    ];
   }
 
   /** Answers a run's CLI: its search's question at `search`, its MCP server at `mcp`. */
@@ -539,11 +446,3 @@ export class RunTools {
     }
   }
 }
-
-const answered = (answer: ConnectionAnswer): Answered =>
-  "error" in answer
-    ? said(answer.error.message, true)
-    : {
-        content: answer.result.content as unknown[],
-        isError: answer.result.isError === true,
-      };

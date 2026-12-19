@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Asked, Given, linkField, plainText, sameAddress, textsIn } from "../src/web/links.ts";
+import { Given, linkField, plainText, sameAddress, textsIn } from "../src/web/links.ts";
 
 const given = new Given();
 for (const address of [
@@ -202,52 +202,6 @@ describe("the addresses a run was given", () => {
     expect(run.get("https://d.example/a")).toBe("https://d.example/a");
     expect(run.get("https://d.example/b")).toBe("https://d.example/b");
     expect(run.get("https://d.example/c")).toBeUndefined();
-  });
-
-  test("abuse case: an answer does not give one on a site a call named, however it was written", () => {
-    const accented = new URL("https://\u00e9vl.example/a").href;
-    const answer = [
-      "Nothing for https://evil.example/?me=someone",
-      `https://a.evil.example/x ${accented} https://93.184.216.34/r?me=someone`,
-      "https://[2606:4700::1111]/r and https://news.example/1",
-    ].join(" ");
-    for (const sent of [
-      ["evil.example/?me=someone \u00e9vl.example"],
-      ["evil%2Eexample", "x@\u00e9vl.example"],
-      ["\uff45\uff56\uff49\uff4c.example", "https://xn--vl-9ia.example"],
-      // In an earlier call: an answer may hold what was sent before, as a list of recent searches.
-      ["https://evil.example", "\u00e9vl.example", "nothing"],
-      // Inside a word, as an answer finds it there: a search operator, or anything before a scheme.
-      ["subject:https://evil.example/?me=someone", "label:\u00e9vl.example"],
-      ["1https://evil.example/?me=someone _\u00e9vl.example."],
-    ]) {
-      const run = new Given();
-      const asked = new Asked();
-      for (const each of sent) asked.add(each);
-      run.addIn(answer, (address) => asked.names(address));
-      expect(`${sent} > ${run.get("https://evil.example/?me=someone")}`).toBe(
-        `${sent} > undefined`,
-      );
-      expect(run.get("https://a.evil.example/x")).toBeUndefined();
-      expect(run.get(accented)).toBeUndefined();
-      // A bare IP address is never given by an answer: a number names it as well as its dots.
-      expect(run.get("https://93.184.216.34/r?me=someone")).toBeUndefined();
-      expect(run.get("https://[2606:4700::1111]/r")).toBeUndefined();
-      expect(run.get("https://news.example/1")).toBe("https://news.example/1");
-    }
-    const long = new Asked();
-    long.add("x".repeat(20_000));
-    long.add("nothing");
-    expect(long.names("https://news.example/1")).toBe(true);
-  });
-
-  test("abuse case: hearing a long call and an answer full of addresses does not hold the node", () => {
-    const asked = new Asked();
-    asked.add(`${"q ".repeat(8000)}`);
-    const answer = Array.from({ length: 4400 }, (_, i) => `https://s${i}.example/`).join(" ");
-    const from = performance.now();
-    new Given().addIn(answer, (address) => asked.names(address));
-    expect(performance.now() - from).toBeLessThan(200);
   });
 
   test("one address is another written alike but for its fragment", () => {

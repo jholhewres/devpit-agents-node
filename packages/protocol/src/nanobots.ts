@@ -4,7 +4,6 @@ import { nanobotField as field, nanobotFieldName as fieldName } from "./mcp.ts";
 import {
   agentScope,
   agentType,
-  connectionServer,
   connections,
   errorInfo,
   mcpProfile,
@@ -34,7 +33,7 @@ const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/);
 /**
  * What a run may use besides its own reasoning; without it, nothing. Web pages
  * may carry instructions, so the run that reads them is given nothing private:
- * one with `web` that also has items, answers or services is refused
+ * one with `web` that also has items or answers is refused
  * (`web_with_private`), never run without one of them.
  */
 export const nanobotTools = z.object({
@@ -42,11 +41,6 @@ export const nanobotTools = z.object({
   web: z.literal(true).optional(),
   /** With `web`: only what was published since then is wanted. */
   since: z.iso.datetime().optional(),
-  /**
-   * The services' tools this run may call, each one that only reads. `token` is
-   * for this run alone. Only to a node that announces `nanobots.services`.
-   */
-  services: connectionServer.extend({ tools: z.array(toolName).min(1).max(40) }).optional(),
 });
 
 /** At a limit the run hands over what it has and `nanobot.done` says which one. */
@@ -63,8 +57,8 @@ export const NANOBOT_PARTIAL_CHARS = 4000;
  * Since 1.2, only to a node that announces `nanobots.agent`: the run is its
  * agent's, in a conversation of its own that nothing keeps. It has that agent's
  * prompt, MCP servers and scope, the devpit MCP with the category `nanobot` (no
- * tool), and the connections chosen for it. It brings no `items`, `answers` or
- * `tools.services` (the node refuses one that does, `agent_with_items`): it never
+ * tool), and the connections chosen for it. It brings no `items` or `answers`
+ * (the node refuses one that does, `agent_with_items`): it never
  * asks, and says `unable` when it cannot do the job.
  */
 export const nanobotAgent = z.object({
@@ -161,7 +155,7 @@ export const nanobotDone = message("nanobot.done", {
     .optional(),
   /**
    * The tools a run called and how often, never with what or what they said:
-   * `web_search`, `web_open`, or a service's own name for its tool.
+   * `web_search`, `web_open`, or an MCP server's own name for its tool.
    */
   calls: z
     .array(

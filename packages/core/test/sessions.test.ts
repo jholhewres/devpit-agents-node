@@ -195,21 +195,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     const argv = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
     // The CLI's own MCP servers load too: devpit's config is added to them.
     expect(argv).not.toContain("--strict-mcp-config");
-    cloud.send({ v: 1, type: "session.read", id: "r1", sessionId: "s1", lines: 20 });
-    const read = await cloud.waitFor("session.screen", (m) => m.re === "r1");
-    expect(read.lines.join("\n")).toContain("fake claude ready");
-    // One at a time: another while it is read is told so, and the next is read again.
-    const capture = spyOn(Tmux.prototype, "capture").mockImplementationOnce(async () => {
-      await sleep(300);
-      return ["slow"];
-    });
-    for (const id of ["r2", "r3"])
-      cloud.send({ v: 1, type: "session.read", id, sessionId: "s1", lines: 20 });
-    expect((await cloud.waitFor("error", (m) => m.re === "r3")).code).toBe("busy");
-    expect((await cloud.waitFor("session.screen", (m) => m.re === "r2")).lines).toEqual(["slow"]);
-    capture.mockRestore();
-    cloud.send({ v: 1, type: "session.read", id: "r4", sessionId: "s1", lines: 20 });
-    await cloud.waitFor("session.screen", (m) => m.re === "r4");
+    expect(await screen("dp-s1")).toContain("fake claude ready");
     cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
     const ended = await cloud.waitFor("session.ended");
     expect(ended.reason).toBe("stopped");

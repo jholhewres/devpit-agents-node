@@ -151,7 +151,6 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(cloud.authorizations).toContain(`Bearer ${TOKEN}`);
     expect(JSON.stringify(hello)).not.toContain(TOKEN);
     expect(hello.capabilities).toContain("turn.once");
-    expect(hello.capabilities).toContain("nanobots.services");
     expect(hello.capabilities).toContain("nanobots.operation");
     // This one does not say whom it is logged in to, so whether it searches is not known.
     expect(hello.capabilities).not.toContain("nanobots.web");
@@ -168,7 +167,6 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(settings.settings.allowList.folders).toEqual([work]);
     expect(settings.settings.clis.find((c) => c.name === "claude")?.loggedIn).toBe(true);
     expect(JSON.stringify(cloud.raw)).not.toContain("never-read@example.com");
-    await cloud.waitFor("node.health", () => true, 10_000);
     const own = await cloud.waitFor("mcp.state", () => true, 15_000);
     expect(own).toMatchObject({
       allowed: false,
@@ -325,7 +323,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     await cloud.waitFor("terminal.closed", (m) => m.streamId === "w1", 10_000);
   }, 40_000);
 
-  test("a peer message reaches the session marked as data, and session.read returns the screen", async () => {
+  test("a peer message reaches the session marked as data", async () => {
     cloud.send({
       v: 1,
       type: "session.send",
@@ -341,9 +339,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
         ),
       15_000,
     );
-    cloud.send({ v: 1, type: "session.read", id: "r1", sessionId: "s1", lines: 200 });
-    const screen = await cloud.waitFor("session.screen", (m) => m.re === "r1", 10_000);
-    const text = screen.lines.join("\n");
+    const text = tmux(["capture-pane", "-p", "-J", "-S", "-200", "-t", "=dp-s1:"]);
     expect(text).toContain("Peer message from session Backend (s2)");
     expect(text).toContain('<data source="devpit:peer"');
     expect(text).toContain("The API now returns 201");

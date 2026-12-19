@@ -126,7 +126,7 @@ export const SCENARIOS: Record<string, Scenario> = {
       const m = await rig.measure("24 sessions and 26 waiting", 65);
       budget(rig, m, { mb: 200, cpu: 10, p99: 50 });
       rig.check("no more run than there is room for", up().length === 24, up().length);
-      const waiting = rig.cloud.messages("node.health").at(-1)?.runtime?.queue.agent;
+      const waiting = rig.runtime()?.queue.agent;
       rig.check("the node says how many wait", waiting === 26, waiting);
       // As each is closed the next one starts.
       const closed = new Set<string>();
@@ -180,7 +180,7 @@ export const SCENARIOS: Record<string, Scenario> = {
         rig.done("meanwhile")?.status === "ok",
         rig.done("meanwhile")?.status,
       );
-      const pressure = rig.cloud.messages("node.health").at(-1)?.runtime?.pressure;
+      const pressure = rig.runtime()?.pressure;
       rig.check(
         "the node says tmux does not answer",
         pressure?.includes("tmux") === true,
@@ -239,12 +239,8 @@ export const SCENARIOS: Record<string, Scenario> = {
         "-c",
         "dd if=/dev/zero of=/data/full bs=1M count=$(($(df -m --output=avail /data | tail -1) - 100)) 2>/dev/null",
       ]);
-      // Looked at again with each report of health.
-      await until(
-        () =>
-          rig.cloud.messages("node.health").at(-1)?.runtime?.pressure?.includes("disk") === true,
-        2 * MINUTE,
-      );
+      // Looked at again every minute.
+      await until(() => rig.runtime()?.pressure?.includes("disk") === true, 2 * MINUTE);
       rig.turn("t1", short);
       rig.session("s2", short);
       rig.nanobot("b1");
@@ -267,11 +263,7 @@ export const SCENARIOS: Record<string, Scenario> = {
       await until(() => rig.state("s1") === "idle", 3 * MINUTE);
       rig.check("what ran goes on to its end", true, "idle");
       rmSync("/data/full");
-      await until(
-        () =>
-          rig.cloud.messages("node.health").at(-1)?.runtime?.pressure?.includes("disk") !== true,
-        2 * MINUTE,
-      );
+      await until(() => rig.runtime()?.pressure?.includes("disk") !== true, 2 * MINUTE);
       rig.turn("t2", short);
       await until(() => rig.done("t2") !== undefined, MINUTE);
       rig.check(

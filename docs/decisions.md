@@ -1884,3 +1884,11 @@ ADRs in `docs/adr/`. Newest last.
   past the repository's top is no plain read. An edit whose `replace_all` is
   anything but a plain no is drawn as one of every match, and a call that does not
   fit the wire says that it was withheld.
+
+- **2026-12-19 — Five messages with nobody at the other end are gone.**
+  `settings.set`, `allowlist.set`, `session.read`, `node.health` and a NanoBot's
+  `tools.services` (announced as `nanobots.services`). No cloud sends the first
+  three or the last, and none reads the fourth. The node still tells its settings in
+  `settings.state`; its limits are those of the computer, set on the node. What the
+  node costs stays in `devpit-node status`. An older node goes on sending
+  `node.health`: a cloud with this protocol drops it as a type it does not know.

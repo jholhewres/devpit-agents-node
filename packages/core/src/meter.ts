@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
-import type { NodeRuntime } from "@devpit/protocol";
 import type { Alarm, Clock } from "./clock.ts";
+import type { NodeRuntime } from "./state.ts";
 
 /** A shorter look than this says nothing of the processor: the one before it stands. */
 const SHORTEST_MS = 1000;
@@ -28,7 +28,7 @@ function openFiles(): number | undefined {
   }
 }
 
-/** What the node itself costs, for health, `devpit-node status` and the local page. */
+/** What the node itself costs, for `devpit-node status` and the local page. */
 export class Meter {
   private cpu = process.cpuUsage();
   private at = performance.now();

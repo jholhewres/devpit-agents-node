@@ -168,7 +168,7 @@ describe("a full node", () => {
   });
   /** A node that takes one turn, taken by a CLI that says nothing more. */
   async function full(): Promise<void> {
-    await node.settings.apply({ version: 1, settings: { limits: { maxTurns: 1 } } });
+    node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 1 };
     mode = "sleep";
     cloud.send(start({ turnId: "long", agent: agent("a1") }));
     await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
@@ -181,9 +181,6 @@ describe("a full node", () => {
     await full();
     cloud.send(start({ turnId: "next", agent: agent("a2") }));
     expect((await queued("next")).event).toEqual({ kind: "queued", reason: "limit", ahead: 0 });
-    await node.sendHealth();
-    // The first one says what ran as it connected.
-    await cloud.waitFor("node.health", (m) => m.turns === 1);
     cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
     expect(await cloud.waitFor("turn.done", (m) => m.turnId === "next")).toMatchObject({
       status: "ok",
@@ -209,7 +206,7 @@ describe("a full node", () => {
 
   test("abuse case: an agent's turn that waits does not keep the operator from that agent", async () => {
     await full();
-    await node.settings.apply({ version: 2, settings: { limits: { maxTurns: 2 } } });
+    node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 2 };
     // The last place is the operator's: what another agent sent this one waits.
     const same = { ...agent("a2"), cliSessionId: "prev-sess" };
     cloud.send(start({ turnId: "peer", agent: same, source: "peer" }));
@@ -240,7 +237,7 @@ describe("a full node", () => {
 
   test("the operator's turn right after the cancel of one that waits is not told the agent is busy", async () => {
     await full();
-    await node.settings.apply({ version: 2, settings: { limits: { maxTurns: 2 } } });
+    node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 2 };
     cloud.send(start({ turnId: "peer", agent: agent("a2"), source: "peer" }));
     await queued("peer");
     cloud.send({ v: 1, type: "turn.cancel", turnId: "peer" });

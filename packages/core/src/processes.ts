@@ -16,8 +16,6 @@ export type Proc = Root & {
   /** The terminal session it belongs to, where the system says: its leader's pid. */
   sid?: number;
   cpuMs: number;
-  /** Memory held now, where the table has it; `memoryOf` reads it elsewhere. */
-  memoryBytes?: number;
 };
 
 export type ProcessTable = Map<number, Proc>;
@@ -25,7 +23,7 @@ export type ProcessTable = Map<number, Proc>;
 const linux = process.platform === "linux";
 /** Linux counts processor time in hundredths of a second for every program. */
 const TICK_MS = 10;
-const PS = ["ps", "-axo", "pid=,ppid=,pgid=,rss=,stat=,time=,lstart="];
+const PS = ["ps", "-axo", "pid=,ppid=,pgid=,stat=,time=,lstart="];
 
 /** One `/proc/<pid>/stat`; undefined for a process that ended and only waits to be collected. */
 export function parseStat(pid: number, text: string): Proc | undefined {
@@ -51,7 +49,7 @@ export function psTime(text: string): number {
 
 /** One line of `ps`, as PS asks for it. */
 export function parsePs(line: string): Proc | undefined {
-  const [pid, ppid, pgid, rss, stat, time, ...started] = line.trim().split(/\s+/);
+  const [pid, ppid, pgid, stat, time, ...started] = line.trim().split(/\s+/);
   if (!pid || !ppid || !time || stat?.startsWith("Z")) return undefined;
   return {
     pid: Number(pid),
@@ -59,7 +57,6 @@ export function parsePs(line: string): Proc | undefined {
     pgrp: Number(pgid),
     started: started.join(" "),
     cpuMs: psTime(time),
-    memoryBytes: Number(rss) * 1024,
   };
 }
 
@@ -268,34 +265,4 @@ export function nameOf(pid: number): string {
   } catch {
     return "";
   }
-}
-
-function memoryOf(p: Proc): number {
-  if (p.memoryBytes !== undefined) return p.memoryBytes;
-  try {
-    const held = /^VmRSS:\s+(\d+) kB/m.exec(readFileSync(`/proc/${p.pid}/status`, "latin1"));
-    return Number(held?.[1] ?? 0) * 1024;
-  } catch {
-    return 0;
-  }
-}
-
-/** What a group of processes had used when last looked at. */
-export type Sample = { at: number; cpu: Map<string, number> };
-export type Use = { memoryBytes: number; cpuPercent: number };
-
-const keyOf = (p: Proc) => `${p.pid} ${p.started}`;
-
-export function sampleOf(list: Proc[], at = Date.now()): Sample {
-  return { at, cpu: new Map(list.map((p) => [keyOf(p), p.cpuMs])) };
-}
-
-/** What `list` uses: its memory now, shared pages included, and its processor time since `before`. */
-export function useOf(list: Proc[], before: Sample, at = Date.now()): Use {
-  let cpu = 0;
-  for (const p of list) cpu += Math.max(0, p.cpuMs - (before.cpu.get(keyOf(p)) ?? 0));
-  return {
-    memoryBytes: list.reduce((sum, p) => sum + memoryOf(p), 0),
-    cpuPercent: Math.round((cpu / Math.max(1, at - before.at)) * 1000) / 10,
-  };
 }

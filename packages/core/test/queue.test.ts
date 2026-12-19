@@ -275,7 +275,7 @@ describe("limits", () => {
     expect(of(128, 1024)).toEqual([24, 8, 3]);
   });
 
-  test("abuse case: the web may choose less than the ceiling, never more", async () => {
+  test("the limits are the ones set on the node", async () => {
     const home = await tempHome("dpn-limits-");
     const paths = nodePaths(home.home);
     const settings = new SettingsStore(paths.settings);
@@ -286,10 +286,6 @@ describe("limits", () => {
     });
     settings.ceiling = await ceilings.get();
     expect(settings.limits).toEqual({ maxSessions: 6, maxTurns: 3, maxExtractions: 1 });
-    const chosen = { maxSessions: 64, maxTurns: 2, maxExtractions: 8 };
-    await settings.apply({ version: 1, settings: { limits: chosen } });
-    expect(settings.limits).toEqual({ maxSessions: 6, maxTurns: 2, maxExtractions: 1 });
-    // Only the node raises it, and what the web chose then counts.
     await ceilings.set("maxSessions", 40);
     settings.ceiling = await ceilings.get();
     expect(settings.limits.maxSessions).toBe(40);

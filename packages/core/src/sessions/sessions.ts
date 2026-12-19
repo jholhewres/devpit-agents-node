@@ -42,16 +42,8 @@ import {
   textOutcome,
 } from "../mcp/server.ts";
 import { type CloudMemory, Readings } from "../memory/cloud.ts";
-import type { DevpitNode, SessionUse } from "../node.ts";
-import {
-  lookProcesses,
-  nameOf,
-  type Root,
-  type Sample,
-  sampleOf,
-  treeOf,
-  useOf,
-} from "../processes.ts";
+import type { DevpitNode } from "../node.ts";
+import { nameOf, type Root } from "../processes.ts";
 import type { Ask, Waiting } from "../queue.ts";
 import { inScope, outsideScope, scopedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -279,8 +271,6 @@ type Live = {
   state: SessionStateKind;
   /** What it waits on, as last reported. */
   question?: string;
-  /** Its screen is being read for the cloud. */
-  reading?: boolean;
   /** When it came into its state. */
   since: number;
   /** Tasks and timers the CLI runs in the background, as its last turn ended. */
@@ -320,8 +310,6 @@ type Live = {
   /** The stillness of its screen that was last looked at for a turn that is over. */
   stillAt?: string | undefined;
   attendUntil?: number;
-  /** What its processes had used at the last health report. */
-  sample?: Sample | undefined;
   briefed: boolean;
   queue: Message[];
   /** Those being typed. */
@@ -552,37 +540,8 @@ export class Sessions {
         );
       });
     });
-    node.on("session.read", async (m) => {
-      const s = this.live.get(m.sessionId);
-      if (!s?.ready)
-        return node.sendError(
-          { code: "unknown_session", message: "No such session on this node." },
-          m.id,
-          m.sessionId,
-        );
-      // One at a time: more of them would only wait for the same screen.
-      if (s.reading)
-        return node.sendError(
-          { code: "busy", message: "That session's screen is being read already." },
-          m.id,
-          m.sessionId,
-        );
-      s.reading = true;
-      const screen = await this.options.tmux.capture(s.name, m.lines).finally(() => {
-        s.reading = false;
-      });
-      const lines = screen.map((l) => stripControl(l).slice(0, 4000));
-      node.send({
-        v: PROTOCOL_MAJOR,
-        type: "session.screen",
-        ...(m.id ? { re: m.id } : {}),
-        sessionId: m.sessionId,
-        lines,
-      });
-    });
     node.count("sessions", () => this.supervisor.count("session"));
     node.countStates(() => this.byState());
-    node.measure(() => this.use());
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
     mcp.guard("project_profile_save", (_args, identity) => {
       const s = this.sessionOf(identity);
@@ -2643,23 +2602,6 @@ export class Sessions {
     );
   }
 
-  /** What each session's processes use, since the last time it was asked. */
-  private async use(): Promise<SessionUse[]> {
-    const measured = [...this.live.values()].filter((s) => s.root && !s.ending);
-    if (!measured.length) return [];
-    const all = await lookProcesses();
-    const out: SessionUse[] = [];
-    for (const s of measured) {
-      if (!s.root) continue;
-      const running = treeOf(s.root, all);
-      const before = s.sample;
-      s.sample = sampleOf(running);
-      // The first look only says where the count starts.
-      if (before) out.push({ sessionId: s.start.sessionId, ...useOf(running, before) });
-    }
-    return out;
-  }
-
   /** Keeps what opening it again needs, once it ended; nothing when the CLI never said. */
   private async keepClosed(
     start: SessionStart,
@@ -2786,7 +2728,6 @@ export class Sessions {
     const [root] = paneRoot(pane);
     if (!root) return;
     s.root = root;
-    s.sample = undefined;
     await keepRoot(join(this.options.sessionsDir, s.start.sessionId), root).catch((error: Error) =>
       this.log.warn("could not write down a session's process", { error: error.message }),
     );
