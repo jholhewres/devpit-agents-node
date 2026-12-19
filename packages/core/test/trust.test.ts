@@ -250,7 +250,13 @@ describe("abuse case: a file the project encrypts is never kept as it is", () =>
     const who = ["-c", "user.name=a", "-c", "user.email=a@a", "-c", "protocol.file.allow=always"];
     return Bun.spawnSync(["git", ...who, ...args], {
       cwd,
-      env: { PATH: `${join(home, "bin")}:${process.env.PATH}`, HOME: home, ...env },
+      // The computer's own Git LFS, where it has one, is not the one tested.
+      env: {
+        PATH: `${join(home, "bin")}:${process.env.PATH}`,
+        HOME: home,
+        GIT_CONFIG_NOSYSTEM: "1",
+        ...env,
+      },
     });
   };
   /** Every object there is, reached or not: what is in none was never kept. */
