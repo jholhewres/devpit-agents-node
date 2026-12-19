@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import {
   appendFile,
   chmod,
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
+import { AutoUpdateConsent, autoSource, NOTHING, noteFailed, offered } from "../auto-update.ts";
 import type { Command, CommandContext } from "../context.ts";
 import { isCompiled, type Layout, layoutOf } from "../install.ts";
 import { nodeArch, nodeOs } from "../platform.ts";
@@ -155,6 +157,101 @@ async function prune(layout: Layout, keep: (string | undefined)[]): Promise<void
   }
 }
 
+/** Runs alone among updates of one installation; the system lets go of it however this process ends. */
+async function only<T>(layout: Layout, work: () => Promise<T>): Promise<T> {
+  const lock = new Database(join(layout.root, ".update.lock"));
+  try {
+    try {
+      lock.exec("BEGIN EXCLUSIVE");
+    } catch (error) {
+      if (!(error as { code?: string }).code?.startsWith("SQLITE_BUSY")) throw error;
+      throw new Error("Another update of this node is under way.");
+    }
+    return await work();
+  } finally {
+    lock.close();
+  }
+}
+
+/** Puts a version in use; one that does not come back well is undone. Answers whether it stayed. */
+async function putInUse(
+  ctx: CommandContext,
+  layout: Layout,
+  services: Running[],
+  to: { version: string; before: string | undefined; what: string; rollback: boolean },
+): Promise<boolean> {
+  const { version, before, what } = to;
+  const bad = await switchTo(ctx, layout, services, version);
+  if (!bad.length) {
+    await prune(layout, [version, before]);
+    await record(layout, `${what}: done`);
+    return true;
+  }
+  ctx.err(`${bad.join(", ")} did not come back well on ${version}.`);
+  if (!before || !to.rollback) {
+    await record(layout, `${what}: kept, though not well: ${bad.join(", ")}`);
+    return false;
+  }
+  ctx.err(`Going back to ${before}.`);
+  // Before the node starts again: it tells the web. Root keeps no node's files.
+  if (services.every((s) => s.state.scope === "user"))
+    await noteFailed(ctx.paths, version).catch(() => {});
+  const still = await switchTo(ctx, layout, services, before);
+  await rm(join(layout.versions, version), { recursive: true, force: true });
+  await record(layout, `${what}: undone: ${bad.join(", ")}`);
+  ctx.err(
+    still.length
+      ? `${still.join(", ")} is not well on ${before} either: run \`devpit-node doctor\`.`
+      : `${before} is running again.`,
+  );
+  return false;
+}
+
+/**
+ * What the node runs to update itself. First it gets ready the version let
+ * out to this computer, and says it. Then, with `ready`, it puts it in use:
+ * the node has seen that it has nothing to do and left the cloud, and any
+ * other service of this installation must be idle too.
+ */
+export async function updateAlone(
+  ctx: CommandContext,
+  layout: Layout,
+  ready?: string,
+  keys?: readonly string[],
+): Promise<number> {
+  if (!(await new AutoUpdateConsent(ctx.paths.updates).allowed())) return NOTHING;
+  return only(layout, async () => {
+    const source = autoSource(ctx.env);
+    const before = await inUse(layout);
+    if (!before) throw new Error("No version is in use.");
+    const trust = keys ? { keys } : {};
+    const version = await offered(ctx.paths, source, { current: before, ...trust });
+    if (!version || (ready && version !== ready)) return NOTHING;
+    const what = `${before} to ${version} from ${source.name}, by itself`;
+    try {
+      await stage(layout, { version, source }, assetName(nodeOs(), nodeArch()), trust);
+    } catch (error) {
+      await record(layout, `${what}: refused: ${(error as Error).message}`);
+      throw error;
+    }
+    if (!ready) {
+      ctx.out(version);
+      return 0;
+    }
+    const services = await running(ctx, layout);
+    const own = services.find((s) => s.which === ctx.nodeEnv);
+    if (!own) throw new Error("No service runs this node.");
+    // Away from the cloud it does not count as running: back in it, work may have come since.
+    if (own.before?.running !== false) throw new Error("The node went back to its work.");
+    const busy = services.find((s) => s !== own && s.before?.running !== false && !s.before?.idle);
+    if (busy) throw new Error(`${busy.state.unit} is at work.`);
+    // It left the cloud for this; the new version must reach it.
+    const back = { paired: true, running: true, connected: true };
+    const all = [{ ...own, before: back }, ...services.filter((s) => s !== own)];
+    return (await putInUse(ctx, layout, all, { version, before, what, rollback: true })) ? 0 : 1;
+  });
+}
+
 export const updateCommand: Command = async (args, ctx) => {
   const { values } = parseArgs({
     args,
@@ -164,9 +261,19 @@ export const updateCommand: Command = async (args, ctx) => {
       force: { type: "boolean", default: false },
       // Keeps the new version even when the service does not come back well.
       "no-rollback": { type: "boolean", default: false },
+      // A folder of the operator's own build, which nobody signed.
+      unsigned: { type: "boolean", default: false },
+      // What the node itself runs (`updateAlone`).
+      auto: { type: "boolean", default: false },
+      ready: { type: "string" },
     },
   });
   const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+  if (values.auto) return layout ? updateAlone(ctx, layout, values.ready) : NOTHING;
+  if (values.unsigned && (!values.from || values.from.includes("://"))) {
+    ctx.err("--unsigned is only for --from a folder: what comes from the web is signed.");
+    return 2;
+  }
   const scratch = await mkdtemp(join(tmpdir(), "devpit-node-update-"));
   try {
     const release = await latestRelease(releaseSource(values.from), scratch).catch(
@@ -201,37 +308,23 @@ export const updateCommand: Command = async (args, ctx) => {
       return 1;
     }
     ctx.out(`Installing ${version} from ${release.source.name}...`);
-    const from = `${before ?? "none"} to ${version} from ${release.source.name}`;
-    try {
-      await stage(layout, release, assetName(nodeOs(), nodeArch()));
-    } catch (error) {
-      await record(layout, `${from}: refused: ${(error as Error).message}`);
-      throw error;
-    }
-    const services = await running(ctx, layout);
-    const bad = await switchTo(ctx, layout, services, version);
-    if (bad.length) {
-      ctx.err(`${bad.join(", ")} did not come back well on ${version}.`);
-      if (!before || values["no-rollback"]) {
-        await record(layout, `${from}: kept, though not well: ${bad.join(", ")}`);
-        return 1;
+    const what = `${before ?? "none"} to ${version} from ${release.source.name}`;
+    return await only(layout, async () => {
+      try {
+        const { unsigned } = values;
+        await stage(layout, release, assetName(nodeOs(), nodeArch()), { unsigned });
+      } catch (error) {
+        await record(layout, `${what}: refused: ${(error as Error).message}`);
+        throw error;
       }
-      ctx.err(`Going back to ${before}.`);
-      const still = await switchTo(ctx, layout, services, before);
-      await rm(join(layout.versions, version), { recursive: true, force: true });
-      await record(layout, `${from}: undone: ${bad.join(", ")}`);
-      ctx.err(
-        still.length
-          ? `${still.join(", ")} is not well on ${before} either: run \`devpit-node doctor\`.`
-          : `${before} is running again.`,
-      );
-      return 1;
-    }
-    await prune(layout, [version, before]);
-    await record(layout, `${from}: done`);
-    ctx.out(`Updated ${before ?? VERSION} to ${version}.`);
-    if (!services.length) ctx.out("No service runs this node: restart it to use the new version.");
-    return 0;
+      const services = await running(ctx, layout);
+      const rollback = !values["no-rollback"];
+      if (!(await putInUse(ctx, layout, services, { version, before, what, rollback }))) return 1;
+      ctx.out(`Updated ${before ?? VERSION} to ${version}.`);
+      if (!services.length)
+        ctx.out("No service runs this node: restart it to use the new version.");
+      return 0;
+    });
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

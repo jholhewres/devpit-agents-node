@@ -50,12 +50,13 @@ import {
   watchChanges,
 } from "@devpit/node-core";
 import { MEMORY_CLOUD, MEMORY_SUMMARIZE } from "@devpit/protocol";
+import { autoUpdate, updateCheck } from "./auto-update.ts";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
 import { warnExposed } from "./exposed.ts";
 import { selfCommand } from "./install.ts";
-import type { Instance, Problem } from "./instance.ts";
+import { IDLE, type Instance, type Problem } from "./instance.ts";
 import { newestOnly } from "./newest.ts";
 import { VERSION } from "./version.ts";
 
@@ -131,6 +132,7 @@ async function reportLocal(
   logger: Logger,
   operations: NanobotOperations,
   profiles: ClaudeProfiles,
+  update: { waiting?: string },
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
@@ -152,7 +154,11 @@ async function reportLocal(
     () => profiles.list(),
     (cliProfiles) => node.note({ cliProfiles }),
   );
-  const checks = async () => node.note({ checks: await reportedChecks(ctx) });
+  const checks = async () => {
+    const known = await reportedChecks(ctx);
+    const of = await updateCheck(ctx, update.waiting);
+    node.note({ checks: of ? [...known, of] : known });
+  };
   const log = new ChoiceLog(ctx, logger);
   await log.look().catch(() => {});
   await Promise.all([choices(), catalog()]);
@@ -215,6 +221,8 @@ export async function features(
   ctx: CommandContext,
   logger: Logger,
   tells?: Instance["tells"],
+  /** As a service, which starts again by itself, it may update itself. */
+  service = false,
 ): Promise<() => Promise<void>> {
   const credentials = node.credentials;
   const approvals = new Approvals({
@@ -346,7 +354,6 @@ export async function features(
   node.announce("nanobots.mission", () => nanobots.runsAgents);
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
-  tells?.(() => (ran.failing ? (["turns_not_recorded"] satisfies Problem[]) : []));
   // The cloud lets a turn wait only for a node that can say whether it ran here.
   if (await ran.load()) node.announce("turn.once");
   const toolRefresh = new ToolRefresh(ctx.paths.toolRefresh, logger);
@@ -407,6 +414,14 @@ export async function features(
     logger,
     env: ctx.env,
   });
+  const idle = () => {
+    const { starting, busy, waiting } = sessions.byState();
+    return supervisor.resting && starting + busy + waiting === 0;
+  };
+  tells?.(() => [
+    ...(ran.failing ? (["turns_not_recorded"] satisfies Problem[]) : []),
+    ...(idle() ? [IDLE] : []),
+  ]);
   const meter = new Meter(clock, () => ({
     sessionsByState: sessions.byState(),
     queue: {
@@ -429,7 +444,8 @@ export async function features(
   const consent = new TerminalInputConsent(ctx.paths.terminal);
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
-  const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles);
+  const update: { waiting?: string } = {};
+  const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
   node.announce("cli_servers");
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   const terminals = new Terminals({
@@ -443,8 +459,15 @@ export async function features(
   // Sessions outlive the node: running ones are taken back, vanished ones reported ended.
   await sessions.restore();
   await terminals.reset();
+  const updates = service
+    ? await autoUpdate(ctx, { idle, connection: node.connection, clock, logger }, (version) => {
+        if (version) update.waiting = version;
+        else delete update.waiting;
+      })
+    : undefined;
 
   return async () => {
+    updates?.stop();
     stopReporting();
     stopServers();
     await terminals.closeAll();

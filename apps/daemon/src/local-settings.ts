@@ -30,6 +30,7 @@ import {
   type PermissionLevel,
   permissionLevel,
 } from "@devpit/protocol";
+import { AutoUpdateConsent } from "./auto-update.ts";
 import type { CommandContext } from "./context.ts";
 import { sayExposed } from "./exposed.ts";
 
@@ -52,6 +53,7 @@ export type LocalSettings = {
   "limits.sessions": number;
   "limits.turns": number;
   "limits.extractions": number;
+  "auto-update": boolean;
   "mcp.cli-servers": boolean;
   "mcp.origins": string[];
   /** Added with `devpit-node mcp allow`, where the whole command line is seen. */
@@ -87,6 +89,7 @@ export const READERS: {
   "limits.turns": async ({ paths }) => (await new Ceilings(paths.ceilings).get()).maxTurns,
   "limits.extractions": async ({ paths }) =>
     (await new Ceilings(paths.ceilings).get()).maxExtractions,
+  "auto-update": ({ paths }) => new AutoUpdateConsent(paths.updates).allowed(),
   "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
   "mcp.origins": (ctx) => mcp(ctx).origins(),
   "mcp.commands": async (ctx) => (await mcp(ctx).list()).map(commandLine),
@@ -243,6 +246,8 @@ const CHANGES: Record<string, Change> = {
   "limits.sessions": (ctx, value) => ceiling(ctx, "maxSessions", value),
   "limits.turns": (ctx, value) => ceiling(ctx, "maxTurns", value),
   "limits.extractions": (ctx, value) => ceiling(ctx, "maxExtractions", value),
+  "auto-update": ({ paths }, value) =>
+    consent(value, (allowed) => new AutoUpdateConsent(paths.updates).set(allowed)),
   "mcp.cli-servers": ({ paths }, value) =>
     consent(value, (allowed) => new McpCommands(paths.mcpCommands).setCliServers(allowed)),
   "mcp.origins.add": async ({ paths }, value) =>

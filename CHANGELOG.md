@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Releases are signed. The installer and `devpit-node update` refuse one that is
+  not signed by the project or that changed since. A folder with a build of your
+  own needs `--unsigned`.
+- The node updates itself on your own computer, while no agent works. Open
+  sessions go on. If the new version does not connect, it goes back to the one it
+  had and devpit Agents says so. Versions go out to a part of the computers at a
+  time. To turn it off: `devpit-node config set auto-update deny`, or on the local
+  page. A server's node is not updated by itself: devpit Agents shows when a
+  version is out.
+
 ## 0.3.13
 
 - A session no longer stops to ask about a line of several plain reads, such as

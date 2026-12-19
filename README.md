@@ -190,7 +190,8 @@ A session's state reaches the web as it changes:
 
 <br clear="right">
 
-One limit to know: releases come with checksums, and are not signed yet.
+Releases are signed. The installer and the node refuse one whose signature is not
+the project's, or that changed since.
 
 ## Requirements
 
@@ -325,11 +326,23 @@ devpit-node update --check
 devpit-node update               # sudo, on a server
 ```
 
-An update is checked against the release's checksums and started once before it
-is put in use. The checksums come with the release and nothing is signed yet:
-they catch a broken download, not a release someone replaced on GitHub. If the service does not come back, and connect when it was
+An update is checked against the project's signature and started once before it
+is put in use. If the service does not come back, and connect when it was
 connected before, the node goes back to the version it had. The web shows each
 node's version.
+
+On your own computer the node also updates itself, once the version is let out
+to it. It waits until no agent works and nothing waits to start. Open sessions go
+on. If the new version does not connect, it goes back and the web says so. The
+cloud cannot start an update. To turn it off, on this computer:
+
+```
+devpit-node config set auto-update deny
+```
+
+A server's node does not update itself: the web shows when a version is out, and
+you run the command. The first version that checks signatures is installed as the
+ones before it, with `devpit-node update` or the installer.
 
 ## Production and local development
 
@@ -455,9 +468,8 @@ DEVPIT_TEST_LOAD=ci bun test apps/daemon/test/load       # the node under load, 
 DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-claude.test.ts
 ```
 
-Building needs [Bun](https://bun.sh) 1.4 or newer. A release is a `v*` tag:
-set the version in `apps/daemon/package.json`, add it to `CHANGELOG.md` and push
-the tag; CI builds and publishes the files.
+Building needs [Bun](https://bun.sh) 1.4 or newer. How a release is made, signed
+and let out is in [docs/releasing.md](docs/releasing.md).
 
 A release also has `devpit-protocol.tgz`, the wire contract (`packages/protocol`)
 as a package. The cloud pins one by the release's address, so a change to the

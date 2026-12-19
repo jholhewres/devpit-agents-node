@@ -29,15 +29,18 @@ export function instanceAlive(path: string): Promise<boolean> {
 /** What a running node could not do, as codes `status` has the words for. */
 export const PROBLEMS = ["turns_not_recorded"] as const;
 export type Problem = (typeof PROBLEMS)[number];
+/** Told beside them by a node that has nothing to do, which an update waits for. */
+export const IDLE = "idle";
+export type Told = { problems: Problem[]; idle: boolean };
 /** How long `status` waits for a node to say; one of an older version never does. */
 const TELL_MS = 500;
 const MAX_TOLD = 4096;
 
 /**
- * What the node on this socket says is wrong; undefined when none listens.
+ * What the node on this socket says of itself; undefined when none listens.
  * Asked there and not read from a file: on a full disk the node writes none.
  */
-export function askInstance(path: string): Promise<Problem[] | undefined> {
+export function askInstance(path: string): Promise<Told | undefined> {
   return new Promise((resolve) => {
     let told = "";
     let alive = false;
@@ -45,7 +48,7 @@ export function askInstance(path: string): Promise<Problem[] | undefined> {
     const done = () => {
       clearTimeout(timer);
       socket.destroy();
-      resolve(alive ? problemsIn(told) : undefined);
+      resolve(alive ? toldIn(told) : undefined);
     };
     const timer = setTimeout(done, TELL_MS);
     socket.once("connect", () => {
@@ -63,13 +66,15 @@ export function askInstance(path: string): Promise<Problem[] | undefined> {
   });
 }
 
-function problemsIn(told: string): Problem[] {
+function toldIn(told: string): Told {
+  let said: unknown;
   try {
-    const said: unknown = JSON.parse(told);
-    return Array.isArray(said) ? PROBLEMS.filter((problem) => said.includes(problem)) : [];
+    said = JSON.parse(told);
   } catch {
-    return [];
+    // Cut short, or a version that says nothing.
   }
+  const codes: unknown[] = Array.isArray(said) ? said : [];
+  return { problems: PROBLEMS.filter((p) => codes.includes(p)), idle: codes.includes(IDLE) };
 }
 
 function listen(

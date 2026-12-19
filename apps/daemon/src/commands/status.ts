@@ -18,6 +18,8 @@ export type StatusReport = {
   connected: boolean;
   version?: string;
   sessions?: number;
+  /** It runs nothing, and nothing waits or is asked in a session. */
+  idle?: boolean;
   /** What the node itself costs, as of its last look. */
   runtime?: NodeRuntime;
   /** What the node could not do, as it says itself. */
@@ -50,8 +52,8 @@ export async function readStatus(ctx: CommandContext) {
   const state = await readRuntimeState(ctx.paths.state);
   // A node is running only if it answers on its socket: a pid in the state file may be reused.
   const socket = instanceSocket(ctx.paths.home);
-  const problems = socket ? await askInstance(socket) : undefined;
-  const answering = socket ? problems !== undefined : undefined;
+  const told = socket ? await askInstance(socket) : undefined;
+  const answering = socket ? told !== undefined : undefined;
   const stateLive = state !== undefined && state.connection !== "stopped" && isAlive(state.pid);
   // The socket answers before a starting node has written its state.
   const starting = answering === true && !stateLive;
@@ -64,7 +66,8 @@ export async function readStatus(ctx: CommandContext) {
     ...(running && state?.version ? { version: state.version } : {}),
     ...(running && state ? { sessions: state.sessions } : {}),
     ...(running && state?.runtime ? { runtime: state.runtime } : {}),
-    ...(running && problems?.length ? { problems } : {}),
+    ...(running && told ? { idle: told.idle } : {}),
+    ...(running && told?.problems.length ? { problems: told.problems } : {}),
   };
   return { report, local, state, starting, running };
 }

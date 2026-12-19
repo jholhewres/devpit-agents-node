@@ -308,6 +308,7 @@ const TEXTS = {
       "permissions.ceiling": ["Highest level", "A session that asks for more than this is refused."],
       "assistant-answers": ["Answers by the Assistant", "What the Assistant may answer for you when a session asks for permission.", { deny: ["Nothing", "Every request waits for you."], reads: ["Simple reads", "It may approve simple reads and say no. Everything else still waits for you."], chat: ["Also what you approve in the chat", "It may also approve an edit, a test or a commit you said yes to in the chat. This computer does not see your chat: it takes devpit Agents' word for it. Pushes, deploys, production, deletions and root always wait for you."] }],
       "terminal-input": ["Typing from the web", "When on, you can type in this computer's open terminals from devpit Agents."],
+      "auto-update": ["Automatic updates", "When on, this computer takes new versions by itself while no agent works, and goes back if one fails. On a server you install them."],
       "claude-profile": ["Claude Code folder", "Where the Claude Code your agents use keeps its login. Leave it empty for the usual folder. A change applies when the node starts again.", "/home/you/.claude-work"],
       "claude-profiles": ["Other Claude Code logins", "Other accounts your agents may use, each with a name you choose. devpit Agents sees the name and whether it is logged in, never the folder.", "work=/home/you/.claude-work", "No other login. Your agents use the folder above."],
       "setting-sources": ["Claude Code settings", "Which of its settings files Claude Code reads in a session.", { user: ["Only yours", "The files in your Claude Code folder."], all: ["Yours and the folder's", "Your files, and those of the folder the session opens in."] }],
@@ -394,6 +395,7 @@ const TEXTS = {
       "permissions.ceiling": ["Nível máximo", "Uma sessão que pede mais do que isto é recusada."],
       "assistant-answers": ["Respostas do Assistente", "O que o Assistente pode responder por você quando uma sessão pede permissão.", { deny: ["Nada", "Todo pedido espera por você."], reads: ["Leituras simples", "Ele pode aprovar leituras simples e dizer não. O resto continua esperando por você."], chat: ["Também o que você aprovar no chat", "Ele também pode aprovar uma edição, um teste ou um commit a que você disse sim no chat. Este computador não vê o seu chat: confia na palavra do devpit Agents. Push, deploy, produção, apagar e root sempre esperam por você."] }],
       "terminal-input": ["Digitação pela web", "Ligada, você pode digitar nos terminais abertos deste computador pelo devpit Agents."],
+      "auto-update": ["Atualizações automáticas", "Ligadas, este computador instala as versões novas sozinho enquanto nenhum agente trabalha, e volta se uma falhar. Em um servidor, você instala."],
       "claude-profile": ["Pasta do Claude Code", "Onde o Claude Code que os agentes usam guarda o login. Deixe vazio para a pasta de sempre. A mudança vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
       "claude-profiles": ["Outros logins do Claude Code", "Outras contas que os agentes podem usar, cada uma com um nome que você escolhe. O devpit Agents vê o nome e se há login, nunca a pasta.", "trabalho=/home/voce/.claude-trabalho", "Nenhum outro login. Os agentes usam a pasta acima."],
       "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração o Claude Code lê em uma sessão.", { user: ["Só as suas", "Os arquivos da sua pasta do Claude Code."], all: ["As suas e as da pasta", "Os seus arquivos e os da pasta em que a sessão abre."] }],
@@ -608,7 +610,7 @@ function computerCards(s) {
 }
 
 const LISTS = { folders: "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.commands": "remove", secrets: "show" };
-const FLAGS = ["terminal-input", "mcp.cli-servers"];
+const FLAGS = ["terminal-input", "auto-update", "mcp.cli-servers"];
 const LEVELS = ["read-only", "ask", "default", "auto", "full"];
 /** One setting: its words, its control and why its last change was refused. */
 function option(key, settings) {
@@ -653,7 +655,7 @@ function settingsCards({ settings }) {
     h("div", { class: "head" }, heading(T.settings), h("p", { class: "lead" }, T.settingsLead)),
     h("section", { class: "card" }, rows("folders")),
     h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers")),
-    h("section", { class: "card" }, rows("terminal-input")),
+    h("section", { class: "card" }, rows("terminal-input", "auto-update")),
     fold("advanced", T.advanced, T.advancedLead,
       group(T.claude, "claude-profile", "claude-profiles", "setting-sources"),
       group(T.mcp, "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets"),

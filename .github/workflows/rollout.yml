@@ -1,0 +1,55 @@
+name: Rollout
+
+# Lets the latest release out to a part of the computers that update themselves, or holds it back (0).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The latest release, as 1.2.3
+        required: true
+        type: string
+      percent:
+        description: How many computers of a hundred may take it; 0 holds it back
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: rollout
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: It is the latest release, and a share of a hundred
+        run: |
+          [[ $VERSION =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ ]]
+          [[ $PERCENT =~ ^([0-9]|[1-9][0-9]|100)$ ]]
+          test "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" = "v$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+          PERCENT: ${{ inputs.percent }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Sign it
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::The environment 'release' has no RELEASE_SIGNING_KEY (docs/releasing.md)"; exit 1; }
+          umask 077
+          key=$(mktemp -p /dev/shm)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          printf '{"version":"%s","percent":%s,"serial":%s}\n' "$VERSION" "$PERCENT" "$(date +%s)" > said
+          ssh-keygen -Y sign -q -f "$key" -n devpit-node-rollout said
+          cat said said.sig > ROLLOUT
+        env:
+          VERSION: ${{ inputs.version }}
+          PERCENT: ${{ inputs.percent }}
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+      - name: Publish
+        run: gh release upload "v$VERSION" ROLLOUT --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}

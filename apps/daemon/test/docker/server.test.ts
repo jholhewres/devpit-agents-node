@@ -6,12 +6,14 @@ import { join } from "node:path";
 import type { NodeToCloud } from "@devpit/protocol";
 import { eventually } from "../../../../packages/core/test/fake-cloud.ts";
 import pkg from "../../package.json" with { type: "json" };
+import { RELEASE, ROLLOUT } from "../../src/signature.ts";
 import { fakeClaudeE2e } from "../fake-claude-e2e.ts";
+import { newKey, sign } from "../sign.ts";
 
 /**
  * A clean Ubuntu server, from the installer to an update that fails: install,
  * pair, open a session, kill the node, lose the cloud, update, roll back and
- * reboot. systemd, tmux and the installer are real; Claude Code and the cloud
+ * reboot. Then a desktop's own account, where the node updates itself. systemd, tmux and the installer are real; Claude Code and the cloud
  * are faked. Opt-in (`DEVPIT_TEST_DOCKER=1`), on at most 2 CPUs and 2 GB.
  * With `DEVPIT_TEST_FROM`, a folder with the files of a published release, it
  * installs that one and updates it to this version.
@@ -29,6 +31,9 @@ const name = `devpit-node-test-${process.pid}`;
 const AS = "sudo -iu devpit-node";
 
 let dir: string;
+let key: string;
+/** Only the project's key signs what a published node takes: the rest is then a build of one's own. */
+const own = published ? " --unsigned" : "";
 
 function local(cmd: string[], cwd = root) {
   const proc = Bun.spawnSync(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
@@ -76,6 +81,9 @@ const startCloud = () => sh("systemd-run --quiet --unit cloud-stub /usr/local/bi
 beforeAll(async () => {
   if (!enabled) return;
   dir = await mkdtemp(join(tmpdir(), "devpit-node-docker-"));
+  const keyDir = await mkdtemp(join(tmpdir(), "devpit-node-docker-key-"));
+  const made = await newKey(keyDir);
+  key = made.file;
   const release = (out: string, version: string[] = []) =>
     local([
       process.execPath,
@@ -84,16 +92,20 @@ beforeAll(async () => {
       target,
       "--out",
       join(dir, out),
+      "--sign",
+      key,
+      "--keys",
+      made.key,
       ...version,
     ]);
   // Of this version, what was published when it is given.
-  const own = (out: string) =>
+  const mine = (out: string) =>
     published ? void local(["cp", "-rL", published, join(dir, out)]) : void release(out);
   if (from) {
     local(["cp", "-rL", from, join(dir, "first")]);
-    own("next");
+    mine("next");
   } else {
-    own("first");
+    mine("first");
     release("next", ["--version", next]);
   }
   // A release that installs and says its version, but whose node does not stay up.
@@ -101,7 +113,20 @@ beforeAll(async () => {
   const broken = `#!/bin/sh\n[ "$1" = --version ] && echo 99.0.1 && exit 0\nexit 1\n`;
   await writeFile(join(dir, "broken", `devpit-node-${target}`), broken);
   await writeFile(join(dir, "broken", "VERSION"), "99.0.1\n");
-  local(["sh", "-c", "sha256sum VERSION devpit-node-* > SHA256SUMS"], join(dir, "broken"));
+  const signed = async (folder: string) => {
+    const sums = local(["sh", "-c", "sha256sum VERSION devpit-node-*"], join(dir, folder));
+    await writeFile(join(dir, folder, "SHA256SUMS"), sums);
+    await writeFile(join(dir, folder, "SHA256SUMS.sig"), sign(key, RELEASE, sums));
+  };
+  await signed("broken");
+  // One that stays up and never connects.
+  await mkdir(join(dir, "deaf"));
+  await writeFile(
+    join(dir, "deaf", `devpit-node-${target}`),
+    `#!/bin/sh\n[ "$1" = --version ] && echo 99.0.3 && exit 0\ncase "$*" in *run*) exec sleep infinity ;; esac\nexit 1\n`,
+  );
+  await writeFile(join(dir, "deaf", "VERSION"), "99.0.3\n");
+  await signed("deaf");
   // A release whose binary is not the one its checksums name.
   local(["cp", "-r", "broken", "tampered"], dir);
   await writeFile(join(dir, "tampered", "VERSION"), "99.0.2\n");
@@ -131,6 +156,7 @@ afterAll(async () => {
   if (!enabled) return;
   Bun.spawnSync(["docker", "rm", "-f", name]);
   await rm(dir, { recursive: true, force: true });
+  await rm(join(key, ".."), { recursive: true, force: true });
 });
 
 describe.if(enabled)("a clean Ubuntu server", () => {
@@ -248,7 +274,7 @@ describe.if(enabled)("a clean Ubuntu server", () => {
 
   test("a release whose node does not stay up is undone", async () => {
     const tmux = await tmuxPid();
-    const r = await sh("devpit-node update --from /releases/broken");
+    const r = await sh(`devpit-node update --from /releases/broken${own}`);
     expect(r.code).toBe(1);
     expect(r.err).toContain(`Going back to ${next}`);
     expect(r.err).toContain(`${next} is running again`);
@@ -259,7 +285,7 @@ describe.if(enabled)("a clean Ubuntu server", () => {
 
   test("abuse case: a release that fails its checksum, or comes over plain http, installs nothing", async () => {
     const node = await pid();
-    const bad = await sh("devpit-node update --from /releases/tampered");
+    const bad = await sh(`devpit-node update --from /releases/tampered${own}`);
     expect(bad.code).toBe(1);
     expect(bad.err).toContain("does not match its checksum");
     expect((await sh("devpit-node update --from http://127.0.0.1:8787")).code).toBe(1);
@@ -290,4 +316,121 @@ describe.if(enabled)("a clean Ubuntu server", () => {
     expect(uninstall.code).toBe(0);
     expect((await sh("devpit-node service status")).out).toContain("not installed");
   }, 180_000);
+});
+
+/** The same computer, as a desktop: an account of its own, its own systemd. Not from a release that updates by hand. */
+describe.if(enabled && !from && !published)("an account of its own", () => {
+  const op = (line: string) =>
+    sh(
+      `sudo -u op env HOME=/home/op XDG_RUNTIME_DIR=/run/user/1500 PATH=/home/op/.local/bin:/usr/bin:/bin bash -c '${line}'`,
+    );
+  const inUse = async () => (await op("devpit-node --version")).out.trim();
+  const log = async () =>
+    (await op("cat ~/.local/share/devpit-node/updates.log 2>/dev/null")).out.trim().split("\n");
+  let serial = 1;
+  /** Publishes one of the releases, let out to so many computers of a hundred. */
+  async function letOut(folder: string, version: string, percent: number) {
+    const text = `${JSON.stringify({ version, percent, serial: serial++ })}\n`;
+    await writeFile(join(dir, "rollout"), text + sign(key, ROLLOUT, text));
+    const r = await sh(
+      `mkdir -p /out && cp /releases/${folder}/* /out/ && cp /releases/rollout /out/ROLLOUT && chmod -R a+rX /out`,
+    );
+    expect(r.err).toBe("");
+  }
+  const turn = {
+    type: "turn.start",
+    turnId: "t9",
+    agent: { id: "assistant1", type: "assistant", name: "Main", prompt: "x", cli: "claude" },
+    input: { source: "operator", text: "please-hang" },
+    mcp: { servers: [], loadCliServers: false },
+  };
+
+  test("it installs for the account, pairs and opens a session", async () => {
+    await sh("systemctl stop cloud-stub; systemctl reset-failed cloud-stub");
+    await sh("install -m 755 /releases/cloud-stub /usr/local/bin/cloud-stub");
+    await sh(
+      "command -v tmux git ssh-keygen || { apt-get update -qq; apt-get install -y -qq tmux git openssh-client; }",
+    );
+    await startCloud();
+    await sh("useradd --create-home --uid 1500 --shell /bin/bash op");
+    // No logind in the container to say where its runtime folder is.
+    await sh(
+      `mkdir -p /etc/systemd/system/user@1500.service.d && printf '[Service]\\nEnvironment=XDG_RUNTIME_DIR=/run/user/1500\\n' > /etc/systemd/system/user@1500.service.d/test.conf && systemctl daemon-reload`,
+    );
+    expect((await sh("systemctl start user@1500")).code).toBe(0);
+    await sh("install -d -o op -g op ~op/.local ~op/.local/bin");
+    await sh("install -o op -m 755 /releases/claude ~op/.local/bin/claude");
+    const r = await op("sh /releases/first/install.sh --from /releases/first");
+    expect(r.out + r.err).toContain("Installed and started");
+    expect(r.code).toBe(0);
+    // Where its releases come from, in this test alone.
+    const unit = "~op/.config/systemd/user/devpit-node.service";
+    await sh(`sed -i '/^ExecStart/a Environment=DEVPIT_NODE_UPDATE_FROM=/out' ${unit}`);
+    await op("systemctl --user daemon-reload && systemctl --user restart devpit-node");
+    const paired = await op("devpit-node pair --code --cloud http://127.0.0.1:8787 --name desk");
+    expect(paired.code).toBe(0);
+    await eventually(async () => (await cloud()).open === 1, 20_000, 500);
+    await op("mkdir -p ~/work && devpit-node folders add ~/work");
+    await send({
+      type: "session.start",
+      sessionId: "s1",
+      agentId: "dev1",
+      taskId: "task1",
+      folder: "/home/op/work",
+      cli: "claude",
+      purpose: "task",
+      brief: "Say hello",
+      priority: "operator",
+      mcp: { servers: [], loadCliServers: false },
+    });
+    await eventually(async () => (await idle()) > 0, 30_000, 500);
+  }, 240_000);
+
+  test("it takes a new version by itself, not while an agent works, and keeps the session", async () => {
+    await send(turn);
+    await eventually(
+      async () => (await cloud()).received.some((m) => m.type === "turn.event"),
+      20_000,
+      500,
+    );
+    await letOut("next", next, 100);
+    // Far past the time an idle one takes.
+    await Bun.sleep(30_000);
+    expect(await inUse()).toBe(first);
+    const tmux = (await sh("pgrep -u op -x 'tmux: server'")).out.trim();
+    expect(tmux).not.toBe("");
+    await send({ type: "turn.cancel", turnId: "t9" });
+    await eventually(async () => (await inUse()) === next, 120_000, 1000);
+    await eventually(
+      async () => JSON.stringify((await hellos()).at(-1)).includes(next),
+      60_000,
+      500,
+    );
+    await eventually(
+      async () => (await log()).at(-1)?.endsWith("by itself: done") ?? false,
+      60_000,
+    );
+    expect((await sh("pgrep -u op -x 'tmux: server'")).out.trim()).toBe(tmux);
+    const turns = await idle();
+    await send({ type: "session.send", sessionId: "s1", kind: "operator", text: "and now?" });
+    await eventually(async () => (await idle()) > turns, 30_000, 500);
+  }, 300_000);
+
+  test("one that does not connect is undone by itself, and the cloud is told", async () => {
+    await letOut("deaf", "99.0.3", 100);
+    await op("systemctl --user restart devpit-node");
+    await eventually(async () => (await log()).at(-1)?.includes("99.0.3") ?? false, 240_000, 2000);
+    expect((await log()).at(-1)).toContain("by itself: undone");
+    expect(await inUse()).toBe(next);
+    await eventually(
+      async () =>
+        (await cloud()).received.some(
+          (m) =>
+            m.type === "settings.state" &&
+            m.settings.checks?.some((c) => c.id === "update" && c.detail?.startsWith("99.0.3")),
+        ),
+      60_000,
+      500,
+    );
+  }, 360_000);
 });

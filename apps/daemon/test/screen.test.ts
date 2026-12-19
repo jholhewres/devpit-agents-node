@@ -178,6 +178,8 @@ describe("the local screen", () => {
     expect(await set("assistant-answers", "chat")).toEqual({ ok: true });
     expect(await set("terminal-input", "allow")).toEqual({ ok: true });
     expect(await set("setting-sources", "user")).toEqual({ ok: true });
+    expect((await state()).settings["auto-update"]).toBe(true);
+    expect(await set("auto-update", "deny")).toEqual({ ok: true });
     expect(await set("mcp.cli-servers", "allow")).toEqual({ ok: true });
     expect(await set("mcp.origins.add", "https://mcp.example.com/x")).toEqual({ ok: true });
     await mkdir(join(dir, "profile"), { mode: 0o700 });
@@ -191,6 +193,7 @@ describe("the local screen", () => {
       "permissions.default": "ask",
       "assistant-answers": "chat",
       "terminal-input": true,
+      "auto-update": false,
       "setting-sources": "user",
       "mcp.cli-servers": true,
       "mcp.origins": ["https://mcp.example.com"],

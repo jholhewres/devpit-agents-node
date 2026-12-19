@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@devpit/node-core": "workspace:*",
-    "@devpit/protocol": "workspace:*"
+    "@devpit/protocol": "workspace:*",
+    "zod": "4.6.7"
   }
 }

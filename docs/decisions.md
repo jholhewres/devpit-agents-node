@@ -2011,3 +2011,32 @@ ADRs in `docs/adr/`. Newest last.
     installed are kept.
   - The signing key was made on the maintainer's computer with `bun run specialist key`,
     which refuses a folder inside a repository and never prints the private half.
+
+- **2026-12-19 — Releases are signed, and the node updates itself while it has nothing to do.**
+  This replaces "`update` runs only when the operator runs it" of 2026-12-11. The
+  other half stays: the cloud cannot start an update, nor ask for one.
+  - One Ed25519 key signs `SHA256SUMS`, as `ssh-keygen -Y sign` does it. The node and
+    the installer check the same signature, and `ssh-keygen` is on Linux and macOS
+    alike. `openssl` cannot check Ed25519 on macOS nor on older Linux.
+  - The key is in the node already installed. A first install gets it with the
+    installer, from GitHub: there the signature adds nothing to TLS.
+  - The checksums name `VERSION` too, so an older release cannot be passed off as a
+    new one. `--unsigned` takes only a folder, for a build of one's own.
+  - A rollout, signed apart and for another purpose, says how many computers of a
+    hundred may take the latest release. Without one no node updates itself. Its
+    serial only grows, so an older rollout put back is refused. Each computer draws
+    its own place, which nobody is told.
+    A computer that never saw it held back could still be given the older rollout by
+    who controls the release's files: what it then installs is a release of the
+    project's all the same. An expiry would mean signing again and again.
+  - Idle is: no turn, NanoBot or summary runs or waits, and every session is at its
+    prompt, three minutes in a row. The node then leaves the cloud, looks once more
+    and only then is restarted, so no work comes in between. Open sessions are tmux's
+    and go on.
+  - A version that does not connect within a minute is undone. It is tried once more a
+    day later, since the cloud may have been away, and then no more.
+  - The web learns of it as a check (`update`) in `settings.state`: no new message.
+  - It is on by default and turned off on the computer only. A choice that cannot be
+    read counts as off. The local test node (`--env dev`) never updates itself.
+  - A server's installation is root's and its node is not, on purpose. There the web
+    only says that a version is out. A timer running as root was left out.

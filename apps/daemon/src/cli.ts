@@ -42,9 +42,11 @@ Commands:
   service <install|uninstall|status> Run the node as a service: your own (systemd --user),
                                      or with sudo a server's, under its own account
                                      (--user NAME for an existing one)
-  update [--check] [--from DIR|URL] [--force] [--no-rollback]
+  update [--check] [--from DIR|URL [--unsigned]] [--force] [--no-rollback]
                                      Install the latest release and restart the service;
-                                     goes back by itself when the new one does not come up
+                                     goes back by itself when the new one does not come up.
+                                     --unsigned takes a folder of your own build. The node
+                                     also does it alone: config set auto-update deny
   secrets [list|set NAME [--for ORIGIN]|allow NAME ORIGIN|remove NAME]
                                      Local secrets for MCP profiles (value on stdin),
                                      sent only to the origins allowed for them

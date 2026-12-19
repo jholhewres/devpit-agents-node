@@ -159,6 +159,11 @@ export class Supervisor {
     return this.works.size;
   }
 
+  /** Nothing but open sessions runs, and nothing waits to start. */
+  get resting(): boolean {
+    return this.count("session") === this.works.size && this.queue.length === 0;
+  }
+
   /** Calls back each time work is taken or is over. */
   onChange(listener: () => void): void {
     this.changed.push(listener);

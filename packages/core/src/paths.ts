@@ -37,6 +37,10 @@ export type NodePaths = {
   /** The keys approvals are signed with, and the approvals held. */
   approvalKeys: string;
   approvals: string;
+  /** Whether the node updates itself, as its operator said. */
+  updates: string;
+  /** What it saw of releases: its place in a rollout, and the one that failed here. */
+  updateState: string;
   memory: string;
   /** Signed Specialists, what they have installed and their reports. */
   specialists: string;
@@ -92,6 +96,8 @@ export function nodePaths(home: string): NodePaths {
     assistantAnswers: join(home, "assistant-answers.json"),
     approvalKeys: join(home, "approval-keys.json"),
     approvals: join(home, "approvals.json"),
+    updates: join(home, "updates.json"),
+    updateState: join(home, "update-state.json"),
     memory: join(home, "memory"),
     specialists: join(home, "specialists"),
     run: join(home, "run"),

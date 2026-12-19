@@ -176,6 +176,7 @@ export const runCommand: Command = async (args, ctx) => {
     ctx,
     logger,
     instance === "unsupported" ? undefined : instance.tells,
+    values.service,
   );
   await node.start();
   logger.info("devpit-node running", { cloud: endpoint.ws, home: ctx.paths.home });

@@ -12,13 +12,14 @@
     },
     "apps/daemon": {
       "name": "devpit-node",
-      "version": "0.1.0",
+      "version": "0.3.13",
       "bin": {
         "devpit-node": "./src/main.ts",
       },
       "dependencies": {
         "@devpit/node-core": "workspace:*",
         "@devpit/protocol": "workspace:*",
+        "zod": "4.6.7",
       },
     },
     "packages/core": {
