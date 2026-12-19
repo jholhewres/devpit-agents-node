@@ -202,9 +202,9 @@ the project's, or that changed since.
 
 ## Requirements
 
-- Linux (x64 or arm64), or Windows through WSL2.
-- systemd, for the service.
-- tmux and git. The installer adds them on a server.
+- Linux (x64 or arm64), or Windows 10 (1809) and later on x64, by itself or through WSL2.
+- On Linux: systemd, for the service, tmux and git. The installer adds the last two on a server.
+- On Windows by itself: Git for Windows, whose Bash runs the agents' commands. The installer offers it.
 - Claude Code, logged in with your own account (`claude auth login`). The node
   only asks `claude auth status` whether you are logged in; it never reads your
   credentials.
@@ -249,9 +249,21 @@ cannot use `sudo`.
 Pairing needs no browser on the server: open the link on any device and check
 the code.
 
+### Windows
+
+Download
+[`devpit-agents-setup.exe`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-setup.exe)
+and open it with a double click, not as administrator. It offers Git for Windows
+and Claude Code where they are missing, then Claude Code's login and the pairing.
+The node starts when you log on. The installer has no Windows certificate yet, so
+SmartScreen warns about it.
+
+Nothing isolates the commands agents run there: they can do what your account can.
+The guard still asks at the levels that ask. Sessions have no PowerShell tool.
+
 ### Windows (WSL2)
 
-The node needs tmux, so on Windows it runs inside WSL2. Sessions work on the
+The Linux node, inside WSL2. Sessions work on the
 files of the WSL distribution; a Windows folder is `/mnt/c/...` there, outside your home: see
 [Choose the folders](#choose-the-folders).
 
@@ -289,8 +301,7 @@ for syntax only, never run on a real Windows yet. To do it by hand: add
 `[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
 the Linux command inside WSL, and have Task Scheduler run
 `wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
-`windows.ps1 -Uninstall` removes the service and the task. A native Windows
-node, with no WSL, is not planned for now (`docs/roadmap.md`).
+`windows.ps1 -Uninstall` removes the service and the task.
 
 ### Choose the folders
 
