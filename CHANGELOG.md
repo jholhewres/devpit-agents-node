@@ -14,8 +14,6 @@
     trust in Claude Code or with `devpit-node config set trusted-folders.add`. Elsewhere
     the session opens without them and says so. Claude Code, opened there by you later,
     no longer asks whether you trust the folder.
-- A session in a git repository no longer stops at Claude Code's trust question, which
-  2.1.353 words in another way there.
 - Releases are signed. The installer and `devpit-node update` refuse one that is
   not signed by the project or that changed since. A folder with a build of your
   own needs `--unsigned`.
