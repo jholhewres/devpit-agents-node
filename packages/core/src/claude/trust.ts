@@ -9,6 +9,7 @@ import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { stripControl } from "../sessions/text.ts";
+import { slashed } from "../windows/path.ts";
 import { repositoryRoots, textOf } from "./project-account.ts";
 
 type Env = Record<string, string | undefined>;
@@ -50,7 +51,7 @@ async function marks(env: Env): Promise<(folder: string) => boolean> {
   const trusted = new Set(
     Object.entries(projects)
       .filter(([, of]) => of?.hasTrustDialogAccepted === true)
-      .map(([folder]) => folder),
+      .map(([folder]) => slashed(folder)),
   );
   return (folder) => trusted.has(folder);
 }
@@ -60,7 +61,8 @@ async function ownsWorktree(main: string, root: string): Promise<boolean> {
   const kept = join(main, ".git", "worktrees");
   // Never read as it comes: the project chose the place, and a pipe there would never end.
   for (const name of await readdir(kept).catch(() => []))
-    if ((await textOf(join(kept, name, "gitdir")))?.trim() === join(root, ".git")) return true;
+    if ((await textOf(join(kept, name, "gitdir")))?.trim() === slashed(join(root, ".git")))
+      return true;
   return false;
 }
 

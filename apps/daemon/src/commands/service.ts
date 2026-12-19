@@ -24,11 +24,11 @@ import {
   entryName,
   installedAt,
   installService,
-  logPath as windowsLog,
   removeService,
   restartNode,
   supervise,
   watchedState,
+  logPath as windowsLog,
 } from "../windows-service.ts";
 
 /** `user`: the operator's own systemd, on a desktop. `system`: a dedicated account, on a server. */

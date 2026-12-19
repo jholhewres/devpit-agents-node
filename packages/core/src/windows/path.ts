@@ -2,6 +2,9 @@ import { closeSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } 
 
 export const windows = process.platform === "win32";
 
+/** A path in the one form the node keeps on Windows, with `/`; elsewhere as it is. */
+export const slashed = (path: string) => (windows ? path.replaceAll("\\", "/") : path);
+
 /** A path that may be another one to Windows or to Git Bash than it reads: never looked at. */
 class NotPlain extends Error {
   constructor(path: string) {

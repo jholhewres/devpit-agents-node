@@ -6,6 +6,7 @@ import { z } from "zod";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { stripControl } from "../sessions/text.ts";
+import { slashed } from "../windows/path.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -131,7 +132,7 @@ export async function repositoryRoots(folder: string): Promise<{ root: string; m
       const main = /^gitdir: (.+)\/\.git\/worktrees\/[^/]+\s*$/.exec(
         (await textOf(git)) ?? "",
       )?.[1];
-      return { root: at, main: main ? resolve(at, main) : at };
+      return { root: at, main: main ? slashed(resolve(at, main)) : at };
     }
     if (dirname(at) === at) return { root: folder, main: folder };
   }
