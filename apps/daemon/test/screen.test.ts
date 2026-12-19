@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { childEnv, saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { until } from "../../../packages/core/test/fake-cloud.ts";
@@ -680,7 +680,9 @@ describe("unpair", () => {
       const tmux = new Tmux(tmuxSocketFor(ctx.paths.home), join(ctx.paths.home, "tmux.conf"));
       const command = ["sleep", "60"];
       await tmux.newSession({ name: "dp-left", cwd: dir, env: {}, command });
-      const r = cli(["--env", "dev", "unpair"]);
+      // Where this computer has it: Homebrew's is not in /usr/bin.
+      const PATH = `${dirname(Bun.which("tmux") as string)}:/usr/bin:/bin`;
+      const r = cli(["--env", "dev", "unpair"], { PATH });
       expect(r.code).toBe(1);
       expect(r.err).toContain("1 session(s) it had left were ended");
       expect(await tmux.list()).toEqual([]);

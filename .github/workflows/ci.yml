@@ -74,7 +74,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
-      - run: brew install tmux
+      # Homebrew has no tmux built for Intel any more, and building it takes longer than the rest.
+      - if: matrix.target == 'darwin-arm64'
+        run: brew install tmux
       - run: bun install --frozen-lockfile
       - name: A release's programs for both chips are signed, and run
         run: |
@@ -83,9 +85,12 @@ jobs:
           version=$(bun -p 'require("./apps/daemon/package.json").version')
           test "$(dist/release/devpit-node-${{ matrix.target }} --version)" = "$version"
           if arch -x86_64 /usr/bin/true; then test "$(dist/release/devpit-node-darwin-x64 --version)" = "$version"; fi
-      - run: bun test apps/daemon/test/launchd-real.test.ts
+      - if: matrix.target == 'darwin-x64'
+        run: bun test --timeout 30000 apps/daemon/test/installer.test.ts apps/daemon/test/launchd.test.ts
+      - if: matrix.target == 'darwin-arm64'
+        run: bun test apps/daemon/test/launchd-real.test.ts
         env:
           DEVPIT_TEST_LAUNCHD: 1
       # The temporary folder by its real name, as the node reports folders.
       - run: TMPDIR=$(cd "$TMPDIR" && pwd -P) bun test --timeout 30000
-        if: success() || failure()
+        if: matrix.target == 'darwin-arm64' && !cancelled()

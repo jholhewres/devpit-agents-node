@@ -354,6 +354,8 @@ export class Repositories {
       const filter = FILTER.exec(name)?.[1];
       if (filter !== undefined) filters.add(filter);
       if (/^(?:system|global|command)$/.test(scope)) continue;
+      // The one Apple's git brings with it; a repository's, and what it includes, are never this.
+      if (scope === "unknown" && process.platform === "darwin") continue;
       if (!origin.startsWith("file:")) return undefined;
       // As git opens it: a link is followed before the `..` after it, so nothing is tidied here.
       const named = origin.slice("file:".length);
