@@ -1,3 +1,4 @@
+import { ioOf } from "../cli-output.ts";
 import {
   CliMissing,
   type Engine,
@@ -23,29 +24,11 @@ import { withoutMentions } from "./mentions.ts";
 import { claudeMissing } from "./missing.ts";
 import { type ClaudeProfiles, loginFor } from "./profiles.ts";
 import type { CliServers } from "./servers.ts";
-import { lines, parseStreamLine } from "./stream.ts";
+import { parseStreamLine } from "./stream.ts";
 import { compact, justCompacted, type ToolRefresh } from "./tool-refresh.ts";
 import { conversationFile } from "./transcripts.ts";
 
 type Env = Record<string, string | undefined>;
-
-/** How much of the CLI's stderr is kept for the log. */
-const STDERR_TAIL = 4096;
-/** A child of the CLI may keep its output open after it exits: reading stops this long after. */
-const DRAIN_MS = 500;
-
-/** The last bytes of a stream, read as they come, so a chatty CLI cannot fill memory. */
-async function lastBytes(stream: ReadableStream<Uint8Array>, max: number): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of stream) {
-    chunks.push(chunk);
-    size += chunk.length;
-    while (chunks.length > 1 && size - (chunks[0]?.length ?? 0) >= max)
-      size -= chunks.shift()?.length ?? 0;
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks)).slice(-max);
-}
 
 function commandOf(bin: string, launch: EngineLaunch): string[] {
   const { configPath, promptPath, settingsPath } = launch;
@@ -67,7 +50,7 @@ function commandOf(bin: string, launch: EngineLaunch): string[] {
     case "bare":
       return nanobotArgs({
         bin,
-        model: launch.model,
+        ...(launch.model ? { model: launch.model } : {}),
         mcpPath: configPath,
         promptPath,
         ...(launch.tools && settingsPath ? { tools: { names: launch.tools, settingsPath } } : {}),
@@ -75,7 +58,7 @@ function commandOf(bin: string, launch: EngineLaunch): string[] {
     case "agent_run":
       return agentRunArgs({
         bin,
-        model: launch.model,
+        ...(launch.model ? { model: launch.model } : {}),
         configPath,
         promptPath,
         ...settings,
@@ -98,6 +81,9 @@ export class ClaudeEngine implements Engine {
     folderLimit: "no_file_tools",
     ownServers: true,
     turnTools: [FINDER],
+    webSearch: true,
+    resumesAnywhere: false,
+    secretAddresses: true,
     reportsUsage: true,
   } as const;
   private readonly readings = new Readings();
@@ -150,38 +136,21 @@ export class ClaudeEngine implements Engine {
             CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
           }),
     });
-    // Read even when not kept, so the CLI never waits on it.
-    const errors = keepErrors
-      ? lastBytes(proc.stderr, STDERR_TAIL).catch(() => "")
-      : proc.stderr.pipeTo(new WritableStream()).then(
-          () => "",
-          () => "",
-        );
-    const drained = new AbortController();
-    proc.exited.then(() => setTimeout(() => drained.abort(), DRAIN_MS));
-    // One that ended meanwhile says so by its end; unheard, the failed write would end the node.
-    const write = (line: string) => {
-      Promise.resolve(proc.stdin.write(line)).catch(() => {});
-      Promise.resolve(proc.stdin.flush()).catch(() => {});
-    };
-    const servers = turn && launch.ownServers && !launch.strict ? new Connectors(write) : undefined;
+    const io = ioOf(proc, { keepErrors, ...(heard ? { heard } : {}) });
+    const servers =
+      turn && launch.ownServers && !launch.strict ? new Connectors(io.write) : undefined;
     async function* items() {
-      for await (const line of lines(proc.stdout, drained.signal)) {
-        heard?.();
-        if (!servers?.hear(line)) yield* parseStreamLine(line);
-      }
+      for await (const line of io.lines) if (!servers?.hear(line)) yield* parseStreamLine(line);
     }
     return {
       ...(servers ? { servers } : {}),
       say(text, images = []) {
         const content = [{ type: "text", text: turn ? withoutMentions(text) : text }, ...images];
-        write(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
+        io.write({ type: "user", message: { role: "user", content } });
       },
-      hangUp: async () => {
-        await Promise.resolve(proc.stdin.end()).catch(() => {});
-      },
+      hangUp: io.end,
       items: items(),
-      errors: () => Promise.race([errors, Bun.sleep(DRAIN_MS).then(() => "")]),
+      errors: io.errors,
       kill: () => proc.kill(),
       exited: proc.exited,
     };

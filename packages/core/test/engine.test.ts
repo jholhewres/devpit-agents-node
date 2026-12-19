@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ClaudeEngine,
   Clock,
+  CodexEngine,
   DevpitNode,
   type Engine,
   type EngineLaunch,
@@ -20,6 +21,7 @@ import {
 } from "@devpit/node-core";
 import { fakeClaude } from "./fake-claude.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
+import { fakeCodex } from "./fake-codex.ts";
 import { type Act, FakeEngine } from "./fake-engine.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -41,6 +43,21 @@ afterEach(async () => {
 /** What the CLI of a test runs with: the login's, as the node would give it. */
 let engineEnv: Record<string, string> = {};
 
+const codexOf = (bin: string, mode: string) =>
+  new CodexEngine({
+    bin: () => bin,
+    home: join(home.home, "codex"),
+    key: async () => "sk-test",
+    env: () => ({
+      PATH: "/usr/bin:/bin",
+      HOME: home.home,
+      OPENAI_API_KEY: "sk-of-the-shell",
+      FAKE_CODEX_LOG: join(home.home, "codex.log"),
+      FAKE_CODEX_MODE: mode,
+    }),
+    version: "0.1.0",
+  });
+
 /** Each engine, told to act in one of the ways every CLI may. */
 const ENGINES: [string, (act: Act | "missing") => Promise<Engine>][] = [
   [
@@ -59,6 +76,22 @@ const ENGINES: [string, (act: Act | "missing") => Promise<Engine>][] = [
     },
   ],
   [
+    "Codex",
+    async (act) => {
+      const bin = await fakeCodex(join(home.home, "bin"));
+      const mode = {
+        answer: "answer",
+        silent: "silent",
+        die: "die",
+        builtin: "loose",
+        missing: "",
+      };
+      const engine = codexOf(bin, mode[act]);
+      engineEnv = (await engine.login()).env as Record<string, string>;
+      return engine;
+    },
+  ],
+  [
     "another CLI",
     async (act) => Object.assign(new FakeEngine(), { act: act === "missing" ? "answer" : act }),
   ],
@@ -67,7 +100,8 @@ const ENGINES: [string, (act: Act | "missing") => Promise<Engine>][] = [
 describe.each(ENGINES)("an engine: %s", (_, make) => {
   const launch = async (resume?: string): Promise<EngineLaunch> => {
     const [configPath, promptPath] = [join(home.home, "mcp.json"), join(home.home, "prompt")];
-    await writeFile(configPath, '{"mcpServers":{}}');
+    const devpit = { type: "http", url: "http://127.0.0.1:1/mcp", headers: {} };
+    await writeFile(configPath, JSON.stringify({ mcpServers: { devpit } }));
     await writeFile(promptPath, "Be brief.");
     return {
       kind: "turn",
@@ -163,16 +197,135 @@ describe.each(ENGINES)("an engine: %s", (_, make) => {
   });
 });
 
+describe("Codex", () => {
+  const run = async (mode: string, launch: Partial<EngineLaunch> = {}) => {
+    const engine = codexOf(await fakeCodex(join(home.home, "bin")), mode);
+    const [configPath, promptPath] = [join(home.home, "mcp.json"), join(home.home, "prompt")];
+    const http = { type: "http", url: "http://127.0.0.1:1/mcp", headers: { Authorization: "T" } };
+    const stdio = { type: "stdio", command: "/bin/sh", args: ["-c", "x"], env: { A: "1" } };
+    await writeFile(configPath, JSON.stringify({ mcpServers: { devpit: http, files: stdio } }));
+    await writeFile(promptPath, "Be brief.");
+    const { env } = await engine.login();
+    await rm(join(home.home, "codex.log"), { force: true });
+    const given = { kind: "turn", env, configPath, promptPath, servers: ["devpit"], ...launch };
+    const proc = await engine.open(given as EngineLaunch, (cmd, env) =>
+      work.spawn(cmd, { cwd: home.home, env }),
+    );
+    proc.say("Hi");
+    await proc.hangUp();
+    const items: StreamItem[] = [];
+    for await (const item of proc.items) items.push(item);
+    const said = (await readFile(join(home.home, "codex.log"), "utf8")).trim().split("\n");
+    return { items, env, said: said.map((line) => JSON.parse(line)) };
+  };
+  const setups = (items: StreamItem[]) => items.filter((item) => item.kind === "setup");
+
+  test("runs with the person's key alone, in a folder of the node's", async () => {
+    const { env } = await run("answer");
+    expect(env).toMatchObject({
+      HOME: join(home.home, "codex"),
+      CODEX_HOME: join(home.home, "codex"),
+      DEVPIT_CODEX_KEY: "sk-test",
+    });
+    expect(Object.keys(env).filter((name) => name.startsWith("OPENAI_"))).toEqual([]);
+    expect(await readFile(join(home.home, "codex", "config.toml"), "utf8")).not.toContain("sk-");
+    const none = new CodexEngine({
+      bin: () => "/codex",
+      home: home.home,
+      key: async () => undefined,
+      version: "0",
+    });
+    expect(none.login()).rejects.toMatchObject({ code: "cli_login" });
+    expect(none.login(["work"])).rejects.toMatchObject({ code: "cli_profile_unavailable" });
+  });
+
+  test("is given each server with the tools it may use, and a NanoBot's run is not kept", async () => {
+    const { said } = await run("answer", {
+      kind: "agent_run",
+      model: "m",
+      servers: ["devpit"],
+      exactTools: ["mcp__files__read"],
+      builtIn: [],
+    });
+    const { params } = said.find(({ method }) => method === "thread/start");
+    expect(params).toMatchObject({
+      approvalPolicy: "never",
+      ephemeral: true,
+      baseInstructions: "Be brief.",
+    });
+    const { devpit, files } = params.config.mcp_servers;
+    expect(devpit).toMatchObject({
+      url: "http://127.0.0.1:1/mcp",
+      http_headers: { Authorization: "T" },
+      required: true,
+    });
+    expect(devpit.enabled_tools).toBeUndefined();
+    expect(files).toMatchObject({
+      command: "/bin/sh",
+      env: { HOME: home.home, A: "1" },
+      enabled_tools: ["read"],
+      required: true,
+    });
+  });
+
+  test("says what is not as the node set it, and whatever it does itself, as a tool of its own", async () => {
+    expect(setups((await run("answer")).items)).toEqual([
+      {
+        kind: "setup",
+        permissionMode: "dontAsk",
+        tools: ["mcp__devpit__hello", "mcp__files__hello"],
+      },
+    ]);
+    const loose = await run("loose");
+    expect(setups(loose.items)).toEqual([{ kind: "setup", tools: ["features.shell_tool"] }]);
+    // Neither a server was started nor a word said to it.
+    expect(loose.said.map(({ method }) => method).at(-1)).toBe("config/read");
+    for (const [mode, tool] of [
+      ["hidden", "features.shell_tool"],
+      ["ruled", "the computer's own rules"],
+    ] as const) {
+      const { items, said } = await run(mode);
+      expect(setups(items)).toEqual([{ kind: "setup", tools: [tool] }]);
+      expect(said.map(({ method }) => method)).not.toContain("thread/start");
+    }
+    const other = await run("other");
+    expect(other.items.at(-1)).toMatchObject({ kind: "result", result: { ok: false } });
+    expect(other.said.map(({ method }) => method)).not.toContain("turn/start");
+    const foreign = await run("foreign");
+    expect(foreign.items).toContainEqual(
+      expect.objectContaining({
+        kind: "mcp",
+        servers: expect.arrayContaining([{ name: "theirs", status: "connected" }]),
+      }),
+    );
+    expect(foreign.said.map(({ method }) => method)).not.toContain("turn/start");
+    expect(setups((await run("shell")).items)[1]).toEqual({
+      kind: "setup",
+      tools: ["commandExecution"],
+    });
+  });
+
+  test("is answered no when it asks, and tells only what this turn took", async () => {
+    const { said, items } = await run("ask");
+    expect(said.at(-1)).toEqual({ id: 900, result: { decision: "decline" } });
+    expect(items.filter((item) => item.kind === "spent")).toMatchObject([
+      { tokens: 12, context: 14 },
+    ]);
+  });
+});
+
 describe("the node with an engine that is not Claude Code", () => {
   let engine: FakeEngine;
   let cloud: FakeCloud;
+  let supervisor: Supervisor;
+  let node: DevpitNode;
   let close: () => Promise<void>;
 
   beforeEach(async () => {
     engine = new FakeEngine();
     cloud = new FakeCloud();
     const paths = nodePaths(join(home.home, "node"));
-    const node = new DevpitNode({
+    node = new DevpitNode({
       paths,
       credentials: {
         nodeId: "n1",
@@ -190,7 +343,7 @@ describe("the node with an engine that is not Claude Code", () => {
     });
     const mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
     mcp.start();
-    const supervisor = new Supervisor({ limit: () => 2, graceMs: 500 });
+    supervisor = new Supervisor({ limit: () => 2, graceMs: 500 });
     const none = { claudeBin: () => undefined, supervisor, node };
     const turns = new Turns({
       ...none,
@@ -254,18 +407,62 @@ describe("the node with an engine that is not Claude Code", () => {
     });
   });
 
-  test("a cancelled turn ends its process; a CLI with no engine or not installed is refused", async () => {
+  test("a cancelled turn ends its process; one that is not installed is refused", async () => {
     engine.act = "silent";
     const done = turn("t1", "codex");
     await cloud.waitFor("turn.event");
     cloud.send({ v: 1, type: "turn.cancel", turnId: "t1" });
     expect((await done).status).toBe("cancelled");
-    expect((await turn("t2", "claude")).error?.code).toBe("cli_unsupported");
+    expect((await turn("t2", "claude")).error?.code).toBe("cli_missing");
     engine.here = false;
     expect((await turn("t3", "codex")).error).toEqual({
       code: "cli_missing",
       message: "Fake CLI is not installed on this node.",
     });
+  });
+
+  test("what it does changed: the cloud is told at once, by a new hello, and only then", async () => {
+    let holds = false;
+    node.announce("engine.codex", () => holds);
+    node.sayAgain("engine.codex");
+    expect(cloud.connections).toBe(1);
+    holds = true;
+    node.sayAgain("engine.codex");
+    await until(() => cloud.messages("hello").length === 2 && node.connection.online);
+    expect(cloud.messages("hello")[1]?.capabilities).toContain("engine.codex");
+    node.sayAgain("engine.codex");
+    expect(node.connection.online).toBe(true);
+    holds = false;
+    node.sayAgain("engine.codex");
+    await until(() => cloud.messages("hello").length === 3);
+    expect(cloud.messages("hello")[2]?.capabilities).not.toContain("engine.codex");
+  });
+
+  test("what it does changes while a turn runs: the turn is answered first", async () => {
+    let holds = false;
+    node.announce("engine.codex", () => holds);
+    const look = supervisor.whenQuiet(() => node.sayAgain("engine.codex"));
+    for (const turnId of ["t1", "t2", "t3"]) {
+      const done = turn(turnId, "codex");
+      await cloud.waitFor("turn.event", (m) => m.turnId === turnId);
+      const hellos = cloud.messages("hello").length;
+      holds = !holds;
+      look();
+      expect((await done).status).toBe("ok");
+      await until(() => cloud.messages("hello").length === hellos + 1 && node.connection.online);
+    }
+  });
+
+  test("where a CLI resumes any conversation, an agent goes on only with one of its own", async () => {
+    Object.assign(engine.capabilities, { resumesAnywhere: true });
+    const first = await turn("t1", "codex");
+    expect((await turn("t2", "codex", first.cliSessionId)).cliSessionId).toBe(
+      first.cliSessionId as string,
+    );
+    const other = await turn("t3", "codex", "another-agents");
+    expect(other.restarted).toEqual({ reason: "not_found", previous: "another-agents" });
+    const resumed = engine.launched.map((l) => (l.kind === "turn" ? l.resume : undefined));
+    expect(resumed).toEqual([undefined, first.cliSessionId, undefined]);
   });
 
   test("a turn is given what was said on another CLI, as data, and only when its conversation begins", async () => {
@@ -303,7 +500,6 @@ describe("the node with an engine that is not Claude Code", () => {
       runId: "r1",
       cli: "codex",
       nanobot: { id: "b1", name: "B" },
-      model: "m",
       instruction: "Look.",
       fields: [],
       items: [],
@@ -326,7 +522,7 @@ describe("the node with an engine that is not Claude Code", () => {
       answers: [],
     });
     const other = await cloud.waitFor("nanobot.done", (m) => m.runId === "r2");
-    expect(other.error?.code).toBe("cli_unsupported");
+    expect(other.error?.code).toBe("cli_missing");
     expect(engine.launched).toHaveLength(1);
   });
 });

@@ -20,10 +20,12 @@ import type { CliServers } from "./claude/servers.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import type { Clock } from "./clock.ts";
 import {
+  CliLoginMissing,
   CliMissing,
   type Engine,
   type EngineLaunch,
   type EngineLogin,
+  ModelUnknown,
   ProfileUnavailable,
   type StreamResult,
 } from "./engine.ts";
@@ -79,7 +81,7 @@ export type NanobotsOptions = {
   /** Where each run keeps its files while it runs: the node's alone. */
   runDir: string;
   claudeBin: () => string | undefined;
-  /** What runs them; Claude Code at `claudeBin` when not given. */
+  /** The CLIs they may run with besides Claude Code at `claudeBin`. */
   engines?: Engine[];
   /** The tools an order may bring; without it, such an order is refused. */
   tools?: RunTools;
@@ -162,13 +164,14 @@ export class Nanobots {
 
   constructor(private readonly options: NanobotsOptions) {
     this.log = options.logger ?? silentLogger;
-    this.engines = options.engines ?? [
+    this.engines = [
       new ClaudeEngine({
         bin: options.claudeBin,
         env: () => options.env,
         profiles: options.agents?.profiles,
         cliServers: options.agents?.cliServers,
       }),
+      ...(options.engines ?? []),
     ];
     options.node.on("nanobot.start", (order) => this.start(order));
     options.node.on("nanobot.cancel", (m) => this.cancel(m.runId));
@@ -184,7 +187,11 @@ export class Nanobots {
     return !this.searchless && this.options.node.detection.searchesWeb === true;
   }
 
-  private async start(order: NanobotStart): Promise<void> {
+  private start(order: NanobotStart): Promise<void> {
+    return this.options.supervisor.answering(() => this.take(order));
+  }
+
+  private async take(order: NanobotStart): Promise<void> {
     const asked = Date.now();
     if (order.operation) {
       const { grant } = order.operation;
@@ -230,8 +237,14 @@ export class Nanobots {
         asked,
         fails("cli_unsupported", `${cli} is not supported on this node yet.`),
       );
-    if (!order.model && !order.operation && cli === "claude")
+    if (!order.model && cli === "claude" && !order.operation)
       return this.done(order, asked, fails("no_model", "The order names no model."));
+    if (web && !engine.capabilities.webSearch)
+      return this.done(
+        order,
+        asked,
+        fails("no_web", `${engine.name} cannot search the web on this node.`),
+      );
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
@@ -311,7 +324,12 @@ export class Nanobots {
           : await this.reason(run, work, dir);
       }
     } catch (error) {
-      if (error instanceof RunRefused || error instanceof CliMissing)
+      if (
+        error instanceof ModelUnknown ||
+        error instanceof RunRefused ||
+        error instanceof CliMissing ||
+        error instanceof CliLoginMissing
+      )
         ended = fails(error.code, error.message);
       else if (order.operation) ended = fails("operation_failed", "The operation failed.");
       else {
@@ -379,7 +397,7 @@ export class Nanobots {
     await writePrivateFile(promptPath, nanobotPrompt(order, told));
     const launch: EngineLaunch = {
       kind: "bare",
-      model: order.model ?? "",
+      ...(order.model ? { model: order.model } : {}),
       configPath,
       promptPath,
       ...(tools ? { tools: tools.names, settingsPath } : {}),
@@ -494,6 +512,7 @@ export class Nanobots {
         },
         // The CLI's own servers are never loaded as such: a mission's are given one by one below.
         profile,
+        secretAddresses: run.engine.capabilities.secretAddresses,
         secrets: deps.secrets,
         nodeId: deps.nodeId,
         dir,
@@ -504,7 +523,11 @@ export class Nanobots {
         ...(deps.commands ? { commands: deps.commands } : {}),
       });
     } catch (error) {
-      if (error instanceof McpConfigError || error instanceof ProfileUnavailable)
+      if (
+        error instanceof McpConfigError ||
+        error instanceof ProfileUnavailable ||
+        error instanceof CliLoginMissing
+      )
         return fails(error.code, error.message);
       throw error;
     }
@@ -536,7 +559,7 @@ export class Nanobots {
       const launch: EngineLaunch = {
         kind: "agent_run",
         env: login.env,
-        model: order.model ?? "",
+        ...(order.model ? { model: order.model } : {}),
         configPath,
         promptPath,
         servers: whole,

@@ -12,6 +12,8 @@ import {
   Clock,
   ClosedSessions,
   CloudMemory,
+  CODEX_KEY,
+  CodexEngine,
   ConnectionRelay,
   childEnv,
   cloudEndpoint,
@@ -26,6 +28,7 @@ import {
   forwardThrough,
   freeNow,
   inScope,
+  keepsCodexKey,
   type Logger,
   McpCommands,
   McpReads,
@@ -74,6 +77,7 @@ import {
 import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
+  ENGINE_CODEX,
   MEMORY_CLOUD,
   MEMORY_REVIEW,
   MEMORY_SUMMARIZE,
@@ -238,12 +242,15 @@ async function reportLocal(
   operations: NanobotOperations,
   profiles: ClaudeProfiles,
   update: { waiting?: string },
+  sayCodex: () => void,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   const input = new TerminalInputConsent(ctx.paths.terminal);
   const ceilings = new Ceilings(ctx.paths.ceilings, undefined, logger);
   const choices = async () => {
+    node.noteLogin("codex", await keepsCodexKey(ctx.paths));
+    sayCodex();
     node.noteCeiling(await ceilings.get());
     const assistantLevel = await answers.level();
     node.note({
@@ -429,6 +436,21 @@ export async function features(
         looking = false;
       });
   });
+  const codex = new CodexEngine({
+    bin: () => node.detection.clis.find((c) => c.name === "codex" && c.engine)?.path,
+    home: ctx.paths.codex,
+    key: () => secrets.get(CODEX_KEY),
+    env: () => ctx.env,
+    version: VERSION,
+    logger,
+  });
+  // Only to who gave it a key: not yet tried with OpenAI itself, nobody is offered it unasked.
+  node.announce(
+    ENGINE_CODEX,
+    () =>
+      codex.installed() &&
+      node.detection.clis.some((c) => c.name === "codex" && c.loggedIn === true),
+  );
   const sources = new SettingSources(ctx.paths.sources);
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
@@ -477,6 +499,7 @@ export async function features(
   const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
+    engines: [codex],
     supervisor,
     clock,
     runDir: nanobotsDir,
@@ -526,6 +549,7 @@ export async function features(
   const turns = new Turns({
     node,
     people,
+    engines: [codex],
     toolRefresh,
     ran,
     mcp,
@@ -662,7 +686,17 @@ export async function features(
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
   const update: { waiting?: string } = {};
-  const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
+  const stopReporting = await reportLocal(
+    node,
+    ctx,
+    clock,
+    logger,
+    operations,
+    profiles,
+    update,
+    // A key that was kept or removed counts at once, or as soon as nothing runs.
+    supervisor.whenQuiet(() => node.sayAgain(ENGINE_CODEX)),
+  );
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
   node.announce(WORKTREES);

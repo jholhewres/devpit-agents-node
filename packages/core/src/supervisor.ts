@@ -155,6 +155,8 @@ export class Work {
 export class Supervisor {
   private readonly works = new Set<Work>();
   private readonly changed: (() => void)[] = [];
+  /** How much the cloud still waits to hear the end of. */
+  private owed = 0;
   private readonly log: Logger;
   private readonly boot = bootId();
   private readonly clock: Clock;
@@ -193,6 +195,32 @@ export class Supervisor {
   /** Calls back each time work is taken or is over. */
   onChange(listener: () => void): void {
     this.changed.push(listener);
+  }
+
+  /**
+   * Runs `work`, which ends by telling the cloud how it went. That is after its place was
+   * given back, so until then nothing is quiet.
+   */
+  async answering<T>(work: () => Promise<T>): Promise<T> {
+    this.owed++;
+    try {
+      return await work();
+    } finally {
+      this.owed--;
+      for (const listener of this.changed) listener();
+    }
+  }
+
+  /**
+   * Calls `then` at each change after which nothing runs, waits or has its end to tell.
+   * What comes back asks for it now, if that holds.
+   */
+  whenQuiet(then: () => void): () => void {
+    const look = () => {
+      if (this.resting && !this.owed) then();
+    };
+    this.onChange(look);
+    return look;
   }
 
   /** How many wait to start, by priority. */

@@ -7,7 +7,7 @@ import {
 import { writePrivateFile } from "../files.ts";
 import { gitBash } from "../git-bash.ts";
 import type { SecretStore } from "../secrets.ts";
-import { originOf, SECRET_NAME } from "../secrets.ts";
+import { CODEX_KEY, originOf, SECRET_NAME } from "../secrets.ts";
 import { windows } from "../windows/path.ts";
 import { commandLine, type McpCommands, runnableCommand } from "./commands.ts";
 
@@ -50,6 +50,8 @@ function secretRefs(value: string): string[] {
     if (!SECRET_NAME.test(name)) {
       throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
     }
+    if (name === CODEX_KEY)
+      throw new McpConfigError(`${CODEX_KEY} is for Codex alone.`, "secret_not_allowed");
   }
   return names;
 }
@@ -193,6 +195,8 @@ export async function buildMcpConfig(input: {
   /** How the CLI reaches each connections server, always at the node. */
   connections?: Record<string, ClaudeServer>;
   profile: McpProfile;
+  /** False refuses a server whose address holds a secret. */
+  secretAddresses?: boolean;
   secrets: SecretStore;
   nodeId: string;
   commands?: McpCommands;
@@ -236,6 +240,15 @@ export async function buildMcpConfig(input: {
         );
       }
     }
+    if (
+      input.secretAddresses === false &&
+      server.transport === "http" &&
+      secretRefs(server.url).length
+    )
+      throw new McpConfigError(
+        `The MCP server ${server.name} has a secret in its address, which this agent's CLI would show to the model. Put it in a header, or run the agent on Claude Code.`,
+        "secret_not_allowed",
+      );
     servers[server.name] = await toClaude(server, input.secrets, input.commands, input.stdioDir);
   }
   return { mcpServers: servers };

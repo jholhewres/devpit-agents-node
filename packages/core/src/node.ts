@@ -1,6 +1,7 @@
 import {
   CLI_CONNECTORS,
   CLI_SERVERS_BEFORE,
+  type CliInfo,
   type CloudToNode,
   type ErrorInfo,
   type Limits,
@@ -14,6 +15,7 @@ import {
   type RefusedReason,
   type Welcome,
 } from "@devpit/protocol";
+
 import { AllowList, type AllowListChange } from "./allowlist.ts";
 import { profileFolders } from "./config.ts";
 import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
@@ -76,6 +78,8 @@ export class DevpitNode {
   private refusedListeners: ((reason: RefusedReason) => void)[] = [];
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
   private features = new Map<string, () => boolean>();
+  /** What the last hello said it does. */
+  private said: string[] = [];
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
@@ -93,12 +97,15 @@ export class DevpitNode {
       logger: this.log,
       ...(options.createSocket ? { createSocket: options.createSocket } : {}),
       ...(options.backoff ? { backoff: options.backoff } : {}),
-      hello: () => ({
-        protocol: PROTOCOL_VERSION,
-        node: { version: options.version, os: options.os, arch: options.arch },
-        capabilities: this.capabilities(),
-        ...this.holding(),
-      }),
+      hello: () => {
+        this.said = this.capabilities();
+        return {
+          protocol: PROTOCOL_VERSION,
+          node: { version: options.version, os: options.os, arch: options.arch },
+          capabilities: this.said,
+          ...this.holding(),
+        };
+      },
       onOnline: (welcome) => {
         this.cloudKnows = new Set(welcome.capabilities);
         for (const listener of this.welcomeListeners) listener(welcome);
@@ -213,6 +220,16 @@ export class DevpitNode {
     this.features.set(capability, when);
   }
 
+  /**
+   * Connects again when the cloud was told otherwise of `capability` than holds now. For
+   * a moment in which nothing runs: what does belongs to the connection it began on.
+   */
+  sayAgain(capability: string): void {
+    const holds = this.features.get(capability)?.() ?? false;
+    if (!this.connection.online || this.said.includes(capability) === holds) return;
+    if (this.connection.renew()) this.log.info("told the cloud anew what it does", { capability });
+  }
+
   /** Calls back each time a welcomed connection is lost, and when the cloud refuses to have it back. */
   onDisconnect(listener: () => void): void {
     this.disconnectListeners.push(listener);
@@ -312,6 +329,14 @@ export class DevpitNode {
     const next = { ...this.local, ...report };
     if (Bun.deepEquals(next, this.local)) return;
     this.local = next;
+    if (this.connection.online) this.sendSettings();
+  }
+
+  /** Whether a CLI can be used, as last read; a change goes out in settings.state. */
+  noteLogin(name: CliInfo["name"], loggedIn: boolean): void {
+    const cli = this.detected.clis.find((each) => each.name === name);
+    if (!cli || cli.loggedIn === loggedIn) return;
+    cli.loggedIn = loggedIn;
     if (this.connection.online) this.sendSettings();
   }
 

@@ -1,17 +1,7 @@
-import { cliServerName, type TurnEvent } from "@devpit/protocol";
+import type { TurnEvent } from "@devpit/protocol";
+import { clip, ends, num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
 import type { StreamItem } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
-
-const MAX_TEXT = 64_000;
-const clip = (text: string, max = MAX_TEXT) =>
-  text.length > max ? `${text.slice(0, max - 1)}…` : text;
-
-/** What a tool returned is shown, not kept: its start and its end say what it did. */
-const TOOL_END = 8000;
-const ends = (text: string) =>
-  text.length > 2 * TOOL_END
-    ? `${text.slice(0, TOOL_END)}\n… ${text.length - 2 * TOOL_END} characters left out …\n${text.slice(-TOOL_END)}`
-    : text;
 
 /**
  * How the CLI says it has no conversation with the id it was asked to resume
@@ -27,49 +17,35 @@ const UNREACHABLE = /^API Error: (?:Can't reach the API server|Unable to connect
 
 type InitEvent = Extract<TurnEvent, { kind: "init" }>;
 
-function obj(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
-const num = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
-const STATUS: Record<string, "connected" | "failed" | "needs_auth" | "pending"> = {
+const STATUS: Record<string, ServerStatus> = {
   connected: "connected",
   failed: "failed",
   "needs-auth": "needs_auth",
   pending: "pending",
 };
-const MAX_SERVERS = 64;
-/** Over all servers: names only, but an operator may have hundreds. */
-const MAX_TOOLS = 512;
-
 /** The MCP servers the CLI started with, each with the tools it offers, as far as the wire takes them. */
 function startedWith(init: Record<string, unknown>): Pick<InitEvent, "mcp"> {
   if (!Array.isArray(init.mcp_servers)) return {};
   const tools = (Array.isArray(init.tools) ? init.tools : []).filter(
     (t): t is string => typeof t === "string" && t.startsWith("mcp__") && t.length <= 256,
   );
-  let room = MAX_TOOLS;
   // The ones that work first: what does not fit is what the turn has no use for.
   const order = [...init.mcp_servers].sort(
     (a, b) => Number(obj(b)?.status === "connected") - Number(obj(a)?.status === "connected"),
   );
-  const mcp = order.flatMap((each) => {
-    const name = cliServerName.safeParse(obj(each)?.name).data;
-    const status = STATUS[str(obj(each)?.status) ?? ""];
-    if (!name || !status) return [];
-    const prefix = toolPrefix(name);
-    const own = tools
-      .filter((t) => t.startsWith(prefix) && t.length > prefix.length)
-      .map((t) => t.slice(prefix.length))
-      .slice(0, room);
-    room -= own.length;
-    return [{ name, status, tools: own }];
-  });
-  return { mcp: mcp.slice(0, MAX_SERVERS) };
+  return startedServers(
+    order.map((each) => {
+      const name = str(obj(each)?.name) ?? "";
+      const prefix = toolPrefix(name);
+      return {
+        name,
+        status: STATUS[str(obj(each)?.status) ?? ""],
+        tools: tools
+          .filter((t) => t.startsWith(prefix) && t.length > prefix.length)
+          .map((t) => t.slice(prefix.length)),
+      };
+    }),
+  );
 }
 
 const tokensOf = (usage: Record<string, unknown> | undefined) => {
@@ -281,49 +257,4 @@ export function parseStreamLine(line: string): StreamItem[] {
     });
   }
   return items;
-}
-
-/**
- * Splits a byte stream into lines, holding at most `maxLine` characters of an
- * unfinished line. Stops when `signal` aborts, even if a child still holds the pipe.
- */
-export async function* lines(
-  stream: ReadableStream<Uint8Array>,
-  signal?: AbortSignal,
-  maxLine = 4 * 1024 * 1024,
-): AsyncGenerator<string> {
-  const reader = stream.getReader();
-  const onAbort = () => {
-    reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let dropping = false;
-  try {
-    for (;;) {
-      if (signal?.aborted) break;
-      const { value, done } = await reader
-        .read()
-        .catch(() => ({ value: undefined, done: true as const }));
-      if (done || !value) break;
-      buffer += decoder.decode(value, { stream: true });
-      let index = buffer.indexOf("\n");
-      while (index >= 0) {
-        const line = buffer.slice(0, index);
-        buffer = buffer.slice(index + 1);
-        if (!dropping) yield line;
-        dropping = false;
-        index = buffer.indexOf("\n");
-      }
-      if (buffer.length > maxLine) {
-        buffer = "";
-        dropping = true;
-      }
-    }
-    if (buffer && !dropping && !signal?.aborted) yield buffer;
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
 }

@@ -128,9 +128,9 @@ with is `default`, is not listed, and its login is the one in `clis`.
 
 ## Engines (since 1.2)
 
-An engine is how a node runs one CLI. A node with one for Codex announces
-`engine.codex`; only then does the cloud send it `cli: "codex"`. No node has one yet,
-and until then none offers `chat_search`.
+An engine is how a node runs one CLI. A node with one for Codex
+and an API key for it announces `engine.codex`, connecting again when a key is kept or
+removed, once nothing runs; only then does the cloud send it `cli: "codex"`.
 
 - `settings.state` says in each of `clis` whether the CLI is there (`installed`),
   whether it can be used (`loggedIn`) and, in `engine`, what the node does with it:
@@ -149,6 +149,7 @@ and until then none offers `chat_search`.
   from outside; absent counts as true. The rest is found with `chat_search`.
 - A turn or a run ends with `cli_unsupported` when the node has no engine for the
   CLI, `cli_missing` when it is not installed, and `cli_login` when it has no key.
+  `model_unknown`: the CLI there does not know that model.
   The node never uses another CLI in its place.
 
 ## Connections (since 1.2)

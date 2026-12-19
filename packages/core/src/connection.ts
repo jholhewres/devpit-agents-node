@@ -132,6 +132,13 @@ export class Connection {
     this.setState({ kind: "refused", reason });
   }
 
+  /** Connects again, so that the cloud hears a new hello; not while an answer is waited for. */
+  renew(): boolean {
+    if (!this.online || this.queue.length || this.pending.size) return false;
+    this.socket?.close(1000, "hello again");
+    return true;
+  }
+
   stop(): void {
     // What waits for the next slice goes out with it: there is no later.
     this.endSlice();

@@ -73,6 +73,7 @@ export async function specialistBench(options: {
   });
   const runDir = join(paths.run, "specialists");
   const toolsDir = join(paths.specialists, "tools", "devflow");
+  const supervisor = new Supervisor({ limit: () => 2, logger, graceMs: 500 });
   /** The service as each start of the node makes it. */
   const open = () => {
     const store = new SpecialistStore(paths.specialists, [publisher.key]);
@@ -87,7 +88,7 @@ export async function specialistBench(options: {
       }),
       devflow: new Devflow({ dir: toolsDir, platform: "linux-x64", ...options.devflow }),
       sandboxes: new Sandboxes({ env }),
-      supervisor: new Supervisor({ limit: () => 2, logger, graceMs: 500 }),
+      supervisor,
       clock: new Clock(),
       runDir,
       reportsDir: join(paths.specialists, "reports"),
@@ -115,6 +116,8 @@ export async function specialistBench(options: {
     publisher,
     signer,
     cloud,
+    node,
+    supervisor,
     logged,
     runDir,
     toolsDir,

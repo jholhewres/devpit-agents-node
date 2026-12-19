@@ -1,11 +1,11 @@
 import { DEVPIT_MCP_NAME } from "@devpit/protocol";
 import { z } from "zod";
+import { lines } from "../cli-output.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { OfferedTool } from "../mcp/server.ts";
 import { type SourceChoice, settingSources } from "../sessions/sources.ts";
 import { linesFromEnd } from "../sessions/transcript.ts";
-import { lines } from "./stream.ts";
 
 /** The most conversations remembered; the oldest go first. */
 const KEPT = 256;

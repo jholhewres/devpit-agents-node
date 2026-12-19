@@ -450,6 +450,20 @@ computer and what devpit Agents keeps, in English or Portuguese, light or dark;
 it loads nothing from the internet. On a server, reach it with
 `ssh -L 8790:127.0.0.1:8790 HOST` and `devpit-node screen --port 8790`.
 
+### Codex (in testing)
+
+Agents and NanoBots can run on Codex instead of Claude Code, chosen on the web.
+That needs Codex 0.177 or newer and an OpenAI API key of yours, which is charged for
+what they use:
+
+```
+devpit-node secrets set CODEX_API_KEY
+```
+
+The key stays on this computer and is given only to Codex. The node runs Codex in a
+folder of its own: your Codex login, settings and servers are not used, and a
+ChatGPT login does not work here. Sessions in the terminal run on Claude Code.
+
 ### Claude Code profiles
 
 Agents run with the login this computer's Claude Code has. To offer others, such

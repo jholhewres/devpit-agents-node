@@ -1,4 +1,4 @@
-import { SecretStore } from "@devpit/node-core";
+import { CODEX_KEY, SecretStore } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 import { sayExposed } from "../exposed.ts";
 
@@ -70,6 +70,8 @@ export const secretsCommand: Command = async (args, ctx) => {
         return 1;
       }
       ctx.out(`Removed ${name}.`);
+      if (name === CODEX_KEY)
+        ctx.out("What already runs on Codex goes on with the key until it ends.");
       return 0;
   }
   ctx.err(USAGE);

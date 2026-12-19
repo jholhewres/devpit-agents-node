@@ -62,7 +62,9 @@ export abstract class SmallRuns<Order extends { model: string }> {
   }
 
   protected take(order: Order): Promise<void> {
-    const run = this.start(order).finally(() => this.starts.delete(run));
+    const run = this.options.supervisor
+      .answering(() => this.start(order))
+      .finally(() => this.starts.delete(run));
     this.starts.add(run);
     return run;
   }

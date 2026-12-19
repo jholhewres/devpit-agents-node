@@ -265,6 +265,20 @@ describe("a full node", () => {
     expect(calls.trim().split("\n")).toHaveLength(1);
   });
 
+  test("one cancelled while it waits may be started again by the same id, as when its CLI changes", async () => {
+    await full();
+    const next = start({ turnId: "next", agent: agent("a2") });
+    const ended = (status: string) =>
+      cloud.waitFor("turn.done", (m) => m.turnId === "next" && m.status === status);
+    cloud.send(next);
+    await queued("next");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "next" });
+    await ended("cancelled");
+    cloud.send(next);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+    await ended("ok");
+  });
+
   test("abuse case: an agent's turn that waits does not keep the operator from that agent", async () => {
     await full();
     node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 2 };

@@ -9,10 +9,13 @@ import {
   GIT_MISSING,
   gitBash,
   isAlive,
+  keepsCodexKey,
+  MIN_CODEX,
   onlyOurs,
   readRuntimeState,
+  TESTED_CODEX,
 } from "@devpit/node-core";
-import type { NodeCheck } from "@devpit/protocol";
+import type { CliInfo, NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { logPath } from "../launchd.ts";
@@ -202,6 +205,21 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
   ];
 }
 
+/** A Codex newer than the tested ones runs all the same: it is only told. */
+export function checkCodex({ path, version, engine }: CliInfo): Check {
+  const newer = version !== undefined && Bun.semver.order(version, TESTED_CODEX) > 0;
+  return {
+    name: "codex",
+    ok: engine !== undefined && !newer,
+    detail:
+      `${path} ${version ?? ""}${engine && newer ? `, newer than ${TESTED_CODEX}, the last one tested` : ""}`.trim(),
+    required: false,
+    fix: engine
+      ? `agents still run on it; if one fails, install Codex ${TESTED_CODEX}`
+      : `agents need Codex ${MIN_CODEX} or newer: update it`,
+  };
+}
+
 /** What the web shows of this computer besides its CLIs, tmux and folders. */
 export async function reportedChecks(ctx: CommandContext): Promise<NodeCheck[]> {
   const checks = [
@@ -236,13 +254,18 @@ async function reachable(url: string): Promise<string | undefined> {
 export const doctorCommand: Command = async (_args, ctx) => {
   const self = commandFor(ctx.nodeEnv);
   const [found, local, git, service, state] = await Promise.all([
-    detect({ env: ctx.env, ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}) }),
+    detect({
+      env: ctx.env,
+      codexKey: () => keepsCodexKey(ctx.paths),
+      ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}),
+    }),
     readLocalState(ctx),
     checkGit(ctx),
     checkService(ctx),
     readRuntimeState(ctx.paths.state),
   ]);
   const claude = found.clis.find((c) => c.name === "claude");
+  const codex = found.clis.find((c) => c.name === "codex");
   const { credentials, folders } = local;
   const socket = instanceSocket(ctx.paths.home);
   const running =
@@ -313,6 +336,8 @@ export const doctorCommand: Command = async (_args, ctx) => {
       required: true,
       fix: `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
     },
+    // Only for who gave this computer a key for it: no other needs it.
+    ...(codex?.loggedIn ? [checkCodex(codex)] : []),
     {
       name: "paired",
       ok: credentials !== undefined,
