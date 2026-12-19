@@ -164,7 +164,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     ]);
     expect(JSON.stringify(cloud.raw)).not.toContain("operation-private-text");
     expect(settings.settings.allowList).toEqual({
-      folders: [await realpath(dir)],
+      folders: [await realpath(join(dir, "home"))],
       signed: false,
       mode: "auto",
     });
