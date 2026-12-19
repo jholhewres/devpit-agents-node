@@ -44,6 +44,8 @@ with your login, to an address the project chose.
   pushes, pull requests, deploys, production, deletions, root and secrets are
   always asked of you.
 - A long message no longer stays in a session's input when the computer is busy.
+- A session in a folder inside a git repository starts with Claude Code 2.1.353,
+  which asks there whether you trust the repository.
 - An answer to a permission prompt counts once the prompt closes. One that was
   lost comes back with its command, instead of reading as answered.
 - What an agent keeps in memory after a NanoBot brought it something is never
