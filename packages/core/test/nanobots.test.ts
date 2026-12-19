@@ -146,6 +146,17 @@ describe("a NanoBot's run", () => {
     expect(await read("prompt")).toContain('"amount": How much, with its currency');
   });
 
+  test("its numbers go to the log, and nothing of the job or of the items", async () => {
+    cloud.send(order());
+    await done();
+    const lines = logged.filter((text) => text.includes(" measured "));
+    expect(lines).toHaveLength(1);
+    // The fake CLI answers with no text on its way, so no time is told for that.
+    expect(lines[0]).toMatch(
+      / measured runId="run1" of="nanobot" queueMs=\d+ prepareMs=\d+ openMs=\d+ totalMs=\d+ inputTokens=100 cacheReadTokens=0 cacheWriteTokens=0 outputTokens=10 modelCalls=0$/,
+    );
+  });
+
   test("the process has no tool, no MCP, no settings, no memory and an empty folder", async () => {
     cloud.send(order());
     await done();

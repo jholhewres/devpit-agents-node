@@ -46,6 +46,7 @@ import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./ru
 import { projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
+import { Timing } from "./timing.ts";
 import { headlessEnv } from "./turns.ts";
 import { Given, plainText, textsIn } from "./web/links.ts";
 
@@ -98,6 +99,7 @@ type Stopped = "timeout" | "tokens" | "not_isolated" | "no_web" | "no_tools" | "
 type Run = {
   key: string;
   order: NanobotStart;
+  timing: Timing;
   /** Its place among what the node runs; none while it waits for one. */
   work?: Work;
   /** Why it was stopped, when it was. */
@@ -206,7 +208,7 @@ export class Nanobots {
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
-    const run: Run = { key, order };
+    const run: Run = { key, order, timing: new Timing() };
     if (order.agent || (!web && order.limits?.tokens)) run.spent = new Map();
     this.runs.set(key, run);
     const work = await this.options.supervisor.place({
@@ -220,6 +222,7 @@ export class Nanobots {
     });
     if (work && !run.stopped) {
       run.work = work;
+      run.timing.placed();
       return this.run(run, work);
     }
     await work?.close();
@@ -291,6 +294,11 @@ export class Nanobots {
     }
     tooLong.cancel();
     answerNow?.cancel();
+    if (!order.operation)
+      run.timing.tell(this.log, {
+        runId: order.runId,
+        of: order.agent?.mission ? "mission" : order.agent ? "agent_run" : "nanobot",
+      });
     if (run.tools) {
       const { reached, calls } = run.tools;
       if (run.stopped === "timeout") reached.add("seconds");
@@ -563,6 +571,7 @@ export class Nanobots {
     env = this.options.env,
   ): Promise<StreamResult | undefined> {
     if (run.stopped) return;
+    run.timing.spawning();
     const proc = await work.spawn(cmd, {
       cwd,
       // No file is attached to what it reads, whatever an item names.
@@ -605,6 +614,7 @@ export class Nanobots {
     };
     for await (const line of lines(proc.stdout, drained.signal)) {
       for (const item of parseStreamLine(line)) {
+        run.timing.hear(item);
         if (item.kind === "setup") {
           bare =
             item.permissionMode === "dontAsk" &&

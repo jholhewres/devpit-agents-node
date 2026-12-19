@@ -25,6 +25,8 @@ export type StreamResult = {
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
   /** Input read for the first time and put in the CLI's cache; not in `usage`. */
   cachedTokens?: number;
+  /** Every token of the run, by how it was read; only for the node's own log. */
+  tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number };
   errorMessage?: string;
   /** Why the node stopped the CLI, when it did: the cloud says it in the operator's language. */
   errorCode?: "cli_not_isolated" | "cli_extra_mcp" | "cli_no_devpit_mcp";
@@ -40,9 +42,10 @@ export type StreamItem =
   | { kind: "mcp"; servers: { name: string; status: string }[] }
   /**
    * What one message of the model's took: what it read for the first time and what
-   * it wrote, not what it read again. Told again, by the same id, with each part of it.
+   * it wrote, not what it read again. `context` is all it was given, read again or not.
+   * Told again, by the same id, with each part of it.
    */
-  | { kind: "spent"; id: string; tokens: number }
+  | { kind: "spent"; id: string; tokens: number; context?: number }
   /** The addresses that a search of the CLI's own found, before its `tool_result`. */
   | { kind: "found"; toolUseId: string; urls: string[] }
   /** What the CLI says it started with: its tools and permission mode. */
@@ -89,10 +92,15 @@ function startedWith(init: Record<string, unknown>): Pick<InitEvent, "mcp"> {
   return { mcp: mcp.slice(0, MAX_SERVERS) };
 }
 
-const newTokens = (usage: Record<string, unknown> | undefined) =>
-  ["input_tokens", "cache_creation_input_tokens", "output_tokens"]
-    .map((name) => Math.max(0, Math.floor(num(usage?.[name]) ?? 0)))
-    .reduce((a, b) => a + b);
+const tokensOf = (usage: Record<string, unknown> | undefined) => {
+  const of = (name: string) => Math.max(0, Math.floor(num(usage?.[name]) ?? 0));
+  return {
+    input: of("input_tokens"),
+    cacheRead: of("cache_read_input_tokens"),
+    cacheWrite: of("cache_creation_input_tokens"),
+    output: of("output_tokens"),
+  };
+};
 
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -179,8 +187,11 @@ export function parseStreamLine(line: string): StreamItem[] {
   if (type === "assistant") {
     const message = obj(value.message);
     const id = str(message?.id);
-    const tokens = message?.usage ? newTokens(obj(message.usage)) : undefined;
-    if (id && tokens !== undefined) items.push({ kind: "spent", id, tokens });
+    if (id && message?.usage) {
+      const { input, cacheRead, cacheWrite, output } = tokensOf(obj(message.usage));
+      const context = input + cacheRead + cacheWrite;
+      items.push({ kind: "spent", id, tokens: input + cacheWrite + output, context });
+    }
     const content = message?.content;
     if (!Array.isArray(content)) return items;
     for (const part of content.map(obj)) {
@@ -268,6 +279,7 @@ export function parseStreamLine(line: string): StreamItem[] {
         ...(num(usage?.cache_creation_input_tokens)
           ? { cachedTokens: Math.floor(num(usage?.cache_creation_input_tokens) ?? 0) }
           : {}),
+        ...(usage ? { tokens: tokensOf(usage) } : {}),
         ...(isError
           ? {
               errorMessage: clip(

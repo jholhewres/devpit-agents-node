@@ -36,6 +36,7 @@ import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
+import { Timing } from "./timing.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** How long text deltas are joined before one turn.event carries them. */
@@ -472,6 +473,7 @@ export class Turns {
           }
         : {}),
     };
+    const timing = new Timing();
     const work = await this.supervisor.place(ask);
     started = Date.now();
     // It may have waited: what it needs is looked for now.
@@ -497,6 +499,7 @@ export class Turns {
     }
     running.work = work;
     running.heardAt = started;
+    timing.placed();
     this.log.info("turn started", { turnId, agentId: agent.id });
     let prepared: PreparedMcp | undefined;
     let tooLong: Alarm | undefined;
@@ -677,6 +680,7 @@ export class Turns {
         const halted = () => running.cancelled || running.lost || running.timedOut;
         // Before its CLI starts: one that cannot be written down starts nothing.
         if (!halted() && !(await this.ran.began(turnId)) && !halted()) throw new NotRecorded();
+        timing.spawning();
         const proc = await work.spawn(cmd, { cwd: dir, env });
         running.heardAt = Date.now();
         running.openTools.clear();
@@ -698,6 +702,7 @@ export class Turns {
         for await (const line of lines(proc.stdout, drained.signal)) {
           running.heardAt = Date.now();
           for (const item of parseStreamLine(line)) {
+            timing.hear(item);
             if (item.kind === "event") streamed = true;
             if (item.kind === "event" && item.event.kind === "tool_use") {
               running.openTools.add(item.event.toolUseId);
@@ -881,6 +886,7 @@ export class Turns {
     } finally {
       tooLong?.cancel();
       quietFor?.cancel();
+      timing.tell(this.log, { turnId, of: agent.type });
       // Neither its CLI nor a program that one started runs on, nor is its agent
       // free before they ended (two CLIs would resume one session).
       await work.close();
