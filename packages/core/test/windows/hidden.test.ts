@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AllowList } from "../../src/allowlist.ts";
 import { hiddenOn } from "../../src/windows/hidden.ts";
 import { back, type Place, place, windows } from "./place.ts";
 
@@ -45,6 +46,44 @@ describe.if(windows)("abuse cases: a folder Windows hides with no dot in its nam
     expect(hiddenOn(git, at.root)).toBe(true);
     expect(hiddenOn(git, at.root, true)).toBe(false);
     expect(hiddenOn(`${at.root}/.git/x`, at.root, true)).toBe(true);
+  });
+
+  test("open by itself: a common folder, and neither those nor AppData nor the node's own", async () => {
+    for (const name of ["AppData/Local/app", ".dot/app", "node"])
+      mkdirSync(join(at.root, name), { recursive: true });
+    const node = join(at.root, "node");
+    const list = new AllowList(join(node, "allowlist.json"), node, at.root);
+    await list.load();
+    expect(list.list()).toEqual([at.root]);
+    const open = (path: string) => list.check(path).ok;
+    for (const path of [at.work, back(at.work), at.work.toUpperCase(), `${at.root}/repo`])
+      expect(open(path), path).toBe(true);
+    for (const name of [
+      "",
+      "hidden/app",
+      "HIDDEN\\app",
+      "system/app",
+      "code/kept/app",
+      "AppData/Local/app",
+      "appdata",
+      ".dot/app",
+      "node",
+      "repo/.git/worktrees",
+      "work folder/network",
+    ])
+      expect(open(`${at.root}/${name}`), name).toBe(false);
+    expect(open("C:/")).toBe(false);
+    expect(open("C:/Windows")).toBe(false);
+    expect(list.check(`${at.root}/repo/.git/worktrees`, { git: true }).ok).toBe(true);
+    // Listed, one that is hidden is open: somebody chose it.
+    expect((await list.add(`${at.root}/hidden/app`)).ok).toBe(true);
+    expect(open(`${at.root}/hidden/app`)).toBe(true);
+    // A drive is no home: it opens nothing.
+    writeFileSync(join(node, "other.json"), JSON.stringify({ folders: [], automatic: true }));
+    const drive = new AllowList(join(node, "other.json"), node, "C:\\");
+    await drive.load();
+    expect(drive.list()).toEqual([]);
+    expect(drive.check(at.work).ok).toBe(false);
   });
 
   test("what is not in the home is never open", () => {

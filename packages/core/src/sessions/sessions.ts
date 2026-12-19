@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, watch as watchFolder } from "node:fs";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   type AskAction,
   type AskRequest,
@@ -23,7 +23,7 @@ import {
   sessionStart as sessionStartSchema,
 } from "@devpit/protocol";
 import { z } from "zod";
-import { canonical, tryCanonical } from "../allowlist.ts";
+import { canonical, tryCanonical, within } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
@@ -1581,11 +1581,11 @@ export class Sessions {
             ...(sources === "user" ? { enableAllProjectMcpServers: false } : {}),
             ...held?.pins,
             env: {
-                ...held?.pins.env,
-                ...NO_SUGGESTION,
-                ...(windows ? shellEnv(login.env) : {}),
-                ...WITH_HOOKS,
-              },
+              ...held?.pins.env,
+              ...NO_SUGGESTION,
+              ...(windows ? shellEnv(login.env) : {}),
+              ...WITH_HOOKS,
+            },
             hooks,
             ...own.settings,
           },
@@ -2882,7 +2882,7 @@ export class Sessions {
             join(claudeConfigDir(childEnv(this.options.env)), "projects")),
     );
     const full = tryCanonical(path);
-    return root && full?.endsWith(".jsonl") && full.startsWith(root + sep) ? full : undefined;
+    return root && full?.endsWith(".jsonl") && within(full, root) ? full : undefined;
   }
 
   private async replies(s: Live, limit: number): Promise<string[]> {
@@ -3366,8 +3366,4 @@ export class Sessions {
     for (const s of this.live.values()) this.options.mcp.revoke(s.token);
     this.channel.close();
   }
-}
-
-function within(child: string, parent: string): boolean {
-  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 }

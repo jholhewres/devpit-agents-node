@@ -6,6 +6,7 @@ import { z } from "zod";
 import { alone } from "./alone.ts";
 import { isRoot, resolveOrWhy, tryCanonical, within } from "./canonical.ts";
 import { readJson, writePrivateFile } from "./files.ts";
+import { hiddenOn } from "./windows/hidden.ts";
 import { windows } from "./windows/path.ts";
 
 export { canonical, tryCanonical, within } from "./canonical.ts";
@@ -45,10 +46,11 @@ function holds(parent: string, child: string): boolean {
 
 /**
  * Whether a resolved folder never opens by itself: it is not inside the person's
- * home, or is under a hidden name there, or is where programs keep their data
- * (`Library` on a Mac, `AppData` on Windows, `snap` on Linux), or is, holds or is in
- * the node's own folder or one of `profiles`, Claude Code's. `git` lets through what
- * a repository keeps in its `.git`. All given paths are resolved.
+ * home, or is under a hidden name there or a folder Windows marks so, or is where
+ * programs keep their data (`Library` on a Mac, `AppData` on Windows, `snap` on
+ * Linux), or is, holds or is in the node's own folder or one of `profiles`, Claude
+ * Code's. `git` lets through what a repository keeps in its `.git`. All given paths
+ * are resolved.
  */
 export function closed(
   real: string,
@@ -70,6 +72,7 @@ export function closed(
   if ((own === -1 ? names : names.slice(0, own)).some((name) => name.startsWith("."))) return true;
   // A Mac's older disks read past these, so one may stand before the dot.
   if (names.some((name) => /\p{Cf}/u.test(name))) return true;
+  if (windows && hiddenOn(real, home, where.git)) return true;
   const system = ["AppData"];
   if (platform === "darwin") system.push("Library");
   if (platform === "linux") system.push("snap");
