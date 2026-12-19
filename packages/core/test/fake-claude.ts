@@ -44,6 +44,10 @@ if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
 if [ "$1" = "--settings" ] && [ "$3" = "mcp" ]; then echo 'No MCP servers configured.'; exit 0; fi
 if [ "$1" = "mcp" ]; then echo 'github: npx secret-arg - ✔ Connected'; exit 0; fi
+if [ "$2" = "/compact" ]; then
+  if [ "$mode" = "sleep" ]; then : > "$log.ready"; sleep 30 & wait $!; fi
+  echo '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}'; exit 0
+fi
 if [ "$mode" = "early" ]; then exit 3; fi
 cat > "$log.stdin"
 if [ -n "$resume" ] && [ "$resume" = "\${FAKE_CLAUDE_MISSING:-}" ]; then

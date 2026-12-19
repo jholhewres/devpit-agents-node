@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   type Credentials,
   claudeTurnArgs,
@@ -22,6 +22,7 @@ import {
   writePrivateFile,
 } from "@devpit/node-core";
 import { mcpProfile, type TurnStart } from "@devpit/protocol";
+import { ToolRefresh } from "../src/claude/tool-refresh.ts";
 import * as files from "../src/files.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
@@ -93,6 +94,7 @@ beforeEach(async () => {
     accountId: "acc1",
     nodeId: "n1",
     ran,
+    toolRefresh: new ToolRefresh(paths.toolRefresh),
     claudeBin: () => bin,
     cliServers: {
       known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
@@ -798,6 +800,54 @@ exec sleep 30`,
     const all = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
     expect(all[2]).toContain("--resume cli-sess-1");
   });
+
+  /** A conversation whose CLI wrote down the node's tools as they were. */
+  async function begunBefore() {
+    configDir = join(home.home, "config-a");
+    const file = join(configDir, "projects", "p", "prev-sess.jsonl");
+    await mkdir(dirname(file), { recursive: true });
+    const tools = [
+      { name: "mcp__devpit__agents_list", description: "old words", input_schema: {} },
+    ];
+    await writeFile(file, `${JSON.stringify({ type: "api-request-shape", shape: { tools } })}\n`);
+  }
+
+  test("a conversation begun with the tools of an older node takes today's, once, and is told its memory again", async () => {
+    await begunBefore();
+    cloud.send({ ...start(), memory: { fresh: "only what is new", whole: "all that is known" } });
+    const done = await cloud.waitFor("turn.done");
+    expect([done.status, done.restarted]).toEqual(["ok", undefined]);
+    const calls = async () =>
+      (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+    expect(await calls()).toHaveLength(2);
+    expect((await calls())[0]).toStartWith("-p /compact --resume prev-sess");
+    expect((await calls())[1]).toContain("--resume prev-sess");
+    expect(await Bun.file(join(home.home, "claude.stdin")).text()).toContain("all that is known");
+    cloud.send(start({ turnId: "turn2" }));
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
+    expect(await calls()).toHaveLength(3);
+  });
+
+  test("a turn cancelled while its conversation is compacted ends, and its CLI with it", async () => {
+    await begunBefore();
+    mode = "sleep";
+    cloud.send(start());
+    await until(() => existsSync(join(home.home, "claude.ready")));
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    const done = await cloud.waitFor("turn.done", () => true, 8000);
+    expect(done.status).toBe("cancelled");
+    const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+    expect(calls).toHaveLength(1);
+  }, 12_000);
+
+  test("a turn whose time is over while its conversation is compacted says so", async () => {
+    await begunBefore();
+    mode = "sleep";
+    timeoutMs = 1500;
+    cloud.send(start());
+    const done = await cloud.waitFor("turn.done", () => true, 8000);
+    expect(done.error?.code).toBe("timeout");
+  }, 12_000);
 
   test("a CLI that fails ends the turn with an error", async () => {
     mode = "fail";

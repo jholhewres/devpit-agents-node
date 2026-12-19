@@ -1,0 +1,173 @@
+import { DEVPIT_MCP_NAME } from "@devpit/protocol";
+import { z } from "zod";
+import { readJson, writePrivateFile } from "../files.ts";
+import { type Logger, silentLogger } from "../logger.ts";
+import { type SourceChoice, settingSources } from "../sessions/sources.ts";
+import { linesFromEnd } from "../sessions/transcript.ts";
+import { lines } from "./stream.ts";
+
+/** A tool as the devpit MCP offers it. */
+export type OfferedTool = { name: string; description: string; inputSchema: unknown };
+
+/** The most conversations remembered; the oldest go first. */
+const KEPT = 256;
+/** Telling a long conversation's summary takes the model a while. */
+const COMPACT_MS = 5 * 60_000;
+const stored = z.record(z.string(), z.string());
+
+const shape = z.object({
+  type: z.literal("api-request-shape"),
+  shape: z.object({ tools: z.array(z.unknown()) }),
+});
+/** One of an MCP server's: the model's own have no schema. */
+const keptTool = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  input_schema: z.record(z.string(), z.unknown()),
+});
+
+/** A value as text, the same however its fields are ordered. */
+const told = (value: unknown): string =>
+  JSON.stringify(value, (_, held) =>
+    held && typeof held === "object" && !Array.isArray(held)
+      ? Object.fromEntries(Object.entries(held).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : held,
+  );
+const form = (description: string | undefined, schema: unknown) => told([description, schema]);
+
+/**
+ * The devpit tools Claude Code holds a conversation to, by name: it keeps each
+ * as it was when first sent, until the conversation is compacted, and writes
+ * what it sends in the transcript (2.1.353; not documented). None when it
+ * wrote nothing down, or was compacted since.
+ */
+async function toolsKept(transcript: string): Promise<Map<string, string>> {
+  const prefix = `mcp__${DEVPIT_MCP_NAME}__`;
+  for await (const line of linesFromEnd(transcript)) {
+    const boundary = line.includes('"compact_boundary"');
+    if (!boundary && !(line.includes('"api-request-shape"') && line.includes(prefix))) continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const { type, subtype } = (entry ?? {}) as Record<string, unknown>;
+    if (type === "system" && subtype === "compact_boundary") break;
+    const tools = (shape.safeParse(entry).data?.shape.tools ?? []).flatMap((tool) => {
+      const read = keptTool.safeParse(tool).data;
+      return read?.name.startsWith(prefix) ? [read] : [];
+    });
+    if (tools.length)
+      return new Map(
+        tools.map((t) => [t.name.slice(prefix.length), form(t.description, t.input_schema)]),
+      );
+  }
+  return new Map();
+}
+
+/**
+ * Has a conversation that goes on use the devpit tools as they are now. After
+ * the node is updated, Claude Code would go on with the fields and the words
+ * they had when it began. Compacting it, as the CLI does by itself to a long
+ * one, makes it take them again: it keeps its id and a summary of what was said.
+ */
+export class ToolRefresh {
+  private readonly log: Logger;
+
+  constructor(
+    /** Which tools each conversation was last compacted for: never twice for the same. */
+    private readonly path: string,
+    logger?: Logger,
+  ) {
+    this.log = logger ?? silentLogger;
+  }
+
+  /** Whether the conversation was compacted. It goes on as it is when that fails. */
+  async renew(input: {
+    conversation: string;
+    transcript: string;
+    offered: OfferedTool[];
+    bin: string;
+    sources: SourceChoice;
+    model?: string | undefined;
+    spawn: (cmd: string[]) => Promise<Bun.Subprocess<"pipe", "pipe", "pipe">>;
+  }): Promise<boolean> {
+    const { conversation, offered } = input;
+    const kept = await toolsKept(input.transcript).catch(() => new Map<string, string>());
+    const changed = offered.filter(({ name, description, inputSchema }) => {
+      const before = kept.get(name);
+      return before !== undefined && before !== form(description, inputSchema);
+    });
+    if (!changed.length) return false;
+    const now = new Bun.CryptoHasher("sha256").update(told(offered)).digest("hex");
+    if ((await this.read())[conversation] === now) return false;
+    this.log.info("a conversation's tools changed: compacting it, so that it takes them", {
+      conversation,
+      tools: changed.map((t) => t.name).join(" "),
+    });
+    if (!(await this.compact(input))) {
+      this.log.warn("a conversation could not be compacted: it goes on with the tools it had", {
+        conversation,
+      });
+      return false;
+    }
+    // Read again: another may have been compacted meanwhile.
+    const done = await this.read();
+    delete done[conversation];
+    done[conversation] = now;
+    const last = Object.fromEntries(Object.entries(done).slice(-KEPT));
+    await writePrivateFile(this.path, `${JSON.stringify(last)}\n`).catch((error: Error) =>
+      this.log.warn("could not write down a conversation's tools", { error: error.message }),
+    );
+    return true;
+  }
+
+  private async read(): Promise<Record<string, string>> {
+    const read = stored.safeParse(await readJson(this.path).catch(() => undefined));
+    return read.success ? read.data : {};
+  }
+
+  private async compact({
+    conversation,
+    bin,
+    sources,
+    model,
+    spawn,
+  }: Parameters<ToolRefresh["renew"]>[0]): Promise<boolean> {
+    const proc = await spawn([
+      bin,
+      "-p",
+      "/compact",
+      "--resume",
+      conversation,
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--strict-mcp-config",
+      "--setting-sources",
+      settingSources(sources),
+      // It has nothing to do but tell what was said.
+      "--tools",
+      "",
+      ...(model ? ["--model", model] : []),
+    ]);
+    const late = setTimeout(() => proc.kill(), COMPACT_MS);
+    const over = new AbortController();
+    proc.exited.then(() => setTimeout(() => over.abort(), 500));
+    let compacted = false;
+    try {
+      await proc.stdin.end();
+      void new Response(proc.stderr).body?.pipeTo(new WritableStream()).catch(() => {});
+      for await (const line of lines(proc.stdout, over.signal))
+        if (/"subtype":\s*"compact_boundary"/.test(line)) compacted = true;
+      return (await proc.exited) === 0 && compacted;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(late);
+    }
+  }
+}

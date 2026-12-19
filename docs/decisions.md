@@ -1864,3 +1864,15 @@ ADRs in `docs/adr/`. Newest last.
   inside a text of several lines, and the node does not see its start. Nothing is
   hidden in part. Of the 1,851 real edits of 2026-12-12, 1,348 are still kept, and
   seven of today's; of those 1,355, 37 were not drawn before and 29 are now.
+
+- **2026-12-19 — A conversation begun before an update takes the new tools.**
+  Claude Code (2.1.353, checked against a local API) keeps each tool of a
+  conversation as it was when first sent, its fields and its words: a resume or a
+  fork does not renew it, and only a tool with a new name is taken. Compacting the
+  conversation does. It writes what it sends in the transcript, so the node compares
+  that with its own tools and, when one differs, has the CLI compact the
+  conversation, with no tool, before the turn or before the session opens. The
+  conversation keeps its id and a summary, and is told its memory again. Once for
+  the same tools, kept in `tool-refresh.json`; when it fails, the conversation goes
+  on as it was. Both the transcript's record and this behaviour are undocumented:
+  where the record is missing, nothing is done.

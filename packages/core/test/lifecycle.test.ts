@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
+  appendFile,
   chmod,
   link as hardLink,
   mkdir,
@@ -37,6 +39,8 @@ import {
   writePrivateFile,
 } from "@devpit/node-core";
 import type { SessionStart } from "@devpit/protocol";
+import { ToolRefresh } from "../src/claude/tool-refresh.ts";
+import { processTools } from "../src/mcp/server.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
@@ -113,6 +117,7 @@ beforeEach(async () => {
       secrets: new SecretStore(paths.secrets),
       sessionsDir: paths.sessions,
       closed: new ClosedSessions(paths.closedSessions),
+      toolRefresh: new ToolRefresh(paths.toolRefresh),
       permissions: new PermissionPolicy(paths.permissions),
       accountId: "acc1",
       nodeId: "n1",
@@ -791,6 +796,31 @@ describe.if(hasTmux)("opening a closed session again", () => {
     expect(screen).toContain("and now?");
     // It had its brief in that very conversation.
     expect(screen).not.toContain("Fix the failing test");
+  }, 40_000);
+
+  test("one begun with the tools of an older node takes today's before it opens, once", async () => {
+    await open();
+    const tools = [
+      {
+        name: `mcp__devpit__${processTools("technical")[0]}`,
+        description: "old words",
+        input_schema: {},
+      },
+    ];
+    await appendFile(
+      transcript,
+      `${JSON.stringify({ type: "api-request-shape", shape: { tools } })}\n`,
+    );
+    for (const id of ["req2", "req3"]) {
+      stop("done");
+      await until(() => !sessions.tmuxName("s1") && sessions.count === 0, 15_000);
+      await rm(join(root, "claude.compacted"), { force: true });
+      const before = states().length;
+      cloud.send(start({ id, resume: true }));
+      await until(() => states().length > before && lastState() === "idle", 15_000);
+      expect(existsSync(join(root, "claude.compacted"))).toBe(id === "req2");
+    }
+    expect((await argv()).join(" ")).toContain("--resume 0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0001");
   }, 40_000);
 
   test("it takes the level it is opened with: the one asked for, or the operator's with none", async () => {

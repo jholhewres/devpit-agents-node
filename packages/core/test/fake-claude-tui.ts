@@ -44,6 +44,11 @@ if (argv[0] === "--help") {
   console.log("  --permission-mode <mode>  Permission mode to use for the session\\n      (choices: " + modes.map((m) => '"' + m + '"').join(", ") + ")");
   process.exit(0);
 }
+if (argv[1] === "/compact") {
+  await Bun.write(process.env.FAKE_CLAUDE_LOG + ".compacted", argv.join("\\n"));
+  console.log('{"type":"system","subtype":"compact_boundary"}');
+  process.exit(0);
+}
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".argv", argv.join("\\n"));
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".env", Object.keys(process.env).join("\\n"));
 if (process.env.FAKE_CLAUDE_LOG) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".suggestion", String(process.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION));

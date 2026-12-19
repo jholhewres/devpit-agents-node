@@ -17,6 +17,7 @@ import { withoutMentions } from "./claude/mentions.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
+import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -119,6 +120,8 @@ export type TurnsOptions = {
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
   cliServers?: Pick<CliServers, "known">;
+  /** Has a conversation that goes on use the devpit tools as they are now. */
+  toolRefresh?: ToolRefresh;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -258,6 +261,9 @@ export function claudeTurnArgs(input: {
   if (input.resume) args.push("--resume", input.resume);
   return args;
 }
+
+/** Stands for the compaction before a turn, among the calls its CLI waits on. */
+const COMPACTING = "compacting";
 
 /** A turn's end as the cloud is told it: how, when it started and with what. */
 type Told = [
@@ -586,11 +592,13 @@ export class Turns {
       /**
        * What the CLI is told. The project's profile and memory others wrote reach
        * the turn as data in its input, never in the system prompt: what the
-       * conversation was not told yet, or all of it to one that begins again.
+       * conversation was not told yet, or all of it to one that begins again or
+       * was just compacted.
        */
+      let renewed = false;
       const userOf = (resumeId: string | undefined) => {
         const told = block
-          ? !resumeId && agent.cliSessionId
+          ? renewed || (!resumeId && agent.cliSessionId)
             ? (block.whole ?? block.fresh)
             : block.fresh
           : undefined;
@@ -759,6 +767,33 @@ export class Turns {
         if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
         return { code, tail, result, stopped, streamed };
       };
+      const file =
+        resume &&
+        this.options.toolRefresh &&
+        (await conversationFile(configDir, resume).catch(() => undefined));
+      if (resume && file && !running.cancelled && !running.lost) {
+        // It says nothing for as long as it takes: the CLI is not stuck.
+        running.openTools.add(COMPACTING);
+        renewed =
+          (await this.options.toolRefresh?.renew({
+            conversation: resume,
+            transcript: file,
+            offered: this.options.mcp.offered(identity),
+            bin,
+            sources,
+            model: agent.model,
+            spawn: async (cmd) => {
+              const proc = await work.spawn(cmd, { cwd: dir, env });
+              if (running.cancelled || running.lost || running.timedOut) this.end(running);
+              return proc;
+            },
+          })) ?? false;
+        running.openTools.delete(COMPACTING);
+        running.heardAt = Date.now();
+        // The cloud tells it again, from now on, what it was told before.
+        if (renewed) sendEvent({ kind: "compacted", trigger: "manual" });
+        if (running.cancelled || running.lost) return;
+      }
       let run = await attempt(resume);
       // Gone from this config dir (the node moved to another, or it was removed): begin again, once.
       if (

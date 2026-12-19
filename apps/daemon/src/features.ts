@@ -40,6 +40,7 @@ import {
   TerminalInputConsent,
   Terminals,
   Tmux,
+  ToolRefresh,
   Turns,
   textOutcome,
   tmuxSocketFor,
@@ -327,8 +328,10 @@ export async function features(
   tells?.(() => (ran.failing ? (["turns_not_recorded"] satisfies Problem[]) : []));
   // The cloud lets a turn wait only for a node that can say whether it ran here.
   if (await ran.load()) node.announce("turn.once");
+  const toolRefresh = new ToolRefresh(ctx.paths.toolRefresh, logger);
   const turns = new Turns({
     node,
+    toolRefresh,
     ran,
     mcp,
     secrets,
@@ -358,6 +361,7 @@ export async function features(
       : logger.info("tmux answers again");
   const sessions = new Sessions({
     node,
+    toolRefresh,
     mcp,
     cloudMemory,
     tmux,

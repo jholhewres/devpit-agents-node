@@ -8,6 +8,7 @@ export * from "./claude/nanobot.ts";
 export * from "./claude/prompts.ts";
 export * from "./claude/servers.ts";
 export * from "./claude/stream.ts";
+export * from "./claude/tool-refresh.ts";
 export * from "./clock.ts";
 export * from "./config.ts";
 export * from "./connection.ts";

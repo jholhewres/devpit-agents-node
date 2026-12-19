@@ -24,6 +24,7 @@ import { canonical, tryCanonical } from "../allowlist.ts";
 import { claudeConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
+import type { ToolRefresh } from "../claude/tool-refresh.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
@@ -55,7 +56,7 @@ import type { Ask, Waiting } from "../queue.ts";
 import { inScope, outsideScope, scopedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
-import { childEnv } from "../turns.ts";
+import { childEnv, headlessEnv } from "../turns.ts";
 import {
   type OpenAsk,
   PermissionRequests,
@@ -388,6 +389,8 @@ export type SessionsOptions = {
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
   cliServers?: Pick<CliServers, "known">;
   sessionsDir: string;
+  /** Has a conversation opened again use the devpit tools as they are now. */
+  toolRefresh?: ToolRefresh;
   /** What opening a closed session again needs; without it, none can be. */
   closed?: ClosedSessions;
   accountId: string;
@@ -1343,7 +1346,8 @@ export class Sessions {
         await this.permissionModes(bin),
       );
       live.level = level;
-      const resume = start.resume ? await this.conversationOf(start, folder) : undefined;
+      const kept = start.resume ? await this.conversationOf(start, folder) : undefined;
+      const resume = kept?.id;
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
       await this.tellGuard(live);
@@ -1428,6 +1432,22 @@ export class Sessions {
         of: { agentId: start.agentId, sessionId: start.sessionId },
       });
       // Asking the CLI took a while: its folder may be allowed no more.
+      if (await abandoned(false)) return;
+      if (kept)
+        await this.options.toolRefresh?.renew({
+          conversation: kept.id,
+          transcript: kept.file,
+          offered: this.options.mcp.offered(identity),
+          bin,
+          sources,
+          model: start.model,
+          // In its folder, as the CLI looks for a conversation there; with no tool, so nothing is run in it.
+          spawn: (cmd) =>
+            work.spawn(cmd, {
+              cwd: folder,
+              env: { ...headlessEnv(this.options.env), ...RESUME_WHOLE },
+            }),
+        });
       if (await abandoned(false)) return;
       const settingsPath = join(dir, "settings.json");
       // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
@@ -2661,7 +2681,10 @@ export class Sessions {
   }
 
   /** The CLI conversation of a closed session, when it can go on in this folder. */
-  private async conversationOf(start: SessionStart, folder: string): Promise<string> {
+  private async conversationOf(
+    start: SessionStart,
+    folder: string,
+  ): Promise<{ id: string; file: string }> {
     const kept = await this.options.closed?.get(start.sessionId).catch(() => undefined);
     // Made under this Claude Code profile, still there, and still its own.
     const file = kept && (await this.conversationFile(kept.transcript, start.sessionId));
@@ -2673,7 +2696,7 @@ export class Sessions {
       basename(file, ".jsonl") === kept.cliSessionId &&
       (await Bun.file(file).exists());
     if (!same) throw new ConversationMissing();
-    return kept.cliSessionId;
+    return { id: kept.cliSessionId, file };
   }
 
   /**

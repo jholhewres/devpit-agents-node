@@ -275,6 +275,15 @@ export class McpServer {
     return this.inCloud(name) ? cloudMemoryArgs[name] : TOOLS[name].args;
   }
 
+  /** The devpit tools a process is offered, as it is told of them. */
+  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly">) {
+    return processTools(identity.category, identity.checkOnly).map((name) => ({
+      name: name as string,
+      description: TOOLS[name].description as string,
+      inputSchema: this.inputSchema(name),
+    }));
+  }
+
   /** The JSON schema of a tool's arguments, built once per server and per who answers it. */
   private inputSchema(name: ToolName): unknown {
     const key = (this.inCloud(name) ? `cloud:${name}` : name) as ToolName;
@@ -637,11 +646,7 @@ export class McpServer {
         return rpcResult(id, {});
       case "tools/list":
         return rpcResult(id, {
-          tools: processTools(identity.category, identity.checkOnly).map((name) => ({
-            name,
-            description: TOOLS[name].description,
-            inputSchema: this.inputSchema(name),
-          })),
+          tools: this.offered(identity),
         });
       case "tools/call": {
         const requested = typeof params.name === "string" ? params.name : "";
