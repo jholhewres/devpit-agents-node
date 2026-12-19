@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./helpers": "./src/helpers.ts"
+    "./helpers": "./src/helpers.ts",
+    "./people": "./src/people/inside.ts"
   },
   "dependencies": {
     "@devpit/protocol": "workspace:*",

@@ -1,12 +1,5 @@
 #!/usr/bin/env bun
-import {
-  becomeScoped,
-  guardCall,
-  postBarred,
-  postHook,
-  runMcpProxy,
-  tryAttempts,
-} from "@devpit/node-core/helpers";
+import { guardCall, postBarred, postHook, runMcpProxy } from "@devpit/node-core/helpers";
 
 const stdin = () => new Response(Bun.stdin.stream()).text().catch(() => "");
 
@@ -37,8 +30,9 @@ async function main(args: string[]): Promise<number> {
     return 0;
   }
   // Behind the barrier between a team's people: what becomes their CLI, and what tries to cross it.
-  if (command === "people-enter") becomeScoped(args.slice(1));
-  if (command === "people-probe") {
+  if (command === "people-enter" || command === "people-probe") {
+    const { becomeScoped, tryAttempts } = await import("@devpit/node-core/people");
+    if (command === "people-enter") becomeScoped(args.slice(1));
     process.stdout.write(JSON.stringify(await tryAttempts(JSON.parse(event ?? "{}"))));
     return 0;
   }
