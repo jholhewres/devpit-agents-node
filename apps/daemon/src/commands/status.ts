@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { isAlive, leftRunning, nameOf, namesOf, readRuntimeState } from "@devpit/node-core";
 import type { NodeRuntime } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
-import { instanceAlive, instanceSocket } from "../instance.ts";
+import { askInstance, instanceSocket, type Problem } from "../instance.ts";
 import { readLocalState } from "../local.ts";
 
 /** What `status --json` prints, for scripts and for `update`. */
@@ -14,6 +14,13 @@ export type StatusReport = {
   sessions?: number;
   /** What the node itself costs, as of its last report. */
   runtime?: NodeRuntime;
+  /** What the node could not do, as it says itself. */
+  problems?: Problem[];
+};
+
+const PROBLEM_WORDS: Record<Problem, string> = {
+  turns_not_recorded:
+    "the last turn could not be written to disk; an agent's message that cannot be is not run",
 };
 
 /** What each shortage holds up, in words. */
@@ -37,7 +44,8 @@ export async function readStatus(ctx: CommandContext) {
   const state = await readRuntimeState(ctx.paths.state);
   // A node is running only if it answers on its socket: a pid in the state file may be reused.
   const socket = instanceSocket(ctx.paths.home);
-  const answering = socket ? await instanceAlive(socket) : undefined;
+  const problems = socket ? await askInstance(socket) : undefined;
+  const answering = socket ? problems !== undefined : undefined;
   const stateLive = state !== undefined && state.connection !== "stopped" && isAlive(state.pid);
   // The socket answers before a starting node has written its state.
   const starting = answering === true && !stateLive;
@@ -50,6 +58,7 @@ export async function readStatus(ctx: CommandContext) {
     ...(running && state?.version ? { version: state.version } : {}),
     ...(running && state ? { sessions: state.sessions } : {}),
     ...(running && state?.runtime ? { runtime: state.runtime } : {}),
+    ...(running && problems?.length ? { problems } : {}),
   };
   return { report, local, state, starting, running };
 }
@@ -94,6 +103,7 @@ export const statusCommand: Command = async (args, ctx) => {
       for (const short of runtime.pressure ?? []) ctx.out(`Short of:   ${PRESSURES[short]}`);
     }
   }
+  for (const problem of report.problems ?? []) ctx.out(`Problem:    ${PROBLEM_WORDS[problem]}`);
   ctx.out(
     `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.folders}`,
   );

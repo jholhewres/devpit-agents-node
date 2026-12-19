@@ -56,6 +56,16 @@ const alreadyRan = (end: Ending | "unknown"): ErrorInfo => ({
   message: `This message already ran on the computer, so it was not run again. ${ENDED[end]} Check what it did before you send it again.`,
 });
 
+/** The node could not write down that the turn was to run, so its CLI was given nothing. */
+class NotRecorded extends Error {
+  readonly code = "not_recorded";
+  constructor() {
+    super(
+      "This message was not run: the computer could not write it down first, so it might have run twice. Its disk may be full. Once that is solved, send it again.",
+    );
+  }
+}
+
 /** An error message as one line the protocol accepts: no control, format or separator character. */
 function oneLine(text: string): string {
   return text
@@ -646,12 +656,13 @@ export class Turns {
             : resumeId
               ? await this.outsideOf(configDir, resumeId)
               : false;
+        const halted = () => running.cancelled || running.lost || running.timedOut;
+        // Before its CLI starts: one that cannot be written down starts nothing.
+        if (!halted() && !(await this.ran.began(turnId)) && !halted()) throw new NotRecorded();
         const proc = await work.spawn(cmd, { cwd: dir, env });
         running.heardAt = Date.now();
         running.openTools.clear();
         // Stopped while it started: nothing had its processes to end yet.
-        const halted = () => running.cancelled || running.lost || running.timedOut;
-        if (!halted()) await this.ran.began(turnId);
         if (halted()) this.end(running);
         else {
           given = true;
@@ -814,11 +825,10 @@ export class Turns {
         ];
       }
     } catch (error) {
-      const code = error instanceof McpConfigError ? error.code : "node_error";
-      const text =
-        error instanceof McpConfigError ? error.message : "The node could not start the turn.";
-      if (!(error instanceof McpConfigError))
-        this.log.error("turn failed", { turnId, error: (error as Error).message });
+      const known = error instanceof McpConfigError || error instanceof NotRecorded;
+      const code = known ? error.code : "node_error";
+      const text = known ? error.message : "The node could not start the turn.";
+      if (!known) this.log.error("turn failed", { turnId, error: (error as Error).message });
       finish = ["error", started, { error: { code, message: text } }];
     } finally {
       tooLong?.cancel();

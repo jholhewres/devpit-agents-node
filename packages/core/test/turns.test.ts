@@ -22,6 +22,7 @@ import {
   writePrivateFile,
 } from "@devpit/node-core";
 import { mcpProfile, type TurnStart } from "@devpit/protocol";
+import * as files from "../src/files.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { FakeCloud, sleep, until } from "./fake-cloud.ts";
@@ -918,6 +919,13 @@ describe("a turn the cloud sends again", () => {
       .filter(Boolean).length;
   const ranFile = () => nodePaths(join(home.home, "node")).ranTurns;
   const answers = () => cloud.messages("turn.done").filter((m) => m.turnId === "turn1");
+  const diskFullFor = (full: string) => {
+    const real = files.writePrivateFile;
+    return spyOn(files, "writePrivateFile").mockImplementation(async (path, ...rest) => {
+      if (path === full) throw new Error("ENOSPC");
+      return real(path, ...rest);
+    });
+  };
 
   test("one that ended does not run again, and is told how it ended", async () => {
     cloud.send(start());
@@ -971,6 +979,7 @@ describe("a turn the cloud sends again", () => {
     const write = spyOn(ran, "began").mockImplementation(async () => {
       cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
       await sleep(200);
+      return true;
     });
     cloud.send(start());
     expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "cancelled" });
@@ -978,6 +987,46 @@ describe("a turn the cloud sends again", () => {
     cloud.send(start());
     await until(() => answers().length === 2);
     expect(answers()[1]?.status).toBe("ok");
+  });
+
+  test("one that cannot be written down does not run, says why, and runs once when it comes again after a restart", async () => {
+    const write = diskFullFor(ranFile());
+    try {
+      cloud.send(start());
+      expect(await cloud.waitFor("turn.done")).toMatchObject({
+        status: "error",
+        error: { code: "not_recorded", message: expect.stringContaining("was not run") },
+      });
+    } finally {
+      write.mockRestore();
+    }
+    expect(await runs()).toBe(0);
+    expect(ran.failing).toBe(true);
+    expect(await Bun.file(ranFile()).exists()).toBe(false);
+    // The next node knows nothing of it, and it never ran.
+    const next = new RanTurns(ranFile());
+    expect(await next.load()).toBe(true);
+    expect(next.get("turn1")).toBeUndefined();
+    cloud.send(start());
+    await until(() => answers().length === 2);
+    expect(answers()[1]?.status).toBe("ok");
+    expect(ran.failing).toBe(false);
+    cloud.send(start());
+    await until(() => answers().length === 3);
+    expect(answers()[2]?.error?.code).toBe("already_ran");
+    expect(await runs()).toBe(1);
+  });
+
+  test("one whose end could not be written down does not run again after a restart", async () => {
+    await ran.began("turn1");
+    const write = diskFullFor(ranFile());
+    ran.ended("turn1", "ok");
+    await ran.began("other");
+    write.mockRestore();
+    const next = new RanTurns(ranFile());
+    await next.load();
+    expect(next.get("turn1")).toEqual({});
+    expect(next.get("other")).toBeUndefined();
   });
 
   test("one that runs now is left to run, without a word", async () => {

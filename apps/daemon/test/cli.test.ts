@@ -264,6 +264,44 @@ describe("status", () => {
     }
   });
 
+  test("status says what the running node could not write down, though its files cannot", async () => {
+    await pairedHome();
+    await writeFile(
+      join(home, "state.json"),
+      JSON.stringify({
+        pid: process.pid,
+        startedAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:00:01.000Z",
+        connection: "online",
+        nodeId: "n1",
+        sessions: 0,
+        turns: 0,
+      }),
+      { mode: 0o600 },
+    );
+    const instance = await holdInstance(home);
+    if (typeof instance === "string") throw new Error(`instance ${instance}`);
+    try {
+      // Not blocking: the socket is this very process's.
+      const status = async (...args: string[]) => {
+        const proc = Bun.spawn([process.execPath, main, "status", ...args], {
+          env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+          stdout: "pipe",
+        });
+        return new Response(proc.stdout).text();
+      };
+      expect(await status()).not.toContain("Problem:");
+      instance.tells(() => ["turns_not_recorded"]);
+      expect(await status()).toContain("Problem:    the last turn could not be written to disk");
+      expect(JSON.parse(await status("--json")).problems).toEqual(["turns_not_recorded"]);
+      // Only what it knows is shown, whatever answers there.
+      instance.tells(() => ["\u001b[31mother"]);
+      expect(await status()).not.toContain("other");
+    } finally {
+      await instance.release();
+    }
+  });
+
   test("status says starting while the socket answers but the state is a dead node's", async () => {
     await pairedHome();
     const dead = Bun.spawn(["true"]);

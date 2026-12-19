@@ -171,7 +171,12 @@ export const runCommand: Command = async (args, ctx) => {
     logger,
     env: ctx.env,
   });
-  const stopFeatures = await features(node, ctx, logger);
+  const stopFeatures = await features(
+    node,
+    ctx,
+    logger,
+    instance === "unsupported" ? undefined : instance.tells,
+  );
   await node.start();
   logger.info("devpit-node running", { cloud: endpoint.ws, home: ctx.paths.home });
 

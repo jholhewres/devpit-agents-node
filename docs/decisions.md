@@ -1780,3 +1780,11 @@ ADRs in `docs/adr/`. Newest last.
   the cloud would send it again at once. `session.interrupt` is not handled
   here yet (the node does not announce `session.talk`); when it is, its id goes
   through the same record.
+
+- **2026-12-19 — A turn that cannot be written down is not run.**
+  `ran-turns.json` is what keeps a turn sent again from running twice, so its
+  CLI starts only once that write worked. When it fails, the turn ends
+  with `not_recorded` and is forgotten, so it may be sent again. `devpit-node
+  status` asks the running node over `node.sock` what is wrong, since a full
+  disk keeps `state.json` from being written too. A home whose path is too long
+  for a socket has the log alone.

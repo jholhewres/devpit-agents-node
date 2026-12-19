@@ -26,19 +26,73 @@ export function instanceAlive(path: string): Promise<boolean> {
   });
 }
 
-function listen(path: string): Promise<{ server: Server } | { error: NodeJS.ErrnoException }> {
+/** What a running node could not do, as codes `status` has the words for. */
+export const PROBLEMS = ["turns_not_recorded"] as const;
+export type Problem = (typeof PROBLEMS)[number];
+/** How long `status` waits for a node to say; one of an older version never does. */
+const TELL_MS = 500;
+const MAX_TOLD = 4096;
+
+/**
+ * What the node on this socket says is wrong; undefined when none listens.
+ * Asked there and not read from a file: on a full disk the node writes none.
+ */
+export function askInstance(path: string): Promise<Problem[] | undefined> {
   return new Promise((resolve) => {
-    // Nothing is served: a connection only shows the node is alive. The caller closes it.
+    let told = "";
+    let alive = false;
+    const socket = connect(path);
+    const done = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(alive ? problemsIn(told) : undefined);
+    };
+    const timer = setTimeout(done, TELL_MS);
+    socket.once("connect", () => {
+      alive = true;
+    });
+    socket.on("data", (chunk) => {
+      told += chunk.toString();
+      if (told.length > MAX_TOLD || told.includes("\n")) done();
+    });
+    socket.once("end", done);
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      alive ||= error.code === "ECONNRESET" || error.code === "EPIPE";
+      done();
+    });
+  });
+}
+
+function problemsIn(told: string): Problem[] {
+  try {
+    const said: unknown = JSON.parse(told);
+    return Array.isArray(said) ? PROBLEMS.filter((problem) => said.includes(problem)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function listen(
+  path: string,
+  tell: () => readonly string[],
+): Promise<{ server: Server } | { error: NodeJS.ErrnoException }> {
+  return new Promise((resolve) => {
+    // Nothing is read: a connection shows the node is alive, and is told what is wrong with it.
     const server = createServer((socket) => {
       socket.on("error", () => {});
       socket.setTimeout(1000, () => socket.destroy());
+      socket.end(`${JSON.stringify(tell())}\n`);
     });
     server.once("error", (error) => resolve({ error: error as NodeJS.ErrnoException }));
     server.listen(path, () => resolve({ server }));
   });
 }
 
-export type Instance = { release(): Promise<void> };
+export type Instance = {
+  release(): Promise<void>;
+  /** Where what is wrong is asked, at each connection. */
+  tells: (problems: () => readonly string[]) => void;
+};
 
 /**
  * Holds the node home for one `run`. The kernel drops the listener when the
@@ -48,18 +102,23 @@ export type Instance = { release(): Promise<void> };
 export async function holdInstance(home: string): Promise<Instance | "held" | "unsupported"> {
   const path = instanceSocket(home);
   if (!path) return "unsupported";
-  let bound = await listen(path);
+  let problems: () => readonly string[] = () => [];
+  const tell = () => problems();
+  let bound = await listen(path, tell);
   if ("error" in bound && bound.error.code === "EADDRINUSE") {
     if (await instanceAlive(path)) return "held";
     // Left by a node that died: nobody listens on it.
     await unlink(path).catch(() => {});
-    bound = await listen(path);
+    bound = await listen(path, tell);
     if ("error" in bound && bound.error.code === "EADDRINUSE") return "held";
   }
   if ("error" in bound) throw new Error(`Cannot hold ${path}: ${bound.error.message}`);
   const { server } = bound;
   server.unref();
   return {
+    tells: (ask) => {
+      problems = ask;
+    },
     release: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await unlink(path).catch(() => {});

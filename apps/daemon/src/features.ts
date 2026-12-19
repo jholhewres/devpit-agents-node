@@ -51,6 +51,7 @@ import { reportedChecks } from "./commands/doctor.ts";
 import type { CommandContext } from "./context.ts";
 import { warnExposed } from "./exposed.ts";
 import { selfCommand } from "./install.ts";
+import type { Instance, Problem } from "./instance.ts";
 import { VERSION } from "./version.ts";
 
 /** A project or company named in a call, refused when outside the caller's scope. */
@@ -183,6 +184,7 @@ export async function features(
   node: DevpitNode,
   ctx: CommandContext,
   logger: Logger,
+  tells?: Instance["tells"],
 ): Promise<() => Promise<void>> {
   const credentials = node.credentials;
   const approvals = new Approvals({
@@ -309,6 +311,7 @@ export async function features(
   node.announce("nanobots.mission", () => nanobots.runsAgents);
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
+  tells?.(() => (ran.failing ? (["turns_not_recorded"] satisfies Problem[]) : []));
   // The cloud lets a turn wait only for a node that can say whether it ran here.
   if (await ran.load()) node.announce("turn.once");
   const turns = new Turns({
