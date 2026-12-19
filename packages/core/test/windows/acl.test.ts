@@ -142,7 +142,10 @@ describe.skipIf(!windows)("the node's secrets, on Windows", () => {
     expect(ownProfile(`${shared}\\profile`)).rejects.toThrow("other accounts");
     expect(privateDir(`${shared}\\profile`)).rejects.toThrow("other accounts");
     const run = (line: string) =>
-      spawnSync("cmd.exe", ["/d", "/c", line], { encoding: "utf8", windowsVerbatimArguments: true });
+      spawnSync("cmd.exe", ["/d", "/c", line], {
+        encoding: "utf8",
+        windowsVerbatimArguments: true,
+      });
     const volume = run("mountvol C: /L").stdout.trim();
     expect(volume).toStartWith("\\\\?\\Volume{");
     run(`mklink /J ${shared}\\volume ${volume}${own.slice(3)}`);

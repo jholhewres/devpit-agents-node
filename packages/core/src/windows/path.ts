@@ -120,10 +120,7 @@ export function windowsCanonical(
     const found = there(odd ? under(real, mapped(name)) : next);
     if (found && odd) throw new NotPlain(path);
     // A junction to a volume by its number is told as a plain folder: it is known by where it leads.
-    passed?.(
-      real,
-      !!found && (found.isSymbolicLink() || above(settled(next)) !== settled(real)),
-    );
+    passed?.(real, !!found && (found.isSymbolicLink() || above(settled(next)) !== settled(real)));
     if (!found) {
       if (!odd && standsFor(next)) throw new Error(`Cannot tell which file ${next} is.`);
       missing = true;
