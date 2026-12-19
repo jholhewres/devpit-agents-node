@@ -51,7 +51,6 @@ A session's context gets the project and company memory of its folder.
 | `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
-| `session_activity` | Since 1.2: what any session did, as data. |
 | `task_get` | A task (by default the one in hand) with its origin and reports. |
 | `nodes_list` | Paired nodes, online state, CLIs. |
 | `reply` | Answer on the current task's origin channel. |
@@ -82,8 +81,7 @@ A session's context gets the project and company memory of its folder.
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
-| `session_message` | Queue a message, typed at the session's next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`; with `interrupt`, the session stops what it is doing first (`session.interrupt`). `keepOpen` changes that from then on; left out, nothing changes. |
-| `session_activity` | Since 1.2: what a session did (turns, commands and tools with their result, errors, summaries), as data; `since` a seq, up to 200. |
+| `session_message` | Queue a message, typed at the session's next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`. `keepOpen` changes that from then on; left out, nothing changes. |
 | `session_stop` | Stop a session. |
 | `task_get` | The task this agent is working on. |
 | `report_up` | Report the task's result (`done`, `blocked`, `question`) to whoever delegated it. |
@@ -107,7 +105,6 @@ With devflow on (ADR-0010, after the MVP), technical agents also get
 |---|---|
 | `task_get` | The task in hand, if any. |
 | `report_up` | Report to whoever delegated it. |
-| `session_activity` | Since 1.2: what one of its task chain's sessions did, as data. |
 | `agent_send` | Send a message to another agent of the same operator, as peer text. |
 | `nanobot_list` | Since 1.2: the NanoBots it may use, and the connections one can read, each with its reading tools. Data. |
 | `nanobot_run` | Since 1.2: run a NanoBot now, or once at `at`; its result, or its question, arrives as input when it is done. |
@@ -131,7 +128,7 @@ what it read cannot become a memory, a message or an order.
 |---|---|
 | `brief` | The task, its context and how to report. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
-| `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). With `wait`, the node holds the call until the agent's answer (`ask.answer`) comes, up to 10 minutes; otherwise, or past that, the answer is typed at the next idle prompt. |
+| `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). The answer is typed at the session's next idle prompt. |
 | `progress` | Since 1.2: a milestone for the owning agent (did X, now Y); it rides with the agent's next wake and wakes no one. |
 | `session_peers` | The other sessions of this task, with their state. |
 | `session_send` | Send a message to another session of this task; typed there as marked peer text at its next idle prompt. |

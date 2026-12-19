@@ -47,7 +47,6 @@ const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "folders_list",
   "asks_list",
   "sessions_list",
-  "session_activity",
   "session_screen",
   "session_transcript",
   "nanobot_list",

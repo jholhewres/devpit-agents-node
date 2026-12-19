@@ -508,7 +508,7 @@ export const toolResult = message("tool.result", {
   /** The content carries text from a session screen, a transcript, a peer or a person. */
   data: z.boolean().default(false),
   error: errorInfo.optional(),
-  /** Since 1.2, for `ask`: the question the agent now has. The node may hold the call for its `ask.answer`. */
+  /** Since 1.2, for `ask`: the question the agent now has. */
   questionId: entityId.optional(),
 });
 
@@ -587,30 +587,6 @@ export const sessionStop = message("session.stop", {
    * by then stays open and its state is sent again. `operator`, or none, always stops it.
    */
   reason: z.enum(["done", "idle", "operator"]).optional(),
-});
-
-/**
- * Since 1.2, cloud → node: the agent's answer to the session's `ask`
- * `questionId`. It is the held tool call's result when the session still waits
- * on it; otherwise it is typed at the session's next idle prompt. Sent only to a node
- * that announces `session.talk`.
- */
-export const askAnswer = message("ask.answer", {
-  sessionId: entityId,
-  questionId: entityId,
-  text: typedText(8000),
-  choice: label(200).optional(),
-  from: sender,
-});
-
-/**
- * Since 1.2, cloud → node: stop what the session is doing now (Esc), then
- * type `text`, if any, at its idle prompt as the agent's.
- */
-export const sessionInterrupt = message("session.interrupt", {
-  sessionId: entityId,
-  text: typedText(8000).optional(),
-  from: sender.optional(),
 });
 
 /**
@@ -788,49 +764,6 @@ export const sessionState = message("session.state", {
   ask: sessionAsk.optional(),
   /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */
   queued: z.object(queued).optional(),
-});
-
-/** Since 1.2: what a session did, for its agent's timeline. Text in it is data. */
-const activityBase = { seq: z.number().int().min(0), at: instant };
-export const activityEvent = z.discriminatedUnion("kind", [
-  z.object({
-    ...activityBase,
-    kind: z.literal("turn.start"),
-    /** Who typed the prompt: the node knows what it typed; never the prompt itself. */
-    source: z.enum(["operator", "agent", "peer", "brief"]).optional(),
-  }),
-  z.object({
-    ...activityBase,
-    kind: z.literal("tool"),
-    tool: label(64).pipe(z.string().min(1)),
-    /** The command's first line or the file's path in the folder, redacted. Never file content. */
-    target: label(300),
-    status: z.enum(["ok", "failed"]),
-    exitCode: z.number().int().min(-1).max(255).optional(),
-    durationMs: z.number().int().min(0).optional(),
-    /** One line of output, redacted. */
-    output: label(300).optional(),
-    /** Reads are folded into one `reads` event a turn, with their count. */
-    count: z.number().int().min(1).max(100_000).optional(),
-  }),
-  z.object({
-    ...activityBase,
-    kind: z.literal("turn.end"),
-    status: z.enum(["ok", "error", "interrupted"]),
-    /** The CLI's last message, one line, trimmed and redacted. */
-    summary: label(1000),
-  }),
-  z.object({ ...activityBase, kind: z.literal("error"), error: errorInfo }),
-  /** Events the node did not send (past its rate), counted. */
-  z.object({ ...activityBase, kind: z.literal("dropped"), count: z.number().int().min(1) }),
-]);
-
-/** Since 1.2, node → cloud: a session's activity, in order (the cloud dedupes on sessionId and seq). */
-export const sessionActivity = message("session.activity", {
-  sessionId: entityId,
-  events: z.array(activityEvent).min(1).max(50),
-}).refine((m) => m.events.every((e, i) => i === 0 || e.seq > (m.events[i - 1]?.seq ?? -1)), {
-  message: "seq rises within a batch",
 });
 
 /** Node → cloud: a session's screen. No node sends it since 0.3.12. Data. */

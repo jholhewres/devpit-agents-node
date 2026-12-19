@@ -226,16 +226,15 @@ describe("the session's conversation with its agent (since 1.2)", () => {
     expect(TOOLS.progress.categories).toEqual(["session"]);
   });
 
-  test("session_message answers a question or interrupts; session_activity pages", () => {
+  test("session_message answers a question; no tool interrupts or reads a session's steps", () => {
     const send = TOOLS.session_message.args;
-    expect(
-      send.safeParse({ sessionId: "s1", text: "go", questionId: "q1", interrupt: true }).success,
-    ).toBe(true);
+    expect(send.safeParse({ sessionId: "s1", text: "go", questionId: "q1" }).success).toBe(true);
+    // An agent that learned the older catalog may still say it: its message goes as any other.
+    expect(send.parse({ sessionId: "s1", text: "go", interrupt: true })).not.toHaveProperty(
+      "interrupt",
+    );
     expect(send.safeParse({ sessionId: "s1", text: "go", questionId: "../q" }).success).toBe(false);
-    const activity = TOOLS.session_activity.args;
-    expect(activity.safeParse({ sessionId: "s1", since: 10, limit: 200 }).success).toBe(true);
-    for (const bad of [{ limit: 0 }, { limit: 201 }, { since: -1 }])
-      expect(activity.safeParse({ sessionId: "s1", ...bad }).success).toBe(false);
+    expect(Object.keys(TOOLS)).not.toContain("session_activity");
   });
 });
 

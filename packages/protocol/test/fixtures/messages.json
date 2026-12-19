@@ -208,32 +208,6 @@
         "name": "Ana"
       }
     },
-    "ask.answer": {
-      "v": 1,
-      "type": "ask.answer",
-      "id": "aa1",
-      "sessionId": "sess1",
-      "questionId": "q1",
-      "text": "Use the existing retry helper.",
-      "choice": "retry helper",
-      "from": {
-        "kind": "agent",
-        "id": "ag1",
-        "name": "Builder"
-      }
-    },
-    "session.interrupt": {
-      "v": 1,
-      "type": "session.interrupt",
-      "id": "si1",
-      "sessionId": "sess1",
-      "text": "Stop: the API changed, rebase first.",
-      "from": {
-        "kind": "agent",
-        "id": "ag1",
-        "name": "Builder"
-      }
-    },
     "approval.grant": {
       "v": 1,
       "type": "approval.grant",
@@ -460,46 +434,6 @@
       "code": "allowlist_unsigned",
       "message": "This node only accepts folders added on the node itself.",
       "subject": "a1"
-    },
-    "session.activity": {
-      "v": 1,
-      "type": "session.activity",
-      "sessionId": "sess1",
-      "events": [
-        {
-          "seq": 7,
-          "at": "2026-12-11T20:00:00.000Z",
-          "kind": "turn.start",
-          "source": "agent"
-        },
-        {
-          "seq": 8,
-          "at": "2026-12-11T20:00:01.000Z",
-          "kind": "tool",
-          "tool": "reads",
-          "target": "src/",
-          "status": "ok",
-          "count": 4
-        },
-        {
-          "seq": 9,
-          "at": "2026-12-11T20:00:05.000Z",
-          "kind": "tool",
-          "tool": "Bash",
-          "target": "bun test",
-          "status": "failed",
-          "exitCode": 1,
-          "durationMs": 4120,
-          "output": "2 fail"
-        },
-        {
-          "seq": 10,
-          "at": "2026-12-11T20:00:09.000Z",
-          "kind": "turn.end",
-          "status": "ok",
-          "summary": "Two tests fail on the new date parser; fixing next."
-        }
-      ]
     },
     "approval.request": {
       "v": 1,

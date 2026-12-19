@@ -1777,9 +1777,7 @@ ADRs in `docs/adr/`. Newest last.
   cannot read) is the operator's to look at, and what waits stays behind it. A
   message that cannot be written down is refused,
   and the session says `waiting`, not `idle`, until its file can be written:
-  the cloud would send it again at once. `session.interrupt` is not handled
-  here yet (the node does not announce `session.talk`); when it is, its id goes
-  through the same record.
+  the cloud would send it again at once.
 
 - **2026-12-19 — A turn that cannot be written down is not run.**
   `ran-turns.json` is what keeps a turn sent again from running twice, so its
@@ -1958,3 +1956,15 @@ ADRs in `docs/adr/`. Newest last.
   - Left out: variables per profile, the account's e-mail in `status`, and the MCP
     servers of each profile in `mcp.state`. Codex stays refused: its hooks do not
     cover everything it runs, so the node could not keep its word on permissions.
+
+- **2026-12-19 — The direct talk and a session's step-by-step activity leave the protocol.**
+  `session.activity`, `ask.answer` and `session.interrupt` go, with the tool
+  `session_activity`, `interrupt` in `session_message` and `wait` in `ask`. The node
+  never sent the first nor handled the other two, and the cloud no longer uses them.
+  - A cloud before that sends the two only to a node that announces `session.talk`,
+    which none did: with this node it types answers at the next idle prompt, as before.
+  - What stays: `ask`, `progress`, `report`, an answer by `questionId`, and the
+    operator's interruption in the terminal with the mark it leaves (`interrupted`).
+  - An agent that still says `interrupt` by habit has its message typed at the next
+    idle prompt, as it already was.
+  - `task_stage`, the stages of a development flow, had no code here: it is not built.

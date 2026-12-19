@@ -144,48 +144,8 @@ describe("a full node (since 1.2)", () => {
   });
 });
 
-describe("session activity and the session's conversation with its agent (since 1.2)", () => {
-  const activity = messages.nodeToCloud["session.activity"];
-  const decode = (events: unknown[]) =>
-    decodeNodeToCloud(JSON.stringify({ ...activity, events })).ok;
-  const event = activity.events[2] as Record<string, unknown>;
-
-  test("events rise in seq and carry one line each; a batch holds 1 to 50", () => {
-    expect(decode(activity.events)).toBe(true);
-    expect(decode([])).toBe(false);
-    expect(decode(Array.from({ length: 51 }, (_, i) => ({ ...event, seq: i })))).toBe(false);
-    expect(
-      decode([
-        { ...event, seq: 3 },
-        { ...event, seq: 3 },
-      ]),
-    ).toBe(false);
-    expect(
-      decode([
-        { ...event, seq: 4 },
-        { ...event, seq: 3 },
-      ]),
-    ).toBe(false);
-  });
-
-  test("abuse case: a line break, an escape or an unknown kind is refused, never cut", () => {
-    for (const bad of [
-      { output: "ok\nrm -rf /" },
-      { target: "bun test\u001b[2J" },
-      { kind: "prompt", text: "the whole prompt" },
-      { status: "maybe" },
-      { seq: -1 },
-      { at: "now" },
-      { tool: "" },
-      { output: "x".repeat(301) },
-    ])
-      expect(decode([{ ...event, ...bad }])).toBe(false);
-    expect(
-      decode([{ seq: 1, at: event.at, kind: "turn.end", status: "ok", summary: "a\nb" }]),
-    ).toBe(false);
-  });
-
-  test("the answer to an ask names the question the node may wait on", () => {
+describe("a session's conversation with its agent (since 1.2)", () => {
+  test("the answer to an ask names its question", () => {
     const result = { v: 1, type: "tool.result", re: "t1", ok: true, questionId: "q1" };
     expect(decodeCloudToNode(JSON.stringify(result))).toMatchObject({
       ok: true,
@@ -194,19 +154,17 @@ describe("session activity and the session's conversation with its agent (since 
     expect(decodeCloudToNode(JSON.stringify({ ...result, questionId: "../q" })).ok).toBe(false);
   });
 
-  test("an answer names its session, question and agent; an interrupt may carry text", () => {
-    const answer = messages.cloudToNode["ask.answer"];
-    expect(decodeCloudToNode(JSON.stringify({ ...answer, choice: undefined })).ok).toBe(true);
-    for (const bad of [
-      { questionId: "../q" },
-      { text: "" },
-      { text: "a\u001b" },
-      { from: undefined },
+  test("the messages nothing sends any more are not on the wire", () => {
+    const from = { kind: "agent", id: "ag1", name: "Builder" };
+    const session = { v: 1, sessionId: "s1" };
+    for (const gone of [
+      { ...session, type: "ask.answer", questionId: "q1", text: "yes", from },
+      { ...session, type: "session.interrupt", text: "stop", from },
     ])
-      expect(decodeCloudToNode(JSON.stringify({ ...answer, ...bad })).ok).toBe(false);
-    const interrupt = messages.cloudToNode["session.interrupt"];
-    expect(decodeCloudToNode(JSON.stringify({ ...interrupt, text: undefined })).ok).toBe(true);
-    expect(decodeCloudToNode(JSON.stringify({ ...interrupt, text: "\r" })).ok).toBe(false);
+      expect(decodeCloudToNode(JSON.stringify(gone)).ok).toBe(false);
+    const events = [{ seq: 1, at: "2026-12-11T20:00:00.000Z", kind: "turn.start" }];
+    const activity = { ...session, type: "session.activity", events };
+    expect(decodeNodeToCloud(JSON.stringify(activity)).ok).toBe(false);
   });
 });
 

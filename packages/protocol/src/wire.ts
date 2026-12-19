@@ -3,16 +3,13 @@ import { approvalAnswer, approvalGrantMessage, approvalRequest } from "./approva
 import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
 import { hello, ping, pong, refused, welcome } from "./handshake.ts";
 import {
-  askAnswer,
   errorMessage,
   folderSeen,
   mcpState,
   repoQuery,
   repoState,
-  sessionActivity,
   sessionAnswer,
   sessionEnded,
-  sessionInterrupt,
   sessionScreen,
   sessionSend,
   sessionStart,
@@ -47,8 +44,6 @@ export const cloudToNode = z.discriminatedUnion("type", [
   sessionStop,
   sessionSend,
   sessionAnswer,
-  askAnswer,
-  sessionInterrupt,
   terminalOpen,
   terminalInput,
   terminalResize,
@@ -73,7 +68,6 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   sessionState,
   sessionScreen,
   sessionEnded,
-  sessionActivity,
   terminalOutput,
   terminalClosed,
   errorMessage,

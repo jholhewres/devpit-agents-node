@@ -533,12 +533,11 @@ export const TOOLS = {
   }),
   session_message: tool({
     description:
-      "Send a session a message: typed at its next idle prompt; with questionId, the answer to its ask (the result it waits on, if it still waits); with interrupt, it stops what it is doing first.",
+      "Send a session a message: typed at its next idle prompt; with questionId, the answer to its ask.",
     args: z.object({
       sessionId: entityId,
       text: typedText(32_000),
       questionId: entityId.optional(),
-      interrupt: z.boolean().optional(),
       keepOpen: z
         .boolean()
         .optional()
@@ -556,18 +555,6 @@ export const TOOLS = {
     categories: ["technical"],
     local: false,
     data: false,
-  }),
-  session_activity: tool({
-    description:
-      "What a session did: its turns, the commands and tools it ran with their result, errors and the end-of-turn summaries, as data.",
-    args: z.object({
-      sessionId: entityId,
-      since: z.number().int().min(0).optional(),
-      limit: z.number().int().min(1).max(200).optional(),
-    }),
-    categories: ["assistant", "technical", "normal"],
-    local: false,
-    data: true,
   }),
   report_up: tool({
     description: "Report the task's result to whoever delegated it.",
@@ -601,7 +588,7 @@ export const TOOLS = {
   }),
   ask: tool({
     description:
-      "Ask the owning agent something without closing the task: a decision, with options when there are some. With wait, the answer comes back as this tool's result (up to 10 minutes); otherwise, or past that, it is typed at your next idle prompt.",
+      "Ask the owning agent something without closing the task: a decision, with options when there are some. The answer is typed at your next idle prompt.",
     args: z.object({
       question: z.string().min(1).max(8000),
       options: z
@@ -609,7 +596,6 @@ export const TOOLS = {
         .min(2)
         .max(6)
         .optional(),
-      wait: z.boolean().optional(),
     }),
     categories: ["session"],
     local: false,
