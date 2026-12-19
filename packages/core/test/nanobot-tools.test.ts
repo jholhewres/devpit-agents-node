@@ -686,6 +686,7 @@ describe("mission documents", () => {
     folder = join(root, "project");
     await mkdir(folder);
     list = new AllowList(join(root, "policy", "allowlist.json"), join(root, "policy"), root);
+    await list.setAutomatic(false);
     expect((await list.add(folder)).ok).toBe(true);
   });
 
@@ -727,6 +728,33 @@ describe("mission documents", () => {
     await expect(missionFiles(request, { kind: "free" }, list)).rejects.toMatchObject({
       code: "not_allowed",
     });
+  });
+
+  test("abuse case: with no list, reads the mission's project alone, never a closed folder", async () => {
+    await put("read.md", "Report");
+    await list.remove(folder);
+    await list.setAutomatic(true);
+    const request = mission("read.md");
+    expect(await missionFiles(request, undefined, list)).toContain("Report");
+    await expect(missionFiles(mission("../read.md"), undefined, list)).rejects.toBeInstanceOf(
+      RunRefused,
+    );
+    const root = dirname(folder);
+    for (const name of [".hidden", ".var/app/x", "policy", "AppData/x"]) {
+      await mkdir(join(root, name), { recursive: true });
+      await writeFile(join(root, name, "read.md"), "Report");
+    }
+    await symlink(join(root, ".hidden"), join(root, "link"));
+    await symlink(join(root, ".hidden", "read.md"), join(folder, "out.md"));
+    for (const name of [".", ".hidden", ".var/app/x", "policy", "AppData/x", "link"]) {
+      const project = { ...request.project, folder: join(root, name) } as typeof request.project;
+      await expect(missionFiles({ ...request, project }, undefined, list)).rejects.toBeInstanceOf(
+        RunRefused,
+      );
+    }
+    await expect(missionFiles(mission("out.md"), undefined, list)).rejects.toBeInstanceOf(
+      RunRefused,
+    );
   });
 
   test("refuses hidden, secret, non-document and non-relative names", async () => {

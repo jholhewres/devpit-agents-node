@@ -12,6 +12,13 @@ Status: Accepted (2026-12-10).
 - An API-key mode (Agent SDK with the operator's key) can be added later as an
   explicit choice; it is not the default.
 
+## Amendment (2026-12-19): one mark is read
+To tell whether a person trusts a folder, the node reads `hasTrustDialogAccepted` of
+its projects in Claude Code's `.claude.json`, as the CLI has no command that says it.
+The file holds account details too: nothing else of it is kept, logged, sent or told
+in an error, and the node never writes to it. Its format is not documented as stable:
+a file that cannot be read, or is not as expected, means that no folder is trusted.
+
 ## Why
 Subscription terms allow the operator to use their own CLI on their own
 computer; they do not allow a third-party service to use their login.

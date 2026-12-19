@@ -17,6 +17,7 @@ import {
   ownEntry,
   ownProfile,
   PermissionPolicy,
+  FolderTrust,
   ProjectAccounts,
   SecretStore,
   SettingSources,
@@ -51,6 +52,7 @@ export type LocalSettings = {
   "setting-sources": "user" | "all";
   /** Folders whose own account and address sessions use, accepted as they are now. */
   "project-accounts": string[];
+  "trusted-folders": string[];
   /** Claude Code's config dir; null is its own default. */
   "claude-profile": string | null;
   /** Others agents may run with, each `NAME=FOLDER`. */
@@ -92,6 +94,7 @@ export const READERS: {
   "terminal-input": ({ paths }) => new TerminalInputConsent(paths.terminal).allowed(),
   "setting-sources": ({ paths }) => new SettingSources(paths.sources).get(),
   "project-accounts": ({ paths }) => new ProjectAccounts(paths.projectAccounts).list(),
+  "trusted-folders": ({ paths }) => new FolderTrust(paths.trustedFolders).list(),
   "claude-profile": async ({ paths }) => (await loadConfig(paths.config)).claudeConfigDir ?? null,
   "claude-profiles": async ({ paths }) =>
     Object.entries((await loadConfig(paths.config)).claudeProfiles ?? {}).map(
@@ -231,6 +234,25 @@ const CHANGES: Record<string, Change> = {
     (await new ProjectAccounts(paths.projectAccounts).remove(value))
       ? { ok: true, note: "A session that is open goes on until it ends." }
       : no("That folder was not accepted."),
+  "trusted-folders.add": async ({ paths, env }, value) => {
+    // The person at this computer says it, not what runs in a session.
+    if (env.DEVPIT_SESSION_ID) return no("Run this in a terminal of your own, not in a session.");
+    if (!isAbsolute(value)) return no("A folder is an absolute path.");
+    const folder = tryCanonical(value);
+    if (!folder) return no(`The folder does not exist: ${value}`);
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    if (!list.check(folder).ok) return no("Sessions do not open in that folder.");
+    await new FolderTrust(paths.trustedFolders).add(folder);
+    return {
+      ok: true,
+      note: "Sessions opened in it from now on load its settings, hooks and MCP servers.",
+    };
+  },
+  "trusted-folders.remove": async ({ paths }, value) =>
+    (await new FolderTrust(paths.trustedFolders).remove(value))
+      ? { ok: true, note: "A session that is open goes on until it ends." }
+      : no("That folder was not trusted here."),
   "claude-profile": async ({ paths }, value) => {
     if (value !== "default" && !isAbsolute(value))
       return no("A profile is an absolute folder, or default.");

@@ -2110,3 +2110,6 @@ ADRs in `docs/adr/`. Newest last.
     of it, never for a session. Git looks for no repository at the home or above.
   - `folders add` does not leave automatic by itself: it opens one more folder, as one
     outside the home. `folders only` is what restricts.
+  - What a project brings runs only where a person said so (`FolderTrust`). Its
+    `answered` folders are those the node answered Claude Code's question for, its
+    repository's too, since Claude Code may mark that one.

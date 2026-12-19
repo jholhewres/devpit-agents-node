@@ -302,9 +302,18 @@ devpit-node folders only            # `folders auto` goes back; the list is kept
 ```
 
 Without `folders only`, `folders add` opens one more folder besides them, such as
-`/srv/app` or `/mnt/c/projects`. A project's own Claude Code settings and hooks load
-when a session opens in it, so use a list if you keep projects of people you do not
-trust in your home. The local page has the same choice.
+`/srv/app` or `/mnt/c/projects`. The local page has the same choice.
+
+A project can bring settings, hooks and MCP servers that run on your computer. They load
+in the folders you listed and in those you trust in Claude Code. In any other, the
+session opens without them and says so. To trust one:
+
+```
+devpit-node config set trusted-folders.add ~/code/app
+```
+
+To open a session in any other, the node answers Claude Code's trust question, so
+Claude Code, opened there by you later, no longer asks it.
 
 ### By hand
 

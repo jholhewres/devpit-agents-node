@@ -36,6 +36,7 @@ import {
 } from "../claude/project-account.ts";
 import { type CliServers, ownServers } from "../claude/servers.ts";
 import type { ToolRefresh } from "../claude/tool-refresh.ts";
+import { bringsServers, type FolderTrust, untrustedNotice } from "../claude/trust.ts";
 import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
@@ -282,6 +283,7 @@ const meta = z.object({
   level: permissionLevel.optional(),
   login: sessionLogin.optional(),
   account: z.object({ unheld: z.array(z.string()), alone: z.boolean() }).optional(),
+  untrusted: z.object({ tell: z.boolean(), noServers: z.boolean() }).optional(),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -295,6 +297,10 @@ type Live = {
   dispose?: () => Promise<void>;
   /** How it is held to the operator's account; nothing when it loads no project's settings. */
   account?: HeldAccount | undefined;
+  /** Nobody trusts its folder, so nothing of the project's is loaded. */
+  untrusted?: { tell: boolean; noServers: boolean } | undefined;
+  /** The trust menu shows, and it is the operator's to answer. */
+  trustLeft?: boolean;
   /** What its operator was last told of its project's settings. */
   accountTold?: string;
   start: SessionStart;
@@ -459,6 +465,8 @@ export type SessionsOptions = {
   sources?: { get(): Promise<SourceChoice> };
   /** The projects whose own account and address the operator accepted; without it, none. */
   projectAccounts?: Pick<ProjectAccounts, "has">;
+  /** Whose own settings and hooks run, beside the listed folders'; without it, no other's. */
+  trust?: Pick<FolderTrust, "has" | "given" | "answering">;
   /** Runs `claude --help` for the permission modes the CLI offers. */
   exec?: Exec;
   /** Where Claude Code keeps transcripts (its config dir's projects); paths outside it are ignored. */
@@ -992,6 +1000,7 @@ export class Sessions {
         ...(transcript ? { transcript } : {}),
         login: data.login,
         account: data.account,
+        untrusted: data.untrusted,
         // One started before levels ran at default.
         level: data.level ?? "default",
         ending: false,
@@ -1473,7 +1482,14 @@ export class Sessions {
             },
           ],
         });
-      const asked = (await this.options.sources?.get()) ?? "user";
+      const chosen = (await this.options.sources?.get()) ?? "user";
+      // A folder that opened by itself is nobody's word that what it brings may run.
+      if (
+        !this.options.node.allowList.chosen(folder) &&
+        !(await this.options.trust?.has(folder, login.env))
+      )
+        live.untrusted = { tell: chosen === "all", noServers: bringsServers(folder) };
+      const asked = live.untrusted ? "user" : chosen;
       // Only a folder whose own settings are loaded can change the account they run with.
       const held =
         asked === "all"
@@ -1534,6 +1550,7 @@ export class Sessions {
           {
             disableAllHooks: false,
             promptSuggestionEnabled: false,
+            ...(live.untrusted ? { enableAllProjectMcpServers: false } : {}),
             ...held?.pins,
             env: { ...held?.pins.env, ...NO_SUGGESTION, ...WITH_HOOKS },
             hooks,
@@ -1553,6 +1570,7 @@ export class Sessions {
           level,
           ...(live.login ? { login: live.login } : {}),
           ...(live.account ? { account: live.account } : {}),
+          ...(live.untrusted ? { untrusted: live.untrusted } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -1561,12 +1579,12 @@ export class Sessions {
         // Added to the CLI's own servers, never written into its config.
         "--mcp-config",
         prepared.configPath,
-        ...(own.strict ? ["--strict-mcp-config"] : []),
+        ...(own.strict || live.untrusted?.noServers ? ["--strict-mcp-config"] : []),
         // Added to the operator's own settings and hooks.
         "--settings",
         settingsPath,
         // The operator's settings (statusline, plugins, skills, hooks), and with `all`
-        // the folder's: where sessions may open is the operator's consent to run it as theirs.
+        // the folder's, when the operator listed or trusts it: that is their consent to run it.
         "--setting-sources",
         settingSources(sources),
         "--permission-mode",
@@ -1707,7 +1725,7 @@ export class Sessions {
     if (TRUST_PROMPT.test(screen) || menuOn(lines)) {
       s.menuAt = Date.now();
       s.awaited = undefined;
-      if (!trustKey(lines)) {
+      if (!trustKey(lines) || s.trustLeft) {
         s.menuSince ??= Date.now();
         // The cloud shows why the session does not start: the operator answers in the terminal.
         if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
@@ -2067,8 +2085,10 @@ export class Sessions {
 
   /** What to tell in a session of its project's settings, once each time they change. */
   private async ignoredOf(s: Live): Promise<string | undefined> {
-    if (!s.account) return;
-    const told = await accountNotice(folderOf(s), this.accountsFor(s), s.account);
+    if (!s.account && !s.untrusted?.tell) return;
+    const told = s.account
+      ? await accountNotice(folderOf(s), this.accountsFor(s), s.account)
+      : untrustedNotice(folderOf(s), s.untrusted?.noServers ?? false);
     if (told === s.accountTold) return;
     if (told) s.accountTold = told;
     else delete s.accountTold;
@@ -2723,6 +2743,7 @@ export class Sessions {
           ...(s.level ? { level: s.level } : {}),
           ...(s.login ? { login: s.login } : {}),
           ...(s.account ? { account: s.account } : {}),
+          ...(s.untrusted ? { untrusted: s.untrusted } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -3136,20 +3157,49 @@ export class Sessions {
     }
   }
 
-  /** Answers the CLI's trust menu: this computer opens this folder (ADR-0003). */
+  /**
+   * Answers the CLI's trust menu (ADR-0003): for a folder the operator listed or
+   * trusts, and for one where nothing of the project's is loaded, once it is written
+   * down that nobody said yes. Any other is theirs to answer.
+   */
   private async trustFolder(s: Live): Promise<void> {
     const screen = await this.options.tmux.screen(s.name);
     // Its menu starts on "No, exit": confirm only once the selection is on "Yes".
     const key = trustKey(screen);
     if (s.ending || !key) return;
     if (key === "Enter") {
+      s.trustLeft = !(await this.mayAnswer(s));
+      if (s.trustLeft || s.ending) return;
+      // It may have been answered meanwhile: an Enter now would be for what shows next.
+      if (trustKey(await this.options.tmux.screen(s.name)) !== "Enter") return;
       s.menuAt = Date.now();
-      this.log.info("answered the folder trust menu for an allowed folder", {
+      this.log.info("answered the folder trust menu", {
         sessionId: s.start.sessionId,
         folder: s.start.folder,
       });
     }
     await this.press(s, key);
+  }
+
+  private async mayAnswer(s: Live): Promise<boolean> {
+    const folder = folderOf(s);
+    const { node, trust } = this.options;
+    try {
+      if (node.allowList.chosen(folder) || (await trust?.given(folder))) return true;
+      if (!trust || !s.untrusted) return false;
+      const named = s.login && s.login.profile !== DEFAULT_PROFILE;
+      await trust.answering(
+        folder,
+        named ? { CLAUDE_CONFIG_DIR: s.login?.configDir } : (this.options.env ?? process.env),
+      );
+      return true;
+    } catch (error) {
+      this.log.warn("left the folder trust menu to the operator", {
+        sessionId: s.start.sessionId,
+        error: (error as Error).message,
+      });
+      return false;
+    }
   }
 
   /** Ends a session once; its CLI and all it started are gone when this settles. */

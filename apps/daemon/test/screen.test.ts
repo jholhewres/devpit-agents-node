@@ -197,9 +197,12 @@ describe("the local screen", () => {
     expect(taken).toMatchObject({ ok: true });
     expect(JSON.stringify(taken)).toContain("ANTHROPIC_AUTH_TOKEN (.claude/settings.json)");
     expect(JSON.stringify(taken)).not.toContain("SECRET");
+    expect(await set("trusted-folders.add", dir)).toMatchObject({ ok: false });
+    expect(await set("trusted-folders.add", work)).toMatchObject({ ok: true });
     const { settings } = await state();
     expect(settings).toMatchObject({
       folders: [work],
+      "trusted-folders": [work],
       "folders.automatic": false,
       "project-accounts": [work],
       "permissions.ceiling": "auto",

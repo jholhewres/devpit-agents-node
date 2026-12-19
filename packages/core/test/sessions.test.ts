@@ -28,6 +28,7 @@ import {
 } from "@devpit/node-core";
 import type { AssistantLevel, SessionAnswer, SessionStart } from "@devpit/protocol";
 import { ProjectAccounts } from "../src/claude/project-account.ts";
+import { FolderTrust } from "../src/claude/trust.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { SettingSources } from "../src/sessions/sources.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
@@ -105,6 +106,7 @@ beforeEach(async () => {
     permissions: new PermissionPolicy(paths.permissions),
     sources: new SettingSources(paths.sources),
     projectAccounts: new ProjectAccounts(paths.projectAccounts),
+    trust: new FolderTrust(paths.trustedFolders, root),
     assistantAnswers: {
       level: async () => answersLevel ?? (answersAllowed ? "reads" : "deny"),
     },
@@ -1769,6 +1771,49 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await node.allowList.setAutomatic(false);
     await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);
   }, 40_000);
+
+  test("abuse case: what a project brings runs in no folder that only opened by itself", async () => {
+    await node.allowList.remove(work);
+    await node.allowList.setAutomatic(true);
+    const trust = new FolderTrust(nodePaths(join(root, "node")).trustedFolders, root);
+    const opened = async (sessionId: string) => {
+      cloud.send(start({ sessionId }));
+      await cloud.waitFor(
+        "session.state",
+        (m) => m.sessionId === sessionId && m.state === "idle",
+        15_000,
+      );
+      const args = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+      return {
+        sources: args[args.indexOf("--setting-sources") + 1],
+        strict: args.includes("--strict-mcp-config"),
+      };
+    };
+    const said = () => Bun.file(join(root, "claude.said")).text();
+    sessionEnv.FAKE_TRUST = "2.1.353";
+    await Bun.write(join(work, ".mcp.json"), "{}");
+    expect(await opened("s1")).toEqual({ sources: "user", strict: true });
+    await eventually(async () => (await said()).includes("trusted-folders.add"), 10_000);
+    // As Claude Code marks it, once the node answered: nobody's word still.
+    await Bun.write(
+      join(root, ".claude.json"),
+      JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } } }),
+    );
+    expect(await trust.has(work, { HOME: root })).toBe(false);
+    expect(await opened("s2")).toEqual({ sources: "user", strict: true });
+    await trust.add(work);
+    expect(await opened("s3")).toEqual({ sources: "user,project,local", strict: false });
+  }, 60_000);
+
+  test("abuse case: the trust menu is left to the person when the node cannot write down its answer", async () => {
+    await node.allowList.remove(work);
+    await node.allowList.setAutomatic(true);
+    await Bun.write(nodePaths(join(root, "node")).trustedFolders, "{");
+    sessionEnv.FAKE_TRUST = "2.1.353";
+    cloud.send(start());
+    await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    expect(await screen("dp-s1")).toContain("Trust this");
+  }, 30_000);
 
   test("after a restart, a session whose folder left the allow-list is not taken back", async () => {
     cloud.send(start());

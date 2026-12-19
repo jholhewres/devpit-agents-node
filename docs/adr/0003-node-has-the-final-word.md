@@ -210,9 +210,24 @@ NanoBot's mission, which reads them with no session; a file that holds a secret 
 refused. The level and its ceiling, the approvals, and the folders
 above still hold.
 
-One part of it is more than reading. Claude Code loads a folder's own settings, hooks
-included, and the node answers its trust prompt: before, listing the folder was the
-consent to that. In automatic it covers every common folder, so a project somebody
-else wrote, cloned or downloaded there, runs its hooks when a session opens in it.
-Who does not want that keeps a list, or `devpit-node settings sources user`, which
-loads no folder's settings.
+**What a project brings does not run by itself.** Listing a folder was the consent to
+run its settings, hooks and MCP servers, and the node answered Claude Code's trust
+question with it. A folder that opens by itself has no such consent, so they load only
+where a person gave it, on this computer:
+- the folder is listed;
+- they trust it in Claude Code: the folder, or one above it in the same repository or,
+  with no repository, below the home. The home marked as trusted opens no project;
+- they said so to the node (`devpit-node config set trusted-folders.add`, or the local
+  page). The cloud cannot.
+
+Anywhere else the session opens all the same, with the person's own settings alone, and
+says so in one line. Where a `.mcp.json` is in reach it loads no MCP server but the
+node's: Claude Code 2.1.353 offers a project's servers even with
+`--setting-sources user`, and cannot leave out only those.
+
+**A side effect, accepted.** Claude Code asks its question there too (measured on
+2.1.353), so the node answers yes, and Claude Code marks the folder as trusted. The node
+writes down first that the answer was its own, and answers nothing when it cannot: that
+mark never counts for it, in the folder or inside it. But Claude Code, opened there later
+by the person, no longer asks, and runs what the project brings. The session's line says
+so. The mark is not taken back, as Claude Code writes that file at the same time.

@@ -88,12 +88,12 @@ const holdsSecret = (name: string, value = ""): boolean =>
     : name !== HELPER || /sk-|[\w-]{32}/.test(value);
 
 /** A settings file's text. Never a device or a pipe: the project may have put one there. */
-async function textOf(path: string): Promise<string | undefined> {
+export async function textOf(path: string, max = MAX_BYTES): Promise<string | undefined> {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined);
   if (!file) return undefined;
   try {
     const { size } = await file.stat().then((info) => (info.isFile() ? info : { size: Infinity }));
-    if (size > MAX_BYTES) return undefined;
+    if (size > max) return undefined;
     const { buffer, bytesRead } = await file.read(Buffer.alloc(size), 0, size, 0);
     // As Claude Code reads it.
     const wide = bytesRead > 1 && buffer[0] === 0xff && buffer[1] === 0xfe;
@@ -124,7 +124,7 @@ async function named(path: string): Promise<Map<string, string>> {
 }
 
 /** The folder of the repository `folder` is in, itself when in none, and for a worktree its main checkout. */
-async function repositoryOf(folder: string): Promise<{ root: string; main: string }> {
+export async function repositoryRoots(folder: string): Promise<{ root: string; main: string }> {
   for (let at = folder; ; at = dirname(at)) {
     const git = join(at, ".git");
     if (existsSync(git)) {
@@ -139,7 +139,7 @@ async function repositoryOf(folder: string): Promise<{ root: string; main: strin
 
 /** What the project of `folder` sets, the file that wins last. Its root's local file counts in every folder of it. */
 async function projectSettings(folder: string): Promise<Found[]> {
-  const { root, main } = await repositoryOf(folder);
+  const { root, main } = await repositoryRoots(folder);
   const files = [
     ...new Set([
       join(folder, ".claude", "settings.json"),

@@ -297,6 +297,12 @@ export class AllowList {
       : { ok: true, path: real };
   }
 
+  /** Whether a person listed the folder, or one it is in. */
+  chosen(path: string): boolean {
+    const real = tryCanonical(path);
+    return real !== undefined && this.folders.some((folder) => within(real, folder));
+  }
+
   /** The folder above which git looks for no repository of `folder`, which is allowed. */
   ceiling(folder: string): string {
     const home = this.open ? this.root() : undefined;

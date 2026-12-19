@@ -8,6 +8,7 @@ export * from "./claude/mentions.ts";
 export * from "./claude/nanobot.ts";
 export * from "./claude/profiles.ts";
 export * from "./claude/project-account.ts";
+export * from "./claude/trust.ts";
 export * from "./claude/prompts.ts";
 export * from "./claude/servers.ts";
 export * from "./claude/stream.ts";

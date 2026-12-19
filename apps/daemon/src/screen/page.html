@@ -314,6 +314,7 @@ const TEXTS = {
       "claude-profile": ["Claude Code folder", "Where the Claude Code your agents use keeps its login. Leave it empty for the usual folder. A change applies when the node starts again.", "/home/you/.claude-work"],
       "claude-profiles": ["Other Claude Code logins", "Other accounts your agents may use, each with a name you choose. devpit Agents sees the name and whether it is logged in, never the folder.", "work=/home/you/.claude-work", "No other login. Your agents use the folder above."],
       "setting-sources": ["Claude Code settings", "Which of its settings files Claude Code reads in a session.", { user: ["Only yours", "The files in your Claude Code folder."], all: ["Yours and the folder's", "Your files, and those of the folder the session opens in."] }],
+      "trusted-folders": ["Folders you trust", "A project can bring settings, hooks and MCP servers that run on this computer. In a folder you neither listed nor trusted in Claude Code, sessions open without them. Add it here to load them. It counts for the folders in it too.", "/home/you/project", "None added here."],
       "project-accounts": ["Projects with their own Claude account", "A project's files cannot change the account or the address Claude Code uses. Add a folder here if you want its own to be used. If they change, add it again.", "/home/you/project", "No project. Every session uses your account."],
       "mcp.cli-servers": ["Your Claude Code's MCP servers", "When on, your agents' MCP profiles may use the servers already set up in your Claude Code."],
       "mcp.origins": ["MCP servers on the web", "The addresses MCP profiles may reach from this computer.", "https://mcp.example.com", "No address yet."],
@@ -404,6 +405,7 @@ const TEXTS = {
       "claude-profile": ["Pasta do Claude Code", "Onde o Claude Code que os agentes usam guarda o login. Deixe vazio para a pasta de sempre. A mudança vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
       "claude-profiles": ["Outros logins do Claude Code", "Outras contas que os agentes podem usar, cada uma com um nome que você escolhe. O devpit Agents vê o nome e se há login, nunca a pasta.", "trabalho=/home/voce/.claude-trabalho", "Nenhum outro login. Os agentes usam a pasta acima."],
       "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração o Claude Code lê em uma sessão.", { user: ["Só as suas", "Os arquivos da sua pasta do Claude Code."], all: ["As suas e as da pasta", "Os seus arquivos e os da pasta em que a sessão abre."] }],
+      "trusted-folders": ["Pastas em que você confia", "Um projeto pode trazer configurações, hooks e servidores MCP que rodam neste computador. Em pasta que você não listou nem marcou como confiável no Claude Code, as sessões abrem sem eles. Adicione-a aqui para carregá-los. Vale também para as pastas dentro dela.", "/home/voce/projeto", "Nenhuma adicionada aqui."],
       "project-accounts": ["Projetos com conta própria do Claude", "Os arquivos de um projeto não trocam a conta nem o endereço que o Claude Code usa. Adicione a pasta aqui se quiser usar os dela. Se mudarem, adicione de novo.", "/home/voce/projeto", "Nenhum projeto. Toda sessão usa a sua conta."],
       "mcp.cli-servers": ["Servidores MCP do seu Claude Code", "Ligado, os perfis de MCP dos agentes podem usar os servidores que já estão no seu Claude Code."],
       "mcp.origins": ["Servidores MCP na web", "Os endereços que os perfis de MCP podem acessar deste computador.", "https://mcp.exemplo.com", "Nenhum endereço ainda."],
@@ -615,7 +617,7 @@ function computerCards(s) {
   ];
 }
 
-const LISTS = { folders: "add", "project-accounts": "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.commands": "remove", secrets: "show" };
+const LISTS = { folders: "add", "trusted-folders": "add", "project-accounts": "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.commands": "remove", secrets: "show" };
 const FLAGS = ["folders.automatic", "terminal-input", "auto-update", "mcp.cli-servers"];
 const LEVELS = ["read-only", "ask", "default", "auto", "full"];
 /** One setting: its words, its control and why its last change was refused. */
@@ -663,7 +665,7 @@ function settingsCards({ settings }) {
     h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers")),
     h("section", { class: "card" }, rows("terminal-input", "auto-update")),
     fold("advanced", T.advanced, T.advancedLead,
-      group(T.claude, "claude-profile", "claude-profiles", "setting-sources", "project-accounts"),
+      group(T.claude, "claude-profile", "claude-profiles", "setting-sources", "trusted-folders", "project-accounts"),
       group(T.mcp, "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets"),
       group(T.limits, "limits.sessions", "limits.turns", "limits.extractions")),
   ];
