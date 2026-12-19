@@ -269,9 +269,22 @@ const told = (path: string) =>
     ? readFileSync(path, "utf8").replace(/\r?\n$/, "")
     : "";
 
+/** Whether a folder holds a repository's own files, as git tells one. */
+const isRepository = (git: string) =>
+  /^(?:ref: refs\/.+|[0-9a-f]{40,64})$/.test(told(join(git, "HEAD"))) &&
+  ["objects", "refs"].every((name) => kindOf(join(git, name)) === "folder") &&
+  kindOf(join(git, "commondir")) === undefined;
+
+/** Where the config of a submodule's repository says its files are, when it says so once and plainly. */
+function filesOf(git: string): string | undefined {
+  const said = [...told(join(git, "config")).matchAll(/^\s*worktree\s*=\s*(.*?)\s*$/gim)];
+  const path = said.length === 1 ? said[0]?.[1] : undefined;
+  return path && !/["\\;#]/.test(path) ? tryCanonical(resolve(git, path)) : undefined;
+}
+
 /**
  * The top of the repository git would find from `cwd`, when it is one a `.git`
- * makes inside `folder`, or a worktree there. In one that starts above it, git shows files
+ * makes inside `folder`, or a worktree or a submodule there. In one that starts above it, git shows files
  * of the rest; and git takes any folder that looks like one for a repository,
  * with the programs its `config` names, which a clone can bring. A `.git` that
  * git would pass over, or that leads to another repository, is none.
@@ -282,16 +295,13 @@ function repositoryInside(cwd: string, folder: string): string | undefined {
     for (; at !== undefined && within(at, folder); at = dirname(at)) {
       const git = join(at, ".git");
       const kind = kindOf(git);
-      if (kind === "folder")
-        return /^(?:ref: refs\/.+|[0-9a-f]{40,64})$/.test(told(join(git, "HEAD"))) &&
-          ["objects", "refs"].every((name) => kindOf(join(git, name)) === "folder") &&
-          kindOf(join(git, "commondir")) === undefined
-          ? at
-          : undefined;
+      if (kind === "folder") return isRepository(git) ? at : undefined;
       if (kind) {
         // A worktree's is in its repository's `worktrees`, and names the `.git` it is of.
         const led = /^gitdir: (.+)$/.exec(told(git))?.[1];
         const own = led && tryCanonical(resolve(at, led));
+        // A submodule's is in the repository it is of, and its config names this folder.
+        if (own && isRepository(own)) return filesOf(own) === at ? at : undefined;
         const common = own && /^(.+)\/worktrees\/[^/]+$/.exec(own)?.[1];
         const says = (name: string) =>
           own && told(join(own, name)) && tryCanonical(resolve(own, told(join(own, name))));

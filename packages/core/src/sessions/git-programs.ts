@@ -88,7 +88,7 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
     if (!ran.success || ran.stdout.length >= MAX_OUTPUT) throw new Error("git did not tell");
     return ran.stdout.toString();
   };
-  const runs = (at: string, submodule: boolean): boolean => {
+  const runs = (at: string): boolean => {
     if (left-- <= 0) return true;
     const told = git(at, "config", "--show-scope", "-z", "--list").split("\0");
     for (let i = 0; i + 1 < told.length; i += 2) {
@@ -96,8 +96,8 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
       const entry = told[i + 1] ?? "";
       const cut = entry.indexOf("\n");
       const key = cut < 0 ? entry : entry.slice(0, cut);
-      // Git writes there where a submodule's files are.
-      if (submodule && key === "core.worktree") continue;
+      // Git writes there where a submodule's files are: that they are here is asked of it below.
+      if (key === "core.worktree") continue;
       if (!inert(key, cut < 0 ? undefined : entry.slice(cut + 1))) return true;
     }
     const hook = ["--git-path", "hooks/post-index-change"];
@@ -114,10 +114,10 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
       .split("\0")
       .filter((entry) => entry.startsWith("160000 "))
       .map((entry) => join(at, entry.slice(entry.indexOf("\t") + 1)))
-      .some((sub) => lstatSync(join(sub, ".git"), { throwIfNoEntry: false }) && runs(sub, true));
+      .some((sub) => lstatSync(join(sub, ".git"), { throwIfNoEntry: false }) && runs(sub));
   };
   try {
-    return runs(root, false);
+    return runs(root);
   } catch {
     return true;
   }

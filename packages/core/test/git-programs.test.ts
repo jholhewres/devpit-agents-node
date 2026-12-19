@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { guard } from "../src/sessions/guard.ts";
 import { tempHome } from "./helpers.ts";
@@ -122,6 +122,43 @@ describe("a git that reads, in a repository that may name a program", () => {
       await rm(hook);
       expect(asks(["git status"])).toEqual([undefined]);
     }
+  });
+
+  test("a submodule opened by itself, or a worktree of one, is not asked about while it is its own", async () => {
+    const other = join(root, "other");
+    await repository(other);
+    git(folder, "submodule", "add", "-q", other, "sub");
+    const sub = join(folder, "sub");
+    const tree = join(root, "tree");
+    git(sub, "worktree", "add", "-q", tree);
+    const asked = (at: string) =>
+      READS.map(
+        (command) =>
+          guard({ level: "read-only", folder: at, tool: "Bash", toolInput: { command }, cwd: at })
+            ?.decision,
+      );
+    const none = READS.map(() => undefined);
+    const all = READS.map(() => "ask" as const);
+    expect(asked(sub)).toEqual(none);
+    expect(asked(tree)).toEqual(none);
+
+    const config = (value: string) =>
+      git(root, "config", "-f", join(folder, ".git/modules/sub/config"), "core.worktree", value);
+    // Somewhere else, by its path or by a link in the submodule that leads there.
+    config(other);
+    expect(asked(sub)).toEqual(all);
+    await symlink(other, join(sub, "out"));
+    config(join(sub, "out"));
+    expect(asked(sub)).toEqual(all);
+    // Another submodule's `.git`, put in a folder it does not name.
+    config("../../../sub");
+    expect(asked(sub)).toEqual(none);
+    const planted = join(root, "planted");
+    await put(join(planted, ".git"), `gitdir: ${join(folder, ".git/modules/sub")}\n`);
+    expect(asked(planted)).toEqual(all);
+    git(sub, "config", "diff.external", "./run");
+    expect(asked(sub)).toEqual(all);
+    expect(asked(tree)).toEqual(all);
   });
 
   test("abuse case: a submodule's own config counts, and an ordinary one asks nothing", async () => {
