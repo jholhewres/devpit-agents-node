@@ -180,6 +180,12 @@ A session's state reaches the web as it changes:
 - **Your own Claude Code login.** The node only asks `claude auth status`
   whether you are logged in. It never reads, copies or uploads your
   credentials.
+- **A project does not pick your account.** What a project's own Claude Code
+  settings say of a key, an address, a provider or a proxy has no effect unless
+  you accept it here, and the session names what was ignored. One limit: the node
+  does not copy a token or a key you set yourself, so one a project writes while
+  a session is open may be used, at your address, and the session says so at the
+  next message.
 - **Local secrets stay local.** Tokens and secrets are files only you can read
   (0600), and never leave the computer. Passwords in a prompt or
   in a session's activity are hidden on the node; the live terminal shows the
