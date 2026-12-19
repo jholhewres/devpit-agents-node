@@ -1,9 +1,13 @@
-import { dlopen, ptr } from "bun:ffi";
+import type { Pointer } from "bun:ffi";
+
+/** Loaded at the first call: a hook, which starts at every tool call, makes none. */
+const ffi = () => require("bun:ffi") as typeof import("bun:ffi");
+const ptr = (view: NodeJS.TypedArray, offset?: number): Pointer => ffi().ptr(view, offset);
 
 /** The few calls of Windows' kernel32 the node makes; the library is opened at the first one. */
 let opened: ReturnType<typeof open> | undefined;
 const open = () =>
-  dlopen("kernel32.dll", {
+  ffi().dlopen("kernel32.dll", {
     CreateToolhelp32Snapshot: { args: ["u32", "u32"], returns: "u64" },
     Process32FirstW: { args: ["u64", "ptr"], returns: "i32" },
     Process32NextW: { args: ["u64", "ptr"], returns: "i32" },
