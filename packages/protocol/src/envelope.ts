@@ -77,11 +77,19 @@ export function typedText(max: number) {
     .refine((s) => !TERMINAL_UNSAFE.test(s), { message: "control character" });
 }
 
+/**
+ * `C:/Users/ana/work`: a Windows path as it travels, in one form only. Its names
+ * hold no `\`, no stream (`a:b`) and no end in a dot or a space, which Windows drops.
+ */
+const WINDOWS_PATH = /^[A-Z]:(?:\/[^/\\:*?"<>|\0]*[^/\\:*?"<>|\0. ])+$/;
+
 /** An absolute path with no empty, `.` or `..` segment and no NUL. */
 export const absolutePath = z
   .string()
   .max(4096)
-  .regex(/^(?:\/[^/\0]+)+$/)
+  .refine((p) => /^(?:\/[^/\0]+)+$/.test(p) || WINDOWS_PATH.test(p), {
+    message: "not a plain absolute path",
+  })
   .refine((p) => p.split("/").every((part) => part !== "." && part !== ".."), {
     message: "dot segment",
   })

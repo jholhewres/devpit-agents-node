@@ -23,6 +23,12 @@ change breaks both builds together.
 - `hello` carries `protocol` (`major.minor`); the cloud answers
   `refused: outdated` when the node is too old, and stays compatible with the
   previous minor version (`isCompatible`).
+- A path is absolute, with `/` between its names and none at its end:
+  `/home/ana/work`, or on Windows `C:/Users/ana/work`, with the drive's letter
+  in upper case. `\`, `.` and `..` segments, a name with a `:` or that ends in a
+  dot or a space, `//server/share`, `//?/` and the drive alone are refused
+  (`absolutePath`). So one rule compares them: a folder holds what begins with it
+  and a `/`. A node on Windows sends its paths this way and takes no other.
 
 ## Messages (v1)
 
