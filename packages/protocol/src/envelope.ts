@@ -78,18 +78,15 @@ export function typedText(max: number) {
 }
 
 /**
- * `C:/Users/ana/work`: a Windows path as it travels, in one form only. Its names
- * hold no `\`, no stream (`a:b`) and no end in a dot or a space, which Windows drops.
+ * An absolute path with no empty, `.` or `..` segment and no NUL. A Windows one
+ * travels in one form only, `C:/Users/ana/work`: its names hold no `\`, no
+ * stream (`a:b`) and no end in a dot or a space, which Windows drops.
  */
-const WINDOWS_PATH = /^[A-Z]:(?:\/[^/\\:*?"<>|\0]*[^/\\:*?"<>|\0. ])+$/;
-
-/** An absolute path with no empty, `.` or `..` segment and no NUL. */
 export const absolutePath = z
   .string()
   .max(4096)
-  .refine((p) => /^(?:\/[^/\0]+)+$/.test(p) || WINDOWS_PATH.test(p), {
-    message: "not a plain absolute path",
-  })
+  // One expression, so that the tools' JSON schema tells it too.
+  .regex(/^(?:(?:\/[^/\0]+)+|[A-Z]:(?:\/[^/\\:*?"<>|\0]*[^/\\:*?"<>|\0. ])+)$/)
   .refine((p) => p.split("/").every((part) => part !== "." && part !== ".."), {
     message: "dot segment",
   })

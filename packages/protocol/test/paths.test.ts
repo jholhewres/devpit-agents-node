@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { absolutePath } from "@devpit/protocol";
+import { absolutePath, nodeOs } from "@devpit/protocol";
+import { z } from "zod";
 
 const taken = (path: string) => absolutePath.safeParse(path).success;
 
@@ -37,4 +38,13 @@ test("abuse case: no other form of a Windows path is taken", () => {
 test("a path of Linux or macOS is taken as before, whatever its names hold", () => {
   for (const good of ["/home/ana/work", "/a/b:c", "/a/b\\c", "/a/b.", "/C:/a"])
     expect(taken(good), good).toBe(true);
+});
+
+test("a node may say it runs on Windows, and a tool's schema still tells what a path is", () => {
+  expect(["linux", "darwin", "windows"].every((os) => nodeOs.safeParse(os).success)).toBe(true);
+  expect(nodeOs.safeParse("win32").success).toBe(false);
+  const { pattern } = z.toJSONSchema(absolutePath) as { pattern?: string };
+  const told = new RegExp(pattern ?? "");
+  expect(["/home/ana", "C:/Users/ana"].every((path) => told.test(path))).toBe(true);
+  expect(["work", "C:\\Users"].some((path) => told.test(path))).toBe(false);
 });
