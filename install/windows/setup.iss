@@ -236,12 +236,23 @@ end;
 { Starts the node; what it says when it cannot is left in a file, as it has no window. }
 procedure StartNode;
 var
-  Code, I: Integer;
-  Report, Why: String;
+  Code, I, Left: Integer;
+  Binary, Report, Why: String;
   Lines: TArrayOfString;
+  Ran: Boolean;
 begin
   Report := ExpandConstant('{tmp}\why.txt');
-  if not Exec(ExpandConstant('{app}\versions\{#Version}\devpit-node.exe'), 'service install --report "' + Report + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  Binary := ExpandConstant('{app}\versions\{#Version}\devpit-node.exe');
+  { An antivirus may hold what was just put there: tried again while it does not run, or cannot be put in use. }
+  for Left := 5 downto 0 do
+  begin
+    Ran := Exec(Binary, 'service install --report "' + Report + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if (Ran and FileExists(ExpandConstant('{app}\current\devpit-node.exe'))) or (Left = 0) then
+      Break;
+    Log('The node was not put in use: ' + IntToStr(Code));
+    Sleep(2000);
+  end;
+  if not Ran then
     Why := SysErrorMessage(Code)
   else if Code = 0 then
     Started := True

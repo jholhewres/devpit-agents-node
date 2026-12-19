@@ -78,6 +78,7 @@ export async function use(layout: Layout, version: string): Promise<void> {
         await Bun.sleep(100);
         continue;
       }
+      await unlink(link).catch(() => {});
       // Without the link nothing would start at the next logon.
       if (before !== undefined) await symlink(before, layout.current, "junction");
       throw error;

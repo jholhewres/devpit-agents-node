@@ -101,11 +101,19 @@ async function resolveSafely(
 
 /** What other accounts may do to a file of Windows; undefined when there is none. */
 async function othersAt(path: string): Promise<Others | undefined> {
-  const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-    return undefined;
-  });
-  return found ? othersMay(path) : undefined;
+  const there = () =>
+    lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+  if (!(await there())) return undefined;
+  try {
+    return othersMay(path);
+  } catch (error) {
+    // Gone since: Claude Code, at work, writes and renames files of its own beside it.
+    if (!(await there())) return undefined;
+    throw error;
+  }
 }
 
 /**

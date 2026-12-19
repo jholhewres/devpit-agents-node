@@ -124,6 +124,21 @@ describe.if(enabled)("the installer's windows", () => {
     }
   }, 240_000);
 
+  test("what keeps the node from being put in use for a moment is waited for", async () => {
+    await clean();
+    const held = join(app, "current");
+    await mkdir(held, { recursive: true });
+    await writeFile(join(held, "held.txt"), "x");
+    const log = join(dir, "setup.log");
+    const installing = run(setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", `/LOG=${log}`);
+    const tried = async () =>
+      (await readFile(log, "utf8").catch(() => "")).includes("The node was not put in use");
+    await eventually(tried, 60_000).finally(() => rm(held, { recursive: true, force: true }));
+    expect((await installing).code).toBe(0);
+    expect(await readFile(log, "utf8")).not.toContain("The node did not start");
+    expect((await run(join(held, "devpit-node.exe"), "service", "status")).out).toContain("active");
+  }, 180_000);
+
   test("the program opened by its icon says what to open, and stays to be read", async () => {
     const loose = join(dir, "devpit-node-windows-x64.exe");
     const said = join(dir, "said.txt");
