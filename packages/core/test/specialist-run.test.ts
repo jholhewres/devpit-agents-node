@@ -14,7 +14,7 @@ import { minisigned, Sandboxes } from "@devpit/node-core";
 import { programs } from "../src/specialists/attack.ts";
 import { copyProject } from "../src/specialists/project.ts";
 import { fakeBin } from "./fake-bin.ts";
-import { until } from "./fake-cloud.ts";
+import { eventually, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 import { specialistBench } from "./specialist-bench.ts";
 import { fakeRelease, pentest, signedList, treeOfFiles } from "./specialist-kit.ts";
@@ -122,6 +122,22 @@ describe("installing", () => {
     const done = await bench.install(pkg(), [], { approval });
     expect(done).toMatchObject({ status: "error", error: { code: "approval_invalid" } });
     expect(release.asked).toEqual([]);
+  });
+
+  test("a node that stops meanwhile goes no further with it", async () => {
+    const sums = release.files["checksums.txt"];
+    const stopped = Promise.withResolvers<void>();
+    Object.defineProperty(release.files, "checksums.txt", {
+      get: () => {
+        bench.specialists.stopAll().then(stopped.resolve);
+        return sums;
+      },
+    });
+    void bench.install(pkg(), ["node-22"]).catch(() => {});
+    await stopped.promise;
+    await (bench.specialists as unknown as { installing: Promise<void> }).installing;
+    expect(await read("docker.log")).not.toContain("pull");
+    expect(await readdir(join(bench.paths.specialists, "packages")).catch(() => [])).toEqual([]);
   });
 
   test("downloads no environment the click did not name", async () => {
@@ -488,6 +504,24 @@ describe("running", () => {
     await rm(at("ps-off"));
     await bench.specialists.clean();
     expect(await readdir(bench.runDir)).toEqual([]);
+  }, 30_000);
+
+  test("of a revoked computer the copy still goes once Docker answers", async () => {
+    await writeFile(at("ps-off"), "");
+    const its = bench.specialists as unknown as {
+      options: { clock: import("@devpit/node-core").Clock };
+    };
+    const { clock } = its.options;
+    const again: (() => void)[] = [];
+    const after = clock.after.bind(clock);
+    clock.after = (ms, run) =>
+      ms === 5 * 60_000 ? (again.push(run), after(ms, () => {})) : after(ms, run);
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+    await bench.specialists.stopAll({ clean: true });
+    await rm(at("ps-off"));
+    expect(await readdir(bench.runDir)).toHaveLength(1);
+    for (const run of again) run();
+    await eventually(async () => (await readdir(bench.runDir)).length === 0);
   }, 30_000);
 
   test("a Docker that does not delete is not asked again and again", async () => {

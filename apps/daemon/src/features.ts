@@ -531,8 +531,13 @@ export async function features(
     stopServers();
     return terminals.closeAll();
   };
-  const stopRuns = () =>
-    Promise.all([summaries.stopAll(), turns.stopAll(), nanobots.stopAll(), specialists?.stopAll()]);
+  const stopRuns = (clean = false) =>
+    Promise.all([
+      summaries.stopAll(),
+      turns.stopAll(),
+      nanobots.stopAll(),
+      specialists?.stopAll({ clean }),
+    ]);
   return {
     stop: async () => {
       await quiet();
@@ -544,7 +549,7 @@ export async function features(
     revoke: async () => {
       // First: what runs reaches the cloud's connections through it.
       mcp.stop();
-      await Promise.all([quiet(), stopRuns(), sessions.endAll()]);
+      await Promise.all([quiet(), stopRuns(true), sessions.endAll()]);
     },
   };
 }

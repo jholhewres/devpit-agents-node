@@ -153,6 +153,8 @@ export class Specialists {
   private looking: Promise<unknown> = Promise.resolve();
   private readonly looks = new Map<string, ReturnType<typeof partsOf>>();
   private closed = false;
+  /** The next node cleans what is left: this one is going. */
+  private leaving = false;
   private again: Alarm | undefined;
 
   constructor(private readonly options: SpecialistsOptions) {
@@ -214,7 +216,7 @@ export class Specialists {
   private cleanLater(): void {
     this.again ??= this.options.clock.after(AGAIN_MS, () => {
       this.again = undefined;
-      if (!this.closed) void this.clean().catch(() => {});
+      if (!this.leaving) void this.clean().catch(() => {});
     });
   }
 
@@ -260,7 +262,11 @@ export class Specialists {
         status: error ? "error" : "ok",
         ...(error ? { error } : {}),
       });
+    const going = () => {
+      if (this.closed) throw new SpecialistRefused("stopped", "The node stopped.");
+    };
     try {
+      going();
       const { grant } = order.approval;
       const wanted = grant.kind === "specialist.install" ? grant.runtimes : [];
       if (wanted.length) {
@@ -273,8 +279,15 @@ export class Specialists {
         return found;
       });
       await admission.install(order);
-      for (const tool of install) await devflow.install(tool);
-      for (const image of images) await sandboxes.pull(image);
+      for (const tool of install) {
+        going();
+        await devflow.install(tool);
+      }
+      for (const image of images) {
+        going();
+        await sandboxes.pull(image);
+      }
+      going();
       await store.add(order.package);
       this.log.info("installed a specialist", { specialist: id, version });
       answer();
@@ -595,9 +608,13 @@ export class Specialists {
     else this.options.supervisor.leave("turn", `specialist ${runId}`);
   }
 
-  /** Ends every run, as the node closes. */
-  async stopAll(): Promise<void> {
+  /**
+   * Ends every run, and goes no further with an install. With `clean`, what
+   * Docker could not be asked to end is still seen to: the node stays.
+   */
+  async stopAll({ clean = false } = {}): Promise<void> {
     this.closed = true;
+    this.leaving = !clean;
     await Promise.all([...this.runs.keys()].map((runId) => this.stop(runId, "closing")));
     while (this.runs.size) await Bun.sleep(20);
   }

@@ -34,7 +34,9 @@ import { fakeClaudeE2e } from "./fake-claude-e2e.ts";
 const tmuxBin = Bun.which("tmux");
 const src = new URL("../src/main.ts", import.meta.url).pathname;
 const core = new URL("../../../packages/core/src/index.ts", import.meta.url).pathname;
-const IMAGE = `node@sha256:${"ab".repeat(32)}`;
+/** Set to an image by its digest that this computer has, the attack's container is a real one. */
+const realImage = process.env.DEVPIT_TEST_REAL_IMAGE;
+const IMAGE = realImage ?? `node@sha256:${"ab".repeat(32)}`;
 
 let home: Awaited<ReturnType<typeof tempHome>>;
 let dir: string;
@@ -75,7 +77,8 @@ beforeEach(async () => {
   paths = nodePaths(join(dir, "node"));
   const bin = join(dir, "bin");
   await fakeClaudeE2e(bin);
-  await fakeBin(bin, "docker", '[ "$1" = context ] && echo unix:///var/run/docker.sock; exit 0');
+  if (!realImage)
+    await fakeBin(bin, "docker", '[ "$1" = context ] && echo unix:///var/run/docker.sock; exit 0');
   work = join(dir, "shop");
   await sampleProject(work);
   const projects = join(dir, "home", ".claude", "projects", "shop");
@@ -93,6 +96,8 @@ beforeEach(async () => {
     devflow,
     "devflow",
     'shift 2; [ "$1" = doctor ] && { echo "ok  the attack is ready here: yes"; exit 0; }\n' +
+      '/usr/bin/mkdir -p "$XDG_CACHE_HOME/tree"; echo copied > "$XDG_CACHE_HOME/tree/code.js"\n' +
+      `docker run --rm --network none --name "devflow-exploit-$$-1" ${IMAGE} sleep 300 >/dev/null 2>&1 &\n` +
       "/usr/bin/sleep 700",
   );
   const sum = new Bun.CryptoHasher("sha256").update(await Bun.file(binary).bytes()).digest("hex");
@@ -235,6 +240,15 @@ const keptOpenable = () =>
       ).includes("0f9a7c1e-talk"),
     10_000,
   );
+/** What an attack keeps of the project, while it runs. */
+const copies = () => Array.from(new Bun.Glob("**/code.js").scanSync(paths.run));
+const containers = () =>
+  realImage
+    ? Bun.spawnSync(["docker", "ps", "-aq", "--filter", "name=devflow-exploit-"])
+        .stdout.toString()
+        .trim()
+    : "";
+
 describe.if(tmuxBin !== null && process.platform === "linux")("a computer", () => {
   test("revoked ends all its work, takes no other, and stays so until it is paired again", async () => {
     await everything();
@@ -325,6 +339,22 @@ describe.if(tmuxBin !== null && process.platform === "linux")("a computer", () =
     cloud.dropAll();
     await refused("outdated");
     await goesOn();
+  }, 120_000);
+
+  test("whose node was killed in the middle of an attack keeps no copy of the project", async () => {
+    start();
+    await cloud.waitFor("settings.state", () => true, 30_000);
+    const approval = runGrant(signer, work, { runId: "r1" });
+    cloud.send({ v: 1, type: "specialist.start", runId: "r1", approval, scope: { kind: "free" } });
+    await until(() => headless() === 1 && copies().length === 1, 30_000);
+    if (realImage) await until(() => containers() !== "", 30_000);
+    node?.kill("SIGKILL");
+    await node?.exited;
+    expect(copies()).toHaveLength(1);
+    start();
+    await until(() => headless() === 0 && copies().length === 0, 40_000, 100);
+    expect(readdirSync(join(paths.run, "specialists"))).toEqual([]);
+    expect(containers()).toBe("");
   }, 120_000);
 
   for (const reason of ["invalid_token", "replaced"] as const)
