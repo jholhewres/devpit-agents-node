@@ -25,6 +25,8 @@ export type ProcessIdentity = {
   category: ToolCategory;
   accountId: string;
   agentId?: string;
+  /** Whom it works for, on a team's computer: another person's work is not its own. */
+  personId?: string;
   sessionId?: string;
   taskId?: string;
   turnId?: string;

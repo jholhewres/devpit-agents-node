@@ -273,6 +273,59 @@ describe.if(usable)("the work of a team's person", () => {
     expect(meta.login.apart).toBe(true);
   }, 40_000);
 
+  test("an agent's turn for one person reads no session of another's, nor of the owner's", async () => {
+    cloud.send(session("s1", "bia"));
+    cloud.send(session("s2"));
+    await Promise.all([idle("s1"), idle("s2")]);
+    const asks = async (tool: string, sessionId: string, personId?: string) => {
+      const token = mcp.grant({
+        category: "technical",
+        accountId: "acc1",
+        agentId: "tech1",
+        turnId: "t1",
+        ...(personId ? { personId } : {}),
+      });
+      const said = await fetch(mcp.url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: tool, arguments: { sessionId } },
+        }),
+      });
+      return said.text();
+    };
+    for (const tool of ["session_screen", "session_transcript"]) {
+      for (const [id, who] of [
+        ["s1", "ana"],
+        ["s1", undefined],
+        ["s2", "bia"],
+      ] as const)
+        expect(await asks(tool, id, who)).toContain("No session of yours");
+      expect(await asks(tool, "s1", "bia")).not.toContain("No session of yours");
+      expect(await asks(tool, "s2")).not.toContain("No session of yours");
+    }
+  }, 40_000);
+
+  test("a person's MCP server is shown where it starts", async () => {
+    await new McpCommands(paths.mcpCommands).allow({ argv: ["/usr/bin/true"], env: {} });
+    const mcpOf = {
+      servers: [{ name: "x", transport: "stdio", command: "/usr/bin/true", args: [], env: {} }],
+      loadCliServers: false,
+    } as unknown as TurnStart["mcp"];
+    cloud.send({ ...turn("t1", "ana"), mcp: mcpOf });
+    expect(await done("t1")).toMatchObject({ status: "ok" });
+    const start = /\/\S*\.stdio-start\/[0-9a-f]+/.exec(await read("turn", "log.mcp.json"))?.[0];
+    expect(start).toBeDefined();
+    expect(await read("bwrap.calls")).toContain(`--ro-bind ${start?.replace(/".*/, "")} `);
+  }, 30_000);
+
   test("a secret of the owner's is given to no person's process", async () => {
     const server = { name: "x", transport: "stdio" as const, command: "srv", args: [] };
     const mcp = {

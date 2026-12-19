@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readlinkSync } from "node:fs";
-import { chmod, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { canonical, tryCanonical, within } from "../canonical.ts";
@@ -86,17 +86,23 @@ async function holds(config: string, id: string): Promise<boolean> {
   return false;
 }
 
-/** Deletes a person's folder, also the parts they closed to their own account; follows no link. */
+/**
+ * Deletes a person's folder, also the parts they closed to their own account, and
+ * those nested past any path's length: the system's programs go folder by folder.
+ * Neither follows a link in it.
+ */
 async function remove(dir: string): Promise<void> {
-  await rm(dir, { recursive: true, force: true }).catch(async () => {
-    const open = async (path: string): Promise<void> => {
-      await chmod(path, 0o700);
-      for (const entry of await readdir(path, { withFileTypes: true }))
-        if (entry.isDirectory()) await open(join(path, entry.name));
-    };
-    await open(dir);
-    await rm(dir, { recursive: true, force: true });
-  });
+  if (
+    await rm(dir, { recursive: true, force: true }).then(
+      () => true,
+      () => false,
+    )
+  )
+    return;
+  const options = { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, timeoutMs: 5 * 60_000 };
+  await defaultExec(["chmod", "-R", "u+rwx", "--", dir], options);
+  const { code } = await defaultExec(["rm", "-rf", "--", dir], options);
+  if (code !== 0) throw new Error("a person's folder could not be deleted whole");
 }
 const isWsl = () => /microsoft/i.test(release());
 
@@ -111,6 +117,8 @@ export class People {
   private problem: NotApart | undefined = { code: "off", message: "Not looked at yet." };
   /** Who is being deleted: nothing starts for them meanwhile. */
   private readonly leaving = new Map<string, Promise<void>>();
+  /** Its bubblewrap takes `--disable-userns`. */
+  private closed = true;
   private git: Record<string, string> = {};
 
   constructor(private readonly options: PeopleOptions) {
@@ -203,6 +211,12 @@ export class People {
         code: "unsupported_system",
         message: `${shown} is inside a folder that every program here may read, so it cannot be kept from a team.`,
       };
+    const help = await this.run([this.bwrap() ?? "bwrap", "--help"], {
+      env: this.env,
+      timeoutMs: 5000,
+    }).catch(() => undefined);
+    // An older one, as in Ubuntu 22.04, has no such option and would not start with it.
+    this.closed = !help || help.code !== 0 || help.stdout.includes("--disable-userns");
     const first = await this.workOf(`probe-${randomBytes(8).toString("hex")}`);
     const second = await this.workOf(`probe-${randomBytes(8).toString("hex")}`);
     try {
@@ -304,6 +318,11 @@ export class People {
     }
   }
 
+  /** Where all of a person's is kept. */
+  folderOf(personId: string): string {
+    return join(this.options.dir, "each", nameOf(personId));
+  }
+
   /** What runs for a person, or why nothing may. */
   async of(personId: string, profiles?: string[]): Promise<PersonWork> {
     if (this.problem)
@@ -394,6 +413,7 @@ export class People {
       ],
       tmp: place.tmp,
       hidden: this.hidden(),
+      closed: this.closed,
     };
     const exposed = this.exposed();
     if (exposed) throw new PeopleError("people_not_apart", exposed.message);
@@ -475,6 +495,9 @@ export class People {
   private async sweep(): Promise<void> {
     const each = join(this.options.dir, "each");
     for (const name of await readdir(each).catch(() => []))
-      if (name.startsWith(LEFT)) await remove(join(each, name)).catch(() => {});
+      if (name.startsWith(LEFT))
+        await remove(join(each, name)).catch((error: Error) =>
+          this.log.error("what a person who left had is still here", { error: error.message }),
+        );
   }
 }

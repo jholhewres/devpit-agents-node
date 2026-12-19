@@ -5,6 +5,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readlinkSync,
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -22,6 +23,8 @@ export type View = {
   tmp: string;
   /** Paths that nothing shown may hold: the node's home and the operator's. */
   hidden: string[];
+  /** This bubblewrap can keep another view from being made inside (0.8.0). */
+  closed: boolean;
 };
 
 /** A folder cannot be shown without showing what must stay hidden. */
@@ -55,7 +58,9 @@ export function whichFolder(path: string): Which {
 }
 
 /** Where the system's programs are: the same for every account, and not the operator's. */
-export const SYSTEM = ["/usr", "/etc", "/opt", "/nix/store", "/home/linuxbrew/.linuxbrew"];
+export const SYSTEM = ["/usr", "/etc", "/nix/store", "/home/linuxbrew/.linuxbrew"];
+/** Where programs are put beside the files of services, which are not shown. */
+const OPTIONAL = "/opt";
 /** Links into /usr on most systems, folders of their own on others. */
 const ROOTS = ["/bin", "/sbin", "/lib", "/lib64", "/lib32"];
 
@@ -72,8 +77,22 @@ export function toolFolders(path: string): string[] {
     const lib = join(dirname(real), "lib");
     if (real.endsWith("/bin") && existsSync(join(lib, "node_modules"))) found.add(lib);
   }
+  // What the system's own programs lead to there, and nothing else of it.
+  for (const name of listed("/usr/local/bin")) {
+    const real = tryCanonical(join("/usr/local/bin", name));
+    const top = real && within(real, OPTIONAL) ? real.split("/")[2] : undefined;
+    if (top) found.add(join(OPTIONAL, top));
+  }
   return [...found];
 }
+
+const listed = (dir: string) => {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
 
 /**
  * The command that runs what follows it in a view of its own: files, processes
@@ -98,7 +117,7 @@ export function bubblewrap(bin: string, view: View): string[] {
     "--unshare-uts",
     "--unshare-cgroup-try",
     // Another view made inside could not show more, but the kernel has more to get wrong.
-    "--disable-userns",
+    ...(view.closed ? ["--disable-userns"] : []),
     "--cap-drop",
     "ALL",
     "--die-with-parent",

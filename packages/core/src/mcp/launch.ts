@@ -95,6 +95,8 @@ export type PreparedMcp = {
   settingsPath?: string;
   strict: boolean;
   servers: string[];
+  /** Where its stdio servers start, when it has any. */
+  startDir?: [string];
   /** The CLI's own servers that may start, when the node knows; any other is not expected. */
   expected?: string[];
   /** Revokes the token and deletes the config (resolved secrets), the prompt and the settings. */
@@ -229,6 +231,9 @@ export async function prepareMcp(input: {
       strict: own.strict,
       ...(own.expected ? { expected: own.expected } : {}),
       servers,
+      ...(input.profile.servers.some((s) => s.transport === "stdio")
+        ? { startDir: [stdioDir] as [string] }
+        : {}),
       dispose: async () => {
         input.mcp.revoke(token);
         await remove();

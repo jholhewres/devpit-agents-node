@@ -1,5 +1,5 @@
-import { mkdir } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { mkdir, rm } from "node:fs/promises";
+import { basename, dirname, join, sep } from "node:path";
 import {
   cliToken,
   type ErrorInfo,
@@ -608,7 +608,10 @@ export class Turns {
         : join(this.options.runDir, agent.id);
       const spawn = (cmd: string[], env: Record<string, string>) =>
         person
-          ? work.spawn(person.wrap(cmd, dir, { read: [filesDir] }), { cwd: person.dir, env })
+          ? work.spawn(person.wrap(cmd, dir, { read: [filesDir, ...(prepared?.startDir ?? [])] }), {
+              cwd: person.dir,
+              env,
+            })
           : work.spawn(cmd, { cwd: dir, env });
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(filesDir, { recursive: true, mode: 0o700 });
@@ -616,6 +619,7 @@ export class Turns {
         category: agent.type,
         accountId: this.options.accountId,
         agentId: agent.id,
+        ...(personId ? { personId } : {}),
         turnId,
         ...(isStatusCheck(message.input) ? { checkOnly: true } : {}),
         ...(message.taskId ? { taskId: message.taskId } : {}),
@@ -633,7 +637,7 @@ export class Turns {
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
         dir: filesDir,
-        root: this.options.runDir,
+        root: person ? dirname(filesDir) : this.options.runDir,
         systemPrompt: turnSystemPrompt(message),
         logger: this.log,
         apart: person !== undefined,
@@ -1121,6 +1125,9 @@ export class Turns {
       if (running.personId === personId) this.cancel(turnId);
     const theirs = [...this.starts].flatMap(([run, of]) => (of === personId ? [run] : []));
     await Promise.allSettled(theirs);
+    const folder = this.options.people?.folderOf(personId);
+    if (folder)
+      await rm(join(this.options.runDir, basename(folder)), { recursive: true, force: true });
   }
 
   /** Ends every turn; their CLIs and all they started are gone when this settles. */

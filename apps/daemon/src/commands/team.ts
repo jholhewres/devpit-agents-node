@@ -49,6 +49,21 @@ async function agrees(question: string): Promise<boolean> {
   }
 }
 
+/** Whether this system lets only programs with a profile make a view of their own. */
+const restricted = () =>
+  Bun.file("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+    .text()
+    .then(
+      (text) => text.trim() === "1",
+      () => false,
+    );
+
+/** Whether the proxy's address carries a password, which every person's process is given. */
+const proxyTells = (env: Record<string, string | undefined>) =>
+  Object.entries(env).some(
+    ([name, value]) => /^(https?|all)_proxy$/i.test(name) && value?.includes("@"),
+  );
+
 /** The one step that needs the administrator, and only where something is missing. */
 async function letIn(ctx: CommandContext, problem: NotApart): Promise<boolean> {
   if (problem.code === "barrier_missing") {
@@ -60,7 +75,8 @@ async function letIn(ctx: CommandContext, problem: NotApart): Promise<boolean> {
   // Ubuntu lets only programs with a profile make a view of their own.
   if (
     problem.code !== "barrier_blocked" ||
-    !existsSync("/etc/apparmor.d/tunables") ||
+    !(await restricted()) ||
+    !existsSync("/etc/apparmor.d/abi/4.0") ||
     existsSync(PROFILE)
   )
     return false;
@@ -68,7 +84,9 @@ async function letIn(ctx: CommandContext, problem: NotApart): Promise<boolean> {
     `This system stops bubblewrap from keeping people apart. This allows it, with the administrator's password, in ${PROFILE}:\n\n${PROFILE_TEXT}`,
   );
   if (!(await agrees("Write it?"))) return false;
-  const line = `cat > ${PROFILE} && chmod 644 ${PROFILE} && apparmor_parser -r ${PROFILE}`;
+  const load = `cat > ${PROFILE} && chmod 644 ${PROFILE} && apparmor_parser -r ${PROFILE}`;
+  // One the system does not take is not left for its next start.
+  const line = `{ ${load}; } || { rm -f ${PROFILE}; exit 1; }`;
   return shown(["sudo", "/bin/sh", "-c", line], ctx.env, PROFILE_TEXT);
 }
 
@@ -102,6 +120,8 @@ export const teamCommand: Command = async (args, ctx) => {
 
   ctx.out("Before a team uses this computer:");
   for (const limit of LIMITS) ctx.out(`  - ${limit}`);
+  if (proxyTells(ctx.env))
+    ctx.out("  - The password in your proxy's address can be read by the team.");
   if (!yes && !(await agrees("Go on?"))) {
     ctx.err("Nothing was changed.");
     return 1;

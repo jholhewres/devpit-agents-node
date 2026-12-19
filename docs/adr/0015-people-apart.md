@@ -27,6 +27,16 @@ not stop that.
   is then refused, never run without it.
 - What a person's processes can write is never trusted by the node: its record of
   a session is only read inside, and no link in their folder is followed.
+- The project's folder is looked at again from inside, before the CLI starts: one
+  put in its place by then stops it. A folder that holds the owner's home, the
+  node's files or programs this computer runs is refused.
+- A secret kept on this computer is never given to a person's work, as whoever runs
+  it could read it: a profile that uses one is refused. Connections stay in the node.
+- What the node answers by itself (a session's screen and replies) is told only to
+  work of the same person, also when one agent works for several.
+- A node that starts where the barrier no longer holds ends the sessions people
+  left open. One whose team login is missing, or that was taken from the team,
+  leaves them: the barrier around them is whole.
 - A conversation goes on only for who began it.
 - `person.left` ends their work and deletes their folder.
 
@@ -55,6 +65,13 @@ each process in its environment, and have the owner renew it every year.
 - The login is one: whoever uses the computer through the team can copy it.
 - The project's folder is shared. Code one person leaves there can read another's
   conversations when that other's agent runs it.
+- A process keeps the account's own rights: what this account may read in `/etc` and
+  `/usr` a person may too. Of `/opt` only what the PATH and `/usr/local/bin` lead to
+  is shown.
+- Before Linux 6.12, a person who listens on a socket that has no file stops new work
+  for everyone until it ends. Nothing runs less apart for it.
+- An older bubblewrap (before 0.8.0, as in Ubuntu 22.04) cannot keep a process from
+  making a view of its own inside; it shows no more than the one it is in.
 - The owner's account still sees everything: it is their computer.
 - NanoBots and Specialists carry no person and run as before.
 - The network is the computer's: what listens on 127.0.0.1 without asking who

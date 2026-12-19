@@ -733,6 +733,8 @@ export class Sessions {
     const s = this.live.get(sessionId);
     if (!s || identity.category !== "technical" || s.start.agentId !== identity.agentId)
       return undefined;
+    // One agent works for several people of a team, and the operator.
+    if (s.start.personId !== identity.personId) return undefined;
     return s;
   }
 
@@ -1421,6 +1423,7 @@ export class Sessions {
       category: "session",
       accountId: this.options.accountId,
       agentId: start.agentId,
+      ...(start.personId ? { personId: start.personId } : {}),
       sessionId: start.sessionId,
       taskId: start.taskId,
       folder: start.folder,
@@ -1536,10 +1539,13 @@ export class Sessions {
           ...(person ? { apart: true } : {}),
         };
       const missed = join(dir, MISSED_DIR);
+      let starts: string[] = [];
       const channel = person && this.peopleChannel ? this.peopleChannel : this.channel;
       /** In the folder: for a person, behind the barrier, where the node's record of it is only read. */
       const inFolder = (cmd: string[]) =>
-        person ? person.wrap(cmd, folder, { write: [folder, missed], read: [dir] }) : cmd;
+        person
+          ? person.wrap(cmd, folder, { write: [folder, missed], read: [dir, ...starts] })
+          : cmd;
       await mkdir(person ? missed : dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
       await this.tellGuard(live);
@@ -1573,6 +1579,7 @@ export class Sessions {
       });
       const connected = (start.connections ?? []).map((c) => c.name);
       token = prepared.token;
+      starts = prepared.startDir ?? [];
       live.token = token;
       live.dispose = prepared.dispose;
       if (await abandoned(false)) return;

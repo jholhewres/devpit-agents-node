@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, realpath, rename, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ClosedSessions, type Exec, People, PeopleError } from "@devpit/node-core";
 import { bubblewrap, TooBroad, whichFolder } from "../src/people/bubblewrap.ts";
@@ -59,6 +59,7 @@ describe("what one person's process sees", () => {
     read: [],
     tmp: "/p/tmp",
     hidden: ["/home/owner", "/home/owner/.devpit-node"],
+    closed: true,
   });
 
   test("a folder that holds the owner's home or the node's is never shown", () => {
@@ -216,6 +217,32 @@ describe.if(linux)("a computer given to a team", () => {
     // It may be told again, and they may come back.
     await made.left("ana", async () => {});
     expect(await code(made.of("ana"))).toBe("ran");
+  });
+
+  test("a folder nested past any path's length is deleted too", async () => {
+    const made = await team();
+    const ana = await made.of("ana");
+    const deep =
+      'cd "$1"; i=0; while [ $i -lt 60 ]; do mkdir "$2" && cd "$2" || exit 1; i=$((i+1)); done';
+    const nested = Bun.spawnSync(["bash", "-c", deep, "bash", ana.place.home, "d".repeat(100)]);
+    expect(nested.exitCode).toBe(0);
+    await made.left("ana", async () => {});
+    expect(await readdir(join(root, "node", "people", "each"))).toEqual([]);
+  });
+
+  test("a home among the system's own folders is not one that can be kept apart", async () => {
+    const made = people(holds, { HOME: "/usr/share/owner" });
+    expect((await made.barrier())?.code).toBe("unsupported_system");
+  });
+
+  test("a bubblewrap with no such option is not given it", async () => {
+    for (const [help, has] of [
+      ["--disable-userns", true],
+      ["--unshare-user", false],
+    ] as const) {
+      const made = await team(async (cmd) => (cmd[1] === "--help" ? said(help) : holds(cmd)));
+      expect((await made.of("ana")).wrap([claude], root).includes("--disable-userns")).toBe(has);
+    }
   });
 
   test("one whose work could not be ended keeps their folder, for the cloud to ask again", async () => {
