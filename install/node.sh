@@ -22,8 +22,8 @@ set -eu
 # One block: piped from curl, it is read whole before any of it runs.
 {
 LATEST="https://github.com/jholhewres/devpit-agents-node/releases/latest/download"
-# What releases are signed with, as in apps/daemon/src/signature.ts.
-RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILNhISUGST8byyLtMymDZe6JISqBnKSUMiOVv8vZ9Nyv"
+# What releases are signed with, and the reserve, as in apps/daemon/src/signature.ts.
+RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILNhISUGST8byyLtMymDZe6JISqBnKSUMiOVv8vZ9Nyv,ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIJixLeJk4vwVOhe4LvIMn9OL9LhGfyqJKM8WAkPgq0M"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'devpit-node install: %s\n' "$*" >&2; exit 1; }

@@ -88,6 +88,21 @@ describe.if(process.platform === "linux" && process.getuid?.() !== 0)(
       expect(existsSync(join(dir, "gh-ran"))).toBe(false);
     });
 
+    test("it takes a release signed with the reserve key, and no more the key that was taken out", async () => {
+      const reserve = await newKey(dir, "reserve");
+      const [, first = ""] = /^RELEASE_KEYS="([^"]+)"$/m.exec(script) ?? [];
+      const trusting = (keys: string) =>
+        published.replace(/^RELEASE_KEYS=.*$/m, `RELEASE_KEYS="${keys}"`);
+      await release("1.2.3");
+      const sums = await Bun.file(join(dir, "release", "SHA256SUMS")).text();
+      await writeFile(join(dir, "release", "SHA256SUMS.sig"), sign(reserve.file, RELEASE, sums));
+      expect(piped(trusting(first)).code).toBe(1);
+      expect(piped(trusting(`${first},${reserve.key}`)).code).toBe(0);
+      await release("1.2.4");
+      expect(piped(trusting(`${first},${reserve.key}`)).code).toBe(0);
+      expect(piped(trusting(reserve.key)).code).toBe(1);
+    });
+
     test("abuse case: a release that is not signed with the project's key installs nothing, unless it is a folder of one's own", async () => {
       await release("1.2.3");
       const refused = (r: { code: number; out: string }, why: string) => {

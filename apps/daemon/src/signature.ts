@@ -6,6 +6,8 @@ import { createHash, createPublicKey, verify } from "node:crypto";
  */
 const RELEASE_KEYS = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILNhISUGST8byyLtMymDZe6JISqBnKSUMiOVv8vZ9Nyv",
+  // The reserve, for when the first is lost or leaks (docs/releasing.md).
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIJixLeJk4vwVOhe4LvIMn9OL9LhGfyqJKM8WAkPgq0M",
 ];
 
 /** Set by a test build that takes releases signed with a key of its own (`build.ts --keys`). */

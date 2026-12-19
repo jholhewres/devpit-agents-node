@@ -45,6 +45,17 @@ test("abuse case: a signature changed at any byte, cut short or not one at all i
     expect(signedFor(RELEASE, bytes("x"), none, [key])).toBe(false);
 });
 
+test("a release signed with the reserve, the second key trusted, is taken; with one of neither, refused", async () => {
+  const first = await newKey(dir, "first");
+  const reserve = await newKey(dir, "reserve");
+  const outside = await newKey(dir, "outside");
+  const trusted = [first.key, reserve.key];
+  const taken = (file: string) => signedFor(RELEASE, bytes("x"), sign(file, RELEASE, "x"), trusted);
+  expect([first, reserve, outside].map(({ file }) => taken(file))).toEqual([true, true, false]);
+  // What nodes ship with: the key in use and its reserve, two that differ.
+  expect(new Set(TRUSTED_KEYS).size).toBe(2);
+});
+
 test("the installer trusts the keys the node does", async () => {
   const script = await Bun.file(new URL("../../../install/node.sh", import.meta.url)).text();
   const [, keys = ""] = /^RELEASE_KEYS="([^"]+)"$/m.exec(script) ?? [];

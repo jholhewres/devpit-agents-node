@@ -12,24 +12,24 @@ node installed. The private half is in no repository and no log. It is the secre
 `RELEASE_SIGNING_KEY` of the GitHub environment `release`, which only the jobs
 that sign may use. They run no dependency's code.
 
-Set it once, from the computer that has the key:
+Who can push a `v*` tag can have anything signed. So the environment is limited to
+the branch `main` and the tags `v*`, and a ruleset lets only an administrator of
+the repository create, move or delete those tags. No release waits for a reviewer.
+
+The secret is put there from the computer that has the key:
 
 ```
-gh api -X PUT repos/OWNER/REPO/environments/release
 gh secret set RELEASE_SIGNING_KEY --env release --repo OWNER/REPO < release-key
 ```
 
-Who can push a `v*` tag can have anything signed, so before setting the secret, in
-the repository's settings: limit that environment to the branch `main` and the
-tags `v*`, ask for a reviewer on it, and add a ruleset that says who may create
-those tags. Keep a copy of the key outside GitHub: without it no installed
+Keep a copy of the key outside GitHub: without it no installed
 node takes another release. Without the secret the workflow stops before it
 publishes anything.
 
 ### The reserve key
 
-Nodes should trust two keys: the one in GitHub, and a reserve nobody uses until
-the first is lost or leaks. Without it, losing the key leaves every installed node
+Nodes trust two keys: the one in GitHub, and a reserve nobody uses until
+the first is lost or leaks. Without a reserve, losing the key leaves every installed node
 with no way to update but by hand. The reserve is made where it will be kept, apart
 from the first, and only its public half comes here:
 
@@ -48,7 +48,12 @@ becomes the secret.
 
 ### When the key is lost
 
-1. Put the reserve in the secret `RELEASE_SIGNING_KEY`.
+1. Put the reserve in the secret `RELEASE_SIGNING_KEY`, from the computer that has it:
+
+   ```
+   gh secret set RELEASE_SIGNING_KEY --env release --repo OWNER/REPO < devpit-node-reserve
+   ```
+
 2. Have a new reserve made, and publish a release that trusts those two.
 
 Nodes take it as any other: they trust the reserve already.
