@@ -30,6 +30,15 @@
 - Before a Specialist runs, devpit Agents can show the parts of the project to choose
   from, and afterwards the folder on your computer that holds the whole report.
 - The log names again each folder you allow or take off, also one inside your home.
+- The node runs on Windows by itself, without WSL: download `devpit-agents-setup.exe`
+  and open it. It offers Git for Windows and Claude Code where they are missing, needs
+  no administrator, and starts the node when you log on. An install inside WSL 2 goes
+  on as it is.
+  - Sessions run in the Bash of Git for Windows and have no PowerShell tool. Your common
+    folders open by themselves; `AppData` and the folders Windows hides stay closed.
+  - Not there yet: nothing isolates the commands agents run, which can do what your
+    account can; a team cannot use the computer; starting at logon cannot be turned off;
+    and the installer has no Windows certificate, so SmartScreen warns about it.
 
 ## 0.3.16
 
