@@ -95,6 +95,8 @@ export class Readings {
 }
 
 function lineReadsOutside(line: string): boolean {
+  // What a NanoBot brought comes in the message itself, marked so; quoted by another, it marks too much.
+  if (/devpit:nanobot\\*"/.test(line)) return true;
   if (!line.includes('"tool_use"')) return false;
   try {
     const value = JSON.parse(line) as { type?: unknown; message?: { content?: unknown } };
