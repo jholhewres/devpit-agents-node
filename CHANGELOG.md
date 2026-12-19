@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.17
 
 - You choose whether the node starts with the computer: on its local page, with
   `devpit-node config set autostart off`, or as you install it with
@@ -20,6 +20,16 @@
   own conversations, files and history there, which the system keeps from the
   others. `devpit-node team enable` sets it up, once. Nothing changes on a computer
   only you use.
+- A long message the CLI folds into one line goes in also when its Enter was lost
+  while the CLI still drew its screen.
+  Two limits: a long first task may wait at the prompt, unsent, when Claude Code is very
+  slow to open; and one you send yourself in the very moment its session ends may be
+  told as not sent.
+- Work that Claude Code refuses for want of a login says which it is: you are not
+  logged in, or this version of Claude Code did not use the login you have.
+- Before a Specialist runs, devpit Agents can show the parts of the project to choose
+  from, and afterwards the folder on your computer that holds the whole report.
+- The log names again each folder you allow or take off, also one inside your home.
 
 ## 0.3.16
 
