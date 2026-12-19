@@ -2152,3 +2152,20 @@ ADRs in `docs/adr/`. Newest last.
   - What a project brings runs only where a person said so (`FolderTrust`). Its
     `answered` folders are those the node answered Claude Code's question for, its
     repository's too, since Claude Code may mark that one.
+
+- **2026-12-19 — The CLI always runs with its hooks and the operator's login.**
+  Claude Code's docs say that `--bare` "will become the default for `-p` in a future
+  release", with no date. That mode runs no hook, not even those of `--settings`, and
+  reads no subscription login (code.claude.com/docs/en/headless, read on this day).
+  - No flag refuses it: 2.1.353 has no `--no-bare`. The node sets `CLAUDE_CODE_SIMPLE=0`,
+    the variable that stands for `--bare`, in every CLI it starts. Today it changes
+    nothing. Whether the later default heeds it is not documented: check that release.
+  - If it does not, work ends once with `cli_login`, which tells a CLI that is logged in
+    and did not use it from one that is not. The node does not run it again.
+  - Measured on 2.1.353: `CLAUDE_CODE_SIMPLE=1` or `CLAUDE_CODE_SAFE_MODE=1` in the node's
+    environment, or in the operator's own settings, turned the hooks off; in a project's
+    settings they did not. Sessions hold their permissions with hooks, so the settings the
+    node passes set both to 0, which brought the hooks back in each case.
+  - Turns need no hook: they have no built-in tool, and one whose CLI reports any is
+    stopped. A NanoBot's web search asks in a hook; without it, the run stops at the
+    first search.

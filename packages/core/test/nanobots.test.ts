@@ -166,6 +166,17 @@ describe("a NanoBot's run", () => {
     );
   });
 
+  test("a CLI that refuses its login ends the run once, saying what to do", async () => {
+    const refused = line("Not logged in · Please run /login", {
+      is_error: true,
+      api_error: "no_credential",
+    });
+    await answers(refused, line(RESULT));
+    cloud.send(order());
+    expect(await done()).toMatchObject({ status: "error", error: { code: "cli_login" } });
+    expect(await runs()).toBe(1);
+  });
+
   test("the process has no tool, no MCP, no settings, no memory and an empty folder", async () => {
     cloud.send(order());
     await done();

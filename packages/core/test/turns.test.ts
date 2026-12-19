@@ -41,6 +41,7 @@ let bin: string;
 let mode = "ok";
 let missing = "";
 let inherited: Record<string, string> = {};
+let loggedIn = "true";
 let configDir: string | undefined;
 let session = "cli-sess-1";
 let timeoutMs: number | undefined;
@@ -61,6 +62,7 @@ const testEnv = () => ({
   FAKE_CLAUDE_MISSING: missing,
   FAKE_CLAUDE_SESSION: session,
   ...inherited,
+  FAKE_CLAUDE_LOGGED_IN: loggedIn,
   ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
 });
 
@@ -102,6 +104,7 @@ beforeEach(async () => {
   mode = "ok";
   missing = "";
   inherited = {};
+  loggedIn = "true";
   configDir = undefined;
   session = "cli-sess-1";
   timeoutMs = undefined;
@@ -788,6 +791,29 @@ exec sleep 30`,
     expect(calls).toHaveLength(1);
   });
 
+  test("a later CLI whose -p is bare by default still runs on the subscription login", async () => {
+    mode = "bare";
+    cloud.send(start());
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok", result: "Hello" });
+  });
+
+  test("a CLI that refuses its login ends the turn once, saying why and what to do", async () => {
+    mode = "nologin";
+    for (const [n, said, what] of [
+      [1, "true", "this version of it did not use that login"],
+      [2, "false", "claude auth login"],
+    ] as const) {
+      loggedIn = said;
+      cloud.send(start({ turnId: `turn${n}` }));
+      await until(() => cloud.messages("turn.done").length === n);
+      const done = cloud.messages("turn.done")[n - 1];
+      expect(done).toMatchObject({ status: "error", error: { code: "cli_login" } });
+      expect(done?.error?.message).toContain(what);
+      const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+      expect(calls.filter((call) => call.startsWith("-p"))).toHaveLength(n);
+    }
+  });
+
   test("a cancelled turn is not run again, even when its conversation was missing", async () => {
     missing = "prev-sess";
     mode = "sleep";
@@ -998,6 +1024,11 @@ describe("abuse cases", () => {
 describe("turn input framing", () => {
   test("only a standalone operator recheck narrows this turn's tools", () => {
     expect(headlessEnv({ ENABLE_TOOL_SEARCH: "auto" }).ENABLE_TOOL_SEARCH).toBe("false");
+    // The modes without hooks, whatever the node's own environment says.
+    expect(headlessEnv({ CLAUDE_CODE_SIMPLE: "1", CLAUDE_CODE_SAFE_MODE: "1" })).toMatchObject({
+      CLAUDE_CODE_SIMPLE: "0",
+      CLAUDE_CODE_SAFE_MODE: "0",
+    });
     for (const text of ["  vê   agora! ", "Só confere agora", "Check now?"])
       expect(isStatusCheck({ source: "operator", text })).toBe(true);
     expect(isStatusCheck({ source: "operator", text: "vê agora e corrige" })).toBe(false);

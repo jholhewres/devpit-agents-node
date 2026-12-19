@@ -2194,7 +2194,12 @@ describe.if(hasTmux)("abuse cases", () => {
       expect(Object.keys(written.hooks)).toContain("Stop");
       // Prompt suggestions off, by the setting and by the variable that outranks it.
       expect(written.promptSuggestionEnabled).toBe(false);
-      expect(written.env).toMatchObject({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
+      expect(written.env).toMatchObject({
+        CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
+        // Its modes without hooks: the operator's settings turn neither on.
+        CLAUDE_CODE_SIMPLE: "0",
+        CLAUDE_CODE_SAFE_MODE: "0",
+      });
       const guard = written.hooks.PreToolUse[0].hooks[0].command as string;
       expect(guard).toContain("'hook' PreToolUse 'default' ");
       expect(guard).toContain(`'${work}'`);

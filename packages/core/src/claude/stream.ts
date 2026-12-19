@@ -18,6 +18,9 @@ const ends = (text: string) =>
  */
 export const CONVERSATION_MISSING = "No conversation found";
 
+/** How the CLI says it has no login to answer with (Claude Code 2.1.353; older ones only in words). */
+const NO_LOGIN = { error: "no_credential", text: "Not logged in" };
+
 export type StreamResult = {
   ok: boolean;
   result?: string;
@@ -32,6 +35,8 @@ export type StreamResult = {
   errorCode?: "cli_not_isolated" | "cli_extra_mcp" | "cli_no_devpit_mcp";
   /** The CLI found no conversation with the id it was asked to resume. */
   conversationMissing?: boolean;
+  /** The CLI had no login to answer with. */
+  noLogin?: boolean;
 };
 
 type InitEvent = Extract<TurnEvent, { kind: "init" }>;
@@ -261,6 +266,8 @@ export function parseStreamLine(line: string): StreamItem[] {
       isError &&
       num(value.num_turns) === 0 &&
       errors.some((e) => e.startsWith(CONVERSATION_MISSING));
+    const noLogin =
+      isError && (value.api_error === NO_LOGIN.error || result?.startsWith(NO_LOGIN.text) === true);
     items.push({
       kind: "result",
       result: {
@@ -289,6 +296,7 @@ export function parseStreamLine(line: string): StreamItem[] {
             }
           : {}),
         ...(missing ? { conversationMissing: true } : {}),
+        ...(noLogin ? { noLogin } : {}),
       },
     });
   }

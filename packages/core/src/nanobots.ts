@@ -13,6 +13,7 @@ import {
 } from "@devpit/protocol";
 import type { AllowList } from "./allowlist.ts";
 import { digestOf } from "./approvals.ts";
+import { loginRefused } from "./claude/login-refused.ts";
 import {
   agentRunArgs,
   agentRunInput,
@@ -401,8 +402,7 @@ export class Nanobots {
       const result = await this.ask(run, work, cmd, folder, text, judge, shapeOf(tools));
       if (result?.usage) usage = plus(usage, result.usage);
       // What the CLI says of it may quote what it was given.
-      if (!run.stopped && !result?.ok)
-        return { ...fails("cli_error", "Claude Code could not answer."), usage };
+      if (!run.stopped && !result?.ok) return { ...(await this.unanswered(result, bin)), usage };
       if (tools) break;
     }
     if (run.stopped) return { ...stoppedAs(run.stopped), usage };
@@ -554,7 +554,7 @@ export class Nanobots {
       const result = await this.ask(run, work, cmd, folder, input, judge, shape, login.env);
       if (result?.usage) usage = result.usage;
       if (run.stopped) return { ...stoppedAs(run.stopped), usage };
-      if (!result?.ok) return { ...fails("cli_error", "Claude Code could not answer."), usage };
+      if (!result?.ok) return { ...(await this.unanswered(result, bin, login.env)), usage };
       if (outcome) return { status: "ok", outcome, usage };
       return {
         ...fails("bad_outcome", `The NanoBot's answer could not be used: ${wrong}.`),
@@ -564,6 +564,17 @@ export class Nanobots {
       // Its token and its config, which may hold resolved secrets, live only as long as the run.
       await prepared.dispose().catch(() => {});
     }
+  }
+
+  /** Why the CLI gave no answer. What it says of it may quote what it was given, so it is not told. */
+  private async unanswered(
+    result: StreamResult | undefined,
+    bin: string,
+    env = this.options.env,
+  ): Promise<Ended> {
+    if (!result?.noLogin) return fails("cli_error", "Claude Code could not answer.");
+    const { code, message } = await loginRefused(bin, headlessEnv(env));
+    return fails(code, message);
   }
 
   /**

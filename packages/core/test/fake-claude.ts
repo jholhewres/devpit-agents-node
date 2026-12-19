@@ -5,7 +5,8 @@ import { fakeBin } from "./fake-bin.ts";
  * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, tool (one call that takes a second), garbage, fail, nomcp, burst,
  * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool),
  * deaf (as sleep, but only a kill ends it),
- * compact (compacts its conversation, then reads mail for a second) or early (exits before reading its input).
+ * compact (compacts its conversation, then reads mail for a second), early (exits before reading its input),
+ * bare (a later CLI, whose `-p` reads no subscription login unless told to) or nologin (one that never does).
  * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
  * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
  */
@@ -27,7 +28,7 @@ prev=""; for a in "$@"; do
   prev="$a"
 done
 mode="\${FAKE_CLAUDE_MODE:-ok}"
-if [ -n "\${FAKE_NANOBOT_ANSWERS:-}" ]; then
+if [ "$1" = "-p" ] && [ -n "\${FAKE_NANOBOT_ANSWERS:-}" ]; then
   # A NanoBot's run: answers the next line of that file, or sleeps when there is none.
   n=$(($(cat "$log.runs" 2>/dev/null || echo 0) + 1)); echo "$n" > "$log.runs"
   cat > "$log.stdin.$n"
@@ -44,7 +45,7 @@ if [ -n "\${FAKE_NANOBOT_ANSWERS:-}" ]; then
   exit 0
 fi
 if [ "$1" = "--version" ]; then echo "2.1.345 (Claude Code)"; exit 0; fi
-if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
+if [ "$1" = "auth" ]; then echo '{"loggedIn":'"\${FAKE_CLAUDE_LOGGED_IN:-true}"'}'; exit 0; fi
 if [ "$1" = "--settings" ] && [ "$3" = "mcp" ]; then echo 'No MCP servers configured.'; exit 0; fi
 if [ "$1" = "mcp" ]; then echo 'github: npx secret-arg - ✔ Connected'; exit 0; fi
 if [ "$2" = "/compact" ]; then
@@ -69,7 +70,11 @@ if [ "$mode" = "extra" ]; then
   sleep 30
 fi
 echo '{"type":"system","subtype":"init","session_id":"'"\${FAKE_CLAUDE_SESSION:-cli-sess-1}"'","model":"claude-test","permissionMode":"dontAsk","tools":["mcp__devpit__agents_list"],"mcp_servers":[{"name":"devpit","status":"connected"}]}'
+[ "$mode" = "bare" ] && [ "\${CLAUDE_CODE_SIMPLE:-}" != "0" ] && mode=nologin
 case "$mode" in
+  nologin)
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Not logged in · Please run /login"}]},"error":"authentication_failed"}'
+    echo '{"type":"result","subtype":"success","is_error":true,"num_turns":1,"api_error":"no_credential","result":"Not logged in · Please run /login","session_id":"cli-sess-1"}'; exit 1;;
   sleep) echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30;;
   deaf) trap '' TERM; echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30; sleep 30;;
   tool)

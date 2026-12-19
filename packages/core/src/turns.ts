@@ -16,6 +16,7 @@ import {
 } from "@devpit/protocol";
 import { tryCanonical } from "./canonical.ts";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
+import { loginRefused } from "./claude/login-refused.ts";
 import { withoutMentions } from "./claude/mentions.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
@@ -975,6 +976,10 @@ export class Turns {
         finish = ["ok", started, { ...result, restarted }];
       } else {
         if (tail && !running.cancelled) this.log.debug("CLI stderr", { turnId, tail });
+        const refused =
+          result?.noLogin && !running.cancelled && !running.lost
+            ? await loginRefused(bin, env)
+            : undefined;
         finish = [
           "error",
           started,
@@ -982,7 +987,7 @@ export class Turns {
             ...result,
             result: result?.ok ? undefined : result?.result,
             restarted,
-            error: {
+            error: refused ?? {
               // One the node stopped says why by its own code; any other failure is the CLI's.
               code: result?.errorCode ?? "cli_error",
               message: result?.errorMessage ?? `The CLI exited with code ${code}.`,

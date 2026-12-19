@@ -6,6 +6,7 @@ import {
   PROTOCOL_MAJOR,
   SUMMARY_CHARS,
 } from "@devpit/protocol";
+import { loginRefused } from "../claude/login-refused.ts";
 import { nanobotArgs } from "../claude/nanobot.ts";
 import { lines, parseStreamLine, type StreamResult } from "../claude/stream.ts";
 import type { Clock } from "../clock.ts";
@@ -143,10 +144,8 @@ export class Summaries {
       await writePrivateFile(mcpPath, JSON.stringify({ mcpServers: {} }));
       await writePrivateFile(promptPath, summaryPrompt(order));
       const cmd = nanobotArgs({ bin, model: order.model, mcpPath, promptPath });
-      const proc = await work.spawn(cmd, {
-        cwd: folder,
-        env: { ...childEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
-      });
+      const env = { ...childEnv(this.options.env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" };
+      const proc = await work.spawn(cmd, { cwd: folder, env });
       // Stopped as it started: the stop did not see it, and it is given nothing.
       if (this.closed) return fails("stopped", "The node stopped.");
       const content = [{ type: "text", text: summaryInput(order) }];
@@ -173,8 +172,12 @@ export class Summaries {
       const text = result?.ok && bare ? (result.result ?? "").trim() : "";
       if (!text) {
         if (result?.ok && !bare) this.log.error("the CLI gave a summary more than its job");
+        const refused = result?.noLogin && !this.closed ? await loginRefused(bin, env) : undefined;
         return {
-          ...fails("cli_error", "Claude Code could not sum it up."),
+          ...fails(
+            refused?.code ?? "cli_error",
+            refused?.message ?? "Claude Code could not sum it up.",
+          ),
           ...(usage ? { usage } : {}),
         };
       }
