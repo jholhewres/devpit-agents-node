@@ -115,7 +115,7 @@ beforeAll(async () => {
   await mkdir(profile);
   await writeFile(join(profile, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
   model = new FakeAnthropic((last, tools) => {
-    if (last.includes("please-nanobot"))
+    if (last.includes("nanobot:items"))
       return {
         text: JSON.stringify({ kind: "result", summary: "one", items: [{ number: "4821" }] }),
       };
@@ -277,17 +277,23 @@ describe.if(enabled)("the node on native Windows", () => {
 
   test("it runs a command in its folder, and one that reads outside is refused", async () => {
     await telling(async () => {
-      const send = (text: string) =>
+      /** Has it run a command, and answers the prompt that must come first. */
+      const run = async (text: string, command: string, choice: "yes" | "no") => {
+        const from = cloud.received.length;
         cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
-      send("please-touch");
-      await eventually(async () => existsSync(join(work, "made.txt")), 40_000);
-      await idle();
-      const asked = model.asked.length;
-      send("please-outside");
-      await eventually(
-        async () => model.asked.slice(asked).some((a) => a.includes("RESULT")),
-        40_000,
-      );
+        const asked = () =>
+          since(from, "session.state").findLast((m) => m.sessionId === "s1" && m.ask?.request)?.ask;
+        await eventually(async () => asked() !== undefined, 40_000);
+        const ask = asked();
+        expect(JSON.stringify(ask?.request)).toContain(command);
+        const by = { kind: "operator", id: "u1", name: "Ana" } as const;
+        const askId = ask?.id ?? "";
+        cloud.send({ v: 1, type: "session.answer", sessionId: "s1", askId, choice, by });
+        await idle(from);
+      };
+      await run("please-touch", "touch made.txt", "yes");
+      expect(existsSync(join(work, "made.txt"))).toBe(true);
+      await run("please-outside", "private.txt", "no");
       expect(model.asked.join("\n")).not.toContain("canary-outside-7301");
     });
   }, 120_000);

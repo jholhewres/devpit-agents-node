@@ -54,7 +54,7 @@ function styleOf(cell: IBufferCell): string {
 }
 
 /** A row with its colours; blank cells at its end are left out. */
-function styled(row: IBufferLine, whole: boolean): string {
+function styled(row: IBufferLine): string {
   let out = "";
   let last = "";
   let blank = "";
@@ -71,7 +71,6 @@ function styled(row: IBufferLine, whole: boolean): string {
       blank = "";
     }
   }
-  if (whole) out += blank;
   return last ? `${out}${ESC}[m` : out;
 }
 
@@ -134,16 +133,17 @@ export async function hostSession(hosted: Hosted): Promise<void> {
   /** Once all that was written is on the screen, and before anything written since. */
   const drawn = <T>(read: () => T) =>
     new Promise<T>((resolve) => screen.write("", () => resolve(read())));
-  /** Rows from `first` on, wrapped ones joined. */
+  /**
+   * Rows from `first` on, each as it stands. Windows' pseudo-terminal gives a
+   * row as wide as the screen and the one under it as one long line, so which
+   * were wrapped is not known: joined, a dialog's question was lost in its rule.
+   */
   const rows = (first: number, escapes: boolean): string[] => {
     const { active } = screen.buffer;
     const out: string[] = [];
     for (let y = Math.max(0, first); y < active.baseY + screen.rows; y++) {
       const row = active.getLine(y);
-      const goesOn = active.getLine(y + 1)?.isWrapped === true;
-      const text = !row ? "" : escapes ? styled(row, goesOn) : row.translateToString(!goesOn);
-      if (row?.isWrapped && out.length) out[out.length - 1] += text;
-      else out.push(text);
+      out.push(!row ? "" : escapes ? styled(row) : row.translateToString(true));
     }
     return out;
   };
