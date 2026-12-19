@@ -39,6 +39,8 @@ const MOST_DISK = 2 * 1024 ** 3;
 const LEAST_FREE = 1024 ** 3;
 const DISK_MS = 1000;
 const WEIGH_MS = 20_000;
+/** Projects whose parts are looked at or wait to be, at once. */
+const MOST_LOOKS = 4;
 const REMOVE_MS = 5 * 60_000;
 /** Looks in a row that find a folder closed before the run is ended: a test may close one for a moment. */
 const CLOSED_LOOKS = 3;
@@ -105,13 +107,14 @@ async function weight(dir: string, most: number, run: Exec): Promise<"fits" | "o
     () => undefined,
   );
   if (!du) return "hidden";
+  const size = Number.parseInt(du.stdout, 10) * 1024;
   // Too much to count in that time is too much.
-  if (du.timedOut || du.truncated || Number.parseInt(du.stdout, 10) * 1024 > most) return "over";
+  if (du.timedOut || du.truncated || size > most) return "over";
   // What is gone while it is counted is said too, and is no matter.
   const unread = du.stderr
     .split("\n")
     .some((line) => line && !/No such file or directory$/.test(line));
-  return unread ? "hidden" : "fits";
+  return unread || Number.isNaN(size) ? "hidden" : "fits";
 }
 
 /** Deletes a folder, what was closed to its owner in it too. Links are never followed. */
@@ -131,7 +134,7 @@ const missing = (code: string, message: string): SpecialistMissing => ({ code, m
 const STOPS = {
   timeout: "It took longer than this Specialist may.",
   disk: "It used more of the disk than a Specialist may.",
-  disk_hidden: "A test closed a folder, so what it wrote could not be measured.",
+  disk_hidden: "What its tests wrote could not be measured: one may have closed a folder.",
   specialist_withdrawn: "devpit withdrew this version while it ran.",
 };
 
@@ -148,6 +151,7 @@ export class Specialists {
   private installing: Promise<void> = Promise.resolve();
   /** Looks at what a project holds, one at a time. */
   private looking: Promise<unknown> = Promise.resolve();
+  private readonly looks = new Map<string, ReturnType<typeof partsOf>>();
   private closed = false;
   private again: Alarm | undefined;
 
@@ -337,9 +341,15 @@ export class Specialists {
   }
 
   private partsIn(folder: string): ReturnType<typeof partsOf> {
-    const look = this.looking.then(() =>
-      partsOf(folder, childEnv(this.options.env), this.exec).catch(() => undefined),
-    );
+    const same = this.looks.get(folder);
+    if (same) return same;
+    // Parts are a help to choose: a check does not wait long for them.
+    if (this.looks.size >= MOST_LOOKS) return Promise.resolve(undefined);
+    const look = this.looking
+      .then(() => partsOf(folder, childEnv(this.options.env), this.exec))
+      .catch(() => undefined)
+      .finally(() => this.looks.delete(folder));
+    this.looks.set(folder, look);
     this.looking = look;
     return look;
   }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AllowList,
@@ -310,6 +310,20 @@ test("a node that goes back to a release without the newer key loses no withdraw
   expect(await code(newer().add(signedPackage(publisher)))).toBe("specialist_withdrawn");
   const knows = signedPackage(publisher, pentest({ version: "1.1.0", withdrawals: 8 }));
   expect((await newer().add(knows)).version).toBe("1.1.0");
+});
+
+test("a list broken on disk stops what runs until devpit's comes again", async () => {
+  await installed();
+  const [file = ""] = (await readdir(paths.specialists)).filter((f) => f.startsWith("withdrawals"));
+  const other = testKey("specialists-2");
+  const both = new SpecialistStore(paths.specialists, [publisher.key, other.key]);
+  await both.withdraw(signedList(other, 4));
+  for (const broken of ["{", JSON.stringify(signedList(other, 4))]) {
+    await writeFile(join(paths.specialists, file), broken);
+    expect(await both.list()).toEqual([]);
+    expect(await both.withdraw(signedList(publisher, 1))).toBe(true);
+    expect(await both.list()).toHaveLength(1);
+  }
 });
 
 test("a version has one spelling", () => {

@@ -57,7 +57,11 @@ export class SpecialistStore {
 
   private async listBy(keyId: string): Promise<Withdrawals | undefined> {
     const data = await readJson(this.listOf(keyId));
-    return data === undefined ? undefined : readWithdrawals(this.keys, data).withdrawals;
+    if (data === undefined) return undefined;
+    const signed = readWithdrawals(this.keys, data);
+    if (signed.keyId !== keyId)
+      throw new SpecialistRefused("specialist_invalid", "The list is another key's.");
+    return signed.withdrawals;
   }
 
   /**
@@ -79,7 +83,8 @@ export class SpecialistStore {
     const signed = readWithdrawals(this.keys, data);
     const path = this.listOf(signed.keyId);
     return alone(path, async () => {
-      const now = await this.listBy(signed.keyId);
+      // One that cannot be read holds nothing up: this one mends it.
+      const now = await this.listBy(signed.keyId).catch(() => undefined);
       if (now && now.number >= signed.withdrawals.number) return false;
       await writePrivateFile(path, `${JSON.stringify(signed)}\n`);
       for (const { id, version } of signed.withdrawals.versions)

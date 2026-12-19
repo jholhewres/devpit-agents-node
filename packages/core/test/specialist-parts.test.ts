@@ -122,6 +122,30 @@ test("folders named over and over, or too deep, are not read", async () => {
   expect(await parts()).toBeUndefined();
 }, 30_000);
 
+test("a folder listed at a huge size is not loaded", async () => {
+  await put("a.ts");
+  await git("add", "a.ts");
+  const blob = (await exec(["git", "rev-parse", ":a.ts"], { cwd: home.home })).stdout.trim();
+  // Hidden ones: what git prints of them is small beside what it would hold.
+  const names = Array.from({ length: 700_000 }, (_, i) => `${"n".repeat(80)}${i}`).sort();
+  const id = Buffer.from(blob, "hex");
+  const big = Buffer.concat(names.flatMap((n) => [Buffer.from(`100644 ${n}\0`), id]));
+  await writeFile(join(home.home, "big"), big);
+  const made = await exec(["git", "hash-object", "-t", "tree", "-w", "--literally", "big"], {
+    cwd: home.home,
+  });
+  expect(made.code).toBe(0);
+  await commitTree(made.stdout.trim());
+  let said = "";
+  const run: typeof exec = async (cmd, options) => {
+    const done = await exec(cmd, options);
+    said = done.stderr;
+    return done;
+  };
+  expect(await partsOf(home.home, process.env, run)).toBeUndefined();
+  expect(said).toContain("over limit");
+}, 30_000);
+
 test("a commit the repository puts in place of the last is not the one read", async () => {
   await put("old/a.ts");
   await commit();

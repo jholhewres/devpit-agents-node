@@ -3,9 +3,9 @@ import type { Exec } from "../exec.ts";
 import { GIT_ENV, SAFE_GIT } from "./project.ts";
 
 const LIST_MS = 20_000;
-const MOST_LIST = 32 * 1024 * 1024;
+const MOST_LIST = 16 * 1024 * 1024;
 /** A small repository may name the same folder over and over: past these it is not read. */
-const MOST_FOLDERS = 100_000;
+const MOST_FOLDERS = 20_000;
 const DEEPEST = 64;
 /** The most files one attack of devflow's reads: a larger folder is named by its folders. */
 const MOST_FILES = 200;
@@ -32,8 +32,9 @@ export async function partsOf(
 ): Promise<{ parts: SpecialistPart[]; partsLeft: number } | undefined> {
   const listed = await run([...SAFE_GIT, "ls-tree", "-r", "-z", "HEAD"], {
     cwd: project,
+    // Git holds a whole folder before it prints any of it.
     // Nothing is fetched, also by a git that does not know GIT_NO_LAZY_FETCH.
-    env: { ...env, ...GIT_ENV, GIT_ALLOW_PROTOCOL: "none" },
+    env: { ...env, ...GIT_ENV, GIT_ALLOW_PROTOCOL: "none", GIT_ALLOC_LIMIT: "64m" },
     timeoutMs: LIST_MS,
     maxBytes: MOST_LIST,
   });
@@ -64,7 +65,7 @@ export async function partsOf(
     }
   }
 
-  const found: (SpecialistPart & { code: number })[] = [];
+  const found: { path: string; at: Folder }[] = [];
   const waiting: { path: string; at: Folder }[] = [{ path: "", at: top }];
   for (let next = waiting.pop(); next; next = waiting.pop()) {
     const { path, at } = next;
@@ -73,18 +74,19 @@ export async function partsOf(
     if (split && inside.length)
       for (const [name, one] of inside)
         waiting.push({ path: path ? `${path}/${name}` : name, at: one });
-    else if (
-      !path.includes("\uFFFD") &&
-      specialistPart.safeParse({ path, files: at.files }).success
-    )
-      found.push({ path, files: at.files, code: codeIn(at) });
+    else found.push(next);
   }
-  found.sort((a, b) => b.files - a.files || (a.path < b.path ? -1 : 1));
-  const kept = found.slice(0, SPECIALIST_PARTS.most);
-  return {
-    parts: kept.map(({ path, files }) => ({ path, files })),
-    partsLeft: code - kept.reduce((sum, part) => sum + part.code, 0),
-  };
+  found.sort((a, b) => b.at.files - a.at.files || (a.path < b.path ? -1 : 1));
+  const parts: SpecialistPart[] = [];
+  let partsLeft = code;
+  for (const { path, at } of found) {
+    if (parts.length === SPECIALIST_PARTS.most) break;
+    const part = { path, files: at.files };
+    if (path.includes("\uFFFD") || !specialistPart.safeParse(part).success) continue;
+    parts.push(part);
+    partsLeft -= codeIn(at);
+  }
+  return { parts, partsLeft };
 }
 
 /** A folder's files but those in dependencies and generated folders. */

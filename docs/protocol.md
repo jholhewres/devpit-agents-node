@@ -292,7 +292,8 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
   folders, past the 200 parts, or under a name no run takes. Hidden files, links,
   submodules, and dependency and generated folders are neither a part nor in
   `partsLeft`, but such a folder inside a part counts in its `files`. Without
-  `parts` (an older node too) the commit was not read; an empty list has nothing
+  `parts` (an older node too) the commit was not read, as when it is too large or
+  too many checks came at once; an empty list has nothing
   to propose.
 - **The last commit is what is attacked.** Changes not committed are not seen;
   `commit` in `specialist.done` says which it was.
@@ -303,8 +304,8 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
   `specialist_unknown_key`, `specialist_withdrawn`, `specialist_missing`,
   `permission_mode_refused`, `folder_not_allowed`, `outside_scope`, `platform`,
   `download_altered`, `download_failed`, `tool_failed`. A run also ends with
-  `timeout`, `disk` (it used too much of it), `disk_hidden` (a test closed a folder,
-  so it could not be measured), `interrupted` (the node stopped) or
+  `timeout`, `disk` (it used too much of it), `disk_hidden` (what its tests
+  wrote could not be measured), `interrupted` (the node stopped) or
   `attack_failed`.
 
 ## Memory (since 1.2)
