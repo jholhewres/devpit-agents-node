@@ -1184,6 +1184,36 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(cloud.messages("terminal.output").length).toBe(count);
   }, 30_000);
 
+  test("a terminal opened on a menu redraws it in place", async () => {
+    sessionEnv.FAKE_MENU = "1";
+    cloud.send(start());
+    await eventually(async () => (await screen("dp-s1")).includes("Enter to confirm"), 10_000);
+    const size = { cols: 100, rows: 30 };
+    cloud.send({ v: 1, type: "terminal.open", streamId: "sm", sessionId: "s1", ...size });
+    await cloud.waitFor("terminal.output", (m) => m.streamId === "sm");
+    const bytes = () =>
+      Buffer.concat(cloud.messages("terminal.output").map((m) => Buffer.from(m.data, "base64")));
+    const opened = bytes().length;
+    await tmux.keys("dp-s1", "Down");
+    await until(() => bytes().length > opened, 5000);
+    await sleep(200);
+    // Another terminal of that size, given only what the web was.
+    const file = join(root, "seen.bin");
+    await Bun.write(file, bytes());
+    await tmux.newSession({
+      name: "dp-viewer",
+      cwd: root,
+      env: {},
+      command: ["sh", "-c", 'stty raw; cat "$1"; sleep 60', "sh", file],
+      ...size,
+    });
+    await eventually(
+      async () => (await screen("dp-viewer")).includes("\u276f 2. Continue without"),
+      5000,
+    );
+    expect(await tmux.screen("dp-viewer")).toEqual(await tmux.screen("dp-s1"));
+  }, 30_000);
+
   test("after a node restart, running sessions are taken back and vanished ones are reported lost", async () => {
     cloud.send(start());
     cloud.send(start({ id: "req2", sessionId: "s2" }));

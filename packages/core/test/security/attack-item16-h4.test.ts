@@ -51,9 +51,11 @@ test("devflow h4: keystrokes refused past the backlog leave a record on the node
   });
   const tmux = {
     resize: async () => {},
-    pipeToFile: async () => {},
+    pipeToFile: async () => ({
+      lines: ["snapshot"],
+      cursor: { column: 0, up: 0, hidden: false },
+    }),
     unpipe: async () => {},
-    capture: async () => ["snapshot"],
     list: async () => [],
     bytes: () => stuck,
   } as unknown as Tmux;

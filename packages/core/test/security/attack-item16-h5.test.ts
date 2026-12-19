@@ -38,9 +38,11 @@ test("devflow h5: pane output while offline does not evict the reports the node 
   const tmux = {
     resize: async () => {},
     // The test writes the stream file itself, standing in for the pane.
-    pipeToFile: async () => {},
+    pipeToFile: async () => ({
+      lines: ["snapshot"],
+      cursor: { column: 0, up: 0, hidden: false },
+    }),
     unpipe: async () => {},
-    capture: async () => ["snapshot"],
     list: async () => [],
     bytes: async () => {},
   } as unknown as Tmux;

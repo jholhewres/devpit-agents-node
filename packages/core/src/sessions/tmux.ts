@@ -40,6 +40,14 @@ function parsePane(text: string): Pane {
   };
 }
 
+/** A pane as a terminal opened on it shows it. */
+export type Snapshot = {
+  /** Its scrollback, then every row of its screen, the blank ones too. */
+  lines: string[];
+  /** Where its cursor is: the column, and how many rows above the screen's last one. */
+  cursor: { column: number; up: number; hidden: boolean };
+};
+
 /** What tmux answers when there is no such session, or no server and so none at all. */
 const NONE = /can't find|no server running|error connecting to/i;
 
@@ -258,9 +266,11 @@ export class Tmux {
   /**
    * Appends the pane's output to `file`. pipe-pane runs its command through
    * `sh`, so the command is built here from a checked absolute path, never
-   * from text a caller passes.
+   * from text a caller passes. Answers the pane as it was when the file
+   * began, with up to `history` lines of its scrollback: tmux does it all in
+   * one go, so what the pane writes is in one of the two, never in both.
    */
-  async pipeToFile(name: string, file: string): Promise<void> {
+  async pipeToFile(name: string, file: string, history = 0): Promise<Snapshot> {
     if (!isAbsolute(file) || /[\0\n\r]/.test(file)) throw new Error("invalid pipe file");
     const quoted = `'${file.replace(/'/g, `'\\''`)}'`;
     const result = await this.tmux("node", [
@@ -269,8 +279,26 @@ export class Tmux {
       this.target(name),
       "-O",
       literal(`exec cat >> ${quoted}`),
+      ";",
+      "capture-pane",
+      "-p",
+      "-J",
+      "-e",
+      "-S",
+      history > 0 ? `-${history}` : "0",
+      "-t",
+      this.target(name),
+      ";",
+      "display-message",
+      "-p",
+      "-t",
+      this.target(name),
+      "#{cursor_x} #{cursor_y} #{pane_height} #{cursor_flag}",
     ]);
     if (result.code !== 0) throw new Error("tmux pipe-pane failed");
+    const lines = result.stdout.replace(/\n$/, "").split("\n");
+    const [column = 0, row = 0, height = 1, shown = 1] = (lines.pop() ?? "").split(" ").map(Number);
+    return { lines, cursor: { column, up: Math.max(0, height - 1 - row), hidden: shown === 0 } };
   }
 
   /** Stops piping the pane's output. */

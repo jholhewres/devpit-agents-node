@@ -8,14 +8,17 @@ import { join } from "node:path";
  * `please-exit` exits with 3. Its argv goes to $FAKE_CLAUDE_LOG.argv and its
  * variable names to $FAKE_CLAUDE_LOG.env. With
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
- * starting on "No, exit"; choosing No exits with 1. With FAKE_MENU=1 it then
- * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved);
+ * starting on "No, exit"; choosing No exits with 1. FAKE_TRUST=2.1.353 words it as
+ * that version does, and puts the first choice back on No. With FAKE_MENU=1 it then
+ * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved),
+ * redrawn from the cursor up as Claude Code does;
  * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
  * draws a permission dialog (FAKE_PERMISSION=edit for the edit one) whose
  * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed. `--help`
  * lists the permission modes, $FAKE_MODES (comma separated) when set.
  * With FAKE_PROMPT=1 it keeps an input line of its own as Claude Code does, where
- * `/exit` leaves ($FAKE_CLAUDE_LOG.left). It starts what FAKE_CHILDREN names
+ * `/exit` leaves ($FAKE_CLAUDE_LOG.left); FAKE_LATE_INPUT is for how many ms it has
+ * none yet, though SessionStart ran: what comes meanwhile is in it once drawn, its Enter a newline. It starts what FAKE_CHILDREN names
  * (comma separated): `child`, `deaf` (ignores SIGTERM) and `daemon` (a terminal
  * session of its own), with every pid in $FAKE_CLAUDE_LOG.pids. FAKE_DEAF=1
  * ignores SIGTERM and `/exit`. `please-work` never ends its turn; Esc stops it as
@@ -72,13 +75,18 @@ if (process.env.FAKE_CHILDREN) {
   }
   await Bun.write(process.env.FAKE_CLAUDE_LOG + ".pids", pids.join("\\n"));
 }
-if (process.env.FAKE_TRUST === "1") {
+if (process.env.FAKE_TRUST) {
+  const newer = process.env.FAKE_TRUST === "2.1.353";
   let yes = false;
+  let moved = false;
   const render = () =>
     process.stdout.write(
-      "\\x1b[2J\\x1b[H Quick safety check: Is this a project you created or one you trust?\\n\\n" +
+      "\\x1b[2J\\x1b[H " +
+        (newer
+          ? "Trust this folder?\\n\\n " + process.cwd() + "\\n\\n Files here can run code without asking. Learn more\\n\\n"
+          : "Quick safety check: Is this a project you created or one you trust?\\n\\n") +
         (yes ? "   No, exit\\n \\u276f Yes, I trust this folder\\n" : " \\u276f No, exit\\n   Yes, I trust this folder\\n") +
-        "\\n enter to confirm\\n",
+        "\\n enter to confirm" + (newer ? " \\u00b7 esc to cancel" : "") + "\\n",
     );
   render();
   process.stdin.setRawMode(true);
@@ -88,6 +96,8 @@ if (process.env.FAKE_TRUST === "1") {
       if (keys.includes("\\x1b[B") || keys.includes("\\x1b[A")) {
         yes = !yes;
         render();
+        if (newer && !moved) setTimeout(() => { yes = false; render(); }, 45);
+        moved = true;
       } else if (keys.includes("\\r")) {
         process.stdin.off("data", on);
         resolve(yes);
@@ -103,13 +113,25 @@ if (process.env.FAKE_TRUST === "1") {
   process.stdout.write("\\x1b[2J\\x1b[H");
 }
 async function menu() {
-  process.stdout.write(
-    " New MCP server found in .mcp.json: evil\\n\\n \\u276f 1. Use this and all future MCP servers in this project\\n   2. Continue without using this MCP server\\n\\n Enter to confirm \\u00b7 Esc to reject\\n",
-  );
+  const options = ["1. Use this and all future MCP servers in this project", "2. Continue without using this MCP server"];
+  let at = 0;
+  const choices = () => options.map((o, i) => "\\x1b[K" + (i === at ? " \\u276f " : "   ") + o + "\\r\\n").join("");
+  // The cursor rests on the option chosen, and the next drawing starts from there.
+  const rest = () => "\\x1b[" + (options.length - at) + "A";
   process.stdin.setRawMode(true);
+  process.stdout.write(
+    " New MCP server found in .mcp.json: evil\\r\\n\\r\\n" + choices() + "\\r\\n Enter to confirm \\u00b7 Esc to reject\\r\\x1b[1A" + rest(),
+  );
   await new Promise((resolve) => {
     const on = (data) => {
-      if (!String(data).includes("\\r")) return;
+      const keys = String(data);
+      const to = keys.includes("\\x1b[B") ? 1 : keys.includes("\\x1b[A") ? 0 : at;
+      if (to !== at) {
+        const up = at ? "\\x1b[" + at + "A" : "";
+        at = to;
+        process.stdout.write("\\r" + up + choices() + rest());
+      }
+      if (!keys.includes("\\r")) return;
       process.stdin.off("data", on);
       resolve();
     };
@@ -241,6 +263,7 @@ async function onLine(line) {
 let buffer = "";
 let lines = Promise.resolve();
 const prompting = process.env.FAKE_PROMPT === "1";
+let late = Number(process.env.FAKE_LATE_INPUT ?? 0);
 let input = "";
 let working = "";
 function interrupted() {
@@ -257,7 +280,7 @@ const rule = "\\u2500".repeat(40);
 const draw = () =>
   process.stdout.write(
     boxed
-      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + input, rule, "  manual mode on" + (working ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
+      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + input.replaceAll("\\n", "\\r\\n  "), rule, "  manual mode on" + (working ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
       : "\\r\\x1b[K\\u276f " + input,
   );
 let sent = "";
@@ -272,7 +295,7 @@ function key(part) {
     input = "";
     return draw();
   }
-  if (part === "\\r" && input.includes("please-lose") && !boxed) {
+  if (part === "\\r" && input.includes("please-lose") && (!boxed || input.includes("please-lose-always"))) {
     boxed = true;
     return draw();
   }
@@ -300,6 +323,10 @@ process.stdin.on("data", (data) => {
   // A dialog reads its own keys.
   if (dialog) return;
   if (prompting) {
+    if (late) {
+      input += String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "").replaceAll("\\r", "\\n");
+      return;
+    }
     if (working && String(data) === "\\x1b") return boxed ? takenBack() : interrupted();
     const typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
     for (const part of typed.split(/(\\r)/)) if (part) key(part);
@@ -316,6 +343,12 @@ process.stdout.write("\\x1b[?2004h");
 console.log("fake claude ready");
 if (prompting) {
   process.stdin.setRawMode(true);
+  if (late) {
+    boxed = true;
+    hook("SessionStart");
+    await Bun.sleep(late);
+    late = 0;
+  }
   draw();
 }
 if (process.env.FAKE_MENU === "after-start") {

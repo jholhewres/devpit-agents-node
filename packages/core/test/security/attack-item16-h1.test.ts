@@ -29,9 +29,11 @@ test("devflow h1: a flood of terminal.close behind a stuck tmux call stays withi
   });
   const tmux = {
     resize: async () => {},
-    pipeToFile: async () => {},
+    pipeToFile: async () => ({
+      lines: ["snapshot"],
+      cursor: { column: 0, up: 0, hidden: false },
+    }),
     unpipe: async () => {},
-    capture: async () => ["snapshot"],
     list: async () => [],
     // send-keys against a tmux server that does not answer: held until its timeout.
     bytes: () => stuck,

@@ -7,7 +7,7 @@ import type { DevpitNode } from "../node.ts";
 import { watchChanges } from "../watch.ts";
 import { typedKind } from "./keys.ts";
 import type { Sessions } from "./sessions.ts";
-import type { Tmux } from "./tmux.ts";
+import type { Snapshot, Tmux } from "./tmux.ts";
 
 /** Largest pane chunk sent in one terminal.output, in bytes (the wire allows more). */
 export const TERMINAL_CHUNK_BYTES = 16_384;
@@ -24,6 +24,14 @@ const BEHIND_MS = 100;
 const DROPPED_MS = 1000;
 /** Terminal messages waiting their turn; past it, input is refused. */
 const MAX_QUEUED = 256;
+
+/** What draws a pane in an empty terminal of its size and leaves the cursor where the pane has it. */
+function drawn({ lines, cursor }: Snapshot): string {
+  // Counted from the last row: the scrollback above may have moved the first.
+  const up = cursor.up ? `\x1b[${cursor.up}A` : "";
+  const right = cursor.column ? `\x1b[${cursor.column}C` : "";
+  return `\x1b[2J\x1b[H${lines.join("\r\n")}\x1b[m\r${up}${right}${cursor.hidden ? "\x1b[?25l" : ""}`;
+}
 
 type CloseReason = "closed" | "session_ended" | "error";
 
@@ -331,10 +339,8 @@ export class Terminals {
     this.streams.set(message.streamId, stream);
     try {
       if (message.cols && message.rows) await tmux.resize(name, message.cols, message.rows);
-      // Pipe first, then capture: what the pane prints in between is sent twice, never lost.
-      await tmux.pipeToFile(name, file);
-      const snapshot = (await tmux.capture(name, SNAPSHOT_LINES, true)).join("\r\n");
-      this.output(stream, new TextEncoder().encode(`\x1b[2J\x1b[H${snapshot}`));
+      const snapshot = await tmux.pipeToFile(name, file, SNAPSHOT_LINES);
+      this.output(stream, new TextEncoder().encode(drawn(snapshot)));
     } catch (error) {
       this.log.error("terminal stream could not pipe the pane; closed", {
         streamId: stream.streamId,
