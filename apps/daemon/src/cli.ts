@@ -13,6 +13,7 @@ import { secretsCommand } from "./commands/secrets.ts";
 import { commandFor, serviceCommand, systemServiceUser } from "./commands/service.ts";
 import { settingsCommand } from "./commands/settings.ts";
 import { statusCommand } from "./commands/status.ts";
+import { teamCommand } from "./commands/team.ts";
 import { terminalCommand } from "./commands/terminal.ts";
 import { updateCommand } from "./commands/update.ts";
 import { type Command, createContext, takeEnvFlag } from "./context.ts";
@@ -55,6 +56,9 @@ Commands:
                                      sent only to the origins allowed for them
   mcp [list|allow -- CMD ARGS|remove -- CMD ARGS]
                                      stdio MCP commands cloud profiles may run here
+  team [status|enable|disable]       Let the people of a team use this computer, each kept
+                                     apart from the others (Linux and WSL 2): enable sets
+                                     it up step by step, once
   terminal input [allow|deny]        Whether the web may type in live terminals (off by default)
   permissions [show|default LEVEL|ceiling LEVEL]
                                      How far sessions may act without asking: read-only,
@@ -95,6 +99,7 @@ const COMMANDS: Record<string, Command> = {
   service: serviceCommand,
   secrets: secretsCommand,
   mcp: mcpCommand,
+  team: teamCommand,
   terminal: terminalCommand,
   settings: settingsCommand,
   permissions: permissionsCommand,

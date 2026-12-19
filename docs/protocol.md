@@ -50,6 +50,7 @@ Cloud → node
 | `specialist.install` / `specialist.withdraw` | Since 1.2, only to a node that announces `specialists`: install a package devpit signed, with the operator's click, or take a newer list of withdrawn versions. See Specialists. |
 | `specialist.check` | Since 1.2, same nodes: what would keep a Specialist from running on a folder. Runs nothing. |
 | `specialist.start` / `specialist.cancel` | Since 1.2, same nodes: one run the operator clicked for, or stop it. |
+| `person.left` | Since 1.2, to a node that announces `people.apart`: the person `personId` is no longer of the team. Their turns and sessions end and the node deletes their folder. It may come more than once (see "People of a team"). |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `read-only`, `ask`, `default`, `auto` or `full`, run as the CLI's `plan`, `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `priority` (since 1.2, `agent` when absent) orders it when the node is full. `memory` (since 1.2, to a node that announces `memory.cloud`) is what it starts with (see Memory). `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. Since 1.2, to a node that announces `session.keep_open`, `keepOpen: true` keeps it from being closed for sitting idle; `session.stop`, the operator and the limit on sessions still hold. |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). Since 1.2, to a node that announces `session.send.once`, its `id` is typed once: the node writes it down, then answers `session.state` with `re`, also when the text waits its turn, and answers the same again when the id comes again. An `error` with `re` says it was not typed, and the id may be sent again; a session that ends with a text it took and did not type says so (`session_ended`) before its `session.ended`. So does one whose text went in while somebody typed there (`typed_over`), as the node then presses no Enter: sent again at the next prompt, it is typed only if the conversation has not had it since, and only confirmed otherwise. Its `keepOpen`, when there, is the session's from then on: `false` undoes one from `session.start`. One sent again with the same `id` changes nothing. |
 | `session.answer` | Since 1.2: the operator's answer (`yes`, `yes_auto`, `no`) to the permission prompt `askId` the session waits on, taken whatever the web-typing setting. The node re-reads the screen, moves the CLI's own selection to that option and presses Enter; it never types text. Refused with `error`: `ask_closed` (no such prompt open any more, or its id is stale), `choice_not_offered`, `above_ceiling` (`yes_auto` switches to a mode past the node's ceiling), `not_operator` (`by` is not the operator, or an agent's answer lacks `onBehalfOf` or `basis`), `needs_operator` (since 1.2: an agent's answer the node does not take; the cloud asks the operator in the web). The node logs who answered and what. Since 1.2 an agent may answer for the operator (`by.kind: agent`, `onBehalfOf` the operator, `basis {kind: chat\|rule, ref}`), and the node takes it only when `devpit-node permissions assistant-answers reads` (or `chat`) was run there, the session carries `chain: assistant` (or, with `chat` alone, any session: then every answer, a `no` or a plain read included, needs the `chat` basis described below), the choice is `yes` or `no` (never `yes_auto`), and for `yes` the prompt is a plain read in the folder, or one of the calls in ADR-0003's amendment of 2026-12-19 while the operator set `assistant-answers chat` there. For those the basis is `chat` and carries, in ms before this is sent, `agoMs` (when the operator wrote that message) and `askAgoMs` (when the cloud was first told of this prompt). The message must be the newer one, and newer than the prompt by the node's own clock too; without both, or with an older message, it answers `needs_operator`. The node reads `action` from Claude Code's PermissionRequest hook, the exact call, bound to the dialog only when the screen shows that same command or file; otherwise the prompt is `other`. |
@@ -527,3 +528,28 @@ from running code or moving secrets on its own (ADR-0003):
   unattended, and a name may point at the node's own machine or network.
   Otherwise the launch is refused with `mcp_not_allowed`, and the error names
   the origin to allow.
+
+## People of a team (since 1.2)
+
+A node announces `people.apart` when it keeps the people of a team's computer apart
+(ADR-0015). It tries to cross its own barrier on each start, and announces nothing
+when it is not sure.
+
+- `turn.start` and `session.start` may carry `personId`, opaque to the node, also
+  when a session is opened again. Without it the work is the operator's own, as
+  before. The cloud sends it only to a node that announces `people.apart`.
+- Work for a person never runs without the barrier. The errors, in `turn.done` and
+  in `error`:
+
+| Code | Meaning |
+|---|---|
+| `people_not_apart` | This computer does not keep people apart, or no longer does |
+| `conversation_of_another` | The conversation was begun by another person |
+| `person_leaving` | Their folder is being deleted |
+| `folder_too_broad` | The folder holds the owner's home or the node's files |
+| `cli_profile_unavailable` | The agent asks for a CLI profile alone; a team has one login |
+
+- With `people.parallel`, announced only beside `people.apart`, one agent takes a
+  turn of each person at the same time, each in folders of their own. Two turns of
+  one person for one agent are still `busy`, and so are two of one conversation.
+- `person.left` ends what runs for the person and deletes what was kept of them.

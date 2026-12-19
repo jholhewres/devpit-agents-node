@@ -16,6 +16,10 @@
   systemd drop-in.
 - A turn goes on when the connection to devpit Agents drops, for up to 10 minutes,
   and its answer arrives once the computer is back.
+- A team may use a computer of yours, on Linux and in WSL 2: each person has their
+  own conversations, files and history there, which the system keeps from the
+  others. `devpit-node team enable` sets it up, once. Nothing changes on a computer
+  only you use.
 
 ## 0.3.16
 

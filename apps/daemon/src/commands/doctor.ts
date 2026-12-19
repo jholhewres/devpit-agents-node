@@ -7,6 +7,7 @@ import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { logPath } from "../launchd.ts";
 import { readLocalState } from "../local.ts";
+import { peopleOf } from "../people.ts";
 import { VERSION } from "../version.ts";
 import { commandFor, managerOf, serviceState } from "./service.ts";
 
@@ -29,7 +30,7 @@ const isWsl = () => /microsoft/i.test(release());
 const hasSystemd = () => existsSync("/run/systemd/system");
 
 /** The command that installs a package here, by the package manager found. */
-function installCommand(ctx: CommandContext, name: string): string {
+export function installCommand(ctx: CommandContext, name: string): string {
   // A Mac has no other, and may not have this one yet.
   if (managerOf(ctx) === "launchd") return `brew install ${name}`;
   for (const [manager, line] of [
@@ -287,6 +288,18 @@ export const doctorCommand: Command = async (_args, ctx) => {
           : running
             ? "wait a minute; it connects again by itself"
             : `${self} service install`,
+    });
+  }
+  const people = peopleOf(ctx, { claudeBin: () => claude?.path });
+  // Only of a computer given to a team: one for personal use never hears of it.
+  if (await people.given()) {
+    const problem = await people.look();
+    checks.push({
+      name: "team",
+      ok: !problem,
+      detail: problem ? problem.message : "each person is kept apart from the others",
+      required: false,
+      ...(problem ? { fix: "devpit-node team enable" } : {}),
     });
   }
   for (const c of checks) {

@@ -1,5 +1,12 @@
 #!/usr/bin/env bun
-import { guardCall, postBarred, postHook, runMcpProxy } from "@devpit/node-core/helpers";
+import {
+  becomeScoped,
+  guardCall,
+  postBarred,
+  postHook,
+  runMcpProxy,
+  tryAttempts,
+} from "@devpit/node-core/helpers";
 
 const stdin = () => new Response(Bun.stdin.stream()).text().catch(() => "");
 
@@ -27,6 +34,12 @@ async function main(args: string[]): Promise<number> {
     // A session's stdio MCP server, started by its Claude Code: the devpit MCP, or a connection by name.
     const write = (line: string) => void process.stdout.write(`${line}\n`);
     await runMcpProxy(process.env, Bun.stdin.stream(), write, event);
+    return 0;
+  }
+  // Behind the barrier between a team's people: what becomes their CLI, and what tries to cross it.
+  if (command === "people-enter") becomeScoped(args.slice(1));
+  if (command === "people-probe") {
+    process.stdout.write(JSON.stringify(await tryAttempts(JSON.parse(event ?? "{}"))));
     return 0;
   }
   return (await import("./cli.ts")).cli(args);

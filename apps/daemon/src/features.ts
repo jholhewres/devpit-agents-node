@@ -57,7 +57,14 @@ import {
   turnOf,
   watchChanges,
 } from "@devpit/node-core";
-import { MEMORY_CLOUD, MEMORY_SUMMARIZE, SPECIALISTS, TURN_KEEP } from "@devpit/protocol";
+import {
+  MEMORY_CLOUD,
+  MEMORY_SUMMARIZE,
+  PEOPLE_APART,
+  PEOPLE_PARALLEL,
+  SPECIALISTS,
+  TURN_KEEP,
+} from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
 import { ChoiceLog } from "./choices.ts";
 import { reportedChecks } from "./commands/doctor.ts";
@@ -66,6 +73,7 @@ import { warnExposed } from "./exposed.ts";
 import { selfCommand } from "./install.ts";
 import { IDLE, type Instance, type Problem } from "./instance.ts";
 import { newestOnly } from "./newest.ts";
+import { peopleOf } from "./people.ts";
 import { VERSION } from "./version.ts";
 
 /** A project or company named in a call, refused when outside the caller's scope. */
@@ -382,8 +390,19 @@ export async function features(
     node.announce(TURN_KEEP);
   }
   const toolRefresh = new ToolRefresh(ctx.paths.toolRefresh, logger);
+  const people = peopleOf(ctx, { claudeBin, logger });
+  // Looked at in full before any `hello`: a computer that is not sure says nothing of it.
+  const apart = await people.look();
+  if (apart && apart.code !== "off")
+    logger.warn("this computer does not keep a team's people apart: it takes no work for them", {
+      why: apart.message,
+    });
+  node.announce(PEOPLE_APART, () => people.apart);
+  node.announce(PEOPLE_PARALLEL, () => people.apart);
+
   const turns = new Turns({
     node,
+    people,
     toolRefresh,
     ran,
     mcp,
@@ -455,6 +474,7 @@ export async function features(
     cliServers,
     profiles,
     sessionsDir: ctx.paths.sessions,
+    people,
     revoked,
     supervisor,
     clock,
@@ -514,6 +534,12 @@ export async function features(
     dir: ctx.paths.run,
     input: consent,
     logger,
+  });
+  node.on("person.left", async ({ personId }) => {
+    await people.left(personId, async () => {
+      await Promise.all([turns.endPerson(personId), sessions.endPerson(personId)]);
+    });
+    logger.info("a person left: their work ended and their folder is gone");
   });
   // Sessions outlive the node: running ones are taken back, vanished ones reported ended.
   await sessions.restore();
