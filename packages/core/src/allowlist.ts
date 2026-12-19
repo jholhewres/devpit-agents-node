@@ -4,8 +4,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { absolutePath } from "@devpit/protocol";
 import { z } from "zod";
 import { alone } from "./alone.ts";
-import { resolveOrWhy, tryCanonical, within } from "./canonical.ts";
+import { isRoot, resolveOrWhy, tryCanonical, within } from "./canonical.ts";
 import { readJson, writePrivateFile } from "./files.ts";
+import { windows } from "./windows/path.ts";
 
 export { canonical, tryCanonical, within } from "./canonical.ts";
 
@@ -162,13 +163,13 @@ export class AllowList {
   /** The home as it really is; none when it is no folder of a person's. */
   private root(): string | undefined {
     const home = tryCanonical(this.home);
-    return home && home !== sep && absolutePath.safeParse(home).success ? home : undefined;
+    return home && !isRoot(home) && absolutePath.safeParse(home).success ? home : undefined;
   }
 
   /** Why an already resolved folder may not be on the list, if it may not. */
   private refusal(real: string): string | undefined {
-    if (real === sep) return "The filesystem root cannot be allowed.";
-    if (!absolutePath.safeParse(real).success || resolve(real) !== real) {
+    if (isRoot(real)) return "The filesystem root cannot be allowed.";
+    if (!absolutePath.safeParse(real).success || (!windows && resolve(real) !== real)) {
       return `Not a plain absolute path: ${real}`;
     }
     if (process.platform === "darwin" && within(real, "/System/Volumes")) {
