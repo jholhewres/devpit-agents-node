@@ -2073,6 +2073,31 @@ ADRs in `docs/adr/`. Newest last.
   2.1.351 and 2.1.353), so a person's is never taken for it. With anything else there,
   or when the node did not see it fold, the person is asked, as before.
 
+- **2026-12-19 — No Enter of the node's goes over what somebody typed.**
+  The node pastes a message, looks at the screen and presses Enter. Before that Enter,
+  for every message, it looks whether somebody typed since it began. If so it presses
+  nothing, and the session asks the person to look at its terminal.
+  - The cloud had the message as taken, so the node refuses it then (`typed_over`), and at
+    each welcome until it is settled, and the cloud holds it again, without a change there.
+    At the end of a turn the node looks in the conversation: sent by the person, also with
+    words of their own, it is confirmed; cleared, it is typed when the cloud sends it again.
+    A brief, which the cloud would not send again, the node types itself.
+  - So it is too when a prompt came up over the message, tmux stopped answering, or the node
+    died before its Enter and the input holds text.
+  - Nothing is pasted onto words somebody left in the input: the message waits until they
+    send or clear them, and the session says so. Before a session's first prompt, text there
+    counts only if somebody typed, as Claude Code may show words of its own.
+  - A closed session keeps the ids of the last messages it took, for when it opens again.
+  - A message whose words the person changed before they sent it is typed again.
+  - Only what changes the input counts. tmux (3.4) says the same of a key, an attach, a
+    focus and a move or wheel of the mouse, so with any of them the node reads the input
+    again, and sends the message when it shows that and nothing else.
+  - tmux tells only the second of a key typed at the computer. The node first waits for
+    that second to be over, and then takes any key in the second it began as a later one.
+  - Somebody who types at the computer without a pause for some three seconds finds the
+    message in their input, not sent.
+  - A key between that last look and the Enter, a few milliseconds, is still not seen.
+
 - **2026-12-19 — On a Mac the node is a login agent.** This replaces "`service
   install` is Linux only" of 2026-12-11.
   - A login agent, not a system daemon: Claude Code's login is in the account's

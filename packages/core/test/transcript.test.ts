@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lastReplies, linesFromEnd } from "@devpit/node-core";
-import { worksBehind } from "../src/sessions/close.ts";
-import { interruptedAt } from "../src/sessions/transcript.ts";
+import { inputAtRest, inputText, worksBehind } from "../src/sessions/close.ts";
+import { interruptedAt, wasPrompted } from "../src/sessions/transcript.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -135,4 +135,46 @@ test("what Claude Code says below its input tells whether something of its own s
   expect(
     worksBehind(screen("  manual mode on \u00b7 /tasks to see subagents \u00b7 \u2190 1 agent")),
   ).toBe(false);
+});
+
+test("a message somebody sent in their own prompt is found: queued, beside a large image, not by a short word", async () => {
+  const at = Date.parse("2026-12-19T12:00:00.000Z");
+  const timestamp = "2026-12-19T12:00:01.000Z";
+  const has = async (entry: object, text: string, shown?: string) => {
+    await writeFile(path, `${JSON.stringify({ ...entry, timestamp })}\n`);
+    return wasPrompted(path, text, at, shown);
+  };
+  const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
+  const image = { type: "image", source: { data: "x".repeat(2 * 1024 * 1024) } };
+  const long = "a message of some length";
+  expect(await has(user([{ type: "text", text: `re${long}and mine` }, image]), long, "")).toBe(
+    true,
+  );
+  expect(await has(user(`${long} and mine`), long)).toBe(false);
+  const queued = { type: "queue-operation", operation: "enqueue", content: `${long}, and mine` };
+  expect(await has(queued, long, "")).toBe(true);
+  const back = JSON.stringify({ type: "queue-operation", operation: "popAll", timestamp });
+  await writeFile(path, `${JSON.stringify({ ...queued, timestamp })}\n${back}\n`);
+  expect(await wasPrompted(path, long, at, "")).toBe(false);
+  expect(await has(user("ok, let me"), "ok", "okxyz")).toBe(false);
+  expect(await has(user("okxyz and more"), "ok", "okxyz")).toBe(true);
+});
+
+test("what the input holds is read while the CLI works, and its own example is nothing", () => {
+  const rule = "─".repeat(40);
+  const box = (row: string, below = "") => [rule, row, rule, `  manual mode on${below}`];
+  const works = box("❯ delete the", " · esc to interrupt");
+  expect(inputText(works)).toBe("delete the");
+  expect(inputAtRest(works)).toBeUndefined();
+  // As 2.1.353 draws them.
+  const shell = (row: string) => [rule, row, rule, "  ! for shell mode"];
+  expect(inputText(shell("! ls"))).toBe("! ls");
+  expect(inputText(shell("! "))).toBe("!");
+  expect(inputText(shell("❯ "))).toBe("");
+  expect(inputText([rule, "❯ ", "  second row", rule, "  auto mode on"])).toBe("second row");
+  for (const row of ["❯ ", '❯ Try "fix lint errors"']) {
+    expect(inputText(box(row))).toBe("");
+    expect(inputAtRest(box(row))).toBe("");
+  }
+  expect(inputText(["no box"])).toBeUndefined();
 });

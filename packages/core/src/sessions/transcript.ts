@@ -91,26 +91,58 @@ export async function lastReplies(path: string, limit: number, maxChars = 8000):
   return out.reverse();
 }
 
+/** A prompt with an image of its person's holds it whole. */
+const PROMPT_BYTES = 16 * 1024 * 1024;
+/** From this many characters on, a text found within a prompt is there for no other reason. */
+const TELLING = 12;
+const squeezed = (text: string) => text.replace(/\s+/g, "");
+
 /**
  * Whether a Claude Code transcript has `text` as a prompt of its person, sent
- * at `since` or later. One it keeps in other words is not found.
+ * at `since` or later. One it keeps in other words is not found. With `shown`,
+ * what the input held once the text was in it, one that has more around the text
+ * counts too; a short text then needs what was shown there as well, as "ok" is
+ * in many a prompt.
  */
-export async function wasPrompted(path: string, text: string, since: number): Promise<boolean> {
-  for await (const line of linesFromEnd(path)) {
-    if (!/"type":\s*"user"/.test(line)) continue;
+export async function wasPrompted(
+  path: string,
+  text: string,
+  since: number,
+  shown?: string,
+): Promise<boolean> {
+  const sought = text.trim();
+  const within = (prompt: string) =>
+    prompt.includes(sought) &&
+    (sought.length >= TELLING || (!!shown && squeezed(prompt).includes(squeezed(shown))));
+  /** Later than what is read now, its person took the queue back into the input. */
+  let takenBack = false;
+  for await (const line of linesFromEnd(path, { lineBytes: PROMPT_BYTES })) {
+    if (!/"type":\s*"(?:user|queue-operation)"/.test(line)) continue;
     let entry: Record<string, unknown> | null;
     try {
       entry = JSON.parse(line);
     } catch {
       continue;
     }
-    if (entry?.type !== "user" || entry.isSidechain || entry.isMeta) continue;
+    // Sent while the CLI worked, it may be nowhere but in its queue.
+    const queued = entry?.type === "queue-operation";
+    if (!entry || !(queued || entry.type === "user") || entry.isSidechain || entry.isMeta) continue;
     const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
     if (!(at >= since)) return false;
+    if (queued) {
+      if (entry.operation === "popAll") takenBack = true;
+      if (entry.operation !== "enqueue" || takenBack || shown === undefined) continue;
+      if (typeof entry.content === "string" && within(entry.content)) return true;
+      continue;
+    }
     const content = (entry.message as { content?: unknown } | undefined)?.content;
-    const [only, ...more] = Array.isArray(content) ? content : [{ type: "text", text: content }];
-    if (more.length || only?.type !== "text" || typeof only.text !== "string") continue;
-    if (only.text.trim() === text.trim()) return true;
+    const parts: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+    const texts = (parts as ({ type?: unknown; text?: unknown } | null)[]).flatMap((part) =>
+      part?.type === "text" && typeof part.text === "string" ? [part.text] : [],
+    );
+    if (parts.length === 1 && texts[0]?.trim() === sought) return true;
+    // With an image of theirs it has more parts.
+    if (shown !== undefined && within(texts.join("\n"))) return true;
   }
   return false;
 }

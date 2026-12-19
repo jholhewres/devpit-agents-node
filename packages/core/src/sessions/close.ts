@@ -31,17 +31,36 @@ export function inputHolds(screen: string[], text: string): boolean {
 /** A side of the box the CLI draws its input in. */
 const RULE = /^[\s╭╰]*─{8,}/u;
 
+/** The input while its next text runs as a shell command. */
+const SHELL = /^[\s│|]*!(?:\s|$)/u;
+/** What the CLI itself writes in an empty input: an example before its first prompt, or of its queue. */
+const OWN_WORDS = /^(?:Try "[^"]*"|Press up to edit queued messages)$/;
+
+/** What the CLI's input holds, whether it works or not; undefined when its box is not on the screen. */
+export function inputText(screen: string[]): string | undefined {
+  return boxed(screen)?.text;
+}
+
+function boxed(screen: string[]): { text: string; below: string[] } | undefined {
+  // Closed by a rule too: a hint under the box starts as a shell command does.
+  const end = screen.findLastIndex((l) => RULE.test(l));
+  const at = screen.findLastIndex(
+    (l, i) => i < end && (INPUT.test(l) || SHELL.test(l)) && RULE.test(screen[i - 1] ?? ""),
+  );
+  if (at < 0) return undefined;
+  const [row = "", ...more] = screen.slice(at, end);
+  const first = SHELL.test(row) ? row.trim() : (INPUT.exec(row)?.[1] ?? "");
+  const text = [first, ...more.map((l) => l.trim())].join("\n").trim();
+  return { text: OWN_WORDS.test(text) ? "" : text, below: screen.slice(end) };
+}
+
 /**
  * What the CLI's input holds while it works on nothing: its box is on the
  * screen, with no word below it of how to stop what runs. Undefined otherwise.
  */
 export function inputAtRest(screen: string[]): string | undefined {
-  const at = screen.findLastIndex((l, i) => INPUT.test(l) && RULE.test(screen[i - 1] ?? ""));
-  const below = screen.slice(at + 1);
-  const end = below.findIndex((l) => RULE.test(l));
-  if (at < 0 || end < 0 || below.slice(end).some((l) => /esc to interrupt/i.test(l)))
-    return undefined;
-  return INPUT.exec(screen[at] ?? "")?.[1] ?? "";
+  const box = boxed(screen);
+  return box?.below.some((l) => /esc to interrupt/i.test(l)) ? undefined : box?.text;
 }
 
 /** A long paste as Claude Code 2.1 shows it: "[Pasted text #1 +3 lines]", or with no count for one line. */

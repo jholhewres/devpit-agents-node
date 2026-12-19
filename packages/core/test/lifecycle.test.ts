@@ -765,8 +765,8 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     await sleep(20);
     sessions.typed("s1", "keys");
     send("and then this");
-    // Both went in as one: the fake thinks again, as the first has it do.
-    await shows("esc to interrupt");
+    await until(() => lastState() === "waiting", 10_000);
+    expect((await tmux.screen("dp-s1")).join("\n")).toContain("❯ please-think");
     expect(logged.join("\n")).not.toContain("emptied the input");
   }, 30_000);
 
@@ -814,6 +814,27 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     expect(keys.mock.calls.filter(([, key]) => key === "Enter")).toHaveLength(2);
     expect(states().map((m) => m.state)).not.toContain("waiting");
     keys.mockRestore();
+  }, 30_000);
+
+  test("one read before the CLI draws its box again is known all the same, and sent again", async () => {
+    Object.assign(env, { FAKE_FOLD: "1", FAKE_BOX: "1" });
+    await open();
+    const paste = tmux.paste.bind(tmux);
+    const read = tmux.screen.bind(tmux);
+    let early = 0;
+    const pasted = spyOn(tmux, "paste").mockImplementation(async (...args) => {
+      const done = await paste(...args);
+      early = 2;
+      return done;
+    });
+    const screen = spyOn(tmux, "screen").mockImplementation(async (name) =>
+      early-- > 0 ? ["GOT<<the one before>>"] : read(name),
+    );
+    send("please-lose one\ntwo\nthree\nfour");
+    await shows("four>>");
+    await until(() => lastState() === "idle", 10_000);
+    expect(states().map((m) => m.state)).not.toContain("waiting");
+    for (const spy of [pasted, screen]) spy.mockRestore();
   }, 30_000);
 
   test.each([

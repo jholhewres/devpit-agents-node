@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ClosedSessions,
   type Credentials,
   DevpitNode,
   forwardThrough,
@@ -80,6 +81,7 @@ beforeEach(async () => {
       tmux,
       secrets: new SecretStore(paths.secrets),
       sessionsDir: paths.sessions,
+      closed: new ClosedSessions(paths.closedSessions),
       permissions: new PermissionPolicy(paths.permissions),
       accountId: "acc1",
       nodeId: "n1",
@@ -455,4 +457,252 @@ describe.if(hasTmux)("a node that dies while it types a message", () => {
     expect(await screen()).toContain("❯ [Pasted text #1 +9 lines] and mine");
     expect(await got()).toHaveLength(1);
   }, 60_000);
+});
+
+describe.if(hasTmux)("somebody types right after the node pastes a message", () => {
+  const got = async () => {
+    const text = await Bun.file(join(root, "claude.got")).text();
+    return text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string);
+  };
+  const screen = async () => (await tmux.screen("dp-s1")).join("\n");
+  const typedOver = async () =>
+    lastState()?.state === "waiting" && /Somebody typed while/.test(lastState()?.question ?? "");
+
+  /** Does it once the node's text is in the input, before the node looks at the screen. */
+  function afterPaste(act: () => unknown, words = " and mine") {
+    const real = tmux.paste.bind(tmux);
+    return spyOn(tmux, "paste").mockImplementation(async (...args) => {
+      const pasted = await real(...args);
+      await tmux.keys("dp-s1", "-l", words);
+      await act();
+      return pasted;
+    });
+  }
+  /** As tmux tells it: the second alone. */
+  const second = () => Math.floor(Date.now() / 1000) * 1000;
+
+  /** A message somebody typed over, left in the input. */
+  async function leftOver(text = "short one", words?: string): Promise<void> {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1" });
+    await open();
+    const paste = afterPaste(() => sessions.typed("s1"), words);
+    say("m1", text);
+    await eventually(typedOver, 10_000);
+    paste.mockRestore();
+    expect(confirmed("m1")).toHaveLength(1);
+    expect(refused("m1")).toMatchObject([{ code: "typed_over", subject: "s1" }]);
+  }
+  const idle = () => until(() => lastState()?.state === "idle", 15_000);
+
+  for (const [text, words] of [
+    ["short one", " and mine"],
+    ["short one", "and mine"],
+    ["a message of some length", "and mine"],
+  ] as const)
+    test(`sent by them as "${text}${words}", it is confirmed, and not typed when it comes again`, async () => {
+      await leftOver(text, words);
+      const before = (await got()).length;
+      await tmux.keys("dp-s1", "Enter");
+      await eventually(async () => (await got()).length === before + 1, 10_000);
+      await idle();
+      expect(confirmed("m1")).toHaveLength(2);
+      // The next node knows it too.
+      await restart();
+      say("m1", text);
+      say("m1", text);
+      await until(() => confirmed("m1").length === 4, 10_000);
+      await sleep(600);
+      expect((await got()).slice(before)).toEqual([text + words]);
+      expect(refused("m1")).toHaveLength(1);
+    }, 60_000);
+
+  test("the cloud is told again at each welcome, and by the next node, while it is not settled", async () => {
+    await leftOver();
+    await reconnect();
+    await until(() => refused("m1").length === 2, 10_000);
+    expect(confirmed("m1")).toHaveLength(1);
+    await restart();
+    await until(() => refused("m1").length === 3, 10_000);
+    expect(await screen()).toContain("short one and mine");
+  }, 60_000);
+
+  test("a message that comes after it waits until they sent or cleared what is there", async () => {
+    await leftOver();
+    const before = (await got()).length;
+    say("m2", "the next one");
+    await until(() => confirmed("m2").length === 1, 10_000);
+    await sleep(1500);
+    expect(await got()).toHaveLength(before);
+    expect(await screen()).toContain("short one and mine");
+    // Cleared with nothing sent: no hook comes to say so.
+    await tmux.keys("dp-s1", "C-c");
+    await eventually(async () => (await got()).length === before + 1, 15_000);
+    await idle();
+    say("m1", "short one");
+    await eventually(async () => (await got()).length === before + 2, 15_000);
+    expect((await got()).slice(before)).toEqual(["the next one", "short one"]);
+  }, 60_000);
+
+  test("a short one they cleared is not taken as sent for being in their own words", async () => {
+    await leftOver("ok", "xyz");
+    const before = (await got()).length;
+    await tmux.keys("dp-s1", "C-c");
+    await tmux.keys("dp-s1", "-l", "ok, let me do it");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await got()).length === before + 1, 10_000);
+    await idle();
+    say("m1", "ok");
+    await eventually(async () => (await got()).length === before + 2, 15_000);
+    expect((await got()).slice(before)).toEqual(["ok, let me do it", "ok"]);
+  }, 60_000);
+
+  test("what somebody was writing before the message stays theirs, and the message waits", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1" });
+    await open();
+    const before = (await got()).length;
+    await tmux.keys("dp-s1", "-l", "delete the");
+    sessions.typed("s1");
+    await sleep(1200);
+    say("m1", "goes alone");
+    await until(() => lastState()?.state === "waiting", 10_000);
+    expect(lastState()?.question).toContain("There is text in the session's input");
+    await sleep(1500);
+    expect(await screen()).toContain("❯ delete the");
+    expect(await got()).toHaveLength(before);
+    await tmux.keys("dp-s1", "-l", " logs");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await got()).length === before + 2, 15_000);
+    expect((await got()).slice(before)).toEqual(["delete the logs", "goes alone"]);
+  }, 60_000);
+
+  test("what they write while it works is theirs as its turn ends, though it still says it works", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1" });
+    await open();
+    say("turn", "please-box");
+    await eventually(async () => (await screen()).includes("esc to interrupt"), 10_000);
+    const before = (await got()).length;
+    say("m1", "goes alone");
+    await until(() => confirmed("m1").length === 1, 10_000);
+    await tmux.keys("dp-s1", "-l", "delete the");
+    await eventually(async () => (await screen()).includes("❯ delete the"), 5000);
+    await sleep(1200);
+    await Bun.write(join(root, "claude.wake"), "1");
+    await until(() => lastState()?.state === "waiting", 15_000);
+    await sleep(1500);
+    expect(await screen()).toContain("❯ delete the");
+    expect(await got()).toHaveLength(before);
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await got()).length === before + 2, 15_000);
+    expect((await got()).slice(before)).toEqual(["delete the", "goes alone"]);
+  }, 60_000);
+
+  test("sent by them as the session closed, it is not typed when the session opens again", async () => {
+    await leftOver();
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await got()).includes("short one and mine"), 10_000);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s1" });
+    await cloud.waitFor("session.ended", undefined, 15_000);
+    const before = (await got()).length;
+    const states = cloud.messages("session.state").length;
+    cloud.send(start({ id: "req2", resume: true }));
+    // Not even when it comes before the session is open.
+    say("m1", "short one");
+    await until(
+      () =>
+        cloud
+          .messages("session.state")
+          .slice(states)
+          .some((m) => m.state === "idle"),
+      20_000,
+    );
+    const confirmations = confirmed("m1").length;
+    say("m1", "short one");
+    await until(() => confirmed("m1").length > confirmations, 10_000);
+    await sleep(800);
+    expect(await got()).toHaveLength(before);
+  }, 60_000);
+
+  test("a brief they typed over and cleared is typed again", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1", FAKE_EXAMPLE: "1" });
+    const paste = afterPaste(() => sessions.typed("s1"));
+    cloud.send(start());
+    await eventually(typedOver, 15_000);
+    paste.mockRestore();
+    await tmux.keys("dp-s1", "C-c");
+    await eventually(async () => (await got()).length === 1, 15_000);
+    expect((await got())[0]).not.toContain("and mine");
+  }, 60_000);
+
+  test("cleared by them, it is typed when it comes again, once", async () => {
+    await leftOver();
+    const before = (await got()).length;
+    await tmux.keys("dp-s1", "C-c");
+    await tmux.keys("dp-s1", "-l", "only mine");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await got()).length === before + 1, 10_000);
+    await idle();
+    say("m1", "short one");
+    say("m1", "short one");
+    await eventually(async () => (await got()).length === before + 2, 15_000);
+    await sleep(600);
+    expect((await got()).slice(before)).toEqual(["only mine", "short one"]);
+  }, 60_000);
+
+  for (const where of ["from the web", "at the computer, in the same second"])
+    test(`abuse case: ${where}: the node presses no Enter, asks them to look, and the cloud holds it again`, async () => {
+      Object.assign(env, { FAKE_BOX: "1" });
+      await open();
+      const before = (await got()).length;
+      let local = 0;
+      const lastInput = spyOn(tmux, "lastInput").mockImplementation(async () => local);
+      const paste = afterPaste(() => {
+        if (where === "from the web") sessions.typed("s1");
+        else local = second();
+      });
+      const keys = spyOn(tmux, "keys");
+      say("m1", "short one");
+      await eventually(typedOver, 10_000);
+      await sleep(500);
+      const pressed = keys.mock.calls.map(([, ...k]) => k.join(" "));
+      for (const spy of [lastInput, paste, keys]) spy.mockRestore();
+      expect(pressed).toEqual(["-l  and mine"]);
+      expect(refused("m1")).toMatchObject([{ code: "typed_over", subject: "s1" }]);
+      expect(await got()).toHaveLength(before);
+      expect((await tmux.screen("dp-s1")).join("\n")).toContain("short one and mine");
+    }, 40_000);
+
+  test("somebody who attaches or moves the mouse as it goes in changes nothing: it is sent, once", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1" });
+    await open();
+    const before = (await got()).length;
+    let local = 0;
+    const lastInput = spyOn(tmux, "lastInput").mockImplementation(async () => local);
+    const real = tmux.paste.bind(tmux);
+    const paste = spyOn(tmux, "paste").mockImplementation(async (...args) => {
+      const pasted = await real(...args);
+      local = second();
+      return pasted;
+    });
+    say("m1", "goes once");
+    await eventually(async () => (await got()).length === before + 1, 10_000);
+    await idle();
+    for (const spy of [lastInput, paste]) spy.mockRestore();
+    expect((await got()).slice(before)).toEqual(["goes once"]);
+    expect(refused("m1")).toEqual([]);
+  }, 40_000);
+
+  test("a key just before the message does not hold it: it goes in, once", async () => {
+    await open();
+    const local = second();
+    const lastInput = spyOn(tmux, "lastInput").mockImplementation(async () => local);
+    say("m1", "goes once");
+    await eventually(async () => (await times("goes once")) === 1, 10_000);
+    await until(() => lastState()?.state === "idle", 10_000);
+    lastInput.mockRestore();
+    expect(await times("goes once")).toBe(1);
+    expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+  }, 40_000);
 });

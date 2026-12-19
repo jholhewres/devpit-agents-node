@@ -28,7 +28,8 @@ import { join } from "node:path";
  * `please-background` ends it with a task still running; `please-wake` too, and
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
  * FAKE_BOX=1 always draws that input in its box; FAKE_FOLD=1 shows a paste of many
- * lines as Claude Code does, folded; FAKE_RECORD=1 writes each prompt in its transcript.
+ * lines as Claude Code does, folded; FAKE_EXAMPLE=1 shows an example in its box until
+ * its first prompt; FAKE_RECORD=1 writes each prompt in its transcript.
  * `please-question` ends its turn with the text of $FAKE_QUESTION on screen, a menu whose Enter
  * chooses ($FAKE_CLAUDE_LOG.chose); so does a paste with `please-over`, before it is in the input.
  * FAKE_NO_HOOKS=1 runs no hook, whatever it is given.
@@ -291,6 +292,16 @@ async function handle(text) {
     await shown;
     return;
   }
+  if (text.includes("please-box")) {
+    working = "alone";
+    boxed = true;
+    process.stdin.setRawMode(true);
+    draw();
+    while (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".wake").exists())) await Bun.sleep(50);
+    await hook("Stop");
+    working = "";
+    return;
+  }
   if (text.includes("please-hold")) {
     while (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".wake").exists())) await Bun.sleep(50);
     await hook("Stop");
@@ -346,10 +357,11 @@ function interrupted() {
 const alwaysBoxed = process.env.FAKE_BOX === "1";
 let boxed = alwaysBoxed;
 const rule = "\\u2500".repeat(40);
+const example = () => process.env.FAKE_EXAMPLE === "1" && !sent ? 'Try "fix lint errors"' : "";
 const draw = () =>
   process.stdout.write(
     boxed
-      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + input.replaceAll("\\n", "\\r\\n  "), rule, "  manual mode on" + (working ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
+      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + (input || example()).replaceAll("\\n", "\\r\\n  "), rule, "  manual mode on" + (working ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
       : "\\r\\x1b[K\\u276f " + input,
   );
 let sent = "";

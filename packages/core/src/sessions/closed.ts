@@ -20,6 +20,8 @@ const closedSession = z.object({
   transcript: z.string(),
   /** The profile it ran with and its config dir, when the cloud had asked for one. */
   login: sessionLogin.optional(),
+  /** Ids of the last messages it took, not to be typed when it opens again. */
+  taken: z.array(z.string()).optional(),
 });
 export type ClosedSession = z.infer<typeof closedSession>;
 
