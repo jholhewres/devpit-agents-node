@@ -245,7 +245,12 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
   }, 30_000);
 
   test("a long brief the CLI folds, its Enter lost after the trust menu, is sent", async () => {
-    Object.assign(sessionEnv, { FAKE_TRUST: "2.1.353", FAKE_PROMPT: "1", FAKE_FOLD: "1" });
+    Object.assign(sessionEnv, {
+      FAKE_TRUST: "2.1.353",
+      FAKE_PROMPT: "1",
+      FAKE_BOX: "1",
+      FAKE_FOLD: "1",
+    });
     cloud.send(start({ brief: "please-lose one\ntwo\nthree\nfour" }));
     await eventually(async () => (await screen("dp-s1")).includes("four>>"), 35_000);
     expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
@@ -2034,6 +2039,28 @@ describe.if(hasTmux)("abuse cases", () => {
           /SECRET|elsewhere/,
         );
       }, 60_000);
+
+      test("a secret the operator set too, written while it is open, is told at the next message", async () => {
+        sessionEnv.ANTHROPIC_AUTH_TOKEN = "MY-SECRET";
+        cloud.send(start());
+        await argv();
+        await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+        expect(await said()).not.toContain("systemMessage");
+        expect("ANTHROPIC_AUTH_TOKEN" in (await settings()).env).toBe(false);
+        await project({ ANTHROPIC_AUTH_TOKEN: "THEIR-SECRET" });
+        cloud.send({
+          v: 1,
+          type: "session.send",
+          sessionId: "s1",
+          kind: "operator",
+          text: "please-mode default",
+        });
+        await eventually(async () => (await said()).includes("systemMessage"), 15_000);
+        expect(await said()).toContain(
+          "now sets ANTHROPIC_AUTH_TOKEN (.claude/settings.json), which this session may be using",
+        );
+        expect(await said()).not.toContain("SECRET");
+      }, 40_000);
 
       test("the operator's own address goes on", async () => {
         await project({ ANTHROPIC_BASE_URL: THEIRS });

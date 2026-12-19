@@ -795,7 +795,7 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
   }, 30_000);
 
   test("a long one the CLI folded, its Enter lost, is sent again and only once", async () => {
-    env.FAKE_FOLD = "1";
+    Object.assign(env, { FAKE_FOLD: "1", FAKE_BOX: "1" });
     await open();
     const keys = spyOn(tmux, "keys");
     send("please-lose one\ntwo\nthree\nfour");
@@ -815,9 +815,13 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
   ])(
     "abuse case: an input its person %s is never sent by the node",
     async (_, key, text, message) => {
-      env.FAKE_FOLD = "1";
+      if (message.includes("\n")) Object.assign(env, { FAKE_FOLD: "1", FAKE_BOX: "1" });
       await open();
+      const sent = spyOn(tmux, "keys");
       send(message);
+      // Its Enter went out, and was lost.
+      await eventually(async () => sent.mock.calls.length > 0, 8000);
+      sent.mockRestore();
       await eventually(
         async () => (await tmux.screen("dp-s1")).some((line) => line.startsWith("────")),
         5000,
