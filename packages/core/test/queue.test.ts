@@ -109,6 +109,26 @@ describe("what waits to start", () => {
     expect(time.waiting).toBe(0);
   });
 
+  test("one refused is told what the computer is short of, and to try again", async () => {
+    const told = (kind: WorkKind = "turn") =>
+      supervisor.refusal({ kind, id: "x", agentId: "x", priority: "agent", size: 1 });
+    limits.turn = 1;
+    await ask("now", "operator");
+    expect(told()).toEqual({
+      code: "limit",
+      message: expect.stringMatching(/as many messages at once as it may.*Try again/),
+    });
+    limits.turn = 9;
+    free = { availableBytes: 0, load1: 0 };
+    await pass(MINUTE);
+    await ask("b");
+    expect(told().message).toContain("short of memory");
+    free = { availableBytes: 16 * GB, load1: 99 };
+    await pass(MINUTE);
+    await ask("c");
+    expect(told("session").message).toContain("busy");
+  });
+
   test("agents that write to each other never take the operator's place", async () => {
     for (const id of ["a", "b", "c"]) await ask(id);
     expect(started).toEqual(["a"]);

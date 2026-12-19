@@ -504,7 +504,8 @@ export function guard(input: GuardInput): GuardDecision | undefined {
         return outside(tool);
       const base = globBase(pattern);
       const under = text("path");
-      paths.push(under === undefined || isAbsolute(base) ? base : `${under}/${base}`);
+      // As it is written too: whichever folder the CLI takes it from, it stays inside.
+      paths.push(base, ...(under === undefined || isAbsolute(base) ? [] : [`${under}/${base}`]));
     }
     if (!paths.length) paths.push(".");
     if (!paths.every((p) => inside(p, cwd, folders))) return outside(tool);

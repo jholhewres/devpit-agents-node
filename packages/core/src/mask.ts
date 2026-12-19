@@ -73,17 +73,38 @@ const BEFORE_VALUE = [
   ),
   // A flag and its value.
   new RegExp(`(?<=(?:^|[\\s"'])--?[A-Za-z0-9-]{0,40})${NAME}${THEN}(?!-)`, "gim"),
+  // What a name in a program is given, compared with or has for want of a value: `x ?? "y"`.
+  new RegExp(
+    `${NAME}(?:${QUOTE})?[\\])}]{0,3}[ \\t]{0,20}(?:=>|\\|\\||\\?\\?|\\bor\\b|[?!]?:[ \\t]{0,4}[\\w.<>|[\\] ]{1,60}=)[ \\t]{0,20}(?=${QUOTE})`,
+    "gi",
+  ),
+  new RegExp(
+    `(?!(?<![\\w$-])tokens?\\b)${NAME}(?:${QUOTE})?[\\])}]{0,3}[ \\t]{0,20}(?:[=!]==?|=~|-eq|-ne)[ \\t]{0,20}(?=${QUOTE})`,
+    "gi",
+  ),
+  // `getenv("DB_PASSWORD", "x")`: a list of names is none.
+  new RegExp(
+    `\\b\\w{0,30}(?:env|environ|get|fetch|config|default)\\w{0,20}\\([ \\t]{0,20}${QUOTE}\\w{0,60}?${NAME}${QUOTE}[ \\t]{0,20},[ \\t]{0,20}(?=${QUOTE})`,
+    "gi",
+  ),
+  // `PASSWORD 'x'` in SQL, `#define`, a `.netrc`, and a tag.
+  new RegExp(`${NAME}[ \\t]{1,20}(?=["'])`, "gi"),
+  new RegExp(`#[ \\t]{0,20}define[ \\t]{1,20}\\w{0,60}?${NAME}[ \\t]{1,20}`, "gi"),
+  /\blogin\s{1,20}\S{1,200}\s{1,20}password\s{1,20}/gi,
+  new RegExp(`<[\\w:.-]{0,40}?${NAME}(?:[ \\t][^<>\\n]{0,200})?>(?=[^<>\\n]{1,400}<\\/)`, "gi"),
   // Those of a few programs whose flags say nothing by their name.
   new RegExp(
     [
       short("sshpass", "p"),
       apart(
-        "(?:docker|podman|nerdctl|buildah|skopeo|helm[ \\t]{1,20}registry)[ \\t]{1,20}login",
+        "(?:docker|podman|nerdctl|buildah|skopeo|oc|az|helm[ \\t]{1,20}registry)[ \\t]{1,20}login",
         "p",
       ),
       `\\blogin\\b[^;&|\\n]{0,200}?[ \\t]-p=`,
       "\\b(?:mysql(?:dump|admin)?|mariadb(?:-dump|-admin)?|7z[ar]?)\\b[^;&|\\n]{0,200}?[ \\t][\"']?-p(?=[\"']?[^\\s\"'])",
       apart("redis-cli", "a"),
+      apart("redis-server", "-requirepass"),
+      apart("keytool|jarsigner", "(?:store|key|deststore|srcstore)pass"),
       apart("ldap[a-z]{3,12}", "w"),
       apart("mongo(?:sh|dump|restore|export|import|stat|top)?", "p"),
       short("sqlcmd|bcp|mosquitto_(?:pub|sub|rr)", "P"),

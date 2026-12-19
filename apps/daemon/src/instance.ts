@@ -1,4 +1,4 @@
-import { unlink } from "node:fs/promises";
+import { lstat, unlink } from "node:fs/promises";
 import { connect, createServer, type Server } from "node:net";
 import { join } from "node:path";
 
@@ -88,6 +88,16 @@ function listen(
   });
 }
 
+/** How long a start that took a dead node's place waits to see that it keeps it. */
+const SETTLE_MS = 100;
+
+/** Which file is at a path, as no other that took its place is; undefined without one. */
+const fileAt = (path: string): Promise<string | undefined> =>
+  lstat(path, { bigint: true }).then(
+    ({ ino, ctimeNs }) => `${ino} ${ctimeNs}`,
+    () => undefined,
+  );
+
 export type Instance = {
   release(): Promise<void>;
   /** Where what is wrong is asked, at each connection. */
@@ -106,11 +116,20 @@ export async function holdInstance(home: string): Promise<Instance | "held" | "u
   const tell = () => problems();
   let bound = await listen(path, tell);
   if ("error" in bound && bound.error.code === "EADDRINUSE") {
+    const dead = await fileAt(path);
     if (await instanceAlive(path)) return "held";
-    // Left by a node that died: nobody listens on it.
-    await unlink(path).catch(() => {});
+    // Left by a node that died: nobody listens on it, unless another start just put its own there.
+    if ((await fileAt(path)) === dead) await unlink(path).catch(() => {});
     bound = await listen(path, tell);
     if ("error" in bound && bound.error.code === "EADDRINUSE") return "held";
+    // Two starts may both have found it dead, and the second taken away what the first had put.
+    const own = "server" in bound && (await fileAt(path));
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+    if ("server" in bound && (!own || (await fileAt(path)) !== own)) {
+      // Closing would take away the other's file: the process ends with this one instead.
+      bound.server.unref();
+      return "held";
+    }
   }
   if ("error" in bound) throw new Error(`Cannot hold ${path}: ${bound.error.message}`);
   const { server } = bound;

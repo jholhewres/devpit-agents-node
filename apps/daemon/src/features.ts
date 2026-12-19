@@ -1,5 +1,6 @@
+import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   Approvals,
   AssistantAnswers,
@@ -42,6 +43,7 @@ import {
   Turns,
   textOutcome,
   tmuxSocketFor,
+  tryCanonical,
   turnOf,
   watchChanges,
 } from "@devpit/node-core";
@@ -90,11 +92,22 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
     const ids = Array.isArray(args.projectIds) ? args.projectIds.map(String) : [];
     return scopeWithin(identity.scope, given, ids) ? undefined : outsideScope("an agent's scope");
   };
+  // Kept by its name: one that is not there yet, or is a link, could come to lead anywhere.
+  const notAsItIs = (args: Record<string, unknown>) => {
+    const { folders = [] } = (args.scope ?? {}) as { folders?: string[] };
+    for (const folder of folders) {
+      const is = statSync(folder, { throwIfNoEntry: false });
+      const real = is?.isDirectory() ? tryCanonical(folder) : undefined;
+      if (!real) return `There is no folder ${folder} on this computer: create it first.`;
+      if (real !== resolve(folder)) return `${folder} is a link: name the folder itself, ${real}.`;
+    }
+    return undefined;
+  };
   mcp.guard("agent_create", (args, identity) =>
     // One with no scope works in every folder of this computer.
     (args.scope ?? undefined) === undefined && identity.scope?.kind === "folders"
       ? outsideScope("an agent with no scope; name the folders or projects it may work in")
-      : settings(args, identity),
+      : (settings(args, identity) ?? notAsItIs(args)),
   );
   mcp.guard("agent_update", settings);
 }

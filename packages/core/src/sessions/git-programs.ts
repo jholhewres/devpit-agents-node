@@ -117,6 +117,9 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
       .some((sub) => lstatSync(join(sub, ".git"), { throwIfNoEntry: false }) && runs(sub));
   };
   try {
+    // An older one follows a link in place of `.gitattributes`, and tells words of what it leads to.
+    const [, major = "0", minor = "0"] = /(\d+)\.(\d+)/.exec(git(root, "version")) ?? [];
+    if (Number(major) * 1000 + Number(minor) < 2032) return true;
     return runs(root);
   } catch {
     return true;

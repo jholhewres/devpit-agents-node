@@ -142,7 +142,10 @@ export function callOf(
   };
   const path = input.file_path ?? input.notebook_path;
   if (!clear(cwd) || (path && !clear(path))) return { withheld: "secret" };
-  const file = path ? { file: visible(path).slice(0, MAX.path) } : {};
+  // Its end, which says where it leads, would be what is cut.
+  if ([cwd, path ?? ""].some((each) => visible(each).length > MAX.path))
+    return { withheld: "too_long" };
+  const file = path ? { file: visible(path) } : {};
   const said = shown?.input?.description;
   const args = () => {
     if (!shown?.input) return undefined;
@@ -178,7 +181,7 @@ export function callOf(
       ...body,
       ...(cut.length ? { cut } : {}),
       ...(about.partly ? { partly: true } : {}),
-      folder: visible(cwd).slice(0, MAX.path),
+      folder: visible(cwd),
       ...about.checkout,
       ...(about.why ? { why: about.why } : {}),
     });

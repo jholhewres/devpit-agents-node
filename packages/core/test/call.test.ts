@@ -3,7 +3,12 @@ import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exec } from "../src/exec.ts";
 import { HIDDEN, masking, maskTold } from "../src/mask.ts";
-import { classifyRequest, type ToolRequest } from "../src/sessions/action.ts";
+import {
+  classifyRequest,
+  type ToolRequest,
+  tellQuestion,
+  unboundReading,
+} from "../src/sessions/action.ts";
 import { callOf, checkoutOf } from "../src/sessions/call.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -86,6 +91,31 @@ describe("what the operator reads of a call", () => {
     });
     expect(told.call?.cut).toEqual(["diff"]);
     expect(told.withheld).toBeUndefined();
+  });
+
+  test("abuse case: a path too long to tell whole is not told without its end", () => {
+    const path = `/w/a/${"../a/".repeat(1000)}../../home/.zshrc`;
+    for (const asked of [
+      request("Write", { file_path: path, content: "x" }),
+      { ...request("Bash", { command: "ls" }), cwd: path },
+    ])
+      expect(callOf(asked, { partly: false, checkout: {}, mask: maskTold })).toEqual({
+        withheld: "too_long",
+      });
+  });
+
+  test("abuse case: a question that names a file with a secret in its name is not told", () => {
+    const secret = `token=${"h8Zk2pQ9"}vLx7`;
+    expect(tellQuestion("Do you want to create a.txt?")).toBe("Do you want to create a.txt?");
+    expect(tellQuestion(`Do you want to create ${secret}?`)).toContain("only in the session");
+    const asked = { body: [], question: `Do you want to create ${secret}?`, options: [] };
+    const { summary } = unboundReading({
+      ...asked,
+      fingerprint: "",
+      selected: 1,
+      cut: false,
+    }).action;
+    expect(summary).not.toContain("h8Zk2pQ9");
   });
 
   test("abuse case: a change that puts a command, or words, under a secret's name is told in no part", () => {

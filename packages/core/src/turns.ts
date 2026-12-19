@@ -27,9 +27,9 @@ import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
 import type { DevpitNode } from "./node.ts";
 import { profileBlock } from "./profile.ts";
+import type { Ask } from "./queue.ts";
 import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
-import { DISK_FULL } from "./resources.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
@@ -443,7 +443,7 @@ export class Turns {
         asked: message.priority,
         priority,
       });
-    const work = await this.supervisor.place({
+    const ask: Ask = {
       kind: "turn",
       id: turnId,
       agentId: agent.id,
@@ -457,7 +457,8 @@ export class Turns {
             },
           }
         : {}),
-    });
+    };
+    const work = await this.supervisor.place(ask);
     started = Date.now();
     // It may have waited: what it needs is looked for now.
     const bin = this.options.claudeBin();
@@ -476,9 +477,7 @@ export class Turns {
           : {
               error: passed
                 ? { code: "limit", message: "The operator's own message to this agent goes first." }
-                : this.supervisor.diskFull
-                  ? DISK_FULL
-                  : { code: "limit", message: "The node is running all it can for now." },
+                : this.supervisor.refusal(ask),
             },
       );
     }

@@ -340,6 +340,9 @@ describe("the level guard", () => {
     expect(call("Glob", { pattern: `${join(folder, "..")}/**/*.json` })).toBe("ask");
     for (const pattern of ["to/*", "~/.ssh/*", " /etc/*"])
       expect(call("Glob", { pattern, path: "src" })).toBe("ask");
+    // As it is written too, whatever folder it is under: `linked` leads out of the session's.
+    expect(call("Glob", { pattern: "linked/*.json", path: "src" })).toBe("ask");
+    expect(call("Glob", { pattern: "deep/*.ts", path: "src" })).toBeUndefined();
     expect(bash(`cat ${secret}`)).toBe("ask");
     expect(bash("cat linked/.credentials.json")).toBe("ask");
     expect(bash("cat ~/.ssh/id_ed25519")).toBe("ask");

@@ -28,7 +28,7 @@ import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { masking, secretsIn } from "../mask.ts";
+import { type Mask, masking, secretsIn } from "../mask.ts";
 import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
@@ -51,8 +51,7 @@ import {
   treeOf,
   useOf,
 } from "../processes.ts";
-import type { Waiting } from "../queue.ts";
-import { DISK_FULL } from "../resources.ts";
+import type { Ask, Waiting } from "../queue.ts";
 import { inScope, outsideScope, scopedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
@@ -62,6 +61,7 @@ import {
   PermissionRequests,
   shape,
   type ToolRequest,
+  tellQuestion,
   unboundReading,
   type Withheld,
 } from "./action.ts";
@@ -707,7 +707,12 @@ export class Sessions {
       sessionId: s.start.sessionId,
       state: s.state,
       ...(question
-        ? { question: markData(stripControl(question).slice(0, 3000), "devpit:screen") }
+        ? {
+            question: markData(
+              tellQuestion(stripControl(question).slice(0, 3000), this.maskOf(s)),
+              "devpit:screen",
+            ),
+          }
         : {}),
       ...(s.level ? { permission: s.level } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
@@ -1277,14 +1282,15 @@ export class Sessions {
       saving: Promise.resolve(),
     };
     this.live.set(start.sessionId, live);
-    const work = await this.supervisor.place({
+    const ask: Ask = {
       kind: "session",
       id: start.sessionId,
       agentId: start.agentId,
       priority: classOf(start),
       size: JSON.stringify(start).length,
       ...(this.options.node.cloudCan("queue") ? { onWait: (why) => this.wait(live, why) } : {}),
-    });
+    };
+    const work = await this.supervisor.place(ask);
     live.queued = undefined;
     await live.saving;
     // Left as it is for the next node, or ended while it waited and said so already.
@@ -1296,9 +1302,8 @@ export class Sessions {
       await work?.close();
       await this.neverStarted(live);
       if ("code" in now) return this.refuse(start, now.code, now.reason);
-      return this.supervisor.diskFull
-        ? this.refuse(start, DISK_FULL.code, DISK_FULL.message)
-        : this.refuse(start, "limit", "The node is running all the sessions it can for now.");
+      const { code, message } = this.supervisor.refusal(ask);
+      return this.refuse(start, code, message);
     }
     live.work = work;
     const { folder, bin } = now;
@@ -2152,9 +2157,7 @@ export class Sessions {
    * request; true once bound. A dialog no request matches stays `other`.
    */
   private bind(s: Live, ask: NonNullable<Live["ask"]>, shown = ask.parsed): boolean {
-    const tokens = [s.token, ...(s.start.connections ?? []).map((c) => c.token)];
-    const secrets = [...this.ownSecrets, ...this.envSecrets, ...tokens];
-    const mask = masking(secrets);
+    const mask = this.maskOf(s);
     const folder = folderOf(s);
     const taken = s.requests.take(shown, folder, mask);
     if (!taken) {
@@ -2196,6 +2199,11 @@ export class Sessions {
     }
     Object.assign(ask, taken, { call, withheld, seen: s.requests.last });
     return true;
+  }
+
+  private maskOf(s: Live): Mask {
+    const tokens = [s.token, ...(s.start.connections ?? []).map((c) => c.token)];
+    return masking([...this.ownSecrets, ...this.envSecrets, ...tokens]);
   }
 
   /** The secrets this node holds, hidden wherever a prompt would show one. */

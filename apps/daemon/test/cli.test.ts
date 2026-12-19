@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Diagnosis, resolveCloud } from "@devpit/node-core";
@@ -7,7 +9,7 @@ import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
 import { accountEnv, systemdUnit } from "../src/commands/service.ts";
 import { type CommandContext, takeEnvFlag } from "../src/context.ts";
-import { holdInstance } from "../src/instance.ts";
+import { holdInstance, instanceAlive } from "../src/instance.ts";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
 let dir: string;
@@ -301,6 +303,23 @@ describe("status", () => {
       await instance.release();
     }
   });
+
+  test("abuse case: a node whose socket another start took away does not hold the home", async () => {
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    const path = join(home, "node.sock");
+    const die = `require("net").createServer().listen(${JSON.stringify(path)}, () => process.kill(process.pid, "SIGKILL"))`;
+    await Bun.spawn([process.execPath, "-e", die]).exited;
+    // This one found it dead and put its own there; another that had found it dead too then takes it away.
+    const first = holdInstance(home);
+    while (!(await instanceAlive(path))) await Bun.sleep(1);
+    await rm(path);
+    const other = createServer((socket) => socket.end()).listen(path);
+    await once(other, "listening");
+    const held = await first;
+    expect(held).toBe("held");
+    expect(await instanceAlive(path)).toBe(true);
+    other.close();
+  }, 20_000);
 
   test("status says starting while the socket answers but the state is a dead node's", async () => {
     await pairedHome();

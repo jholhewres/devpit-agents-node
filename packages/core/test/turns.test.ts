@@ -272,7 +272,10 @@ describe("a full node", () => {
     await full();
     cloud.send(start({ turnId: "next", agent: agent("a2") }));
     const done = await cloud.waitFor("turn.done", (m) => m.turnId === "next");
-    expect(done).toMatchObject({ status: "error", error: { code: "limit" } });
+    expect(done).toMatchObject({
+      status: "error",
+      error: { code: "limit", message: expect.stringContaining("Try again") },
+    });
     old.mockRestore();
   });
 });

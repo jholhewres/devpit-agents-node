@@ -1818,3 +1818,14 @@ ADRs in `docs/adr/`. Newest last.
   In a prompt taller than the screen, Page Up goes to its start and Ctrl+End
   back. While its operator does that, or looks at the transcript, the prompt is
   still open: the node used to take it for answered.
+
+- **2026-12-19 — Low points of the first attack on the node.** A start that takes
+  a dead node's socket looks again, a moment later, that the file there is still
+  its own. Work refused for `limit` says why and to try again. An agent is not
+  made for a folder that is not there, or that is a link: its scope is kept by name.
+  A connection's read that may go to an address its caller gives asks like a write,
+  in turns and sessions too. A path longer than the wire takes is not told, and a
+  question whose words may hold a secret is not either. Git before 2.32 follows a
+  `.gitattributes` that is a link, so its reads ask. Checked on Claude Code 2.1.353:
+  its Grep tells nothing of an ignore file that is a link, and it refuses an Edit
+  with a field too many after the hook.

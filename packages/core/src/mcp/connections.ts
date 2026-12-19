@@ -221,6 +221,12 @@ export function onlyReads(tool: Pick<Tool, "name" | "annotations">): boolean {
   );
 }
 
+/**
+ * Whether a call goes without an approval: it only reads, and not at an address
+ * its caller gives, where what the caller knows could leave with it.
+ */
+const unasked = (tool: Tool) => onlyReads(tool) && !goesAnywhere(tool);
+
 /** Who a process is, as far as its calls to a connection need. */
 export type ConnectionCaller = Omit<WantedCall, "server" | "tool" | "args"> & {
   /** NanoBot runs and status checks see only reads; writes are refused without asking. */
@@ -530,10 +536,10 @@ export class ConnectionRelay {
     if (method === "tools/list") {
       try {
         const tools = [...(await line.list()).values()]
-          .filter((tool) => !caller.onlyReads || onlyReads(tool))
+          .filter((tool) => !caller.onlyReads || unasked(tool))
           .map((tool) => ({
             ...tool,
-            annotations: { readOnlyHint: onlyReads(tool) },
+            annotations: { readOnlyHint: unasked(tool) },
           }));
         return { result: { tools } };
       } catch (error) {
@@ -573,7 +579,7 @@ export class ConnectionRelay {
         return said(`${tool} is not one of this agent's tools.`);
       }
       let connection: string | undefined;
-      if (!onlyReads(known)) {
+      if (!unasked(known)) {
         if (caller.onlyReads) {
           const why = caller.turnId ? "a status check only reads" : "a NanoBot only reads";
           record("refused", { why });

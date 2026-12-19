@@ -14,7 +14,7 @@ import {
   rootOf,
 } from "./processes.ts";
 import { type Ask, type Entry, type Room, StartQueue, type WorkKind } from "./queue.ts";
-import type { Resources, Shortage } from "./resources.ts";
+import { DISK_FULL, type Resources, type Shortage } from "./resources.ts";
 
 const recorded = z.object({
   boot: z.string(),
@@ -177,6 +177,17 @@ export class Supervisor {
   /** Its disk is full: nothing starts and nothing waits, as room there rarely comes back by itself. */
   get diskFull(): boolean {
     return this.options.resources?.diskFull ?? false;
+  }
+
+  /** Why new work was refused, for who asked: the places are all taken, or the computer is short of something. */
+  refusal(ask: Ask): { code: string; message: string } {
+    if (this.diskFull) return DISK_FULL;
+    const why = {
+      memory: "This computer is short of memory",
+      load: "This computer is busy",
+      limit: `This computer is running as many ${ask.kind === "session" ? "sessions" : "messages"} at once as it may`,
+    }[this.queue.reason(ask, this.room()) ?? "limit"];
+    return { code: "limit", message: `${why}, so this did not start. Try again in a while.` };
   }
 
   /**

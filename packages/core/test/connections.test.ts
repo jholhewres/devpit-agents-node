@@ -182,6 +182,7 @@ describe("a connection's tools", () => {
     ).toEqual([
       ["GMAIL_FETCH", true],
       ["GMAIL_SEND", false],
+      ["PAGE_FETCH_URL", false],
       ["GITHUB_CREATE_ISSUE", false],
       ["GITHUB_STARS", false],
     ]);
@@ -255,6 +256,22 @@ describe("a connection's tools", () => {
     service.delayMs = 12_000;
     expect((await call(process_(), "GMAIL_FETCH")).text).toContain("a letter");
   }, 20_000);
+
+  test("abuse case: a read that may go to any address asks first, as what its caller knows could leave with it", async () => {
+    const token = process_();
+    const list = (await ask(token, "tools/list")).result?.tools as {
+      name: string;
+      annotations: { readOnlyHint: boolean };
+    }[];
+    const hint = (name: string) => list.find((t) => t.name === name)?.annotations.readOnlyHint;
+    expect([hint("GMAIL_FETCH"), hint("PAGE_FETCH_URL")]).toEqual([true, false]);
+    expect((await call(token, "GMAIL_FETCH")).failed).toBe(false);
+    const asked = call(token, "PAGE_FETCH_URL", { url: "https://a.example/?what=it-knows" });
+    const request = await cloud.waitFor("approval.request");
+    expect(request.action).toMatchObject({ kind: "connection", tool: "PAGE_FETCH_URL" });
+    expect((await asked).failed).toBe(true);
+    expect(service.calls.map((c) => c.tool)).toEqual(["GMAIL_FETCH"]);
+  });
 
   test("a tool only reads when its server says so and its name does not say otherwise", () => {
     const read = { readOnlyHint: true };

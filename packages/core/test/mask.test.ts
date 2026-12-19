@@ -133,6 +133,47 @@ describe("hiding secrets in text that leaves the computer", () => {
       expect(whole(text)).toBe(text);
   });
 
+  test("abuse case: a password is told by what stands before it, in a program, a query or a tag", () => {
+    for (const text of [
+      "ALTER USER app WITH PASSWORD 'sunny-day'",
+      'getenv("DB_PASSWORD", "sunny-day")',
+      "os.environ.get('API_KEY', 'sunny')",
+      "<password>sunny-day</password>",
+      "<db:password type='x'>sunny day</db:password>",
+      "machine a.example login me password sunny",
+      "machine a.example\n  login me\n  password sunny",
+      '#define DB_PASSWORD "sunny"',
+      "#define WIFI_PASSWORD sunny",
+      '[ "$ADMIN_PASSWORD" == "sunny" ]',
+      'if (password === "sunny")',
+      "test $PASSWORD -eq 'sunny'",
+      "oc login -u me -p sunny",
+      "az login -u me -p sunny",
+      "keytool -list -storepass sunny",
+      "redis-server --requirepass sunny",
+      'const p = process.env.DB_PASSWORD || "sunny"',
+      'const p = process.env.DB_PASSWORD ?? "sunny"',
+      'ENV["DB_PASSWORD"] || "sunny"',
+      'apiKey: string = "sunny"',
+      "'password' => 'sunny'",
+      ":password => 'sunny'",
+      "PASSWORD=abc;def",
+    ])
+      expect({ text, told: whole(text) }).toEqual({ text, told: undefined });
+    for (const text of [
+      'const fields = ["password", "email", "name"];',
+      '<input type="password" name="p" />',
+      "<label>Password</label>",
+      "useState<Token>()",
+      'if (token === "(") next();',
+      "if (secret === undefined) return;",
+      "const { password } = form;",
+      "'password' => 'required'",
+      "passwords.map((password) => password.length)",
+    ])
+      expect({ text, told: whole(text) }).toEqual({ text, told: text });
+  });
+
   test("abuse case: a key's first line hides no command that follows it", () => {
     const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
     const end = ["-----END", "PRIVATE KEY-----"].join(" ");

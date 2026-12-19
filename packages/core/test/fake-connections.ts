@@ -54,6 +54,12 @@ const schema = { type: "object", properties: {} };
 export const SERVICE_TOOLS: Record<string, unknown>[] = [
   { name: "GMAIL_FETCH", inputSchema: schema, annotations: { readOnlyHint: true } },
   { name: "GMAIL_SEND", inputSchema: schema, annotations: { readOnlyHint: false } },
+  // A read at whatever address it is given.
+  {
+    name: "PAGE_FETCH_URL",
+    inputSchema: { type: "object", properties: { url: { type: "string" } } },
+    annotations: { readOnlyHint: true },
+  },
   // One whose server calls a write a read, and one it says nothing of.
   { name: "GITHUB_CREATE_ISSUE", inputSchema: schema, annotations: { readOnlyHint: true } },
   { name: "GITHUB_STARS", inputSchema: schema, outputSchema: schema },

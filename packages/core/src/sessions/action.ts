@@ -102,6 +102,10 @@ export function tellCommand(
   return text.length > COMMAND_MAX ? long : { text };
 }
 
+/** What a prompt asks, whole or not at all: it may name a file with a secret in its name. */
+export const tellQuestion = (question: string, mask: Mask = maskTold): string =>
+  mask(question, "whole") ?? "A question shown only in the session: it may hold a secret";
+
 /** Text the wire carries as a label: no secret, nothing unseen, bounded. */
 function summaryOf(text: string, mask: Mask = maskTold): string {
   return mask(text).replace(UNSEEN, " ").replace(/\s+/g, " ").trim().slice(0, 480);
@@ -332,8 +336,13 @@ function showsCall(
   { tool, shown }: ToolRequest,
 ): "exact" | "partly" | undefined {
   const server = MCP.exec(tool)?.[1];
+  const said = (title: string | undefined) => title?.split(" — ")[0] ?? "";
+  // Some are drawn by a name to read (`Claude Artifacts`): alike, not the same.
+  const like = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const same = (title: string | undefined) =>
+    said(title).replace(/[^A-Za-z0-9_-]/g, "_") === server;
   const from = (title: string | undefined) =>
-    title?.split(" — ")[0]?.replace(/[^A-Za-z0-9_-]/g, "_") === server;
+    same(title) || (server !== undefined && like(said(title)) === like(server));
   // Taller than the screen, what is under the arguments still says whose tool it is.
   if (cut) {
     const about = body.findLast((l) => /^About the .+ — .+:$/.test(l));
@@ -352,8 +361,9 @@ function showsCall(
       0,
       body.findIndex((l) => SEPARATOR.test(l)),
     );
-    if (!title.some((l) => l.endsWith("(MCP)") && from(l))) return undefined;
-    return all && shows(drawn, given) ? "exact" : "partly";
+    const named = title.filter((l) => l.endsWith("(MCP)") && from(l));
+    if (!named.length) return undefined;
+    return all && named.some(same) && shows(drawn, given) ? "exact" : "partly";
   }
   if (all) return "exact";
   return drawn === tool || args.some((arg) => arg.length > 3 && drawn.includes(arg))
@@ -390,7 +400,7 @@ const flat = ({ body, question, options }: ParsedAsk) =>
 /** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
 export function unboundReading(ask: ParsedAsk): AskReading {
   return {
-    action: { kind: "other", inScope: false, summary: summaryOf(ask.question) },
+    action: { kind: "other", inScope: false, summary: summaryOf(tellQuestion(ask.question)) },
     approvable: false,
   };
 }

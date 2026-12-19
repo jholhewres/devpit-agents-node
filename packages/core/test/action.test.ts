@@ -543,6 +543,20 @@ describe("which request a dialog is", () => {
     expect(requests.take(shown, folder)).toBeUndefined();
   });
 
+  test("a tool drawn under a name to read is told with its call, and is the operator's alone to approve", () => {
+    const shown = dialog(mcpDialog("Claude Artifacts — Publish Tool:", 'title: "notes"'));
+    const published = tool("mcp__claude-artifacts__publish", { title: "notes" });
+    expect(renders(shown, published)).toBe("partly");
+    expect(renders(shown, tool("mcp__other__publish", { title: "notes" }))).toBeUndefined();
+    const requests = new PermissionRequests();
+    requests.add(published, 10);
+    expect(requests.take(shown, folder)).toMatchObject({
+      request: { tool: "mcp__claude-artifacts__publish" },
+      partly: true,
+      reading: { approvable: false },
+    });
+  });
+
   test("abuse case: what shows partly binds only to a request that came alone, and no agent approves it", () => {
     const read = bash("cat src/a.ts src/b.ts");
     const broken = dialog(bashDialog("│ cat src/a.ts", "│  src/b.ts"));

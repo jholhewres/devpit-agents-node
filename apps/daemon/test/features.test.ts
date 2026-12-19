@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, McpServer, type ProcessIdentity, textOutcome } from "@devpit/node-core";
 import { tempHome } from "../../../packages/core/test/helpers.ts";
@@ -239,5 +239,34 @@ describe("an agent's scope", () => {
       { ...technical, category: "assistant", scope: { kind: "free" } },
     );
     expect(forwarded).toEqual(["agent_update", "agent_create"]);
+  });
+
+  test("abuse case: an agent is not made for a folder that could come to lead elsewhere", async () => {
+    const assistant: ProcessIdentity = {
+      ...technical,
+      category: "assistant",
+      scope: { kind: "free" },
+    };
+    const app = join(root, "work", "app");
+    const link = join(root, "work", "link");
+    await symlink(app, link);
+    const make = async (folder: string) =>
+      (
+        await call(
+          "agent_create",
+          {
+            type: "technical",
+            name: "dev",
+            prompt: "x",
+            scope: { kind: "folders", folders: [folder] },
+          },
+          assistant,
+        )
+      ).content[0]?.text;
+    expect(await make(join(app, "not-there"))).toContain("There is no folder");
+    expect(await make(link)).toContain(`is a link: name the folder itself, ${app}`);
+    expect(forwarded).toEqual([]);
+    await make(app);
+    expect(forwarded).toEqual(["agent_create"]);
   });
 });
