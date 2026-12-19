@@ -12,14 +12,18 @@
 #   --env prod|dev    which devpit Agents the service is for (default prod)
 #   --from DIR|URL    a release's files, in place of the latest release
 #   --no-service      install the command only
+#   --unsigned        with --from DIR: take a build of your own, which nobody signed
 #
-# Each version goes in its own folder, checked against the release's checksums,
-# and `devpit-node update` replaces it later. Run it again to repair an install.
+# Each version goes in its own folder, checked against the release's checksums
+# and their signature, and `devpit-node update` replaces it later. Run it again
+# to repair an install.
 set -eu
 
 # One block: piped from curl, it is read whole before any of it runs.
 {
 LATEST="https://github.com/jholhewres/devpit-agents-node/releases/latest/download"
+# What releases are signed with, as in apps/daemon/src/signature.ts.
+RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILNhISUGST8byyLtMymDZe6JISqBnKSUMiOVv8vZ9Nyv"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'devpit-node install: %s\n' "$*" >&2; exit 1; }
@@ -28,13 +32,15 @@ has() { command -v "$1" >/dev/null 2>&1; }
 env_name=prod
 from=
 service=1
+unsigned=
 while [ $# -gt 0 ]; do
   case "$1" in
     --env) [ $# -ge 2 ] || die "--env needs prod or dev"; env_name=$2; shift 2 ;;
     --from) [ $# -ge 2 ] || die "--from needs a folder or a URL"; from=$2; shift 2 ;;
     --system) [ "$(id -u)" = 0 ] || die "--system needs root: run it with sudo"; shift ;;
     --no-service) service=; shift ;;
-    -h | --help) sed -n '2,18s/^# \{0,1\}//p' "$0" 2>/dev/null || say "sh node.sh [--env prod|dev] [--from DIR|URL] [--no-service]"; exit 0 ;;
+    --unsigned) unsigned=1; shift ;;
+    -h | --help) sed -n '2,21s/^# \{0,1\}//p' "$0" 2>/dev/null || say "sh node.sh [--env prod|dev] [--from DIR|URL] [--no-service] [--unsigned]"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -53,6 +59,8 @@ case "$from" in
     host=${from#https://}
     case "${host%%/*}" in *@*) die "--from takes no user or password in the address" ;; esac ;;
 esac
+
+case "$unsigned$from" in 1 | 1*://*) die "--unsigned is only for --from a folder" ;; esac
 
 if [ "$(id -u)" = 0 ]; then
   root=/opt/devpit-node
@@ -78,6 +86,10 @@ missing=
 tools="tmux git"
 case "$from" in "" | *://*) tools="$tools curl" ;; esac
 for tool in $tools; do has "$tool" || missing="$missing $tool"; done
+# It checks the release's signature.
+if [ -z "$unsigned" ] && ! has ssh-keygen; then
+  if has dnf; then missing="$missing openssh"; else missing="$missing openssh-client"; fi
+fi
 if [ -n "$missing" ]; then
   if [ "$(id -u)" = 0 ] && has apt-get; then
     say "Installing$missing..."
@@ -113,12 +125,28 @@ get() { # file
 get VERSION
 version=$(head -c 32 "$scratch/VERSION" | tr -d '\n')
 printf '%s' "$version" | grep -Eq '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$' || die "the release names no version"
+# An old release in the latest one's place is not taken for it.
+if [ -z "$from" ] && now=$(readlink "$root/current"); then
+  now=${now##*/}
+  newest=$(printf '%s\n' "$now" "$version" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1)
+  [ "$newest" = "$version" ] || die "$now is installed and is newer than the release, $version; nothing was installed"
+fi
 say "Installing devpit-node $version in $root..."
 get SHA256SUMS
+if [ -z "$unsigned" ]; then
+  has ssh-keygen || die "ssh-keygen is needed to check the release's signature: install OpenSSH's client"
+  get SHA256SUMS.sig
+  printf '%s\n' "$RELEASE_KEYS" | tr ',' '\n' | sed 's/^/devpit-node /' > "$scratch/keys"
+  ssh-keygen -Y verify -f "$scratch/keys" -I devpit-node -n devpit-node-release \
+    -s "$scratch/SHA256SUMS.sig" < "$scratch/SHA256SUMS" >/dev/null 2>&1 ||
+    die "the release's signature is not the project's; nothing was installed"
+fi
 get "$asset"
-want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$scratch/SHA256SUMS")
-got=$(sha256sum "$scratch/$asset" | cut -d ' ' -f 1)
-[ -n "$want" ] && [ "$want" = "$got" ] || die "$asset does not match its checksum; nothing was installed"
+for file in VERSION "$asset"; do
+  want=$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$scratch/SHA256SUMS")
+  got=$(sha256sum "$scratch/$file" | cut -d ' ' -f 1)
+  [ -n "$want" ] && [ "$want" = "$got" ] || die "$file does not match its checksum; nothing was installed"
+done
 
 mkdir "$scratch/version"
 mv "$scratch/$asset" "$scratch/version/devpit-node"

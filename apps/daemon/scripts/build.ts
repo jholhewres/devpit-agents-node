@@ -1,4 +1,4 @@
-// Compiles the devpit-node binary: `bun run build [--target bun-linux-x64] [--outfile path] [--version x.y.z]`.
+// Compiles the devpit-node binary: `bun run build [--target bun-linux-x64] [--outfile path] [--version x.y.z] [--keys "ssh-ed25519 ..."]`.
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
@@ -8,6 +8,8 @@ const { values } = parseArgs({
     outfile: { type: "string" },
     /** In place of package.json's, to test an update. */
     version: { type: "string" },
+    /** In place of the project's, to test releases signed with a key of the test's own. */
+    keys: { type: "string" },
   },
 });
 
@@ -31,6 +33,7 @@ const args = [
   `${root}apps/daemon/src/main.ts`,
 ];
 if (values.version) args.push("--define", `BUILD_VERSION=${JSON.stringify(values.version)}`);
+if (values.keys) args.push("--define", `BUILD_RELEASE_KEYS=${JSON.stringify(values.keys)}`);
 if (values.target) args.push(`--target=${values.target}`);
 args.push("--outfile", outfile);
 

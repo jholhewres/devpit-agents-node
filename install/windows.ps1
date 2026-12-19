@@ -22,6 +22,8 @@ param(
   [string]$Environment = 'prod',
   # A folder with a release's files, in place of the latest release.
   [string]$From = '',
+  # With -From: takes a build of your own, which nobody signed.
+  [switch]$Unsigned,
   [switch]$Uninstall
 )
 
@@ -57,8 +59,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Installing the node in $Distro..."
-wsl.exe -d $Distro -u root -- sh -c 'for t in tmux git curl; do command -v $t >/dev/null || m=1; done; [ -z "$m" ] || { apt-get update -qq && apt-get install -y -qq tmux git curl ca-certificates; }'
-if ($LASTEXITCODE -ne 0) { throw 'Could not install tmux, git and curl in WSL.' }
+wsl.exe -d $Distro -u root -- sh -c 'for t in tmux git curl ssh-keygen; do command -v $t >/dev/null || m=1; done; [ -z "$m" ] || { apt-get update -qq && apt-get install -y -qq tmux git curl ca-certificates openssh-client; }'
+if ($LASTEXITCODE -ne 0) { throw 'Could not install tmux, git, curl and ssh-keygen in WSL.' }
 $script = Join-Path $PSScriptRoot 'node.sh'
 $source = if ($From) { (Resolve-Path $From).Path } else { '' }
 if (-not (Test-Path $script)) { throw "node.sh was not found beside this script ($script)." }
@@ -67,6 +69,7 @@ $arguments = @('-d', $Distro, '--exec', 'sh', $scriptInWsl, '--env', $Environmen
 if ($source) {
   $arguments += @('--from', (wsl.exe -d $Distro --exec wslpath -a "$($source -replace '\\', '/')").Trim())
 }
+if ($Unsigned) { $arguments += '--unsigned' }
 & wsl.exe @arguments
 if ($LASTEXITCODE -ne 0) { throw 'The node was not installed; see the message above.' }
 

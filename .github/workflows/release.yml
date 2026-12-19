@@ -10,7 +10,8 @@ permissions:
 # What the dependencies run, what makes the files and what publishes them are apart:
 # - `check` runs the tests, so the dependencies' code. Nothing of it is kept.
 # - `build` bundles the dependencies and runs none of them.
-# - `publish` alone may write to the repository, and runs only `gh`.
+# - `publish` alone may write to the repository and has the signing key, and runs
+#   only `ssh-keygen` and `gh`.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -62,6 +63,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
@@ -74,6 +76,21 @@ jobs:
         run: test "$(cd dist/release && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
+      - name: Sign the checksums
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::The environment 'release' has no RELEASE_SIGNING_KEY (docs/releasing.md)"; exit 1; }
+          umask 077
+          key=$(mktemp -p /dev/shm)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          ssh-keygen -Y sign -q -f "$key" -n devpit-node-release dist/release/SHA256SUMS
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+      # Signed with another key, every computer would refuse it.
+      - name: The installer takes the signature
+        run: |
+          sed -n 's/^RELEASE_KEYS="\(.*\)"$/\1/p' dist/release/install.sh | tr ',' '\n' | sed 's/^/devpit-node /' > "$RUNNER_TEMP/keys"
+          ssh-keygen -Y verify -f "$RUNNER_TEMP/keys" -I devpit-node -n devpit-node-release -s dist/release/SHA256SUMS.sig < dist/release/SHA256SUMS
       - name: Publish
         run: |
           mv dist/release/notes.md notes.md

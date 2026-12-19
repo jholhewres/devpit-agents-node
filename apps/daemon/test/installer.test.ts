@@ -3,17 +3,24 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RELEASE } from "../src/signature.ts";
+import { newKey, sign } from "./sign.ts";
 
-const script = await Bun.file(new URL("../../../install/node.sh", import.meta.url)).text();
+const published = await Bun.file(new URL("../../../install/node.sh", import.meta.url)).text();
 const asset = `devpit-node-linux-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const LATEST = "https://github.com/jholhewres/devpit-agents-node/releases/latest/download";
 
+let script: string;
+let key: string;
 let dir: string;
 let home: string;
 let root: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "devpit-installer-"));
   home = join(dir, "home");
+  const made = await newKey(dir);
+  key = made.file;
+  script = published.replace(/^RELEASE_KEYS=.*$/m, `RELEASE_KEYS="${made.key}"`);
   root = join(home, ".local/share/devpit-node");
   await mkdir(join(dir, "bin"));
   await mkdir(join(dir, "release"));
@@ -33,15 +40,17 @@ const tool = (name: string, body: string) =>
   writeFile(join(dir, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
 async function release(version: string, binary = `#!/bin/sh\necho ${version}\n`) {
-  const sum = new Bun.CryptoHasher("sha256").update(`#!/bin/sh\necho ${version}\n`).digest("hex");
+  const sum = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+  const sums = `${sum(`#!/bin/sh\necho ${version}\n`)}  ${asset}\n${sum(`${version}\n`)}  VERSION\n`;
   await writeFile(join(dir, "release", "VERSION"), `${version}\n`);
   await writeFile(join(dir, "release", asset), binary);
-  await writeFile(join(dir, "release", "SHA256SUMS"), `${sum}  ${asset}\n`);
+  await writeFile(join(dir, "release", "SHA256SUMS"), sums);
+  await writeFile(join(dir, "release", "SHA256SUMS.sig"), sign(key, RELEASE, sums));
 }
 
 /** What `curl ... | sh` runs: the script, or as much of it as came, on the shell's input. */
-function piped(text = script) {
-  const proc = Bun.spawnSync(["sh", "-s", "--", "--no-service"], {
+function piped(text = script, ...args: string[]) {
+  const proc = Bun.spawnSync(["sh", "-s", "--", "--no-service", ...args], {
     stdin: Buffer.from(text),
     cwd: dir,
     env: { HOME: home, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
@@ -66,11 +75,39 @@ describe.if(process.platform === "linux" && process.getuid?.() !== 0)(
       expect(await readlink(join(root, "current"))).toBe("versions/1.2.4");
       const run = Bun.spawnSync([join(home, ".local/bin/devpit-node"), "--version"]);
       expect(run.stdout.toString().trim()).toBe("1.2.4");
+      await release("1.2.3");
+      const older = piped();
+      expect(older.code).toBe(1);
+      expect(older.out).toContain("1.2.4 is installed and is newer");
+      await release("1.2.10");
+      expect(piped().code).toBe(0);
       const asked = new Set((await Bun.file(join(dir, "asked")).text()).trim().split("\n"));
       expect([...asked]).toEqual(
-        ["VERSION", "SHA256SUMS", asset].map((file) => `${LATEST}/${file}`),
+        ["VERSION", "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) => `${LATEST}/${file}`),
       );
       expect(existsSync(join(dir, "gh-ran"))).toBe(false);
+    });
+
+    test("abuse case: a release that is not signed with the project's key installs nothing, unless it is a folder of one's own", async () => {
+      await release("1.2.3");
+      const refused = (r: { code: number; out: string }, why: string) => {
+        expect(r.out).toContain(why);
+        expect(r.code).toBe(1);
+      };
+      refused(piped(published), "signature is not the project's");
+      const sums = join(dir, "release", "SHA256SUMS");
+      const good = await Bun.file(sums).text();
+      await writeFile(sums, `${good}${"0".repeat(64)}  other\n`);
+      refused(piped(), "signature is not the project's");
+      await writeFile(sums, good);
+      await rm(`${sums}.sig`);
+      refused(piped(), "could not get SHA256SUMS.sig");
+      refused(piped(script, "--unsigned"), "only for --from a folder");
+      refused(piped(script, "--unsigned", "--from", "https://x.example/r"), "only for --from");
+      expect(await readdir(join(root, "versions")).catch(() => [])).toEqual([]);
+      const own = piped(script, "--unsigned", "--from", join(dir, "release"));
+      expect(own.out).toContain("Installed");
+      expect(own.code).toBe(0);
     });
 
     test("abuse case: a download of it cut short, anywhere, runs nothing", async () => {

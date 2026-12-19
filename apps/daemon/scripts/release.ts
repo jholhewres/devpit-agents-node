@@ -1,4 +1,4 @@
-// Builds a release's files into dist/release: `bun run release [--targets linux-x64,linux-arm64] [--out DIR]`.
+// Builds a release's files into dist/release: `bun run release [--targets linux-x64,linux-arm64] [--out DIR] [--sign KEYFILE]`.
 // The binaries, VERSION, SHA256SUMS and the installers, as `devpit-node update` and install/node.sh read them,
 // and the protocol as a package, for the cloud to pin by the release's address.
 import { createHash } from "node:crypto";
@@ -6,6 +6,7 @@ import { chmod, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
+import { RELEASE } from "../src/signature.ts";
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
@@ -14,6 +15,10 @@ const { values } = parseArgs({
     out: { type: "string" },
     /** In place of package.json's, to test an update. */
     version: { type: "string", default: pkg.version },
+    /** Signs the checksums; CI does it apart, where no dependency's code ran (release.yml). */
+    sign: { type: "string" },
+    /** In place of the project's keys, in the binaries and the installer (build.ts). */
+    keys: { type: "string" },
   },
 });
 const root = new URL("../../../", import.meta.url).pathname;
@@ -34,6 +39,7 @@ for (const target of values.targets.split(",")) {
       join(out, file),
       "--version",
       values.version,
+      ...(values.keys ? ["--keys", values.keys] : []),
     ],
     { stdout: "inherit", stderr: "inherit" },
   );
@@ -49,6 +55,11 @@ for (const [from, file] of [
   ["windows.ps1", "windows.ps1"],
 ] as const) {
   await copyFile(join(root, "install", from), join(out, file));
+  if (values.keys) {
+    const script = await Bun.file(join(out, file)).text();
+    const keys = `RELEASE_KEYS="${values.keys}"`;
+    await writeFile(join(out, file), script.replace(/^RELEASE_KEYS=.*$/m, keys));
+  }
   await chmod(join(out, file), 0o755);
   files.push(file);
 }
@@ -73,4 +84,9 @@ for (const file of files) {
   sums.push(`${hash.digest("hex")}  ${file}`);
 }
 await writeFile(join(out, "SHA256SUMS"), `${sums.join("\n")}\n`);
+if (values.sign) {
+  const sign = ["ssh-keygen", "-Y", "sign", "-q", "-f", resolve(values.sign), "-n", RELEASE];
+  const signed = Bun.spawnSync([...sign, join(out, "SHA256SUMS")], { stderr: "inherit" });
+  if (signed.exitCode !== 0) process.exit(signed.exitCode ?? 1);
+}
 console.log(`devpit-node ${values.version}: ${out}`);

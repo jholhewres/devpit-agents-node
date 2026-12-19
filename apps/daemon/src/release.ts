@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, stat } from "nod
 import { join, resolve } from "node:path";
 import { exec } from "@devpit/node-core";
 import { BINARY, type Layout } from "./install.ts";
+import { RELEASE, signedFor } from "./signature.ts";
 
 /** The project's latest release. */
 const LATEST = "https://github.com/jholhewres/devpit-agents-node/releases/latest/download";
@@ -13,11 +14,11 @@ const MAX_TEXT = 64 * 1024;
 const MAX_BINARY = 400 * 1024 * 1024;
 const DOWNLOAD_MS = 10 * 60 * 1000;
 
-const VERSION = /^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/;
+export const VERSION_PATTERN = /^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/;
 
 /** Below zero when `a` is older than `b`. */
 export function compareVersions(a: string, b: string): number {
-  const [x, y] = [a, b].map((v) => VERSION.exec(v)?.slice(1).map(Number) ?? []);
+  const [x, y] = [a, b].map((v) => VERSION_PATTERN.exec(v)?.slice(1).map(Number) ?? []);
   for (let i = 0; i < 3; i++) {
     const d = (x?.[i] ?? 0) - (y?.[i] ?? 0);
     if (d) return d;
@@ -112,13 +113,31 @@ async function sha256(path: string): Promise<string> {
 
 export type Release = { version: string; source: Source };
 
+/** How a release is checked: `unsigned` takes a folder of the operator's own build, by its checksums. */
+export type Trust = { keys?: readonly string[]; unsigned?: boolean };
+
+/** Why a release of no signature, or of another's, is not installed. */
+async function signedSums(source: Source, scratch: string, trust: Trust): Promise<string> {
+  const file = join(scratch, "SHA256SUMS");
+  await source.get("SHA256SUMS", file, MAX_TEXT);
+  const sums = await readFile(file, "utf8");
+  if (trust.unsigned) return sums;
+  await source.get("SHA256SUMS.sig", `${file}.sig`, MAX_TEXT).catch((error: Error) => {
+    throw new Error(`The release is not signed (${error.message}); nothing was installed.`);
+  });
+  const signature = await readFile(`${file}.sig`, "utf8");
+  if (!signedFor(RELEASE, await readFile(file), signature, trust.keys))
+    throw new Error("The release's signature is not the project's; nothing was installed.");
+  return sums;
+}
+
 /** The release a source offers, by its version. */
 export async function latestRelease(source: Source, scratch: string): Promise<Release> {
   const file = join(scratch, "VERSION");
   try {
     await source.get("VERSION", file, 64);
     const version = (await readFile(file, "utf8")).trim();
-    if (!VERSION.test(version)) throw new Error("VERSION is not a version");
+    if (!VERSION_PATTERN.test(version)) throw new Error("VERSION is not a version");
     return { version, source };
   } catch (error) {
     throw new Error(`No release found.\n  ${source.name}: ${(error as Error).message}`);
@@ -127,17 +146,30 @@ export async function latestRelease(source: Source, scratch: string): Promise<Re
 
 /**
  * Downloads a release's binary beside the installed versions and puts it in
- * its own version folder, only once its checksum matches and it runs and says
- * the version it should. Nothing in use is touched.
+ * its own version folder, only once the checksums are signed with the project's
+ * key and match it and its version, and it runs and says that version. Nothing
+ * in use is touched.
  */
-export async function stage(layout: Layout, release: Release, asset: string): Promise<void> {
+export async function stage(
+  layout: Layout,
+  release: Release,
+  asset: string,
+  trust: Trust = {},
+): Promise<void> {
   const { version, source } = release;
   await mkdir(layout.versions, { recursive: true });
   const scratch = await mkdtemp(join(layout.root, ".staging-"));
   try {
-    await source.get("SHA256SUMS", join(scratch, "SHA256SUMS"), MAX_TEXT);
-    const want = checksumOf(await readFile(join(scratch, "SHA256SUMS"), "utf8"), asset);
+    const sums = await signedSums(source, scratch, trust);
+    const want = checksumOf(sums, asset);
     if (!want) throw new Error(`The release has no checksum for ${asset}.`);
+    // An older release, signed as it was, is not passed off as another version.
+    const named = createHash("sha256").update(`${version}\n`).digest("hex");
+    if (checksumOf(sums, "VERSION") !== named)
+      throw new Error("VERSION does not match its checksum; nothing was installed.");
+    const to = join(layout.versions, version);
+    // Got before, and waiting for the node to have nothing to do.
+    if ((await sha256(join(to, BINARY)).catch(() => undefined)) === want) return;
     const folder = join(scratch, "version");
     const binary = join(folder, BINARY);
     await mkdir(folder);
@@ -149,7 +181,6 @@ export async function stage(layout: Layout, release: Release, asset: string): Pr
     const said = await exec([binary, "--version"], { timeoutMs: 20_000 });
     if (said.code !== 0 || said.stdout.trim() !== version)
       throw new Error(`The new binary does not run here as ${version}; nothing was installed.`);
-    const to = join(layout.versions, version);
     // The same version again (--force): what was there is replaced whole.
     await rm(to, { recursive: true, force: true });
     await rename(folder, to);
