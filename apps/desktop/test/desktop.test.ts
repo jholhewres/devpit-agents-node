@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
+import { until } from "../../../packages/core/test/fake-cloud.ts";
+import { external, IN_TRAY, onlyOne, startAtLogin } from "../src/desktop.ts";
+import { menuOf, told } from "../src/menu.ts";
+import { LocalNode, type Status } from "../src/node.ts";
+import { wordsFor } from "../src/words.ts";
+
+let home: string;
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "devpit-desktop-"));
+});
+afterEach(() => rm(home, { recursive: true, force: true }));
+
+const words = wordsFor({ LANG: "en_US.UTF-8" });
+const up: Status = { paired: true, running: true, connected: true, sessions: 2, autostart: true };
+const labels = (status: Status | undefined) =>
+  menuOf(status, words).flatMap((item) => (item.type === "divider" ? [] : [item.label]));
+
+describe("the tray's menu", () => {
+  test("says how the node is", () => {
+    expect(told(up, words)).toBe("Connected, 2 open sessions");
+    expect(told({ ...up, sessions: 0 }, words)).toBe("Connected");
+    expect(told({ ...up, connected: false }, words)).toBe("Offline");
+    expect(told({ ...up, running: false, connected: false }, words)).toBe("Stopped");
+    expect(told({ paired: false, running: true, connected: false }, words)).toBe("Not paired");
+    expect(told(undefined, words)).toBe("Not installed");
+    expect(told(up, wordsFor({ LANG: "pt_BR.UTF-8" }))).toBe("Conectado, 2 sessões abertas");
+  });
+
+  test("pauses and restarts a running node, starts a stopped one, and neither with no service", () => {
+    expect(labels(up)).toEqual([
+      "Connected, 2 open sessions",
+      "Open",
+      "Open devpit Agents",
+      "Pause the node",
+      "Restart the node",
+      "Start with the computer",
+      "Quit",
+    ]);
+    const stopped = labels({ ...up, running: false, connected: false });
+    expect(stopped).toContain("Start the node");
+    expect(stopped).not.toContain("Restart the node");
+    const { autostart: _, ...noService } = up;
+    expect(labels(noService)).toEqual([
+      "Connected, 2 open sessions",
+      "Open",
+      "Open devpit Agents",
+      "Quit",
+    ]);
+  });
+});
+
+describe("the node, through its command", () => {
+  const node = () => new LocalNode({ HOME: home, PATH: "/usr/bin:/bin" });
+  const bin = () => join(home, ".local", "bin");
+
+  test("its status is read though it ends with 1 when unpaired, and nothing is made up", async () => {
+    expect(node().binary()).toBeUndefined();
+    await fakeBin(
+      bin(),
+      "devpit-node",
+      `echo '{"paired":false,"running":true,"connected":false}'; exit 1`,
+    );
+    expect(await node().status()).toEqual({ paired: false, running: true, connected: false });
+    await fakeBin(bin(), "devpit-node", "echo broken");
+    expect(await node().status()).toEqual({ paired: false, running: false, connected: false });
+  });
+
+  test("its page is served for the window alone, and ends with it", async () => {
+    await fakeBin(
+      bin(),
+      "devpit-node",
+      `echo $$ > ${home}/pid; echo "This node's page: http://127.0.0.1:4321/#tok_en-1"; echo "To pair, approve the code WDJB-MJHT at https://agents.devpit.app/pair?code=WDJB-MJHT"; exec sleep 60`,
+    );
+    const links: string[] = [];
+    const page = await node().openPage((link) => links.push(link));
+    expect(page.url).toBe("http://127.0.0.1:4321/#tok_en-1");
+    await until(() => links.length === 1);
+    expect(links).toEqual(["https://agents.devpit.app/pair?code=WDJB-MJHT"]);
+    const pid = Number(await readFile(join(home, "pid"), "utf8"));
+    page.close();
+    await until(() => !existsSync(`/proc/${pid}`) || process.platform !== "linux");
+    await fakeBin(bin(), "devpit-node", "exit 1");
+    await expect(node().openPage()).rejects.toThrow("did not open");
+  });
+
+  test("a change of its state is told, and of nothing else", async () => {
+    let changes = 0;
+    expect(node().watch(() => changes++)).toBe(false);
+    await mkdir(join(home, ".devpit-node"));
+    expect(node().watch(() => changes++)).toBe(true);
+    await writeFile(join(home, ".devpit-node", "other.json"), "{}");
+    await Bun.sleep(500);
+    expect(changes).toBe(0);
+    await writeFile(join(home, ".devpit-node", "state.json"), "{}");
+    await until(() => changes === 1);
+  });
+});
+
+describe("the desktop", () => {
+  test("starts the app in the tray at a log in, until that is turned off", async () => {
+    const file = join(home, ".config", "autostart", "devpit-agents.desktop");
+    startAtLogin({ HOME: home }, true);
+    expect(await readFile(file, "utf8")).toContain(`Exec=env ${IN_TRAY}=1 devpit-agents\n`);
+    startAtLogin({ HOME: home }, false);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  test("a second app shows the first one's window, and one killed leaves nothing in the way", async () => {
+    const env = { XDG_RUNTIME_DIR: home };
+    await writeFile(join(home, "devpit-agents-prod.sock"), "");
+    let shown = 0;
+    expect(await onlyOne(env, () => shown++)).toBe(true);
+    Bun.gc(true);
+    // From a process of its own, as it is: in this one the race between the two does not show.
+    const second = Bun.spawnSync([
+      process.execPath,
+      "-e",
+      `const { onlyOne } = await import(${JSON.stringify(join(import.meta.dir, "../src/desktop.ts"))});
+      console.log(await onlyOne({ XDG_RUNTIME_DIR: ${JSON.stringify(home)} }, () => {}));
+      process.exit();`,
+    ]);
+    expect(second.stdout.toString().trim()).toBe("false");
+    await until(() => shown === 1);
+    expect(await onlyOne({ ...env, DEVPIT_AGENTS_ENV: "dev" }, () => {})).toBe(true);
+  });
+
+  test("abuse case: the browser opens only web links", () => {
+    expect(external({ url: "https://agents.devpit.app/pair?code=WDJB-MJHT" })).toBe(
+      "https://agents.devpit.app/pair?code=WDJB-MJHT",
+    );
+    expect(external("http://127.0.0.1:5173/pair")).toBe("http://127.0.0.1:5173/pair");
+    for (const link of [
+      "file:///etc/passwd",
+      "javascript:1",
+      "http://example.com/",
+      "https://a:b@c.d/",
+      "",
+      1,
+      {},
+    ])
+      expect(external(link)).toBeUndefined();
+  });
+});

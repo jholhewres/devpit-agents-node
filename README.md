@@ -337,6 +337,8 @@ they go in `| sh -s -- --env dev`.
 ```
 devpit-node service status
 devpit-node service install      # again, to take a new PATH or Claude Code profile
+devpit-node service stop         # until `service start`, or the next start of the computer
+devpit-node service start        # `restart` does both; open sessions go on
 devpit-node service uninstall
 journalctl --user -u devpit-node -f     # sudo journalctl -u devpit-node -f on a server
 ```
@@ -344,6 +346,10 @@ journalctl --user -u devpit-node -f     # sudo journalctl -u devpit-node -f on a
 It is started again whenever it stops, and connects again by itself when the
 network or the cloud comes back. Sessions live in tmux, apart from the node:
 they outlive its restarts and updates, and end when the computer restarts.
+
+It starts with the computer. For one that runs only when you start it, turn that off
+on the local page, with `devpit-node config set autostart off`, or as you install it
+with `devpit-node service install --no-autostart`. Installing again keeps your choice.
 
 The service keeps the `PATH` and `CLAUDE_CONFIG_DIR` it was installed with.
 

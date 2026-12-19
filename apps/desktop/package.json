@@ -1,0 +1,14 @@
+{
+  "name": "devpit-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "electrobun build --env=stable",
+    "deb": "bun run scripts/deb.ts"
+  },
+  "devDependencies": {
+    "electrobun": "2.0.8"
+  }
+}

@@ -2098,6 +2098,19 @@ ADRs in `docs/adr/`. Newest last.
     message in their input, not sent.
   - A key between that last look and the Enter, a few milliseconds, is still not seen.
 
+- **2026-12-19 — The desktop app is a window and a tray icon over the node, and no more.**
+  `apps/desktop`, in Bun and TypeScript with Electrobun, which uses the system's webview.
+  - The node stays a service apart. The app asks it only through its own command
+    (`status --json`, `service`, `config set autostart`), so it closes, or fails, alone.
+  - The window shows the page `devpit-node screen` serves, for as long as it is open. There
+    is no second page, and no second way to pair: it opens the browser at the code.
+  - Closing the window ends it, as one that is only hidden keeps all its memory. The app
+    stays in the tray; where the desktop shows no tray icons, it ends.
+  - It starts at a log in when the node does, in the tray with no window.
+  - It installs the node with the installer of its own version, which checks signatures.
+  - Not in a release yet: the `.deb` is made by hand, and was tried on a virtual display
+    and a clean Ubuntu 24.04, never on a real GNOME or KDE desktop.
+
 - **2026-12-19 — On a Mac the node is a login agent.** This replaces "`service
   install` is Linux only" of 2026-12-11.
   - A login agent, not a system daemon: Claude Code's login is in the account's

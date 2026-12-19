@@ -76,5 +76,10 @@ export const screenCommand: Command = async (args, ctx) => {
     args,
     options: { port: { type: "string" }, open: { type: "boolean", default: false } },
   });
-  return serveScreen(ctx, { port: portOf(values.port), open: values.open });
+  return serveScreen(ctx, {
+    port: portOf(values.port),
+    open: values.open,
+    // For who started it, the desktop app among them: a page may not open a browser by itself.
+    onCode: (code, uri) => ctx.out(`To pair, approve the code ${code} at ${uri}`),
+  });
 };

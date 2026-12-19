@@ -10,6 +10,7 @@ import {
 import type { Command, CommandContext } from "../context.ts";
 import { askInstance, instanceSocket, type Problem } from "../instance.ts";
 import { readLocalState } from "../local.ts";
+import { serviceState } from "./service.ts";
 
 /** What `status --json` prints, for scripts and for `update`. */
 export type StatusReport = {
@@ -24,6 +25,8 @@ export type StatusReport = {
   runtime?: NodeRuntime;
   /** What the node could not do, as it says itself. */
   problems?: Problem[];
+  /** Whether the service of this account starts by itself, where there is one. */
+  autostart?: boolean;
 };
 
 const PROBLEM_WORDS: Record<Problem, string> = {
@@ -77,7 +80,10 @@ export const statusCommand: Command = async (args, ctx) => {
   const { report, local, state, starting, running } = await readStatus(ctx);
   const credentials = local.credentials;
   if (values.json) {
-    ctx.out(JSON.stringify(report));
+    const service = await serviceState(ctx).catch(() => undefined);
+    // A server's is root's to change.
+    const own = service?.scope === "user" ? { autostart: service.autostart } : {};
+    ctx.out(JSON.stringify({ ...report, ...own }));
     return credentials ? 0 : 1;
   }
   ctx.out(`Env:        ${ctx.nodeEnv}`);

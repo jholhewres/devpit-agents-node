@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- You choose whether the node starts with the computer: on its local page, with
+  `devpit-node config set autostart off`, or as you install it with
+  `--no-autostart`. `devpit-node service start`, `stop` and `restart` are new.
+- A message that went into a session while somebody typed there is not sent over
+  their text. devpit Agents holds it again, and it goes in later unless they sent it.
+  Text you left in a session's input is yours: a message waits until you send or
+  clear it.
+  Two limits: one whose words you changed before you sent it goes in again, and a
+  key in the few milliseconds before the node's Enter is not seen.
+- The log says why there was no room for a session or a turn, with the figures.
+- `devpit-node update` leaves alone a service that runs something else through a
+  systemd drop-in.
+
 ## 0.3.16
 
 - With `setting-sources user`, a project's `.mcp.json` is left out too. Until now Claude
