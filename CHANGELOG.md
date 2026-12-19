@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.12
+
+- A message sent to a session is confirmed only once it is saved on this
+  computer, and is typed once. If the node stops while typing it, the next one
+  finishes it, unless you typed there in the meantime.
+- A permission request shows more of what will run: long commands, commands a
+  narrow terminal broke in two and more edits to code files. When something is
+  left out, the request says why. An edit that replaces every match says so.
+- Messages wait behind every menu of Claude Code, such as a question or a plan
+  to approve, instead of being typed into it.
+- A session says when Claude Code itself stopped it, over a usage limit or an
+  error of its API.
+- An agent can ask that a session stay open after its work is done, for a
+  follow-up. Your stop and the limit on sessions still close it. It works once
+  devpit Agents supports it; until then sessions close as before.
+- After an update, agents and sessions with an older conversation get the node's
+  current tools. For that the conversation is summarized once, and goes on.
+- A turn that cannot be saved to disk is not run, so it never runs twice, and
+  `devpit-node status` says what is wrong even with a full disk.
+- Security: reading a Git repository is allowed without asking only when it runs
+  no program of the repository's and reads nothing outside it; otherwise you are
+  asked. Reads with `git -C` in a folder the agent may use no longer ask.
+- Security: a tool of a connected service that can open any address asks first.
+  A secret the node knows is hidden in every part of a request, and the start of
+  a second node and agents tied to a replaced folder are checked more strictly.
+- The log says which calls the node asked about or refused, never their content.
+- Removed five messages between the node and devpit Agents that nothing used.
+  What the node itself uses is in `devpit-node status`, as before.
+
 ## 0.3.11
 
 - A session in a new folder no longer stops at Claude Code's "Trust this
