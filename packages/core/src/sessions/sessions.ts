@@ -94,7 +94,7 @@ import {
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
 import { type Pane, type Tmux, TmuxSilent } from "./tmux.ts";
-import { interruptedAt, lastReplies } from "./transcript.ts";
+import { interruptedAt, lastReplies, wasPrompted } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Whether a name in the sessions' folder may be a session's: programs can put others there. */
@@ -149,6 +149,8 @@ const READ_ANYWAY_MS = 30_000;
 const IDLE_MINUTES = 30;
 /** A session the cloud no longer needs stays open this long after the operator last typed in it. */
 const JUST_TYPED_MS = 2 * MINUTE_MS;
+/** How long a text the node before this one was typing gets to show where it is. */
+const FIND_MS = 3000;
 /** Messages held for a session that is not idle; past it a send is refused. */
 const MAX_QUEUE = 32;
 /** Ids of typed messages a session remembers; the cloud sends again only the last ones. */
@@ -210,15 +212,15 @@ type Message = {
   /** The cloud's id for it: none for a brief. */
   id?: string | undefined;
   text: string;
-  /** It is being handed to tmux: from here on it may be in the CLI's input. */
-  begun?: boolean;
+  /** When it began to be handed to tmux: from then on it may be in the CLI's input. */
+  begun?: number | undefined;
   /** It could not be kept on disk, and the cloud was told so. */
   refused?: boolean;
 };
 const savedMessage = z.object({
   id: z.string().optional(),
   text: z.string(),
-  begun: z.boolean().optional(),
+  begun: z.number().optional(),
   /** Typed as soon as the CLI can take it, not at its next prompt. */
   first: z.boolean().optional(),
 });
@@ -935,7 +937,7 @@ export class Sessions {
         interrupted: last.interrupted,
         briefed: last.briefed,
         queue: last.queue,
-        going: [],
+        going: last.begun ? [last.begun] : [],
         taken: last.taken,
         newest: last.newest,
         requests: new PermissionRequests(),
@@ -971,8 +973,9 @@ export class Sessions {
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, "taken_back", now.question);
       if (live.state === "starting") this.attend(live, MINUTE_MS);
+      if (last.begun) void this.findBegun(live, last.begun, last.missed);
       // Its turn ended while no node ran: no hook comes to have the next one typed.
-      if (live.state === "idle" && live.briefed && live.queue.length)
+      else if (live.state === "idle" && live.briefed && live.queue.length)
         void this.turnOver(live, live.background, "taken_back");
       // Held behind a startup menu when the node stopped: the brief still waits to go.
       if (!live.briefed) this.clock.after(1000, () => this.briefWhenReady(live).catch(() => {}));
@@ -1103,6 +1106,10 @@ export class Sessions {
       briefed: boolean;
       background: number;
       interrupted?: Interrupted | undefined;
+      /** The text the node before this one was typing, which may be in the CLI's input. */
+      begun?: Message | undefined;
+      /** A hook no node took said the state. */
+      missed?: boolean;
     } & Pick<Live, "queue" | "untyped" | "taken" | "newest">
   > {
     const dir = join(this.options.sessionsDir, id);
@@ -1118,19 +1125,21 @@ export class Sessions {
     const typed = begun.length > 0 && !(pane && (await this.options.tmux.unpasted(pane)));
     const toType = messages.filter((m) => !(typed && m.begun));
     const bare = ({ id, text }: Message): Message => ({ id, text });
+    // Where one may still be in the input, no other is typed before the next prompt.
+    const now = (m: { first?: boolean | undefined }) => m.first === true && !typed;
     const held = {
-      queue: toType.filter((m) => !m.first).map(bare),
-      untyped: toType.filter((m) => m.first).map(bare),
-      taken: [...(saved?.taken ?? []), ...(typed ? begun.flatMap(({ id }) => id ?? []) : [])].slice(
-        -MAX_TAKEN,
-      ),
+      queue: toType.filter((m) => !now(m)).map(bare),
+      untyped: toType.filter(now).map(bare),
+      taken: saved?.taken ?? [],
+      ...(typed ? { begun: begun.at(-1) } : {}),
     };
     const newest = messages.findLast((m) => m.id)?.id ?? held.taken.at(-1);
     const rest = { briefed, ...held, newest };
     const missed = await this.missedHook(id);
-    if (missed) return { ...missed, ...rest };
+    if (missed) return { ...missed, ...rest, missed: true };
     const background = saved?.background || 0;
-    if (typed || saved?.unsent)
+    if (typed) return { state: "busy", background, ...rest };
+    if (saved?.unsent)
       return { state: "waiting", question: halfTyped("The node stopped"), background, ...rest };
     if (!saved || saved.state === "error") return { state: "busy", background, ...rest };
     if (saved.state === "starting")
@@ -1625,15 +1634,11 @@ export class Sessions {
     };
     const keep = () => {
       settle();
-      message.begun = false;
+      message.begun = undefined;
       if (again) s.untyped.unshift(message);
       else s.untyped.push(message);
     };
-    const done = () => {
-      settle();
-      if (message.id) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
-      s.unsent = s.untyped.length > 0;
-    };
+    const done = () => this.typedIn(s, message);
     let pasted = false;
     s.going.push(message);
     s.unsent = true;
@@ -1676,11 +1681,11 @@ export class Sessions {
         // On disk before tmux pastes it, so no node types it again.
         const ready = async () => {
           if (message.refused || s.ending || this.detached) return false;
-          message.begun = true;
+          message.begun = Date.now();
           const kept = await this.save(s);
           // A brief goes in all the same: nobody would send it again.
           if ((kept || !message.id) && !s.ending && !this.detached) return true;
-          message.begun = false;
+          message.begun = undefined;
           if (!s.ending && !this.detached) this.refuseUnkept(s, message);
           else await this.save(s);
           return false;
@@ -1703,7 +1708,7 @@ export class Sessions {
           return;
         }
         if (s.ending) {
-          message.begun = false;
+          message.begun = undefined;
           return;
         }
         await this.press(s, "Enter");
@@ -1716,7 +1721,7 @@ export class Sessions {
       this.log.warn("typing failed", { sessionId: s.start.sessionId, error: error.message });
       const untouched = error instanceof TmuxSilent ? error.untouched : !pasted;
       if (s.ending) {
-        if (untouched) message.begun = false;
+        if (untouched) message.begun = undefined;
         return;
       }
       if (untouched) {
@@ -1728,6 +1733,65 @@ export class Sessions {
       done();
       this.state(s, "waiting", "tmux_silent", halfTyped("tmux stopped answering"));
     });
+  }
+
+  /** Its text went into the pane: it is never typed again. */
+  private typedIn(s: Live, message: Message): void {
+    s.going = s.going.filter((m) => m !== message);
+    if (message.id) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
+    s.unsent = s.untyped.length > 0;
+  }
+
+  /**
+   * Settles a text the node before this one pasted and may not have sent. Its
+   * Enter is pressed only while the input holds exactly that text and nobody
+   * typed since; nothing is asked when the conversation already has it as a
+   * prompt. Anything else is the operator's to look at: it is never pasted
+   * again, and nothing is taken out of the input.
+   */
+  private async findBegun(s: Live, message: Message, missed = false): Promise<void> {
+    const since = message.begun ?? 0;
+    const typed = withoutMentions(message.text);
+    // Held so, it is not taken for a turn that is over.
+    s.unsent = true;
+    const end = Date.now() + FIND_MS;
+    const over = () => this.detached || s.ending || !s.going.includes(message);
+    const look = async (): Promise<"shows" | "sent" | undefined> => {
+      const sent =
+        s.transcript && (await wasPrompted(s.transcript, typed, since).catch(() => false));
+      if (sent || s.submitted) return "sent";
+      const screen = await this.options.tmux.screen(s.name);
+      if (!screen.length || menuOn(screen) || !inputShows(screen, typed)) return undefined;
+      const touched = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name));
+      return touched > since ? undefined : "shows";
+    };
+    let found = await look().catch(() => undefined);
+    while (!found && !missed && Date.now() < end && !over()) {
+      await Bun.sleep(200);
+      found = await look().catch(() => undefined);
+    }
+    if (over()) return;
+    this.log.info("looked for a message the node before this one was typing", {
+      sessionId: s.start.sessionId,
+      found: found ?? (missed ? "the CLI went on" : "not sure"),
+    });
+    if (found === "shows") {
+      const pressed = await this.press(s, "Enter").then(
+        () => true,
+        () => false,
+      );
+      if (pressed) {
+        s.promptedAt = Date.now();
+        s.submitted ??= false;
+      } else found = undefined;
+    }
+    this.typedIn(s, message);
+    if (!found && !missed)
+      return this.state(s, "waiting", "half_typed", halfTyped("The node stopped"));
+    if (message.id) this.report(s, message.id);
+    if (found === "shows" && s.state !== "busy") return this.state(s, "busy", "message_typed");
+    this.save(s);
+    if (s.state === "idle" && s.queue.length) return this.turnOver(s, s.background, "taken_back");
   }
 
   /** A message that could not be kept on disk is the cloud's still: it is refused, never typed. */

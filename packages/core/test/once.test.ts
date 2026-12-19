@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Credentials,
@@ -30,6 +30,7 @@ let mcp: McpServer;
 let tmux: Tmux;
 let sessions: Sessions;
 let newSessions: () => Sessions;
+let env: Record<string, string | undefined>;
 
 beforeEach(async () => {
   if (!hasTmux) return;
@@ -38,6 +39,16 @@ beforeEach(async () => {
   work = join(root, "work", "app");
   await mkdir(work, { recursive: true });
   const bin = await fakeClaudeTui(join(root, "bin"));
+  const transcript = join(root, ".claude", "projects", "p", "0b9e6b0a.jsonl");
+  await mkdir(join(root, ".claude", "projects", "p"), { recursive: true });
+  await writeFile(transcript, "");
+  env = {
+    PATH: process.env.PATH,
+    HOME: root,
+    FAKE_CLAUDE_LOG: join(root, "claude"),
+    FAKE_TRANSCRIPT: transcript,
+    FAKE_PROMPT: "1",
+  };
   cloud = new FakeCloud({ capabilities: ["queue"] });
   const paths = nodePaths(join(root, "node"));
   const credentials: Credentials = {
@@ -75,12 +86,7 @@ beforeEach(async () => {
       claudeBin: () => bin,
       hookCommand: [process.execPath, daemonMain, "hook"],
       proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: root,
-        FAKE_CLAUDE_LOG: join(root, "claude"),
-        FAKE_PROMPT: "1",
-      },
+      env,
       pollMs: 50,
       briefFallbackMs: 5000,
       closeMs: 1000,
@@ -229,7 +235,7 @@ describe.if(hasTmux)("a message is taken once, and said to be", () => {
     });
     say("m1", "in between");
     await eventually(
-      async () => (await Bun.file(stateFile()).json()).messages?.[0]?.begun === true,
+      async () => (await Bun.file(stateFile()).json()).messages?.[0]?.begun > 0,
       10_000,
     );
     await sessions.detach();
@@ -335,4 +341,107 @@ describe.if(hasTmux)("a message is taken once, and said to be", () => {
     await cloud.waitFor("session.ended", undefined, 15_000);
     expect(await Bun.file(path).exists()).toBe(false);
   }, 40_000);
+});
+
+describe.if(hasTmux)("a node that dies while it types a message", () => {
+  const got = async () =>
+    (await Bun.file(join(root, "claude.got")).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string);
+  const screen = async () => (await tmux.screen("dp-s1")).join("\n");
+
+  /** Opens a session, and sends it a message whose node dies as it presses Enter. */
+  async function cut(text: string, how: { pressed?: boolean } = {}): Promise<void> {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_RECORD: "1" });
+    await open();
+    const real = tmux.keys.bind(tmux);
+    let pressing = false;
+    const keys = spyOn(tmux, "keys").mockImplementation(async (name, ...pressed) => {
+      if (how.pressed) await real(name, ...pressed);
+      pressing = true;
+      return new Promise(() => {});
+    });
+    say("m1", text);
+    await until(() => pressing, 10_000);
+    await sessions.detach();
+    keys.mockRestore();
+  }
+
+  /** The next node, and the keys it pressed and texts it pasted once it settled. */
+  async function next(settled: () => Promise<boolean>) {
+    const keys = spyOn(tmux, "keys");
+    const paste = spyOn(tmux, "paste");
+    sessions = newSessions();
+    await sessions.restore();
+    await eventually(settled, 15_000);
+    const did = {
+      keys: keys.mock.calls.map(([, ...pressed]) => pressed.join(" ")),
+      pasted: paste.mock.calls.map(([, text]) => text),
+    };
+    keys.mockRestore();
+    paste.mockRestore();
+    return did;
+  }
+  const asked = async () =>
+    lastState()?.state === "waiting" && /The node stopped while/.test(lastState()?.question ?? "");
+
+  test("before its Enter: the next one presses it, confirms it, and goes on with the rest", async () => {
+    await cut("whole @file\n\nand two lines");
+    const confirmations = confirmed("m1").length;
+    const did = await next(async () => (await got()).length === 2 && lastState()?.state === "idle");
+    expect(did).toEqual({ keys: ["Enter"], pasted: [] });
+    expect(confirmed("m1").length).toBeGreaterThan(confirmations);
+    expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+    say("m2", "the next one");
+    await eventually(async () => (await got()).length === 3, 10_000);
+    expect((await got()).slice(1)).toEqual(["whole \\@file\n\nand two lines", "the next one"]);
+  }, 60_000);
+
+  test("after its Enter: the next one finds it in the conversation, and types and asks nothing", async () => {
+    await cut("please-hold here", { pressed: true });
+    await eventually(async () => (await got()).length === 2, 10_000);
+    const before = confirmed("m1").length;
+    const did = await next(async () => confirmed("m1").length > before);
+    say("m2", "the next one");
+    await Bun.write(join(root, "claude.wake"), "1");
+    await eventually(async () => (await got()).length === 3, 15_000);
+    expect(did).toEqual({ keys: [], pasted: [] });
+    expect((await got()).slice(1)).toEqual(["please-hold here", "the next one"]);
+    expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
+  }, 60_000);
+
+  test("after its Enter, its turn over with no node to hear: the queue goes on", async () => {
+    await cut("quick one", { pressed: true });
+    await eventually(async () => (await got()).length === 2, 10_000);
+    await sleep(500);
+    await next(async () => lastState()?.state === "idle");
+    say("m2", "the next one");
+    await eventually(async () => (await got()).length === 3, 15_000);
+    expect((await got()).slice(1)).toEqual(["quick one", "the next one"]);
+  }, 60_000);
+
+  test("abuse case: with something a person added, it is left as it is and they are asked", async () => {
+    await cut("do the first part");
+    await tmux.keys("dp-s1", "-l", " and mine");
+    const did = await next(asked);
+    say("m2", "the next one");
+    await until(() => confirmed("m2").length === 1);
+    await sleep(700);
+    expect(did).toEqual({ keys: [], pasted: [] });
+    expect(await screen()).toContain("❯ do the first part and mine");
+    expect(await got()).toHaveLength(1);
+    // They send it: what waited goes next.
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await got()).length === 3, 15_000);
+    expect((await got()).slice(1)).toEqual(["do the first part and mine", "the next one"]);
+  }, 60_000);
+
+  test("abuse case: a long one the CLI folds cannot be read, so the person is asked", async () => {
+    env.FAKE_FOLD = "1";
+    await cut(Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n"));
+    expect(await next(asked)).toEqual({ keys: [], pasted: [] });
+    expect(await screen()).toContain("❯ [Pasted text #1 +9 lines]");
+    expect(await got()).toHaveLength(1);
+  }, 60_000);
 });

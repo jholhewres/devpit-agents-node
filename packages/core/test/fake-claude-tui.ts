@@ -26,7 +26,9 @@ import { join } from "node:path";
  * (`please-work-behind` leaves a command of its own running). And
  * `please-background` ends it with a task still running; `please-wake` too, and
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
- * `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
+ * FAKE_BOX=1 always draws that input in its box; FAKE_FOLD=1 shows a paste of many
+ * lines as Claude Code does, folded; FAKE_RECORD=1 writes each prompt in its transcript.
+ * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
  */
 export async function fakeClaudeTui(dir: string): Promise<string> {
@@ -209,6 +211,10 @@ async function permission() {
 let paste = null;
 async function handle(text) {
   console.log("GOT<<" + text + ">>");
+  const { appendFileSync } = require("node:fs");
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG + ".got", JSON.stringify(text) + "\\n");
+  if (process.env.FAKE_RECORD === "1")
+    appendFileSync(transcript, JSON.stringify({ type: "user", message: { role: "user", content: text }, timestamp: new Date().toISOString() }) + "\\n");
   // process.exit drops writes still queued: a long answer would lose its end.
   const switched = /please-mode (\\w+)/.exec(text)?.[1];
   if (switched) { mode = switched; await hook("UserPromptSubmit"); }
@@ -280,7 +286,8 @@ function interrupted() {
   draw();
 }
 /** The input in its box, as Claude Code draws it, with how to stop what runs below it. */
-let boxed = false;
+const alwaysBoxed = process.env.FAKE_BOX === "1";
+let boxed = alwaysBoxed;
 const rule = "\\u2500".repeat(40);
 const draw = () =>
   process.stdout.write(
@@ -289,6 +296,8 @@ const draw = () =>
       : "\\r\\x1b[K\\u276f " + input,
   );
 let sent = "";
+let folded;
+const FOLD = "[Pasted text #1 +9 lines]";
 /** Stopped before its answer began: the prompt is back in the input, and nothing is written down. */
 function takenBack() {
   working = "";
@@ -317,9 +326,11 @@ function key(part) {
   }
   if (!text.trim() || text === "/exit") return draw();
   process.stdout.write(boxed ? "\\x1b[2J\\x1b[H" : "\\r\\n");
-  boxed = false;
+  boxed = alwaysBoxed;
   sent = text;
-  lines = lines.then(() => handle(text)).then(() => {
+  const whole = folded === undefined ? text : text.replace(FOLD, folded);
+  folded = undefined;
+  lines = lines.then(() => handle(whole)).then(() => {
     process.stdin.setRawMode(true);
     draw();
   });
@@ -333,7 +344,11 @@ process.stdin.on("data", (data) => {
       return;
     }
     if (working && String(data) === "\\x1b") return boxed ? takenBack() : interrupted();
-    const typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
+    let typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
+    if (process.env.FAKE_FOLD === "1" && typed.split("\\n").length > 5) {
+      folded = typed;
+      typed = FOLD;
+    }
     for (const part of typed.split(/(\\r)/)) if (part) key(part);
     return;
   }

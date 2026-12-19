@@ -91,6 +91,30 @@ export async function lastReplies(path: string, limit: number, maxChars = 8000):
   return out.reverse();
 }
 
+/**
+ * Whether a Claude Code transcript has `text` as a prompt of its person, sent
+ * at `since` or later. One it keeps in other words is not found.
+ */
+export async function wasPrompted(path: string, text: string, since: number): Promise<boolean> {
+  for await (const line of linesFromEnd(path)) {
+    if (!/"type":\s*"user"/.test(line)) continue;
+    let entry: Record<string, unknown> | null;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry?.type !== "user" || entry.isSidechain || entry.isMeta) continue;
+    const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+    if (!(at >= since)) return false;
+    const content = (entry.message as { content?: unknown } | undefined)?.content;
+    const [only, ...more] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+    if (more.length || only?.type !== "text" || typeof only.text !== "string") continue;
+    if (only.text.trim() === text.trim()) return true;
+  }
+  return false;
+}
+
 const INTERRUPTED = /^\[Request interrupted by user(?: for tool use)?\]\s*$/;
 
 /**

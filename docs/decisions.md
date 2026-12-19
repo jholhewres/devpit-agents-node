@@ -1770,8 +1770,12 @@ ADRs in `docs/adr/`. Newest last.
   goes with the session's folder. The node confirms after that write, and marks
   a text as begun before tmux pastes it. Pasting takes the text out of tmux's
   buffer in one go, so after a crash the buffer tells the next node whether it
-  was pasted: if not, it types it; if so, it never types it again and the
-  operator is told to look. A message that cannot be written down is refused,
+  was pasted: if not, it types it; if so, it never types it again. Pasted, it
+  presses Enter only while the input, at rest, shows exactly that text and
+  nobody typed since, and asks nothing when the conversation already has it as
+  a prompt. Anything else (a text added to, a folded paste, a menu, a screen it
+  cannot read) is the operator's to look at, and what waits stays behind it. A
+  message that cannot be written down is refused,
   and the session says `waiting`, not `idle`, until its file can be written:
   the cloud would send it again at once. `session.interrupt` is not handled
   here yet (the node does not announce `session.talk`); when it is, its id goes
