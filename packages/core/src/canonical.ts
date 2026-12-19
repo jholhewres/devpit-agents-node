@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, statfsSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 
 const MAX_LINKS = 40;
@@ -14,6 +14,30 @@ export function within(child: string, parent: string): boolean {
 }
 
 const parts = (path: string) => path.split("/").filter((part) => part && part !== ".");
+
+/** The second name Windows may give a file: `ENV~1` for `.env`. */
+const SHORT = /~\d/;
+/** How Linux names the type of a Windows disk: 9p and virtiofs (FUSE) in WSL 2, wslfs in WSL 1. */
+const WINDOWS = new Set([0x01021997, 0x65735546, 0x53464846]);
+const onWindowsDisk = (folder: string) => WINDOWS.has(statfsSync(folder).type);
+/** Past this many names a folder is not searched for a file's long one. */
+const MAX_LISTED = 5000;
+
+/** The name a folder lists a file by, when it opens by a short one too. Throws when it cannot be told. */
+function longName(folder: string, name: string): string {
+  const listed = readdirSync(folder);
+  if (listed.includes(name)) return name;
+  if (listed.length <= MAX_LISTED) {
+    const { dev, ino } = lstatSync(join(folder, name), { bigint: true });
+    const same = listed.filter((one) => {
+      const is = lstatSync(join(folder, one), { bigint: true, throwIfNoEntry: false });
+      return is?.ino === ino && is.dev === dev;
+    });
+    // Two names of one file: which of them was meant is not known.
+    if (same.length === 1) return same[0] as string;
+  }
+  throw new Error(`Cannot tell the long name of ${join(folder, name)}.`);
+}
 
 /**
  * Resolves a path the way the kernel would: one name at a time, following
@@ -52,7 +76,7 @@ export function canonical(path: string, budget = newBudget()): string {
       continue;
     }
     if (!link) {
-      real = next;
+      real = SHORT.test(name) && onWindowsDisk(real) ? join(real, longName(real, name)) : next;
       continue;
     }
     if (++links > MAX_LINKS) throw new Error("Too many symbolic links.");
