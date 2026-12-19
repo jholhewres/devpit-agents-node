@@ -1,6 +1,8 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { canonical } from "../canonical.ts";
+import { windows } from "../windows/path.ts";
+import { programPath } from "../windows/programs.ts";
 
 /**
  * Settings a repository may carry that name no program `git status`, `log`,
@@ -95,6 +97,8 @@ function leadsOut(git: string, budget: { files: number; end: number }, top = tru
   });
 }
 
+const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
 /** Repositories looked into for one command, submodules included, and for how long in all. */
 const MAX_REPOSITORIES = 16;
 const GIT_MS = 3000;
@@ -112,11 +116,13 @@ const QUIET = ["--no-pager", "-c", "core.fsmonitor=false"];
 export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean {
   let left = MAX_REPOSITORIES;
   const budget = { files: MAX_FILES, end };
+  const program = programPath("git");
   const git = (cwd: string, ...args: string[]): string => {
     const ms = end - Date.now();
-    if (ms <= 0) throw new Error("git took too long");
-    const ran = Bun.spawnSync(["git", ...QUIET, ...args], {
+    if (ms <= 0 || !program) throw new Error("git took too long, or is not here");
+    const ran = Bun.spawnSync([program, ...QUIET, ...args], {
       cwd,
+      windowsHide: true,
       stdin: "ignore",
       stderr: "ignore",
       timeout: ms,
@@ -148,7 +154,8 @@ export function mayRunPrograms(root: string, end = Date.now() + GIT_MS): boolean
       "--git-common-dir",
     ).split("\n");
     if (more.join("") || canonical(files) !== canonical(at)) return true;
-    if (lstatSync(path, { throwIfNoEntry: false })) return true;
+    // Git for Windows runs a hook by its name with `.exe` too.
+    if ((windows ? [path, `${path}.exe`] : [path]).some((hook) => there(hook))) return true;
     if ([...new Set([own, common])].some((dir) => leadsOut(dir, budget))) return true;
     const subs = git(at, "ls-files", "--stage", "-z")
       .split("\0")

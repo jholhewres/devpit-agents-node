@@ -14,6 +14,7 @@ import { type Logger, silentLogger } from "./logger.ts";
 import { flatten } from "./mcp/data.ts";
 import type { DevpitNode } from "./node.ts";
 import { childEnv } from "./turns.ts";
+import { NO_HOOKS } from "./windows/programs.ts";
 
 /** What `repo.state` says of a folder the node may look at. */
 export type Repository = Omit<RepoState, "v" | "type" | "id" | "re" | "queryId" | "refused">;
@@ -35,7 +36,7 @@ const INERT = [
   "-c",
   "core.fsmonitor=false",
   "-c",
-  "core.hooksPath=/dev/null",
+  NO_HOOKS,
   "-c",
   "log.showSignature=false",
   "-c",
