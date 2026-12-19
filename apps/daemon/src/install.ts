@@ -29,7 +29,8 @@ export function layoutOf(execPath: string): Layout | undefined {
 
 /** Whether this process is the compiled binary rather than bun running the source. */
 export function isCompiled(main: string = Bun.main): boolean {
-  return main.startsWith("/$bunfs/") || main.startsWith("B:\\~BUN");
+  // Bun names its drive of Windows with either slash.
+  return main.startsWith("/$bunfs/") || /^B:[\\/]~BUN[\\/]/i.test(main);
 }
 
 /** How to run this node with a command: the installed or built binary, or bun with the entry file. */

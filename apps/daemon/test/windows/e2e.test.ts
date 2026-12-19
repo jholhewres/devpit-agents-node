@@ -1,7 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,8 +165,14 @@ describe.if(enabled)("the node on native Windows", () => {
       "/NORESTART",
       `/LOG=${log}`,
     ]);
-    if (ran.code !== 0 || !existsSync(binary))
-      console.log((await readFile(log, "utf8")).slice(-6000));
+    if (ran.code !== 0 || !existsSync(binary)) {
+      console.log((await readFile(log, "utf8")).slice(-3000));
+      const [version = ""] = await readdir(join(app, "versions"));
+      const put = join(app, "versions", version, "devpit-node.exe");
+      console.log("BY HAND", await start([put, "service", "install"]));
+      for (const at of [app, home]) console.log(at, await readdir(at).catch(String));
+      console.log(await readFile(join(home, "service.json"), "utf8").catch(String));
+    }
     expect(ran.code).toBe(0);
     const status = await cli("service", "status");
     if (status.code !== 0) console.log(await cli("service", "install"));

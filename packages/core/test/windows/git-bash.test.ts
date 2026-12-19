@@ -109,15 +109,17 @@ describe.skipIf(!windows)("Git for Windows", () => {
       // As the state of a repository is read.
       const ran: string[] = [];
       const repositories = new Repositories({
-        node: { on() {}, allowList: { list: () => [at.work] } } as unknown as DevpitNode,
+        node: { on() {}, allowList: { list: () => [at.other] } } as unknown as DevpitNode,
         env: first,
-        exec: async ([program = ""]) => {
-          ran.push(program);
-          return { code: 1, stdout: "", stderr: "", timedOut: false, truncated: false };
+        exec: (cmd, options) => {
+          ran.push(cmd[0] ?? "");
+          return exec(cmd, options);
         },
       });
-      await repositories.read(at.work).catch(() => {});
-      expect(ran.length).toBeGreaterThan(0);
+      const { status } = spawnSync(programPath("git") as string, ["init", "-q", back(at.other)]);
+      expect(status).toBe(0);
+      await repositories.read(at.other);
+      expect(ran.some((program) => program.endsWith("\\usr\\bin\\find.exe"))).toBe(true);
       for (const program of ran) expect(program.toLowerCase()).not.toContain("\\open\\");
     },
   );
