@@ -65,7 +65,7 @@ export class SpecialistStore {
     return join(this.dir, `withdrawals-${approvalKeyId.parse(keyId)}.json`);
   }
 
-  /** The one list that releases up to 0.3.16 kept; undefined when it is another key's. */
+  /** The one list that releases up to 0.3.17 kept; undefined when it is another key's. */
   private async before(keyId: string): Promise<Withdrawals | undefined> {
     const data = await readJson(join(this.dir, BEFORE));
     if (data === undefined) return undefined;

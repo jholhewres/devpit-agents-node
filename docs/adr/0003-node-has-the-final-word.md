@@ -238,7 +238,7 @@ The node writes down its answer in listed and trusted folders too, so taking a f
 off takes its trust with it. In a folder inside a repository the question is about the
 repository, which Claude Code then marks: the node writes that one down as well, and the
 session says that all of it is trusted there now, for a listed folder too. What it
-cannot tell: in a folder taken off the list before 0.3.16, and in the rest of a
+cannot tell: in a folder taken off the list before 0.3.17, and in the rest of a
 repository that has a folder listed before it, the node had answered without a note, so
 that mark reads as the person's; so do all its marks once `trusted-folders.json` is
 deleted, and those another node of the same account left. In a folder nobody trusts git
