@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { onlyOurs, variable } from "./programs.ts";
+import { onlyOurs, onPath, variable } from "./programs.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -33,21 +33,13 @@ function wingetPackages(local: string): string[] {
 function places(env: Env): string[] {
   const roaming = variable(env, "APPDATA");
   const local = variable(env, "LOCALAPPDATA");
-  const folders = (variable(env, "PATH") ?? "")
-    .split(";")
-    .map((dir) =>
-      dir
-        .trim()
-        .replace(/^"(.*)"$/, "$1")
-        .replace(/[\\/]+$/, ""),
-    )
-    .filter((dir) => /^[A-Za-z]:[\\/]/.test(dir));
+  const named = onPath("claude.exe", env);
   return [
-    ...folders.map((dir) => `${dir}\\claude.exe`),
-    `${homedir()}\\.local\\bin\\claude.exe`,
+    ...named,
+    `${variable(env, "USERPROFILE") ?? homedir()}\\.local\\bin\\claude.exe`,
     ...(local ? [`${local}\\Microsoft\\WinGet\\Links\\claude.exe`, ...wingetPackages(local)] : []),
     ...(roaming ? [inNpm(`${roaming}\\npm`)] : []),
-    ...folders.map(inNpm),
+    ...named.map((path) => inNpm(path.slice(0, path.lastIndexOf("\\")))),
   ].filter(isProgram);
 }
 

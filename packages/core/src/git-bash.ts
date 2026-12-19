@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { windows } from "./windows/path.ts";
 import { isFile, onlyOurs, onPath, variable } from "./windows/programs.ts";
 
 export const GIT_MISSING =
@@ -9,14 +10,14 @@ type Env = Record<string, string | undefined>;
 /** Where Git for Windows may be: as its operator says, as `git` on `PATH` tells, and where it installs itself. */
 function places(env: Env): string[] {
   const named = variable(env, "CLAUDE_CODE_GIT_BASH_PATH");
-  const git = onPath("git.exe", env).find(isFile);
+  const gits = onPath("git.exe", env).filter(isFile);
   const inside = (name: string, rest: string) => {
     const base = variable(env, name);
     return base ? [`${base}\\${rest}`] : [];
   };
   return [
     // `<git>\bin\bash.exe` or `<git>\usr\bin\bash.exe`; `<git>\cmd\git.exe` or `<git>\mingw64\bin\git.exe`.
-    ...[named, git].flatMap((file) =>
+    ...[named, ...gits].flatMap((file) =>
       file ? [dirname(dirname(file)), dirname(dirname(dirname(file)))] : [],
     ),
     ...inside("ProgramFiles", "Git"),
@@ -38,8 +39,13 @@ export function gitBash(
   for (const dir of places(env)) {
     const path = `${dir}\\bin\\bash.exe`;
     const git = `${dir}\\cmd\\git.exe`;
-    if (![path, git, `${dir}\\usr\\bin\\msys-2.0.dll`].every(isFile)) continue;
-    if (onlyOurs(path) && onlyOurs(git)) return { path, git };
+    const library = `${dir}\\usr\\bin\\msys-2.0.dll`;
+    if (![path, git, library].every(isFile)) continue;
+    // Those two only start the programs of these folders.
+    const inner = ["usr\\bin\\bash.exe", "mingw64\\bin\\git.exe", "clangarm64\\bin\\git.exe"]
+      .map((rest) => `${dir}\\${rest}`)
+      .filter(isFile);
+    if ([path, git, library, ...inner].every(onlyOurs)) return { path, git };
     refused ??= dir;
   }
   if (refused)
@@ -82,3 +88,12 @@ export function windowsEnv(env: Record<string, string>): Record<string, string> 
   const named = kept.map(([key, value]) => [key.toUpperCase() === "PATH" ? "PATH" : key, value]);
   return { ...Object.fromEntries(named), ...shellEnv(env) };
 }
+
+/**
+ * The guard's command as Claude Code runs it. Only an exit of 2 blocks the call
+ * there: on Windows a guard that is not there, fails or takes too long must not
+ * let it by. By its full path, as Windows has another `timeout`. A Bash that
+ * does not start at all is past what this can hold.
+ */
+export const guarded = (command: string, seconds = 45, on = windows): string =>
+  on ? `/usr/bin/timeout -k 5 ${seconds} ${command} || exit 2` : command;

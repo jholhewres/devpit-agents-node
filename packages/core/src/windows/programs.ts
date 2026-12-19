@@ -11,15 +11,11 @@ export const isFile = (path: string) => {
   }
 };
 
-/** Those found to be this account's or the system's: nobody else could change that since. */
-const safe = new Set<string>();
-
 /**
  * Whether no other account of this Windows could have put a program there, or
  * beside it: the computer's `PATH` may have a folder that any of them writes in.
  */
 export function onlyOurs(path: string): boolean {
-  if (safe.has(path)) return true;
   try {
     const { real, folders, linked } = foldersOn(path);
     const file = othersMay(real);
@@ -34,7 +30,6 @@ export function onlyOurs(path: string): boolean {
     // What cannot be told is not run.
     return false;
   }
-  safe.add(path);
   return true;
 }
 
@@ -65,8 +60,9 @@ export const onPath = (file: string, env: Record<string, string | undefined>): s
 /**
  * The program a name stands for. Windows looks for it in the working folder
  * first, so a repository's own `git.exe` would run: there only an `.exe` in a
- * full folder of `PATH` counts, which no other account could have put there. A `.cmd` does not, as `cmd` reads its arguments
- * again. Elsewhere the name is left to the system.
+ * full folder of `PATH` counts, which no other account could have put there. A
+ * `.cmd` does not, as `cmd` reads its arguments again. Elsewhere the name is
+ * left to the system.
  */
 export function programPath(
   name: string,
@@ -78,3 +74,10 @@ export function programPath(
   const file = /\.exe$/i.test(name) ? name : `${name}.exe`;
   return onPath(file, env).find((path) => isFile(path) && onlyOurs(path));
 }
+
+/** The full path of a program on `PATH`, on every system; undefined when there is none to run. */
+export const programOf = (
+  name: string,
+  env: Record<string, string | undefined>,
+): string | undefined =>
+  windows ? programPath(name, env) : (Bun.which(name, { PATH: env.PATH ?? "" }) ?? undefined);
