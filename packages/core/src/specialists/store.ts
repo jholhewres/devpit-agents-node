@@ -2,6 +2,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type ApprovalKey,
+  approvalKeyId,
   type SignedSpecialistPackage,
   type SignedSpecialistWithdrawals,
   type SpecialistPackage,
@@ -12,6 +13,8 @@ import { alone } from "../alone.ts";
 import { digestOf } from "../approvals.ts";
 import { readJson, writePrivateFile } from "../files.ts";
 import { readPackage, readWithdrawals, SPECIALIST_KEYS, SpecialistRefused } from "./signed.ts";
+
+type Withdrawals = SignedSpecialistWithdrawals["withdrawals"];
 
 /** Versions kept of each Specialist: the one in use and those to go back to. */
 const KEPT = 3;
@@ -34,34 +37,51 @@ const unlessDropped = (error: unknown): undefined => {
 
 /**
  * The Specialists installed on this computer, each as devpit signed it, and the
- * newest list of withdrawn versions seen. Both are checked again at every read.
+ * newest list of withdrawn versions seen of each key. Both are checked again at every read.
  */
 export class SpecialistStore {
   private readonly packages: string;
-  private readonly listPath: string;
 
   constructor(
-    dir: string,
-    /** Another one only in tests. */
+    private readonly dir: string,
+    /** Others only in tests. */
     private readonly keys: readonly ApprovalKey[] = SPECIALIST_KEYS,
   ) {
     this.packages = join(dir, "packages");
-    this.listPath = join(dir, "withdrawals.json");
   }
 
-  /** The list held; undefined before the first. Throws when the file is not as devpit signed it. */
-  private async held(): Promise<SignedSpecialistWithdrawals["withdrawals"] | undefined> {
-    const data = await readJson(this.listPath);
+  /** Each key's list is apart: a release that lacks a key writes over nothing of it. */
+  private listOf(keyId: string): string {
+    return join(this.dir, `withdrawals-${approvalKeyId.parse(keyId)}.json`);
+  }
+
+  private async listBy(keyId: string): Promise<Withdrawals | undefined> {
+    const data = await readJson(this.listOf(keyId));
     return data === undefined ? undefined : readWithdrawals(this.keys, data).withdrawals;
   }
 
-  /** Keeps a newer list and drops what it withdraws. False when this one or a newer is held. */
+  /**
+   * What the lists of the keys this node has say together; undefined before the
+   * first. Throws when a file is not as devpit signed it.
+   */
+  private async held(): Promise<Pick<Withdrawals, "number" | "versions"> | undefined> {
+    const all = await Promise.all(this.keys.map((key) => this.listBy(key.id)));
+    const lists = all.filter((list) => list !== undefined);
+    if (!lists.length) return undefined;
+    return {
+      number: Math.max(...lists.map((list) => list.number)),
+      versions: lists.flatMap((list) => list.versions),
+    };
+  }
+
+  /** Keeps a newer list and drops what it withdraws. False when its key's is this one or newer. */
   async withdraw(data: unknown): Promise<boolean> {
     const signed = readWithdrawals(this.keys, data);
-    return alone(this.listPath, async () => {
-      const now = await this.held().catch(unlessDropped);
+    const path = this.listOf(signed.keyId);
+    return alone(path, async () => {
+      const now = await this.listBy(signed.keyId);
       if (now && now.number >= signed.withdrawals.number) return false;
-      await writePrivateFile(this.listPath, `${JSON.stringify(signed)}\n`);
+      await writePrivateFile(path, `${JSON.stringify(signed)}\n`);
       for (const { id, version } of signed.withdrawals.versions)
         await rm(this.pathOf(id, version), { force: true });
       return true;

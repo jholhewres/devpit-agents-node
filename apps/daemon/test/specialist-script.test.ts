@@ -7,8 +7,10 @@ import { pentest } from "../../../packages/core/test/specialist-kit.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
 const script = new URL("../scripts/specialist.ts", import.meta.url).pathname;
-const run = (...args: string[]) => {
-  const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, script, ...args]);
+const run = (action: string, ...args: string[]) => {
+  const id = args.includes("--key-id") ? [] : ["--key-id", "test-1"];
+  const cmd = [process.execPath, script, action, ...id, ...args];
+  const { exitCode, stdout, stderr } = Bun.spawnSync(cmd);
   return { code: exitCode, out: stdout.toString().trim(), err: stderr.toString() };
 };
 
@@ -38,7 +40,7 @@ test("makes a key only its owner reads, and what it signs a node with its public
   const signed = [pkg, list].map((from) => run("sign", "--key", key, from, `${from}.signed`));
   expect(signed.map((s) => s.code)).toEqual([0, 0]);
   const store = new SpecialistStore(join(home.home, "node"), [
-    { id: "specialists-1", publicKey: made.out },
+    { id: "test-1", publicKey: made.out },
   ]);
   await store.withdraw(await Bun.file(`${list}.signed`).json());
   expect((await store.add(await Bun.file(`${pkg}.signed`).json())).id).toBe("pentest");
@@ -71,6 +73,11 @@ test("makes a key only its owner reads, and what it signs a node with its public
   expect(await later(1, gone, `${list}.signed`)).toBe(0);
   expect(await later(2, [], join(home.home, "list-1-1.json.signed"))).toBe(1);
   expect(await later(1, [...gone, ...gone], join(home.home, "list-1-1.json.signed"))).toBe(1);
+  // Only after a list devpit signed, and never under the id of a key that is another.
+  const forged = { ...(await Bun.file(`${list}.signed`).json()), signature: "A".repeat(86) };
+  await writeFile(join(home.home, "forged"), JSON.stringify(forged));
+  expect(await later(3, gone, join(home.home, "forged"))).toBe(1);
+  expect(run("sign", "--key", key, "--key-id", "specialists-1", pkg, `${pkg}.3`).code).toBe(1);
   // Several programs started one after another, on a busy computer.
 }, 60_000);
 

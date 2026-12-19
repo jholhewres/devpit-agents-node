@@ -8,13 +8,8 @@ import { existsSync } from "node:fs";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { canonical, privateDir, SPECIALIST_KEYS } from "@devpit/node-core";
-import {
-  canonicalJson,
-  signedSpecialistWithdrawals,
-  specialistPackage,
-  specialistWithdrawals,
-} from "@devpit/protocol";
+import { canonical, privateDir, readWithdrawals, SPECIALIST_KEYS } from "@devpit/node-core";
+import { canonicalJson, specialistPackage, specialistWithdrawals } from "@devpit/protocol";
 
 const fail = (why: string): never => {
   console.error(why);
@@ -59,12 +54,18 @@ if (action === "key") {
   if (!info.isFile() || info.uid !== process.getuid?.() || info.mode & 0o077)
     fail(`${keyPath} must be a file of yours that only you can read (chmod 600).`);
   const key = createPrivateKey(await readFile(keyPath, "utf8"));
+  const known = SPECIALIST_KEYS.find((k) => k.id === values["key-id"]);
+  const { x } = createPublicKey(key).export({ format: "jwk" });
+  if (known && known.publicKey !== x)
+    fail(`This is not the key nodes know as ${known.id}: a new key has an id of its own.`);
   const data = JSON.parse(await readFile(from, "utf8"));
   const isList = data.kind === "specialist.withdrawals";
   const what = (isList ? specialistWithdrawals : specialistPackage).parse(data);
   if (what.kind === "specialist.withdrawals" && what.number > 0) {
     if (!values.previous) fail("Name the signed list before this one: --previous FILE");
-    const before = signedSpecialistWithdrawals.parse(
+    const mine = { id: values["key-id"], publicKey: String(x) };
+    const before = readWithdrawals(
+      [...SPECIALIST_KEYS.filter((k) => k.id !== mine.id), mine],
       JSON.parse(await readFile(values.previous as string, "utf8")),
     ).withdrawals;
     if (what.number <= before.number) fail(`Its number must be above ${before.number}.`);
@@ -72,10 +73,6 @@ if (action === "key") {
     for (const v of before.versions)
       if (!has.has(`${v.id} ${v.version}`)) fail(`It leaves out ${v.id} ${v.version}.`);
   }
-  const known = SPECIALIST_KEYS.find((k) => k.id === values["key-id"]);
-  const { x } = createPublicKey(key).export({ format: "jwk" });
-  if (known && known.publicKey !== x)
-    console.error(`Warning: this is not the key this node knows as ${known.id}.`);
   const signed = {
     [isList ? "withdrawals" : "package"]: what,
     keyId: values["key-id"],

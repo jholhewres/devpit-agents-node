@@ -3,7 +3,10 @@ import type { Exec } from "../exec.ts";
 import { GIT_ENV, SAFE_GIT } from "./project.ts";
 
 const LIST_MS = 20_000;
-const MOST_LIST = 64 * 1024 * 1024;
+const MOST_LIST = 32 * 1024 * 1024;
+/** A small repository may name the same folder over and over: past these it is not read. */
+const MOST_FOLDERS = 100_000;
+const DEEPEST = 64;
 /** The most files one attack of devflow's reads: a larger folder is named by its folders. */
 const MOST_FILES = 200;
 /** Folders that only group a repository's packages: each package is a part. */
@@ -29,7 +32,8 @@ export async function partsOf(
 ): Promise<{ parts: SpecialistPart[]; partsLeft: number } | undefined> {
   const listed = await run([...SAFE_GIT, "ls-tree", "-r", "-z", "HEAD"], {
     cwd: project,
-    env: { ...env, ...GIT_ENV },
+    // Nothing is fetched, also by a git that does not know GIT_NO_LAZY_FETCH.
+    env: { ...env, ...GIT_ENV, GIT_ALLOW_PROTOCOL: "none" },
     timeoutMs: LIST_MS,
     maxBytes: MOST_LIST,
   });
@@ -37,9 +41,11 @@ export async function partsOf(
 
   const top = folder();
   let code = 0;
+  let folders = 0;
   for (const entry of listed.stdout.split("\0")) {
     const tab = entry.indexOf("\t");
     const names = entry.slice(tab + 1).split("/");
+    if (names.length > DEEPEST) return undefined;
     // A link or a submodule is no file to read.
     if (!entry.startsWith("100") || names.some((name) => name.startsWith("."))) continue;
     if (!names.slice(0, -1).some((name) => NOT_CODE.has(name))) code++;
@@ -47,8 +53,12 @@ export async function partsOf(
     let at = top;
     at.files++;
     for (const name of names.slice(0, -1)) {
-      const next = at.folders.get(name) ?? folder();
-      at.folders.set(name, next);
+      let next = at.folders.get(name);
+      if (!next) {
+        if (++folders > MOST_FOLDERS) return undefined;
+        next = folder();
+        at.folders.set(name, next);
+      }
       next.files++;
       at = next;
     }

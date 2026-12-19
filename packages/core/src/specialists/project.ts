@@ -25,8 +25,15 @@ const AT_ONCE = 16;
 /** How a project's tests run one file, and what they run in. */
 export type Runner = { runtime: string | { language: "node" | "go" }; test: string };
 
-/** Git with none of a repository's hooks or watchers. */
-export const SAFE_GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+/** Git with none of a repository's hooks or watchers, nor what it puts in place of its objects. */
+export const SAFE_GIT = [
+  "git",
+  "--no-replace-objects",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+];
 /** Runs with none of the operator's or the project's git settings, filters or hooks. */
 export const GIT_ENV = {
   GIT_CONFIG_GLOBAL: "/dev/null",

@@ -101,11 +101,17 @@ const TOOLS = { PATH: "/usr/bin:/bin", LC_ALL: "C" };
 
 /** Whether what a folder holds takes more of the disk than `most`, or is closed to its owner. */
 async function weight(dir: string, most: number, run: Exec): Promise<"fits" | "over" | "hidden"> {
-  const du = await run(["du", "-sk", "--", dir], { env: TOOLS, timeoutMs: WEIGH_MS });
+  const du = await run(["du", "-sk", "--", dir], { env: TOOLS, timeoutMs: WEIGH_MS }).catch(
+    () => undefined,
+  );
+  if (!du) return "hidden";
   // Too much to count in that time is too much.
   if (du.timedOut || du.truncated || Number.parseInt(du.stdout, 10) * 1024 > most) return "over";
   // What is gone while it is counted is said too, and is no matter.
-  return /Permission denied$/m.test(du.stderr) ? "hidden" : "fits";
+  const unread = du.stderr
+    .split("\n")
+    .some((line) => line && !/No such file or directory$/.test(line));
+  return unread ? "hidden" : "fits";
 }
 
 /** Deletes a folder, what was closed to its owner in it too. Links are never followed. */
@@ -140,6 +146,8 @@ export class Specialists {
   private readonly exec: Exec;
   /** Installs, one at a time. */
   private installing: Promise<void> = Promise.resolve();
+  /** Looks at what a project holds, one at a time. */
+  private looking: Promise<unknown> = Promise.resolve();
   private closed = false;
   private again: Alarm | undefined;
 
@@ -193,9 +201,10 @@ export class Specialists {
         this.log.warn("a specialist's containers may still run: Docker does not answer");
         return this.cleanLater();
       }
-    await removeAll(dir, this.exec).catch((error: Error) =>
-      this.log.error("could not delete a specialist's copy", { dir, error: error.message }),
-    );
+    await removeAll(dir, this.exec).catch((error: Error) => {
+      this.log.error("could not delete a specialist's copy", { dir, error: error.message });
+      this.cleanLater();
+    });
   }
 
   private cleanLater(): void {
@@ -212,10 +221,12 @@ export class Specialists {
     run.weighing = true;
     try {
       const { diskBytes = LEAST_FREE } = await freeNow(dir);
+      // Before the rest, which a test can make slow.
+      if (diskBytes < LEAST_FREE) return await this.stop(runId, "disk");
       const most = this.options.mostDisk ?? MOST_DISK;
       const found = await weight(join(dir, "cache"), most, this.exec);
       run.closed = found === "hidden" ? (run.closed ?? 0) + 1 : 0;
-      if (diskBytes < LEAST_FREE || found === "over") await this.stop(runId, "disk");
+      if (found === "over") await this.stop(runId, "disk");
       else if (run.closed >= CLOSED_LOOKS) await this.stop(runId, "disk_hidden");
     } finally {
       run.weighing = false;
@@ -309,7 +320,7 @@ export class Specialists {
       const { pkg, folder } = await this.options.admission.place(order, order.scope);
       found = await this.needs(pkg, folder);
       if (!found.missing.some((one) => ["git", "repository"].includes(one.code)))
-        parts = await partsOf(folder, childEnv(this.options.env), this.exec);
+        parts = await this.partsIn(folder);
     } catch (error) {
       const said = refusal(error) ?? {
         code: "node_error",
@@ -323,6 +334,14 @@ export class Specialists {
       ...(found.runtime ? { runtime: found.runtime } : {}),
       ...parts,
     });
+  }
+
+  private partsIn(folder: string): ReturnType<typeof partsOf> {
+    const look = this.looking.then(() =>
+      partsOf(folder, childEnv(this.options.env), this.exec).catch(() => undefined),
+    );
+    this.looking = look;
+    return look;
   }
 
   /** What a run of `pkg` on `folder` needs, and which of it is not there. */

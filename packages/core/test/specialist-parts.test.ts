@@ -93,6 +93,63 @@ test("past the most there may be the largest stay, and a path no click takes is 
   expect(found?.partsLeft).toBe(4 + 2);
 });
 
+/** A tree as git stores it, made without the files it would name. */
+const tree = async (entries: string[]) => {
+  const made = await exec(["git", "mktree"], { cwd: home.home, input: `${entries.join("\n")}\n` });
+  expect(made.code).toBe(0);
+  return made.stdout.trim();
+};
+const commitTree = async (top: string) => {
+  const who = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+  const made = await exec(["git", ...who, "commit-tree", "-m", "x", top], { cwd: home.home });
+  await git("update-ref", "HEAD", made.stdout.trim());
+};
+
+test("folders named over and over, or too deep, are not read", async () => {
+  await put("a.ts");
+  await git("add", "a.ts");
+  const blob = (await exec(["git", "rev-parse", ":a.ts"], { cwd: home.home })).stdout.trim();
+  let deep = await tree([`100644 blob ${blob}\ta.ts`]);
+  for (let i = 0; i < 60; i++) deep = await tree([`040000 tree ${deep}\td`]);
+  const wide = (count: number) =>
+    tree(Array.from({ length: count }, (_, i) => `040000 tree ${deep}\tn${i}`));
+  await commitTree(await wide(3));
+  expect((await parts())?.parts).toHaveLength(3);
+  await commitTree(await wide(2000));
+  expect(await parts()).toBeUndefined();
+  for (let i = 0; i < 10; i++) deep = await tree([`040000 tree ${deep}\td`]);
+  await commitTree(await wide(1));
+  expect(await parts()).toBeUndefined();
+}, 30_000);
+
+test("a commit the repository puts in place of the last is not the one read", async () => {
+  await put("old/a.ts");
+  await commit();
+  await rm(join(home.home, "old"), { recursive: true });
+  await put("new/a.ts");
+  await commit();
+  await git("replace", "HEAD", "HEAD~1");
+  expect((await parts())?.parts).toEqual([{ path: "new", files: 1 }]);
+});
+
+test("a repository that lacks objects makes git run nothing to fetch them", async () => {
+  await put("src/a.ts");
+  await commit();
+  await git("config", "core.sshCommand", `touch ${join(home.home, "ran")}; false`);
+  await git("config", "remote.origin.url", "ssh://example.invalid/x");
+  await git("config", "remote.origin.promisor", "true");
+  await git("config", "core.repositoryFormatVersion", "1");
+  await git("config", "extensions.partialClone", "origin");
+  const { stdout } = await exec(["git", "rev-parse", "HEAD:src"], { cwd: home.home });
+  const lost = stdout.trim();
+  await rm(join(home.home, ".git/objects", lost.slice(0, 2), lost.slice(2)), { force: true });
+  // As a git that does not know the variable would.
+  const older: typeof exec = (cmd, options) =>
+    exec(["env", "-u", "GIT_NO_LAZY_FETCH", ...cmd], options);
+  expect(await partsOf(home.home, process.env, older)).toBeUndefined();
+  expect(await Bun.file(join(home.home, "ran")).exists()).toBe(false);
+});
+
 test("with no commit to read nothing is said", async () => {
   expect(await parts()).toBeUndefined();
   await put("a.ts");

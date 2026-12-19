@@ -55,6 +55,8 @@ environment, with devflow as its engine.
 ### Withdrawal
 - devpit signs one list of withdrawn versions with the same key. Its number only
   goes up and the node keeps the highest it has seen: an older list is refused.
+  The lists of two keys are kept apart and hold together, so a node that goes
+  back to a release without the newer key loses none of its withdrawals.
   A later list only adds to the one before; the signing script holds to that.
 - A withdrawn version is not installed and does not run. A run in progress is
   ended.
@@ -87,7 +89,8 @@ environment, with devflow as its engine.
   question.
 - A run is held to 1 GB of source, 2 GB of dependencies and 2 GB of what its
   tests write, looked at every second, and ends when the disk has less than
-  1 GB free.
+  1 GB free. What a test keeps in a file it deleted is not in the 2 GB: only the
+  free space stops it, and it comes back when the container ends.
 - The node uses only a Docker of this computer that its account may already use.
   It installs none, changes no group and asks for no root. With none, nothing
   runs. bubblewrap is not used: where the system restricts user namespaces it
@@ -105,6 +108,9 @@ environment, with devflow as its engine.
   and tools the node has. The way out is a node release that drops the key and
   carries a new one; packages are signed again. Until a computer updates, it
   trusts the old key.
+- **A new key always has a new id.** Under the same id, nodes would refuse what
+  they hold as changed; the signing script refuses a key under another's id.
+  While some nodes know only the old key, each list is signed with both.
 - **Lost:** what is installed keeps running, and nothing new can be signed nor
   withdrawn until a node release carries a new key. The second place is for a
   spare, so that the change can be made ahead of time.

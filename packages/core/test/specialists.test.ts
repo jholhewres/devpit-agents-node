@@ -297,6 +297,21 @@ test("a node release with another key takes new lists and packages, and nothing 
   expect(await after.list()).toHaveLength(1);
 });
 
+test("a node that goes back to a release without the newer key loses no withdrawal", async () => {
+  const next = testKey("specialists-2");
+  const gone = [{ id: "pentest", version: "1.0.0" }];
+  const newer = () => new SpecialistStore(paths.specialists, [publisher.key, next.key]);
+  await newer().withdraw(signedList(next, 7, gone));
+  // The release before knows one key, and may be sent that key's old list.
+  expect(await store.withdraw(signedList(publisher, 1))).toBe(true);
+  expect(await code(newer().add(signedPackage(publisher)))).toBe("specialist_withdrawn");
+  // Each key's list holds, whichever came last.
+  await newer().withdraw(signedList(publisher, 8));
+  expect(await code(newer().add(signedPackage(publisher)))).toBe("specialist_withdrawn");
+  const knows = signedPackage(publisher, pentest({ version: "1.1.0", withdrawals: 8 }));
+  expect((await newer().add(knows)).version).toBe("1.1.0");
+});
+
 test("a version has one spelling", () => {
   expect(specialistVersion.safeParse("1.0.0").success).toBe(true);
   for (const version of ["01.0.0", "1.00.0", "1.0"])
