@@ -25,8 +25,10 @@ const AT_ONCE = 16;
 /** How a project's tests run one file, and what they run in. */
 export type Runner = { runtime: string | { language: "node" | "go" }; test: string };
 
+/** Git with none of a repository's hooks or watchers. */
+export const SAFE_GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 /** Runs with none of the operator's or the project's git settings, filters or hooks. */
-const GIT_ENV = {
+export const GIT_ENV = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
@@ -142,10 +144,12 @@ export async function copyProject(
   const problem = await repositoryProblem(folder);
   if (problem) throw new SpecialistRefused(problem.code, problem.message);
   const git = async (cwd: string, ...args: string[]) => {
-    const done = await run(
-      ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
-      { cwd, env: { ...env, ...GIT_ENV }, timeoutMs: GIT_MS, maxBytes: 64 * 1024 * 1024 },
-    );
+    const done = await run([...SAFE_GIT, ...args], {
+      cwd,
+      env: { ...env, ...GIT_ENV },
+      timeoutMs: GIT_MS,
+      maxBytes: 64 * 1024 * 1024,
+    });
     return done;
   };
   const must = async (cwd: string, ...args: string[]) => {

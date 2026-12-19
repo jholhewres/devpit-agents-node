@@ -1,0 +1,90 @@
+import { SPECIALIST_PARTS, type SpecialistPart, specialistPart } from "@devpit/protocol";
+import type { Exec } from "../exec.ts";
+import { GIT_ENV, SAFE_GIT } from "./project.ts";
+
+const LIST_MS = 20_000;
+const MOST_LIST = 64 * 1024 * 1024;
+/** The most files one attack of devflow's reads: a larger folder is named by its folders. */
+const MOST_FILES = 200;
+/** Folders that only group a repository's packages: each package is a part. */
+const GROUPS = new Set(["apps", "crates", "libs", "modules", "packages", "services"]);
+/** Dependencies and what a build writes, when a repository keeps them. */
+const NOT_CODE = new Set(
+  "node_modules bower_components vendor venv dist build out target coverage __pycache__".split(" "),
+);
+
+type Folder = { files: number; folders: Map<string, Folder> };
+const folder = (): Folder => ({ files: 0, folders: new Map() });
+
+/**
+ * The folders of the last commit an attack may be asked on, and how many files
+ * are in none of them. Only paths and numbers are read; undefined when the
+ * commit could not be. Files are counted as devflow counts them: plain ones,
+ * none hidden, none whose name holds a control character.
+ */
+export async function partsOf(
+  project: string,
+  env: Record<string, string | undefined>,
+  run: Exec,
+): Promise<{ parts: SpecialistPart[]; partsLeft: number } | undefined> {
+  const listed = await run([...SAFE_GIT, "ls-tree", "-r", "-z", "HEAD"], {
+    cwd: project,
+    env: { ...env, ...GIT_ENV },
+    timeoutMs: LIST_MS,
+    maxBytes: MOST_LIST,
+  });
+  if (listed.code !== 0 || listed.timedOut || listed.truncated) return undefined;
+
+  const top = folder();
+  let code = 0;
+  for (const entry of listed.stdout.split("\0")) {
+    const tab = entry.indexOf("\t");
+    const names = entry.slice(tab + 1).split("/");
+    // A link or a submodule is no file to read.
+    if (!entry.startsWith("100") || names.some((name) => name.startsWith("."))) continue;
+    if (!names.slice(0, -1).some((name) => NOT_CODE.has(name))) code++;
+    if (/\p{Cc}/u.test(entry.slice(tab + 1))) continue;
+    let at = top;
+    at.files++;
+    for (const name of names.slice(0, -1)) {
+      const next = at.folders.get(name) ?? folder();
+      at.folders.set(name, next);
+      next.files++;
+      at = next;
+    }
+  }
+
+  const found: (SpecialistPart & { code: number })[] = [];
+  const waiting: { path: string; at: Folder }[] = [{ path: "", at: top }];
+  for (let next = waiting.pop(); next; next = waiting.pop()) {
+    const { path, at } = next;
+    const inside = [...at.folders].filter(([name]) => !NOT_CODE.has(name));
+    const split = !path || GROUPS.has(path) || at.files > MOST_FILES;
+    if (split && inside.length)
+      for (const [name, one] of inside)
+        waiting.push({ path: path ? `${path}/${name}` : name, at: one });
+    else if (
+      !path.includes("\uFFFD") &&
+      specialistPart.safeParse({ path, files: at.files }).success
+    )
+      found.push({ path, files: at.files, code: codeIn(at) });
+  }
+  found.sort((a, b) => b.files - a.files || (a.path < b.path ? -1 : 1));
+  const kept = found.slice(0, SPECIALIST_PARTS.most);
+  return {
+    parts: kept.map(({ path, files }) => ({ path, files })),
+    partsLeft: code - kept.reduce((sum, part) => sum + part.code, 0),
+  };
+}
+
+/** A folder's files but those in dependencies and generated folders. */
+function codeIn(at: Folder): number {
+  let sum = at.files;
+  const waiting = [...at.folders];
+  for (let next = waiting.pop(); next; next = waiting.pop()) {
+    const [name, one] = next;
+    if (NOT_CODE.has(name)) sum -= one.files;
+    else waiting.push(...one.folders);
+  }
+  return sum;
+}

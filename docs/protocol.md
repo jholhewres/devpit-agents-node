@@ -281,12 +281,19 @@ sent. The cloud carries packages, lists and clicks; it signs no package.
   (`sandbox`), or in `missing` why not. Ask `specialist.check` before the
   operator clicks: it says all a run needs that is not there, and the `runtime`
   an install would download.
-- **Parts.** The answer may also bring `parts`: folders of the last commit to choose
-  `paths` from, none inside another, the largest first, each with how many `files` a
-  run on it reads; and `partsLeft`, how many files are in none. Only paths and
-  numbers; a path is data. Without `parts` the commit was not read; an empty list
-  has nothing to propose.
-- `report`, `ref`, `parts` and `partsLeft` are optional: no node sends them yet.
+- **Parts.** The answer also brings `parts`: folders of the last commit to choose
+  `paths` from, each with how many `files` a run on it reads. Only paths and
+  numbers, never a file's name; a path is data. None is inside another, the
+  largest come first, 200 at most, each path 200 characters at most. A run reads
+  up to 200 files in up to 20 paths, so a larger folder is split into its
+  folders; one with none to split into is named whole, with its real number. What
+  groups packages (`apps`, `crates`, `libs`, `modules`, `packages`, `services`)
+  is split too. `partsLeft` says how many files are in no part: loose beside
+  folders, past the 200 parts, or under a name no run takes. Hidden files, links,
+  submodules, and dependency and generated folders are neither a part nor in
+  `partsLeft`, but such a folder inside a part counts in its `files`. Without
+  `parts` (an older node too) the commit was not read; an empty list has nothing
+  to propose.
 - **The last commit is what is attacked.** Changes not committed are not seen;
   `commit` in `specialist.done` says which it was.
 - What keeps one from running (`missing`, or the `error` of a run): `sandbox`,

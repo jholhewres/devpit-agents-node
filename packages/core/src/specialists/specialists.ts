@@ -28,6 +28,7 @@ import { childEnv } from "../turns.ts";
 import type { SpecialistAdmission } from "./admission.ts";
 import { type AttackRun, attack, attackSettings, proveSandbox } from "./attack.ts";
 import type { Devflow } from "./devflow.ts";
+import { partsOf } from "./parts.ts";
 import { copyProject, type Runner, repositoryProblem, runnerOf } from "./project.ts";
 import type { Sandboxes } from "./sandbox.ts";
 import { SpecialistRefused } from "./signed.ts";
@@ -303,9 +304,12 @@ export class Specialists {
 
   private async check(order: Order<"specialist.check">): Promise<void> {
     let found: { missing: SpecialistMissing[]; runtime?: string };
+    let parts: Awaited<ReturnType<typeof partsOf>>;
     try {
       const { pkg, folder } = await this.options.admission.place(order, order.scope);
       found = await this.needs(pkg, folder);
+      if (!found.missing.some((one) => ["git", "repository"].includes(one.code)))
+        parts = await partsOf(folder, childEnv(this.options.env), this.exec);
     } catch (error) {
       const said = refusal(error) ?? {
         code: "node_error",
@@ -317,6 +321,7 @@ export class Specialists {
       requestId: order.requestId,
       missing: found.missing,
       ...(found.runtime ? { runtime: found.runtime } : {}),
+      ...parts,
     });
   }
 

@@ -265,7 +265,11 @@ describe("running", () => {
         folder: bench.project,
         scope: { kind: "free" },
       });
-      expect((await checked()).missing.map((one) => one.code)).toContain(code);
+      const answer = await checked();
+      expect(answer.missing.map((one) => one.code)).toContain(code);
+      // What may be attacked is said all the same, from any repository that is read.
+      if (code === "repository") expect(answer.parts).toBeUndefined();
+      else expect(answer.parts).toContainEqual({ path: "src", files: expect.any(Number) });
     });
 
   test("cancelled or withdrawn while it runs ends all it started", async () => {
