@@ -71,6 +71,21 @@ jobs:
           DEVPIT_TEST_BARRIER: 1
       - run: bun test packages/core/test/people.test.ts packages/core/test/people-work.test.ts
 
+  # What closes a command in is the processor's own list of system calls.
+  sealed-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: uname -rm && bun -e 'const { canSeal } = await import("./packages/core/src/sessions/seal.ts"); if (!canSeal()) throw new Error("this kernel cannot")'
+      - run: bun test packages/core/test/seal.test.ts packages/core/test/read-only.test.ts
+
   build:
     runs-on: ubuntu-latest
     strategy:

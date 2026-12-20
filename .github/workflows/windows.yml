@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The version of this build's installer: above any release there is.
-  SETUP_VERSION: 0.3.19
+  SETUP_VERSION: 0.3.20
 
 jobs:
   node:
@@ -55,6 +55,9 @@ jobs:
       - name: What a project encrypts
         if: success() || failure()
         run: bun test packages/core/test/trust.test.ts -t "never kept as it is"
+      - name: A session that only reads asks about each command
+        if: success() || failure()
+        run: bun test packages/core/test/read-only.test.ts packages/core/test/seal.test.ts -t "edits nothing|unasked only where|nothing says that there is"
       - name: A session's terminal
         if: success() || failure()
         run: bun test packages/core/test/hosted.test.ts
