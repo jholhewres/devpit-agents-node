@@ -1,7 +1,7 @@
 import { type Dirent, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tryCanonical, within } from "../canonical.ts";
-import { secretName } from "./secret-names.ts";
+import { holdsLogin, secretName } from "./secret-names.ts";
 
 /** A folder looked into, and what of it may be opened. */
 type Seen = {
@@ -20,15 +20,6 @@ export const newLooking = (): Looking => ({ names: 300_000, end: Date.now() + 15
 /** Looked into last: much is in them, and little of it is asked for. */
 const LATER = new Set(["node_modules", "vendor", "target", "dist", "build", ".venv", ".cache"]);
 
-/** Whether git's settings here hold a password or a token, in an address or a header. */
-function holdsLogin(config: string): boolean {
-  try {
-    return /https?:\/\/[^/\s"]*@|extraheader|password|token/i.test(readFileSync(config, "utf8"));
-  } catch {
-    return true;
-  }
-}
-
 /** Git's own objects: named by their contents, so no name there says a thing. */
 const isObjects = (path: string) => path.endsWith("/.git/objects");
 
@@ -40,10 +31,12 @@ const isObjects = (path: string) => path.endsWith("/.git/objects");
 export function readableIn(
   roots: string[],
   left = newLooking(),
-): { open: string[]; whole: boolean } {
+  /** Where links of a secret's name led to in another look: closed in this one too. */
+  led: Iterable<string> = [],
+): { open: string[]; whole: boolean; away: Set<string> } {
   const open: string[] = [];
   const known = new Map<string, Seen>();
-  const away = new Set<string>();
+  const away = new Set<string>(led);
   const tops: Seen[] = [];
   let whole = true;
   const look = (seen: Seen): Seen[] => {
@@ -73,11 +66,7 @@ export function readableIn(
       } else if (entry.isSymbolicLink()) {
         // A search opens it by this name: what it leads to is that secret.
         if (secretName(entry.name)) away.add(tryCanonical(path) ?? path);
-      } else if (
-        !entry.isFile() ||
-        secretName(entry.name) ||
-        (entry.name === "config" && /\/\.git(?:\/|$)/.test(seen.path) && holdsLogin(path))
-      )
+      } else if (!entry.isFile() || secretName(entry.name) || holdsLogin(path))
         seen.withheld = true;
       else seen.files.push(path);
     }
@@ -119,8 +108,9 @@ export function readableIn(
     }
   };
   // One that is inside another was told with it.
-  for (const top of tops) if (!top.up) tell(top);
-  return { open, whole };
+  for (const top of tops)
+    if (!top.up && ![...away].some((path) => within(top.path, path))) tell(top);
+  return { open, whole, away };
 }
 
 /** What is at a path; nothing when none is, or when it goes through a file. */

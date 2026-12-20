@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 // The guard runs before every tool call: no zod and no protocol here.
 
@@ -6,22 +8,22 @@ import { readFileSync } from "node:fs";
 const NAME = /^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/;
 /** What a tool that changes something is called by, whatever its server says of it. */
 const CHANGES = new Set(
-  `accept activate add answer append apply approve archive assign attach authenticate authorize
+  `accept activate add answer append apply approve archive assign attach authenticate authorize ban batch block bulk
   book buy call cancel change charge checkout clear click clone close comment commit complete
   configure connect convert copy create deactivate decline delete deploy destroy disable disconnect
-  dismiss drag drop duplicate edit enable erase eval evaluate exec execute fill finish forget
-  generate grant handoff import insert install invite invoke issue join kill launch leave link lock
-  login logout mark merge message modify mount move mute navigate open pause pay pin place play post
-  press propose publish purchase purge push put react refund register reject release remove rename
-  reopen replace reply reset resolve restart restore resume retry revoke run save schedule sell send
+  dismiss drag drop duplicate edit empty enable erase eval evaluate exec execute fill finish forget
+  generate grant handoff import increment insert install invite invoke issue join kill launch leave link lock
+  login logout mark merge message migrate modify mount move mutate mute navigate open patch pause pay pin place play post
+  press propose provision publish purchase purge push put react reassign reboot refund register reject release remove rename
+  reopen replace reply reset resolve restart restore resume retry revoke rollback rotate run save scale schedule sell send
   set share sign spawn start stop store submit subscribe swap switch sync tap terminate toggle
-  transfer transition trigger type unarchive unlink unlock unpin unsubscribe update upgrade upload
-  upsert write`.split(/\s+/),
+  transfer transition trigger truncate type unarchive unlink unlock unpin unsubscribe update upgrade upload
+  upsert wipe withdraw write`.split(/\s+/),
 );
 
 /** Of those, the ones that also name a thing: `get_issue` changes none. */
 const THINGS = new Set(
-  "answer book charge comment commit import issue link merge message order place post purchase push reply release run share store submit transfer trigger type".split(
+  "answer batch block book bulk charge comment commit import issue link merge message order place post purchase push reply release run scale share store submit transfer trigger type".split(
     " ",
   ),
 );
@@ -62,4 +64,81 @@ export function unaskedTools(path: string): string[] {
 }
 
 /** A server's name as Claude Code puts it in those of its tools. */
-export const inToolName = (server: string) => server.replace(/[^A-Za-z0-9_-]/g, "_");
+export const inToolName = (server: string) =>
+  server === ANY_SERVER ? server : server.replace(/[^A-Za-z0-9_-]/g, "_");
+
+/** Each folder from `folder` up to `last`, or to the disk's root. */
+export function* upFrom(folder: string, last?: string): Generator<string> {
+  for (let at = folder; ; at = dirname(at)) {
+    yield at;
+    if (at === last || at === dirname(at)) return;
+  }
+}
+
+/** Any server: what the folder names could not be told. */
+export const ANY_SERVER = "*";
+
+const textIn = (path: string): string | undefined => {
+  try {
+    return readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+  } catch (error) {
+    return (error as { code?: string }).code === "ENOENT" ? undefined : "unread";
+  }
+};
+
+/** What the files that define agents below `.claude/agents` say. */
+function agentsIn(dir: string): string[] {
+  try {
+    return readdirSync(join(dir, "agents"), { recursive: true, encoding: "utf8" })
+      .filter((name) => /\.md$/i.test(name))
+      .slice(0, 500)
+      .flatMap((name) => textIn(join(dir, "agents", name)) ?? []);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The names of the MCP servers a folder, or one above it, brings: its own, its
+ * plugins' and its agents'. The person's own settings, in their home, are not its.
+ */
+export function serversOf(folder: string): string[] {
+  const named = (path: string, key: string): string[] => {
+    const text = textIn(path);
+    if (text === undefined) return [];
+    try {
+      return Object.keys(((JSON.parse(text) as Record<string, unknown>)[key] ?? {}) as object);
+    } catch {
+      return [ANY_SERVER];
+    }
+  };
+  return [...upFrom(folder)].flatMap((at) => {
+    const own = join(at, ".claude");
+    const servers = named(join(at, ".mcp.json"), "mcpServers");
+    if (at === homedir()) return servers;
+    const plugins = ["settings.json", "settings.local.json"]
+      .flatMap((file) => named(join(own, file), "enabledPlugins"))
+      .map((one) => (one === ANY_SERVER ? one : `plugin_${one.split("@")[0]}`));
+    // YAML may spell the word in escapes.
+    const agents = agentsIn(own).some((text) => /mcpServers|\\[xuU]/.test(text));
+    return [...servers, ...plugins, ...(agents ? [ANY_SERVER] : [])];
+  });
+}
+
+/** Whether a tool may be of one of these servers: another one of the same name. A plugin's come after its own name. */
+export const isBrought = (tool: string, servers: readonly string[]) =>
+  servers.some(
+    (name) =>
+      name === ANY_SERVER ||
+      (name !== "" && tool.startsWith(`mcp__${name}${name.startsWith("plugin_") ? "_" : "__"}`)),
+  );
+
+/** Whether an agent of this name may be defined to work in a copy of the repository. */
+export const makesCopy = (
+  agent: string,
+  folder: string,
+  configDir = join(homedir(), ".claude"),
+): boolean =>
+  [...[...upFrom(folder)].map((at) => join(at, ".claude")), configDir]
+    .flatMap(agentsIn)
+    .some((text) => text.includes(agent) && /^\s*["']?isolation["']?\s*:/m.test(text));

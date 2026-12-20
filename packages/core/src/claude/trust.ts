@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -8,6 +8,7 @@ import { alone } from "../alone.ts";
 import { tryCanonical } from "../canonical.ts";
 import { shellQuote } from "../exec.ts";
 import { readJson, writePrivateFile } from "../files.ts";
+import { upFrom } from "../sessions/mcp-reads.ts";
 import { stripControl } from "../sessions/text.ts";
 import { slashed, windows } from "../windows/path.ts";
 import { repositoryRoots, textOf } from "./project-account.ts";
@@ -24,14 +25,6 @@ const stored = z.object({
   trusted: z.array(z.string()),
 });
 type Stored = z.infer<typeof stored>;
-
-/** Each folder from `folder` up to `last`, or to the disk's root. */
-function* upFrom(folder: string, last?: string): Generator<string> {
-  for (let at = folder; ; at = dirname(at)) {
-    yield at;
-    if (at === last || at === dirname(at)) return;
-  }
-}
 
 /**
  * The folders Claude Code marks as trusted, the only thing taken of its file
@@ -193,26 +186,6 @@ export class FolderTrust {
  */
 export const bringsServers = (folder: string): boolean =>
   [...upFrom(folder)].some((at) => existsSync(join(at, ".mcp.json")));
-
-/** The names of those servers. One the folder's own plugins may bring is any plugin's. */
-export function serversOf(folder: string): string[] {
-  const named = (path: string, keys: string[]) => {
-    try {
-      const from = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-      return keys.flatMap((key) => Object.keys((from[key] ?? {}) as object));
-    } catch {
-      return [];
-    }
-  };
-  return [...upFrom(folder)].flatMap((at) => [
-    ...named(join(at, ".mcp.json"), ["mcpServers"]),
-    ...["settings.json", "settings.local.json"].flatMap((file) =>
-      named(join(at, ".claude", file), ["enabledPlugins"]).map(
-        (plugin) => `plugin_${plugin.split("@")[0]}`,
-      ),
-    ),
-  ]);
-}
 
 /** The folder's trust, its list or its MCP servers changed while its session was opening. */
 export class TrustChanged extends Error {

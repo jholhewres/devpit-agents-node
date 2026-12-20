@@ -71,6 +71,7 @@ const REFUSED = {
     ...[141, 142, 144, 203, 251, 314], // priorities
     ...[272, 308, 155, 161, 165, 166], // namespaces and mounts
     ...[298, 300, 321, 323, 425, 426, 427], // perf, fanotify, bpf, userfaultfd, io_uring
+    ...[253, 254, 294, 73], // inotify, which tells the names in a closed folder; flock
   ],
   arm64: [
     ...[198, 203],
@@ -84,11 +85,30 @@ const REFUSED = {
     ...[140, 118, 119, 122, 30, 274],
     ...[97, 268, 41, 51, 40, 39],
     ...[241, 262, 280, 282, 425, 426, 427],
+    ...[26, 27, 32],
   ],
 } as const;
 const MACHINE = {
-  x64: { audit: 0xc000003e, ioctl: 16, socketpair: 53, prlimit: 302, open: 257, kill: 62 },
-  arm64: { audit: 0xc00000b7, ioctl: 29, socketpair: 199, prlimit: 261, open: 56, kill: 129 },
+  x64: {
+    audit: 0xc000003e,
+    ioctl: 16,
+    socketpair: 53,
+    prlimit: 302,
+    open: 257,
+    kill: 62,
+    clone: 56,
+    fcntl: 72,
+  },
+  arm64: {
+    audit: 0xc00000b7,
+    ioctl: 29,
+    socketpair: 199,
+    prlimit: 261,
+    open: 56,
+    kill: 129,
+    clone: 220,
+    fcntl: 25,
+  },
 } as const;
 /** The last one known here (Linux 6.10): a later one may do what the others are refused for. */
 const LAST_CALL = 462;
@@ -97,6 +117,13 @@ const CONTROLS = [
   0x5401, 0x5402, 0x5403, 0x5404, 0x540f, 0x5410, 0x5413, 0x541b, 0x5421, 0x5450, 0x5451,
   0x802c542a,
 ];
+
+/** Its flags are in memory, where a filter cannot look: programs then use the older one. */
+const CLONE3 = 435;
+/** Every `CLONE_NEW*` of the older one: a namespace of its own. */
+const NAMESPACES = 0x7e020000;
+/** `F_SETLEASE` and `F_NOTIFY`: they hold back, or watch, what others do with a file. */
+const HOLDS = [1024, 1026];
 
 const EPERM = 1;
 const ENOTTY = 25;
@@ -111,6 +138,7 @@ const AND = 0x54;
 const RETURN = 0x06;
 const EQUAL = 0x15;
 const ABOVE = 0x25;
+const ANY = 0x45;
 const load = (at: number): Step => [LOAD, 0, 0, at];
 const back = (value: number): Step => [RETURN, 0, 0, value];
 /** Where an argument's lower half is; both processors put it first. */
@@ -128,6 +156,17 @@ export function filterSteps(arch: "x64" | "arm64"): Step[] {
     [ABOVE, 0, 1, LAST_CALL],
     back(fail(ENOSYS)),
     ...REFUSED[arch].flatMap((nr): Step[] => [[EQUAL, 0, 1, nr], back(fail(EPERM))]),
+    [EQUAL, 0, 1, CLONE3],
+    back(fail(ENOSYS)),
+    [EQUAL, 0, 4, is.clone],
+    load(argument(0)),
+    [ANY, 0, 1, NAMESPACES],
+    back(fail(EPERM)),
+    back(ALLOW),
+    [EQUAL, 0, 2 + 2 * HOLDS.length, is.fcntl],
+    load(argument(1)),
+    ...HOLDS.flatMap((k): Step[] => [[EQUAL, 0, 1, k], back(fail(EPERM))]),
+    back(ALLOW),
     // A pair of sockets talks to itself, except a datagram one, which may be sent anywhere.
     [EQUAL, 0, 6, is.socketpair],
     load(argument(1)),

@@ -35,7 +35,7 @@ export async function prepareSeal(
   await writePrivateFile(
     policy,
     JSON.stringify({
-      folder: at.folder,
+      folder: canonical(at.folder),
       ...(at.folders ? { folders: at.folders } : {}),
       ...temp,
       nonce,

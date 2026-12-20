@@ -1,6 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { exec, shellQuote } from "../src/exec.ts";
@@ -52,7 +61,7 @@ describe("what a command may read", () => {
   });
 
   test("what is not looked through in time stays closed", () => {
-    expect(readableIn([other], { names: 0, end: Date.now() + 1000 })).toEqual({
+    expect(readableIn([other], { names: 0, end: Date.now() + 1000 })).toMatchObject({
       open: [],
       whole: false,
     });
@@ -152,6 +161,68 @@ describe.if(seals)("a command that is closed in", () => {
       expect(ran.stdout).not.toContain(text);
     expect(ran.stdout).toContain("alpha 1");
   });
+
+  test("abuse case: what a link of a secret's name leads to stays closed, also when only its own folder is named", async () => {
+    await mkdir(join(other, "conf"));
+    await writeFile(join(other, "conf", "prod.txt"), "linked-secret");
+    await writeFile(join(other, "conf", "plain.txt"), "plain-text");
+    await symlink(join("conf", "prod.txt"), join(other, ".env.local"));
+    try {
+      for (const line of [
+        `cat ${other}/conf/prod.txt ${other}/conf/plain.txt`,
+        `cd ${other}/conf && cat prod.txt plain.txt`,
+      ])
+        expect((await run(line)).stdout).toBe("plain-text");
+    } finally {
+      await rm(join(other, "conf"), { recursive: true });
+      await rm(join(other, ".env.local"));
+    }
+  });
+
+  test("abuse case: git's settings with a login stay closed in a bare repository too", async () => {
+    await mkdir(join(other, "m.git"));
+    await writeFile(join(other, "m.git", "config"), "url = https://u:login-value@example.com/x");
+    try {
+      expect((await run(`cat ${other}/m.git/config`)).stdout).toBe("");
+    } finally {
+      await rm(join(other, "m.git"), { recursive: true });
+    }
+  });
+
+  test("abuse case: an open folder that became a link opens nothing", async () => {
+    const [moved, kept] = [join(base, "moved"), await readFile(list, "utf8")];
+    await symlink(closed, moved);
+    await writeFile(list, JSON.stringify({ folders: [moved] }));
+    try {
+      expect((await run(`cat ${moved}/c.txt`)).stdout).toBe("");
+    } finally {
+      await writeFile(list, kept);
+      await rm(moved);
+    }
+  });
+
+  test.if(Bun.which("python3", { PATH: "/usr/bin:/bin" }) !== null)(
+    "abuse case: no namespace, lease, lock or watch is had, and threads still are",
+    async () => {
+      const program = [
+        "import ctypes, fcntl, os, threading",
+        "c = ctypes.CDLL(None, use_errno=True)",
+        "f = os.open('a.txt', os.O_RDONLY)",
+        "def tried(name, do):",
+        "    try: do(); print('had', name)",
+        "    except OSError: pass",
+        "tried('lease', lambda: fcntl.fcntl(f, 1024, 0))",
+        "tried('lock', lambda: fcntl.flock(f, 2))",
+        "print('watch') if c.inotify_init() >= 0 else None",
+        "nr = 56 if os.uname().machine == 'x86_64' else 220",
+        "p = c.syscall(nr, 0x10000000 | 17, 0, 0, 0, 0)",
+        "os._exit(0) if p == 0 else print('namespace') if p > 0 else None",
+        "t = threading.Thread(target=lambda: print('thread')); t.start(); t.join()",
+      ].join("\n");
+      const ran = await run(`python3 -c ${shellQuote(program)}`);
+      expect(ran.stdout).toBe("thread\n");
+    },
+  );
 
   test("abuse case: nothing outside its own folder is written, changed or removed", async () => {
     const before = (await readdir(folder)).sort();

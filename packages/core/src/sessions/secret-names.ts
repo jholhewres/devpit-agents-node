@@ -1,5 +1,5 @@
-import { type Dirent, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { type Dirent, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { namesIn } from "../canonical.ts";
 
 /** Files that hold passwords, keys or tokens by what their tool keeps in them. */
@@ -65,4 +65,14 @@ export function secretWithin(folders: string[], scan = newScan()): boolean {
     }
   }
   return false;
+}
+
+/** Whether a file is git's settings, by its name, and holds a password or a token in an address or a header. */
+export function holdsLogin(path: string): boolean {
+  if (!/^config(?:\.worktree)?$/i.test(basename(path))) return false;
+  try {
+    return /https?:\/\/[^/\s"]*@|extraheader|password|token/i.test(readFileSync(path, "utf8"));
+  } catch {
+    return true;
+  }
 }

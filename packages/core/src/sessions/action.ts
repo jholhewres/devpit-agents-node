@@ -596,6 +596,8 @@ export class PermissionRequests {
     const own = open.request && renders(now, open.request);
     // What does not all show, or not as it was written, can look just like another's.
     if (newer.length && (now.cut || own === "partly")) return false;
+    // So can one made at once with it, that still waits.
+    if (open.request && own !== "exact" && this.pending().length) return false;
     if (now.fingerprint === open.parsed.fingerprint) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
     if (open.request?.tool === BASH) return own !== undefined;

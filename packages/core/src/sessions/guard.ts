@@ -7,8 +7,15 @@ import { windows } from "../windows/path.ts";
 import { mayRunPrograms } from "./git-programs.ts";
 import { above, asLevel, switched } from "./levels.ts";
 import { partsOf } from "./line.ts";
-import { mayReadUnasked, unaskedTools } from "./mcp-reads.ts";
-import { newScan, type Scan, secretGlob, secretName, secretWithin } from "./secret-names.ts";
+import { isBrought, makesCopy, mayReadUnasked, serversOf, unaskedTools } from "./mcp-reads.ts";
+import {
+  holdsLogin,
+  newScan,
+  type Scan,
+  secretGlob,
+  secretName,
+  secretWithin,
+} from "./secret-names.ts";
 
 /**
  * The levels the guard holds. At `auto` and `full` the CLI decides alone: the
@@ -790,6 +797,25 @@ function heldToReads(said: GuardDecision): GuardDecision {
   return said;
 }
 
+/** Whether git is asked for a file of a secret's name as some commit has it: `HEAD:.env`, or past `--`. */
+const gitShowsSecret = (command: string) =>
+  /\bgit\b/.test(command) &&
+  [...command.matchAll(/:([^\s'"`;|&<>()]+)|\s--\s([^;|&<>()\n]+)/g)].some(([, of, past]) =>
+    (of ?? past ?? "").split(/[\s'"]+/).some((name) => secretGlob(name)),
+  );
+
+/** Whether a read shows what the shell passes over: a login in git's settings, or a search of a whole folder. */
+const showsMore = (tool: string, path: string) =>
+  holdsLogin(path) ||
+  holdsLogin(tryCanonical(path) ?? path) ||
+  (tool === "Grep" && kindOf(path) === "folder");
+
+/** Whether a subagent would work in a copy of the repository. */
+const copies = ({ toolInput, folder }: GuardInput) =>
+  toolInput.isolation !== undefined ||
+  (typeof toolInput.subagent_type === "string" &&
+    makesCopy(toolInput.subagent_type, folder, process.env.CLAUDE_CONFIG_DIR));
+
 /**
  * Holds a session to its agent's level when the operator's own settings load:
  * their allow rules, or a repository's, would otherwise run unasked what the
@@ -801,14 +827,16 @@ export function guard(input: GuardInput): GuardDecision | undefined {
   if (!onlyReads) return guardAt(input);
   if (tool === READ_FOLDERS) return guardFolders(input, [...(input.folders ?? [])]);
   if (EDITS.has(tool)) return no("edit", "this session only reads.");
-  if ((tool === "Agent" || tool === "Task") && toolInput.isolation !== undefined)
+  if ((tool === "Agent" || tool === "Task") && copies(input))
     return no("tool", "this session only reads, so it makes no copy to work in.");
-  if (tool === "Bash" && sealed && typeof toolInput.command === "string")
+  if (tool === "Bash" && sealed && typeof toolInput.command === "string") {
+    if (gitShowsSecret(toolInput.command)) return heldToReads(SECRET);
     return {
       decision: "allow",
       reason: "devpit Agents: the system closes it in: it only reads.",
       command: sealed(toolInput.command),
     };
+  }
   const said = guardAt(input);
   return said && READS.has(tool) ? heldToReads(said) : said;
 }
@@ -870,6 +898,9 @@ function guardAt(input: GuardInput): GuardDecision | undefined {
     const here = paths.every((p) => inside(p, cwd, folder));
     const names = tool === "Glob" || tool === "LS";
     if (!names && paths.some((p) => isSecret(p, cwd))) return SECRET;
+    // Held to what a command of its shell reads.
+    if (input.onlyReads && !names && paths.some((p) => showsMore(tool, from(cwd, p))))
+      return SECRET;
     if (tool === "Grep" && (secretGlob(text("glob") ?? "") || deepSecret(paths, cwd, folder)))
       return SECRET;
     return here ? undefined : PLAIN;
@@ -1000,10 +1031,6 @@ export function guardHook(
   return guardCall(level, folder, stdin, rest)?.answer;
 }
 
-/** Whether a tool may be of a server the folder or the cloud named: another one of the same name. */
-const isBrought = (tool: string, servers: readonly string[] = []) =>
-  servers.some((name) => name !== "" && tool.startsWith(`mcp__${name}__`));
-
 /** What the guard held back, for the node's log: never what the call was given. */
 export type Barred = { tool: string; decision: "ask" | "deny"; rule: string };
 
@@ -1054,7 +1081,11 @@ export function guardCall(
       temp: kept.temp,
       mcpReads:
         kept.mcpReads && body.tool_name.startsWith("mcp__")
-          ? unaskedTools(kept.mcpReads).filter((one) => !isBrought(one, brought?.split(",")))
+          ? unaskedTools(kept.mcpReads).filter(
+              (one) =>
+                one === tool &&
+                !isBrought(one, [...(brought?.split(",") ?? []), ...serversOf(root)]),
+            )
           : undefined,
       onlyReads,
       openable: kept.openable,

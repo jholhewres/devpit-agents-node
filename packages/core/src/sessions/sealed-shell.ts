@@ -115,12 +115,20 @@ export function sealedShell(policyPath: string, args: string[]): never {
   // Where Claude Code has the shell go first, when it does not start it there.
   const cwd = tryCanonical(process.env[RETURN_TO] ?? process.cwd()) ?? folder;
   const home = homedir();
-  const allowed = [folder, ...foldersIn(policy.folders)].flatMap((f) => tryCanonical(f) ?? []);
+  // One that is a link by now leads where nobody opened.
+  const allowed = [folder, ...foldersIn(policy.folders)].filter((f) => tryCanonical(f) === f);
   const line = args.at(-1) ?? "";
   const command = askedIn(line);
-  const named = readableIn(rootsOf(command, { cwd, folder, allowed, home }));
-  // What no name led to, as a variable may have it: less is spent on it.
-  const rest = readableIn(allowed, { ...newLooking(), end: Date.now() + 400 });
+  // What no name leads to, as a variable may have it: less is spent on it.
+  const all = (led?: Set<string>) =>
+    readableIn(allowed, { ...newLooking(), end: Date.now() + 400 }, led);
+  const found = all();
+  const named = readableIn(
+    rootsOf(command, { cwd, folder, allowed, home }),
+    newLooking(),
+    found.away,
+  );
+  const rest = named.away.size > found.away.size ? all(named.away) : found;
   const open = [...new Set([...named.open, ...rest.open])];
   const whole = named.whole && rest.whole;
   mkdirSync(own, { recursive: true, mode: 0o700 });

@@ -602,6 +602,20 @@ describe("which request a dialog is", () => {
     expect(requests.whyNot(shown)).toBe("no_report");
   });
 
+  test("abuse case: the cut dialog of a call made at once with another is not taken for that one's", () => {
+    const requests = new PermissionRequests();
+    const lines = ["ls src", "echo a", "echo b", "echo c"];
+    const own = bash(lines.join("\n"));
+    requests.add(own, 10);
+    requests.add(bash(["git push --force", ...lines].join("\n")), 11);
+    const parsed = dialog(bashDialog(...lines));
+    const taken = requests.take(parsed, folder);
+    expect(taken?.request).toEqual(own);
+    const open = { ...taken, parsed, seen: requests.last } as Parameters<typeof requests.same>[1];
+    expect(requests.same(parsed, open)).toBe(true);
+    expect(requests.same({ ...parsed, cut: true }, open)).toBe(false);
+  });
+
   test("abuse case: no call that waits is told while another may draw its dialog, was not read, or came since", () => {
     for (const [other, why] of [
       [bash(`git push --force\n${RULE}\nls src`), "other_call"],

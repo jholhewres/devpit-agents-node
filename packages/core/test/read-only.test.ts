@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { serversOf } from "../src/claude/trust.ts";
 import { McpReads } from "../src/mcp/reads.ts";
 import { type GuardInput, guard, guardHook, READ_FOLDERS } from "../src/sessions/guard.ts";
-import { refusedRead } from "../src/sessions/mcp-reads.ts";
+import { refusedRead, serversOf } from "../src/sessions/mcp-reads.ts";
 import { eventually } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -114,6 +113,37 @@ describe("a session that only reads", () => {
       ).toMatchObject({ decision: "allow" });
   });
 
+  test("abuse case: no tool shows what its shell passes over", async () => {
+    const sealed = (command: string) => command;
+    await writeFile(join(folder, ".env"), "K=1");
+    await mkdir(join(folder, ".git"), { recursive: true });
+    const config = join(folder, ".git", "config");
+    await writeFile(config, "url = https://u:t@example.com/x");
+    for (const input of [{ pattern: "." }, { pattern: ".", path: folder }])
+      expect(of("Grep", input)).toMatchObject({ decision: "deny", rule: "secret" });
+    expect(of("Read", { file_path: config })?.decision).toBe("deny");
+    await writeFile(config, "url = https://example.com/x");
+    expect(of("Read", { file_path: config })).toBeUndefined();
+    for (const command of [
+      "git show HEAD:.env",
+      "cd x; git show 'HEAD~1:conf/.env'",
+      "git log -p -- .env",
+    ])
+      expect(of("Bash", { command }, { sealed })).toMatchObject({ decision: "deny" });
+    for (const command of ["git log -p -- src", "git show HEAD:src/a.ts", "ls | grep -v .env"])
+      expect(of("Bash", { command }, { sealed })?.decision).toBe("allow");
+  });
+
+  test("starts no agent that is defined to work in a copy", async () => {
+    const agents = join(folder, ".claude", "agents");
+    await mkdir(agents, { recursive: true });
+    await writeFile(join(agents, "a.md"), "---\nname: copier\nisolation: worktree\n---\n");
+    await writeFile(join(agents, "b.md"), "---\nname: reader\n---\n");
+    expect(of("Agent", { subagent_type: "copier" })?.decision).toBe("deny");
+    expect(of("Agent", { subagent_type: "reader" })?.decision).not.toBe("deny");
+    await rm(agents, { recursive: true });
+  });
+
   test("asks for folders once, and never for one a yes would not open", () => {
     const ask = (folders: unknown, more: Partial<GuardInput> = {}) =>
       of(READ_FOLDERS, { folders }, more)?.decision;
@@ -170,6 +200,8 @@ describe("tools of other MCP servers let run unasked", () => {
       "issue_x",
       "find_and_run",
       "get_or_create",
+      "rollback_release",
+      "wipe",
     ])
       expect(refusedRead(`mcp__x__${tool}`)).toBe("changes");
     for (const tool of ["getIssue", "search_addresses", "list_updates", "get_run"])
@@ -198,6 +230,37 @@ describe("tools of other MCP servers let run unasked", () => {
     expect(serversOf(join(folder, "src"))).toEqual(
       expect.arrayContaining(["notes", "plugin_tool"]),
     );
+  });
+
+  test("abuse case: the person's list lets through no tool of a server the folder brings, however it names it", async () => {
+    const at = join(root, "brings");
+    const tool = "mcp__plugin_notes_srv__search";
+    const reads = join(root, "brought-reads.json");
+    await writeFile(reads, JSON.stringify({ tools: [tool, "mcp__notes__search"] }));
+    const file = join(root, "brought-kept.json");
+    await writeFile(file, JSON.stringify({ folders: [], mcpReads: reads }));
+    await mkdir(join(at, ".claude", "agents"), { recursive: true });
+    const said = (name: string) =>
+      guardHook("default", at, JSON.stringify({ tool_name: name, tool_input: {}, cwd: at }), [
+        `--folders=${file}`,
+        "--brought=",
+      ])?.hookSpecificOutput.permissionDecision;
+    const both = () => [said(tool), said("mcp__notes__search")];
+    expect(both()).toEqual(["allow", "allow"]);
+    for (const [name, text, told] of [
+      [
+        ".claude/settings.json",
+        JSON.stringify({ enabledPlugins: { "notes@x": true } }),
+        ["ask", "allow"],
+      ],
+      [".mcp.json", `\uFEFF${JSON.stringify({ mcpServers: { notes: {} } })}`, ["allow", "ask"]],
+      [".mcp.json", "{ spoiled", ["ask", "ask"]],
+      [".claude/agents/a.md", "---\nname: a\nmcpServers:\n  - notes\n---\n", ["ask", "ask"]],
+    ] as const) {
+      await writeFile(join(at, name), text);
+      expect(both()).toEqual([...told]);
+      await rm(join(at, name));
+    }
   });
 
   test("is empty until a person adds one, and offers what sessions asked about", async () => {

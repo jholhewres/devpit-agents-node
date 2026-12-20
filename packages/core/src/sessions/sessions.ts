@@ -43,7 +43,6 @@ import {
   bringsServers,
   type FolderTrust,
   NO_SERVERS_NOTICE,
-  serversOf,
   TrustChanged,
   untrustedNotice,
 } from "../claude/trust.ts";
@@ -112,7 +111,7 @@ import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, GUARDED, guard, READ_FOLDERS, type Seal, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
-import { inToolName } from "./mcp-reads.ts";
+import { inToolName, serversOf } from "./mcp-reads.ts";
 import { type Pane, PaneSilent, type Panes } from "./panes.ts";
 import {
   above,
@@ -366,7 +365,7 @@ type Live = {
   seal?: Seal | undefined;
   /** The folders its person opened to it alone, and those the CLI last reported it asks about. */
   granted?: string[] | undefined;
-  foldersAsked?: string[] | undefined;
+  foldersAsked?: unknown[][] | undefined;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
   /** It is written down that the node answers it, for this folder or its repository. */
@@ -1514,11 +1513,11 @@ export class Sessions {
   private async openFolders(s: Live | undefined, folders: string[]): Promise<ToolOutcome> {
     if (!s?.start.readOnly)
       return errorOutcome("Only a read-only session asks for folders.", "refused");
-    const asked = s.foldersAsked;
-    s.foldersAsked = undefined;
+    const asked = s.foldersAsked?.findIndex((one) => Bun.deepEquals(one, folders)) ?? -1;
+    if (asked >= 0) s.foldersAsked?.splice(asked, 1);
     const closed = this.closedTo(s, folders);
     if (!closed.length) return textOutcome("They are open to this session already.");
-    if (!asked || !Bun.deepEquals(asked, folders))
+    if (asked < 0)
       return errorOutcome("The operator was not asked about these folders.", "refused");
     const never = closed.filter((folder) => !this.opens(s, folder));
     if (never.length)
@@ -2621,6 +2620,7 @@ export class Sessions {
         s.takenBack = undefined;
         s.background = 0;
         s.ask = undefined;
+        s.foldersAsked = undefined;
         s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy", "prompt_submitted");
         return;
@@ -2629,7 +2629,8 @@ export class Sessions {
         const request = requestOf(body);
         if (request?.tool === READ_FOLDERS) {
           const { folders } = request.shown?.input ?? {};
-          s.foldersAsked = Array.isArray(folders) ? (folders as string[]) : undefined;
+          if (Array.isArray(folders))
+            s.foldersAsked = [...(s.foldersAsked ?? []), folders].slice(-8);
         }
         s.requests.add(request);
         s.promptAt = Date.now();
