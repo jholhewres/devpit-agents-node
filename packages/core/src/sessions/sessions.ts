@@ -24,7 +24,7 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { canonical, tryCanonical, within } from "../allowlist.ts";
-import { claudeConfigDir } from "../claude/conversations.ts";
+import { claudeConfigDir, underConfigDir } from "../claude/conversations.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { claudeMissing } from "../claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
@@ -3814,7 +3814,9 @@ export class Sessions {
       const named = s.login && s.login.profile !== DEFAULT_PROFILE;
       s.trustNoted = await trust.answering(
         folder,
-        named ? { CLAUDE_CONFIG_DIR: s.login?.configDir } : (this.options.env ?? process.env),
+        named && s.login
+          ? underConfigDir({ HOME: (this.options.env ?? process.env).HOME }, s.login.configDir)
+          : (this.options.env ?? process.env),
       );
       return true;
     } catch (error) {

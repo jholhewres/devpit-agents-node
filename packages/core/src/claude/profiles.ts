@@ -5,7 +5,7 @@ import { parseStatus } from "../detect.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { ownProfile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { claudeConfigDir } from "./conversations.ts";
+import { claudeConfigDir, underConfigDir } from "./conversations.ts";
 import { CliServers } from "./servers.ts";
 
 type Env = Record<string, string | undefined>;
@@ -111,8 +111,7 @@ export class ClaudeProfiles {
   private envOf(dir: string): Env {
     const kept = Object.entries(this.options.env).filter(([name]) => !LOGIN_ENV.test(name));
     return {
-      ...Object.fromEntries(kept),
-      CLAUDE_CONFIG_DIR: dir,
+      ...underConfigDir(Object.fromEntries(kept), dir),
       // With no login in `dir`, the CLI would take the account active in ~/.config/anthropic.
       ANTHROPIC_CONFIG_DIR: join(dir, "anthropic"),
     };

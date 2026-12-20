@@ -15,6 +15,22 @@ export function claudeConfigDir(env: Record<string, string | undefined>): string
 }
 
 /**
+ * `env` with the CLI run under config dir `dir`. The default one, `~/.claude`,
+ * is left unnamed: named, the CLI reads `~/.claude/.claude.json` instead of
+ * `~/.claude.json`, and loses the user's MCP servers kept there.
+ */
+export function underConfigDir(
+  env: Record<string, string | undefined>,
+  dir: string,
+): Record<string, string | undefined> {
+  const { CLAUDE_CONFIG_DIR: _, ...rest } = env;
+  const named = resolve(dir);
+  return named === join(env.HOME || homedir(), ".claude")
+    ? rest
+    : { ...rest, CLAUDE_CONFIG_DIR: named };
+}
+
+/**
  * Which config dir each CLI conversation of one agent was made under (0600,
  * local): a conversation lives in that dir only, so it is never resumed under another.
  */

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { ClaudeProfiles, changeConfig, loginFor } from "@devpit/node-core";
+import { ClaudeProfiles, changeConfig, loginFor, underConfigDir } from "@devpit/node-core";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -54,6 +54,26 @@ describe("the operator's Claude Code profiles", () => {
     const fallback = await profiles.choose(["gone", "default"]);
     expect(fallback).toMatchObject({ profile: "default", configDir: dir(".claude") });
     expect(fallback.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+  });
+
+  test("one in ~/.claude runs unnamed, with ~/.claude.json, never with the node's own folder", async () => {
+    await mkdir(dir(".claude"), { mode: 0o700 });
+    await changeConfig(path, { claudeProfiles: { hosting: dir(".claude") } });
+    const node = new ClaudeProfiles({
+      path,
+      bin: () => "/bin/claude",
+      env: { HOME: home.home, CLAUDE_CONFIG_DIR: dir("own") },
+      exec: async () => ({ code: 0, stdout: '{"loggedIn":true}', stderr: "", timedOut: false }),
+    });
+    const hosting = await node.choose(["hosting"]);
+    expect(hosting.configDir).toBe(dir(".claude"));
+    expect(hosting.env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+    expect((await node.choose(["default"])).env.CLAUDE_CONFIG_DIR).toBe(dir("own"));
+    expect(underConfigDir({ HOME: home.home }, `${dir(".claude")}/`)).toEqual({ HOME: home.home });
+    expect(underConfigDir({ HOME: home.home }, dir("own"))).toEqual({
+      HOME: home.home,
+      CLAUDE_CONFIG_DIR: dir("own"),
+    });
   });
 
   test("abuse case: with none of them it is refused, never run with another login", async () => {

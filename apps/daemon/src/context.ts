@@ -10,6 +10,7 @@ import {
   nodeEnv,
   nodePaths,
   PRODUCTION_CLOUD_URL,
+  underConfigDir,
 } from "@devpit/node-core";
 import { sayExposed } from "./exposed.ts";
 
@@ -76,7 +77,7 @@ export async function createContext(
   const profile = chosen ? resolve(chosen) : undefined;
   return {
     // One set to nothing is none: the CLI gets its default, the profile that is checked.
-    env: { ...env, CLAUDE_CONFIG_DIR: profile },
+    env: profile ? underConfigDir(env, profile) : { ...env, CLAUDE_CONFIG_DIR: undefined },
     nodeEnv: which,
     paths,
     config,
