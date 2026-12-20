@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { childEnv, saveCredentials, saveNodeKey, streamLogger } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
-import { until } from "../../../packages/core/test/fake-cloud.ts";
+import { eventually, until } from "../../../packages/core/test/fake-cloud.ts";
 import { ChoiceLog } from "../src/choices.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
 import { holdInstance } from "../src/instance.ts";
@@ -21,6 +21,7 @@ let home: string;
 let cloud: ReturnType<typeof Bun.serve>;
 let approved: boolean;
 let grants: number;
+let complete: boolean;
 let revoked: { auth: string | null }[];
 let revokeStatus: number;
 let screen: Screen | undefined;
@@ -30,6 +31,7 @@ beforeEach(async () => {
   home = join(dir, "node");
   approved = false;
   grants = 0;
+  complete = false;
   revoked = [];
   revokeStatus = 204;
   cloud = Bun.serve({
@@ -47,6 +49,9 @@ beforeEach(async () => {
           grantId: "g1",
           userCode: "WDJB-MJHT",
           verificationUri: "http://127.0.0.1:5173/pair",
+          ...(complete
+            ? { verificationUriComplete: "http://127.0.0.1:5173/pair?code=WDJB-MJHT" }
+            : {}),
           pollSecret: "q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2sT3",
           interval: 1,
           expiresIn: 60,
@@ -150,6 +155,10 @@ esac`,
         })
       ).json();
     expect(await ask("/api/state")).toMatchObject({ autostart: true });
+    // Counted aside: the page shows it once it is there.
+    let seen: { disk?: unknown } = {};
+    while (!seen.disk) seen = (await ask("/api/state")) as typeof seen;
+    expect(seen.disk).toEqual({ home: expect.any(Number), conversations: 0 });
     expect(await ask("/api/settings", { key: "autostart", value: "deny" })).toEqual({ ok: true });
     expect(await ask("/api/state")).toMatchObject({ autostart: false });
   });
@@ -900,4 +909,42 @@ describe("config and pair --screen", () => {
     proc.kill("SIGINT");
     expect(await proc.exited).toBe(0);
   }, 30_000);
+
+  test.if(process.platform !== "win32")(
+    "pair --open opens the approval link in the browser, and ends once paired",
+    async () => {
+      const bin = join(dir, "bin");
+      for (const name of ["xdg-open", "open"])
+        await fakeBin(bin, name, `echo "$@" >> ${join(dir, "opened")}`);
+      const run = (extra: Record<string, string>) =>
+        Bun.spawn(
+          [process.execPath, main, "--env", "dev", "pair", "--open", "--force"].concat(
+            "--cloud",
+            `http://127.0.0.1:${cloud.port}`,
+          ),
+          {
+            env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...extra },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+      complete = true;
+      approved = true;
+      const proc = run({ DISPLAY: ":0" });
+      expect(await proc.exited).toBe(0);
+      const out = await new Response(proc.stdout).text();
+      expect(out).toContain("WDJB-MJHT");
+      expect(out).toContain("http://127.0.0.1:5173/pair?code=WDJB-MJHT");
+      expect(out).toContain("Paired as node n1.");
+      const opened = () => readFile(join(dir, "opened"), "utf8").catch(() => "");
+      await eventually(async () => (await opened()) !== "", 5000);
+      expect(await opened()).toBe("http://127.0.0.1:5173/pair?code=WDJB-MJHT\n");
+      // Over ssh nothing opens: the code and the link are there.
+      const far = run({ DISPLAY: ":0", SSH_CONNECTION: "192.0.2.1 5000 192.0.2.2 22" });
+      expect(await far.exited).toBe(0);
+      expect(await new Response(far.stdout).text()).toContain("No browser to open here");
+      expect((await opened()).trim().split("\n")).toHaveLength(1);
+    },
+    30_000,
+  );
 });

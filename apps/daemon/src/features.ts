@@ -16,6 +16,7 @@ import {
   cloudEndpoint,
   Devflow,
   type DevpitNode,
+  detectTmux,
   FolderTrust,
   forwardThrough,
   freeNow,
@@ -146,7 +147,9 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
  * of their files, and how often this computer is checked.
  */
 const CHOICES_MS = 60_000;
-const LOOK_AGAIN_MS = 20_000;
+const LOOK_AGAIN_MS = 10_000;
+/** So often while the computer is being set up; then once a minute. */
+const SETTING_UP_MS = 30 * 60_000;
 const CHECKS_MS = 5 * 60_000;
 const FIRST_SERVERS_MS = 5000;
 
@@ -321,14 +324,22 @@ export async function features(
     logger,
   });
   node.announce("cli_profiles");
-  // There the node starts with the account, often before Claude Code is installed or logged in to.
+  // The node is often paired before Claude Code or tmux is installed, or logged in to.
   let looking = false;
+  let lookedAt = clock.now();
+  const settingUp = lookedAt + SETTING_UP_MS;
+  const stillMissing = async () => {
+    const ready = node.detection.clis.some((c) => c.name === "claude" && c.loggedIn);
+    if (!ready) return true;
+    return !node.detection.tmux.installed && (await detectTmux({ env: ctx.env })).installed;
+  };
   const lookAgain = clock.every(LOOK_AGAIN_MS, () => {
-    if (process.platform !== "win32" || looking) return;
-    if (node.detection.clis.some((c) => c.name === "claude" && c.loggedIn)) return;
+    const now = clock.now();
+    if (looking || (now > settingUp && now - lookedAt < 60_000)) return;
     looking = true;
-    void node
-      .lookAgain()
+    lookedAt = now;
+    void stillMissing()
+      .then((missing) => (missing ? node.lookAgain() : undefined))
       .catch(() => {})
       .finally(() => {
         looking = false;
@@ -569,17 +580,6 @@ export async function features(
     });
     logger.info("a person left: their work ended and their folder is gone");
   });
-  // Sessions outlive the node: running ones are taken back, vanished ones reported ended.
-  await sessions.restore();
-  await terminals.reset();
-  const updates = service
-    ? await autoUpdate(ctx, { idle, connection: node.connection, clock, logger }, (version) => {
-        if (version) update.waiting = version;
-        else delete update.waiting;
-      })
-    : undefined;
-
-  const quiet = () => {
   const cleanup = new Cleanup({
     node,
     clock,
@@ -590,7 +590,19 @@ export async function features(
     clearSessions: (stopped) => sessions.clearEnded(stopped),
     logger,
   });
+  // Sessions outlive the node: running ones are taken back, vanished ones reported ended.
+  await sessions.restore();
+  await terminals.reset();
+  const updates = service
+    ? await autoUpdate(ctx, { idle, connection: node.connection, clock, logger }, (version) => {
+        if (version) update.waiting = version;
+        else delete update.waiting;
+      })
+    : undefined;
+
+  const quiet = async () => {
     lookAgain.cancel();
+    const cleaned = cleanup.stop();
     updates?.stop();
     stopReporting();
     stopServers();
@@ -602,7 +614,6 @@ export async function features(
       turns.stopAll(),
       nanobots.stopAll(),
       specialists?.stopAll({ clean }),
-    const cleaned = cleanup.stop();
     ]);
   return {
     stop: async () => {

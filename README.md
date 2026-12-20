@@ -221,7 +221,7 @@ Run it again to repair an install.
 
 ```
 curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
-devpit-node pair                    # shows a code and a link; approve it on the web
+devpit-node pair --open             # shows a code and opens its page; approve it there
 devpit-node doctor
 ```
 

@@ -1,8 +1,13 @@
 import { parseArgs } from "node:util";
-import type { Command } from "../context.ts";
+import type { Command, CommandContext } from "../context.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
-import { portOf, serveScreen } from "./screen.ts";
+import { openLink, portOf, serveScreen } from "./screen.ts";
 import { commandFor } from "./service.ts";
+
+/** Over ssh the browser would open where nobody sits; on Linux without a desktop, in a terminal nobody sees. */
+const hasDesktop = ({ env }: CommandContext) =>
+  !env.SSH_CONNECTION &&
+  (process.platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY));
 
 export const pairCommand: Command = async (args, ctx) => {
   const { values } = parseArgs({
@@ -15,11 +20,13 @@ export const pairCommand: Command = async (args, ctx) => {
       code: { type: "boolean", default: false },
       // Also serves the local page, where the same code shows and the settings are.
       screen: { type: "boolean", default: false },
+      // Opens the link in the browser, its code filled in.
       open: { type: "boolean", default: false },
       port: { type: "string" },
     },
   });
-  if (values.screen || values.open) {
+  // The Windows installer starts this with no window: there the local page says the code.
+  if (values.screen || (values.open && (values.port || process.platform === "win32"))) {
     if (values.force) {
       ctx.err("To pair again from the page, unpair first: it has a button, or devpit-node unpair.");
       return 2;
@@ -48,9 +55,12 @@ export const pairCommand: Command = async (args, ctx) => {
       signal: controller.signal,
       onCode: (code) => {
         ctx.out(`Your pairing code: ${code.userCode}`);
-        ctx.out(
-          `Approve it, from any device, at ${code.verificationUriComplete ?? code.verificationUri}`,
-        );
+        const link = code.verificationUriComplete ?? code.verificationUri;
+        ctx.out(`Approve it, from any device, at ${link}`);
+        if (values.open && !(hasDesktop(ctx) && openLink(ctx, link)))
+          ctx.out("No browser to open here: use the link.");
+        else if (values.open)
+          ctx.out("The page opens in your browser: check that it shows this code.");
         ctx.out(`Waiting for approval (expires in ${Math.round(code.expiresIn / 60)} min)...`);
       },
     });

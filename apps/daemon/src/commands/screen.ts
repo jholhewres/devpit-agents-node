@@ -10,7 +10,7 @@ const explorer = (ctx: CommandContext) =>
   join(ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows", "explorer.exe");
 
 /** Opens a link with the desktop's own browser; false where there is none to ask. */
-function openLink(ctx: CommandContext, url: string): boolean {
+export function openLink(ctx: CommandContext, url: string): boolean {
   if (process.platform === "win32") {
     // Opens a file with what the account opens it with: here always the page's own.
     Bun.spawn([explorer(ctx), url], { stdio: ["ignore", "ignore", "ignore"] }).unref();

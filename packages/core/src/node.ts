@@ -170,15 +170,21 @@ export class DevpitNode {
     const before = this.detected;
     const now = await this.detect();
     if (!this.started || Bun.deepEquals(now, before)) return;
+    const said = ({ clis, tmux }: Detected) => [
+      tmux.installed,
+      ...clis.filter((c) => c.installed).map((c) => c.name),
+    ];
+    const same = Bun.deepEquals(said(now), said(before));
+    // Connecting again could end a turn: it is seen at a later look.
+    if (!same && this.counters.turns()) return;
     this.detected = now;
     // Away from the cloud, it says so as it connects again.
     if (!this.connection.online) return;
-    const names = ({ clis }: Detected) => clis.filter((c) => c.installed).map((c) => c.name);
-    if (Bun.deepEquals(names(now), names(before))) {
+    if (same) {
       this.sendSettings();
       return;
     }
-    // Which CLIs there are is said as the node connects.
+    // Which CLIs there are, and tmux, is said as the node connects.
     this.connection.stop();
     this.connection.start();
   }
