@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The version of this build's installer: above any release there is.
-  SETUP_VERSION: 0.3.20
+  SETUP_VERSION: 0.3.21
 
 jobs:
   node:
@@ -51,7 +51,7 @@ jobs:
           "DPN_OTHER=dpnother", "DPN_OTHER_PASS=$pass" >> $env:GITHUB_ENV
       - name: Paths, commands and private files
         if: success() || failure()
-        run: bun test packages/protocol/test/paths.test.ts packages/core/test/programs.test.ts packages/core/test/git-places.test.ts packages/core/test/windows
+        run: bun test packages/protocol/test/paths.test.ts packages/core/test/programs.test.ts packages/core/test/git-places.test.ts packages/core/test/cleanup.test.ts packages/core/test/windows
       - name: What a project encrypts
         if: success() || failure()
         run: bun test packages/core/test/trust.test.ts -t "never kept as it is"
