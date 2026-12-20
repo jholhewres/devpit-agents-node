@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { approvalAnswer, approvalGrantMessage, approvalRequest } from "./approvals.ts";
+import { fileQuery, fileState, turnImage } from "./chat-files.ts";
 import { agentsKept, agentsRemoved } from "./cleanup.ts";
 import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
 import { hello, ping, pong, refused, welcome } from "./handshake.ts";
@@ -75,6 +76,8 @@ export const cloudToNode = z.discriminatedUnion("type", [
   specialistCancel,
   personLeft,
   agentsRemoved,
+  fileQuery,
+  turnImage,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -103,6 +106,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   specialistProgress,
   specialistDone,
   agentsKept,
+  fileState,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

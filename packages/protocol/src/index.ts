@@ -1,4 +1,5 @@
 export * from "./approvals.ts";
+export * from "./chat-files.ts";
 export * from "./cleanup.ts";
 export * from "./engines.ts";
 export * from "./envelope.ts";

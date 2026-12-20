@@ -52,6 +52,8 @@ Cloud → node
 | `specialist.start` / `specialist.cancel` | Since 1.2, same nodes: one run the operator clicked for, or stop it. |
 | `person.left` | Since 1.2, to a node that announces `people.apart`: the person `personId` is no longer of the team. Their turns and sessions end and the node deletes their folder. It may come more than once (see "People of a team"). |
 | `agents.removed` | Since 1.2, to a node that announces `agents.cleanup`: of the agents an `agents.kept` named (`queryId`), those the cloud deleted for good, of this node's account. An archived agent, or one the cloud does not know, is never among them. See "What a computer keeps". |
+| `file.query` | Since 1.2, to a node that announces `files.read`: a file an agent named (`queryId`, `agentId`, `path`), to show in the chat. See "Files and pictures in the chat". |
+| `turn.image` | Since 1.2, to a node that announces `input.images`, before the `turn.start` that names it: one picture of the turn's input (`turnId`, `imageId`, `mediaType`, base64 `data`). |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `read-only`, `ask`, `default`, `auto` or `full`, run as the CLI's `plan`, `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `priority` (since 1.2, `agent` when absent) orders it when the node is full. `memory` (since 1.2, to a node that announces `memory.cloud`) is what it starts with (see Memory). `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. Since 1.2, to a node that announces `session.keep_open`, `keepOpen: true` gives it a longer idle limit: 4 hours, or `limits.idleMinutes` when longer (null is still never); `session.stop`, the operator and the limit on sessions still hold. `readOnly` and `readFolders`: see Read-only sessions. |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). Since 1.2, to a node that announces `session.send.once`, its `id` is typed once: the node writes it down, then answers `session.state` with `re`, also when the text waits its turn, and answers the same again when the id comes again. An `error` with `re` says it was not typed, and the id may be sent again; a session that ends with a text it took and did not type says so (`session_ended`) before its `session.ended`. So does one whose text went in while somebody typed there (`typed_over`), as the node then presses no Enter: sent again at the next prompt, it is typed only if the conversation has not had it since, and only confirmed otherwise. Its `keepOpen`, when there, is the session's from then on: `false` undoes one from `session.start`. One sent again with the same `id` changes nothing. |
 | `session.answer` | Since 1.2: the operator's answer (`yes`, `yes_auto`, `no`) to the permission prompt `askId` the session waits on, taken whatever the web-typing setting. The node re-reads the screen, moves the CLI's own selection to that option and presses Enter; it never types text. Refused with `error`: `ask_closed` (no such prompt open any more, or its id is stale), `choice_not_offered`, `above_ceiling` (`yes_auto` switches to a mode past the node's ceiling), `not_operator` (`by` is not the operator, or an agent's answer lacks `onBehalfOf` or `basis`), `needs_operator` (since 1.2: an agent's answer the node does not take; the cloud asks the operator in the web). The node logs who answered and what. Since 1.2 an agent may answer for the operator (`by.kind: agent`, `onBehalfOf` the operator, `basis {kind: chat\|rule, ref}`), and the node takes it only when `devpit-node permissions assistant-answers reads` (or `chat`) was run there, the session carries `chain: assistant` (or, with `chat` alone, any session: then every answer, a `no` or a plain read included, needs the `chat` basis described below), the choice is `yes` or `no` (never `yes_auto`), and for `yes` the prompt is a plain read in the folder, or one of the calls in ADR-0003's amendment of 2026-12-19 while the operator set `assistant-answers chat` there. For those the basis is `chat` and carries, in ms before this is sent, `agoMs` (when the operator wrote that message) and `askAgoMs` (when the cloud was first told of this prompt). The message must be the newer one, and newer than the prompt by the node's own clock too; without both, or with an older message, it answers `needs_operator`. The node reads `action` from Claude Code's PermissionRequest hook, the exact call, bound to the dialog only when the screen shows that same command or file; otherwise the prompt is `other`. |
@@ -72,6 +74,7 @@ Node → cloud
 | `folder.seen` | Since 1.2: a folder a session works in, once while the node runs, with its repository's root and remote when that root is allowed too; the cloud makes a project of it. Data. |
 | `memory.summarized` | Since 1.2: the summary a `memory.summarize` asked for (`summaryId`), or why there is none. Data. See Memory. |
 | `agents.kept` | Since 1.2, to a cloud that announces `agents.cleanup`, about once a day: up to 500 agents this computer keeps a folder or a conversation of (`queryId`, `agentIds`); more go in other messages. |
+| `file.state` | Since 1.2: the answer to a `file.query` (`queryId`): its `mediaType`, `bytes`, and `text` (`truncated` past 512 KiB) or base64 `data` for a picture, or `refused`. |
 | `nanobot.done` | Since 1.2: how a NanoBot's run ended (`ok`, `error`, `cancelled`), with its `outcome` (a `result` in the fields asked for, or a question to `ask`), tokens and duration. The outcome is data. |
 | `specialist.state` | Since 1.2: the Specialists installed and what isolates them here, on connect and on every change. See Specialists. |
 | `specialist.installed` / `specialist.checked` | Since 1.2: how a `specialist.install` ended, and what a `specialist.check` found missing, with the same `requestId`. |
@@ -606,6 +609,27 @@ Since 1.2, with `agents.placement` announced on both sides:
 - With or without it, a node checks an agent's scope where the agent works: a scope
   folder that is a link, or is reached through one, holds nothing there, and a `turn.start` or `session.start` of
   an agent whose scope names one is refused with `outside_scope`.
+
+## Files and pictures in the chat
+
+Since 1.2:
+
+- With `files.read` on both sides, the cloud may ask with `file.query` for a file an
+  agent named. The node reads it only when that agent named or wrote that path in a
+  turn or session on this computer, inside the agent's scope and the allow-list, and it
+  is a plain file, not reached through a link. It never reads a file that may hold a
+  secret (`sensitive`), and lists no folder. Otherwise `refused` says why:
+  `not_allowed`, `not_found`, `sensitive`, `too_large`, `not_supported` or
+  `rate_limited`, when the cloud asks too often.
+- Text (`text/markdown`, `text/plain`, `application/json`) comes as UTF-8 up to 512
+  KiB, then `truncated`; a picture (`image/png`, `image/jpeg`, `image/webp`,
+  `image/gif`) as base64 up to 700 KiB, past which it is `too_large`.
+- With `input.images` on both sides, a turn may take up to four pictures: each comes
+  first in a `turn.image`, and `turn.start` names them in `input.images`. The node
+  keeps them in memory a minute at most, checks each is the picture it says, and ends
+  the turn with `image_missing` when one did not come. A session never takes one.
+- `turn.done` carries `startId`, the envelope `id` of the `turn.start` it ends, so a
+  turn started again under its `turnId` is not ended by what ended the start before.
 
 ## What a computer keeps
 
