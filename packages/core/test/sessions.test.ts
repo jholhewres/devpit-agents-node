@@ -2540,10 +2540,18 @@ describe.if(hasTmux)("abuse cases", () => {
       await prompted([docs]);
       expect((await readFolders([docs])).result?.isError).toBe(false);
       expect((await kept()).folders).toEqual([docs]);
+      // Two asked at once: each has its own answer.
+      const more = join(root, "more");
+      await mkdir(more);
+      await prompted([notes]);
+      await prompted([more]);
+      expect((await readFolders([notes])).result?.isError).toBe(false);
+      expect((await readFolders([more])).result?.isError).toBe(false);
+      expect((await kept()).folders).toEqual([docs, notes, more]);
       // The next node knows it, and closes what this computer no longer opens.
       await sessions.detach();
       await restarted().restore();
-      expect((await kept()).folders).toEqual([docs]);
+      expect((await kept()).folders).toEqual([docs, notes, more]);
       expect((await kept()).seal).toEqual((await meta()).seal);
       await node.allowList.setAutomatic(false);
       await eventually(async () => !(await kept()).folders.includes(docs));

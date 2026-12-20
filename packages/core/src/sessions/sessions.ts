@@ -1517,8 +1517,11 @@ export class Sessions {
     if (asked >= 0) s.foldersAsked?.splice(asked, 1);
     const closed = this.closedTo(s, folders);
     if (!closed.length) return textOutcome("They are open to this session already.");
-    if (asked < 0)
+    if (asked < 0) {
+      // A call that nobody was asked about: no report that waits is taken for another's.
+      s.foldersAsked = undefined;
       return errorOutcome("The operator was not asked about these folders.", "refused");
+    }
     const never = closed.filter((folder) => !this.opens(s, folder));
     if (never.length)
       return errorOutcome(
