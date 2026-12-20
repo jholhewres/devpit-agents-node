@@ -26,7 +26,8 @@ Commands:
   pair [--cloud URL] [--name NAME] [--force] [--screen] [--open]
                                      Pair this computer with devpit Agents: shows a
                                      code and a link to approve from any device;
-                                     --screen also serves the local page, --open opens it
+                                     --open opens that link in the browser, --screen
+                                     also serves the local page
   unpair                             Revoke this node's token, delete it and the key,
                                      and end its sessions
   screen [--port N] [--open]         A page on 127.0.0.1 with the pairing, this node's
