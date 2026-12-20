@@ -220,6 +220,7 @@ esac`,
     expect(await set("auto-update", "deny")).toEqual({ ok: true });
     expect(await set("mcp.cli-servers", "allow")).toEqual({ ok: true });
     expect(await set("mcp.origins.add", "https://mcp.example.com/x")).toEqual({ ok: true });
+    expect(await set("mcp.reads.add", "mcp__notes__search")).toEqual({ ok: true });
     await mkdir(join(dir, "profile"), { mode: 0o700 });
     expect(await set("claude-profile", join(dir, "profile"))).toMatchObject({ ok: true });
     await mkdir(join(dir, "second"), { mode: 0o700 });
@@ -249,6 +250,7 @@ esac`,
       "setting-sources": "user",
       "mcp.cli-servers": true,
       "mcp.origins": ["https://mcp.example.com"],
+      "mcp.reads": ["mcp__notes__search"],
       "claude-profile": join(dir, "profile"),
       "claude-profiles": [`work=${join(dir, "second")}`],
     });
@@ -290,6 +292,8 @@ esac`,
       ["claude-profiles.add", "a b=/tmp"],
       ["claude-profiles.remove", "nobody"],
       ["mcp.origins.add", "file:///etc"],
+      ["mcp.reads.add", "Bash"],
+      ["mcp.reads.add", "mcp__notes__delete_note"],
     ] as const)
       expect(await set(key, value)).toMatchObject({ ok: false, reason: expect.any(String) });
     expect((await call("/api/settings", { key: 1, value: [] })).status).toBe(400);

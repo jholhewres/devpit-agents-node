@@ -45,6 +45,7 @@ test.if(CHROME !== undefined)(
       ["folders", folder],
       ["claude-profiles", `work=${login}`],
       ["mcp.origins", "https://mcp.example.com"],
+      ["mcp.reads", "mcp__notes__search"],
     ] as const) {
       const field = `document.getElementById("s-${key}")`;
       await eventually(() => page.read(`!!${field}`), 10_000);

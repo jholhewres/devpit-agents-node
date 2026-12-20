@@ -21,6 +21,7 @@ import {
   inScope,
   type Logger,
   McpCommands,
+  McpReads,
   McpServer,
   Meter,
   NanobotOperations,
@@ -55,6 +56,7 @@ import {
   Turns,
   textOutcome,
   tryCanonical,
+  trySeal,
   turnOf,
   watchChanges,
 } from "@devpit/node-core";
@@ -483,6 +485,7 @@ export async function features(
     silent
       ? logger.warn("a terminal does not answer: what is asked of it fails until it does")
       : logger.info("the terminals answer again");
+  const sealCommand = pinnedCommand("sealed-shell");
   const sessions = new Sessions({
     node,
     toolRefresh,
@@ -509,6 +512,8 @@ export async function features(
     claudeBin,
     hookCommand: pinnedCommand("hook"),
     proxyCommand: pinnedCommand("mcp-proxy"),
+    sealCommand,
+    mcpReads: new McpReads(ctx.paths.mcpReads),
     onFolder: (folder) => void repositories.seen(folder),
     logger,
     env: ctx.env,
@@ -546,6 +551,8 @@ export async function features(
   const update: { waiting?: string } = {};
   const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
   node.announce("cli_servers");
+  const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
+  node.announce("session.read_only", () => seals);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   const terminals = new Terminals({
     node,

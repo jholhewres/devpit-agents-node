@@ -51,6 +51,21 @@ export function unaskedFolders(
   return allowList.automatic ? [] : scopedFolders(scope, allowList);
 }
 
+/** What a person may be asked to open to a session that only reads: for its guard, which asks. */
+export function openableBy(
+  scope: AgentScope | undefined,
+  allowList: Pick<AllowList, "automatic" | "listed" | "personHome">,
+) {
+  return {
+    home: allowList.personHome,
+    listed: allowList.listed(),
+    automatic: allowList.automatic,
+    ...(scope?.kind === "folders"
+      ? { scope: scope.folders.flatMap((folder) => tryCanonical(folder) ?? []) }
+      : {}),
+  };
+}
+
 /** Whether a project, by its id or its folder on this node, lies inside the scope. */
 export function projectRefInScope(
   scope: AgentScope | undefined,

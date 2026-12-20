@@ -29,6 +29,18 @@ async function main(args: string[]): Promise<number> {
     await runMcpProxy(process.env, Bun.stdin.stream(), write, event);
     return 0;
   }
+  if (command === "sealed-shell") {
+    // The shell of a session that only reads. Closed in or not at all.
+    const { sealedShell } = await import("@devpit/node-core/sealed");
+    try {
+      sealedShell(event ?? "", rest);
+    } catch (error) {
+      process.stderr.write(
+        `devpit Agents: this command did not run: ${(error as Error).message}\n`,
+      );
+      return 126;
+    }
+  }
   // Behind the barrier between a team's people: what becomes their CLI, and what tries to cross it.
   if (command === "people-enter" || command === "people-probe") {
     const { becomeScoped, tryAttempts } = await import("@devpit/node-core/people");

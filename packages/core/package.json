@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./helpers": "./src/helpers.ts",
     "./host": "./src/sessions/host.ts",
-    "./people": "./src/people/inside.ts"
+    "./people": "./src/people/inside.ts",
+    "./sealed": "./src/sessions/sealed-shell.ts"
   },
   "dependencies": {
     "@devpit/protocol": "workspace:*",

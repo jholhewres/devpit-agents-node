@@ -30,6 +30,7 @@ import type { AssistantLevel, SessionAnswer, SessionStart } from "@devpit/protoc
 import { ProjectAccounts } from "../src/claude/project-account.ts";
 import { FolderTrust } from "../src/claude/trust.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
+import { canSeal } from "../src/sessions/seal.ts";
 import { SettingSources } from "../src/sessions/sources.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
@@ -118,6 +119,7 @@ beforeEach(async () => {
     },
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
+    sealCommand: [process.execPath, daemonMain, "sealed-shell"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
@@ -168,6 +170,7 @@ function restarted(
     claudeBin: () => bin,
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
+    sealCommand: [process.execPath, daemonMain, "sealed-shell"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
@@ -2476,6 +2479,92 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(answer.result.content[0]?.text).toContain("zebra-77");
     expect(answer.result.content[0]?.text).toContain('source="devpit:project-profile"');
   }, 30_000);
+
+  describe("one that only reads", () => {
+    const meta = () => Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    const kept = () => Bun.file(join(root, "node", "sessions", "s1", "folders.json")).json();
+    const post = async (path: string, body: object) =>
+      fetch(`http://localhost/${path}`, {
+        unix: sessions.channel.path,
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${(await meta()).token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify(body),
+      });
+    const readFolders = async (folders: string[]) => {
+      const params = { name: "read_folders", arguments: { folders } };
+      const body = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
+      const answer = await (await post("mcp", body)).json();
+      return answer as { error?: object; result?: { isError: boolean } };
+    };
+    const prompted = (folders: string[]) =>
+      post("hooks/s1/PermissionRequest", {
+        tool_name: "mcp__devpit__read_folders",
+        tool_input: {},
+        shown: { folders },
+        cwd: work,
+      });
+    const permit = () => new PermissionPolicy(nodePaths(join(root, "node")).permissions);
+
+    test("is closed in or says that it is not, at no more than ask, and reads another folder only after a yes", async () => {
+      await node.allowList.setAutomatic(true);
+      await permit().set({ default: "full", ceiling: "full" });
+      const [docs, notes] = [join(root, "docs"), join(root, "notes")];
+      for (const path of [docs, notes]) await mkdir(path);
+      cloud.send(start({ readOnly: true, readFolders: [docs, join(work, "src")] }));
+      const told = await cloud.waitFor("session.state", (m) => m.sessionId === "s1");
+      expect(told).toMatchObject({
+        readOnly: canSeal() ? "enforced" : "unavailable",
+        permission: "ask",
+      });
+      await eventually(() => Bun.file(join(root, "claude.suggestion")).exists());
+      const argv = await Bun.file(join(root, "claude.argv")).text();
+      expect(argv).toContain("--permission-mode\nmanual");
+      expect(argv).toContain(`which the task needs: ${JSON.stringify([docs])}`);
+      const names = await Bun.file(join(root, "claude.env")).text();
+      expect(names.includes("CLAUDE_CODE_SHELL")).toBe(canSeal());
+      expect(names).toContain("CLAUDE_CODE_TMPDIR");
+
+      // With no prompt reported, with another one, or where no yes may reach.
+      expect((await readFolders([docs])).result?.isError).toBe(true);
+      await prompted([docs]);
+      expect((await readFolders([notes])).result?.isError).toBe(true);
+      expect((await readFolders([docs])).result?.isError).toBe(true);
+      await prompted([join(root, "node")]);
+      expect((await readFolders([join(root, "node")])).result?.isError).toBe(true);
+      expect((await kept()).folders).toEqual([]);
+
+      await prompted([docs]);
+      expect((await readFolders([docs])).result?.isError).toBe(false);
+      expect((await kept()).folders).toEqual([docs]);
+      // The next node knows it, and closes what this computer no longer opens.
+      await sessions.detach();
+      await restarted().restore();
+      expect((await kept()).folders).toEqual([docs]);
+      expect((await kept()).seal).toEqual((await meta()).seal);
+      await node.allowList.setAutomatic(false);
+      await eventually(async () => !(await kept()).folders.includes(docs));
+    }, 40_000);
+
+    test("abuse case: a scope keeps its folders closed whatever is answered, and any other session has no such tool", async () => {
+      await node.allowList.setAutomatic(true);
+      const docs = join(root, "docs");
+      await mkdir(docs);
+      cloud.send(start({ readOnly: true, scope: { kind: "folders", folders: [work] } }));
+      await cloud.waitFor("session.state", (m) => m.sessionId === "s1");
+      await prompted([docs]);
+      expect((await readFolders([docs])).result?.isError).toBe(true);
+      cloud.send({ v: 1, type: "session.stop", id: "x1", sessionId: "s1" });
+      await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);
+      cloud.send(start({ id: "req2" }));
+      await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
+      expect((await meta()).start.readOnly).toBeUndefined();
+      expect((await readFolders([docs])).error).toBeDefined();
+    }, 40_000);
+  });
 
   test("a session gets a stdio MCP server only once the operator allowed its command", async () => {
     const server = {

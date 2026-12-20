@@ -43,6 +43,7 @@ import {
   bringsServers,
   type FolderTrust,
   NO_SERVERS_NOTICE,
+  serversOf,
   TrustChanged,
   untrustedNotice,
 } from "../claude/trust.ts";
@@ -58,11 +59,13 @@ import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
 import { prepareMcp } from "../mcp/launch.ts";
+import type { McpReads } from "../mcp/reads.ts";
 import {
   errorOutcome,
   type HookEvent,
   type McpServer,
   type ProcessIdentity,
+  type ToolOutcome,
   textOutcome,
 } from "../mcp/server.ts";
 import { type CloudMemory, Readings } from "../memory/cloud.ts";
@@ -70,17 +73,18 @@ import type { DevpitNode } from "../node.ts";
 import { type People, PeopleError, type PersonWork } from "../people/people.ts";
 import { nameOf, type Root } from "../processes.ts";
 import type { Ask, Waiting } from "../queue.ts";
-import { inScope, outsideScope, unaskedFolders } from "../scope.ts";
+import { inScope, openableBy, outsideScope, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
 import { windows } from "../windows/path.ts";
 import {
+  bothReads,
   type OpenAsk,
   PermissionRequests,
-  shape,
   type ToolRequest,
   tellQuestion,
+  type Unread,
   unboundReading,
   type Withheld,
 } from "./action.ts";
@@ -105,9 +109,10 @@ import {
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
-import { DENIED_TOOLS, GUARDED, guard, summary } from "./guard.ts";
+import { DENIED_TOOLS, GUARDED, guard, READ_FOLDERS, type Seal, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
+import { inToolName } from "./mcp-reads.ts";
 import { type Pane, PaneSilent, type Panes } from "./panes.ts";
 import {
   above,
@@ -116,6 +121,8 @@ import {
   type PermissionPolicy,
   permissionModes,
 } from "./permissions.ts";
+import { cliTempOf, prepareSeal, tempOf } from "./sealing.ts";
+import { secretName } from "./secret-names.ts";
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
 import { interruptedAt, lastReplies, wasPrompted } from "./transcript.ts";
@@ -231,6 +238,8 @@ function requestOf(body: Record<string, unknown>): ToolRequest | undefined {
     },
   };
 }
+/** The most the wire takes of what a prompt's screen shows. */
+const SHOWN_MAX = 4000;
 /** What Claude Code notifies of a prompt it already drew: less than its question says. */
 const NOTICE = /^Claude (?:Code )?needs your (?:permission|approval|attention)\b/i;
 /** A text for a session, the node's from when it is on disk until it is typed. */
@@ -333,6 +342,9 @@ const meta = z.object({
   untrusted: z.object({ tell: z.boolean(), noServers: z.boolean() }).optional(),
   trustAnswered: z.string().optional(),
   noServers: z.boolean().optional(),
+  /** How the commands of one that only reads are closed in, and the folders its person opened to it. */
+  seal: z.object({ shell: z.string(), nonce: z.string() }).optional(),
+  granted: z.array(z.string()).optional(),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -350,6 +362,11 @@ type Live = {
   untrusted?: { tell: boolean; noServers: boolean } | undefined;
   /** Only the operator's settings are loaded, so no MCP server of the CLI's own is: a project's would be offered. */
   noServers?: boolean;
+  /** What closes the commands of one that only reads in; without it each is asked about. */
+  seal?: Seal | undefined;
+  /** The folders its person opened to it alone, and those the CLI last reported it asks about. */
+  granted?: string[] | undefined;
+  foldersAsked?: string[] | undefined;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
   /** It is written down that the node answers it, for this folder or its repository. */
@@ -449,6 +466,8 @@ type Live = {
     options: AskOption[];
     call?: AskRequest | undefined;
     withheld?: Withheld | undefined;
+    /** Why no call is told with it. */
+    unread?: Unread | undefined;
     /** It fits more than one call that waits. */
     unclear?: boolean;
     /** Since when what it tells is what it tells now. */
@@ -521,6 +540,10 @@ export type SessionsOptions = {
   claudeBin: () => string | undefined;
   /** How a session's hooks call the node: argv of `devpit-node hook`. */
   hookCommand: string[];
+  /** What closes a command in (`devpit-node sealed-shell`); without it, no session's are. */
+  sealCommand?: string[];
+  /** The tools of other MCP servers the operator let run unasked; without it, none. */
+  mcpReads?: Pick<McpReads, "path" | "noteAsked">;
   /** The node's stdio MCP proxy (`devpit-node mcp-proxy`), the session's way to the devpit MCP. */
   proxyCommand: string[];
   logger?: Logger;
@@ -733,6 +756,9 @@ export class Sessions {
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
       return textOutcome(briefText(s.start, s.brief, boundToProject(s.start, identity)), true);
     });
+    mcp.register("read_folders", (args, identity) =>
+      this.openFolders(this.sessionOf(identity), args.folders as string[]),
+    );
     mcp.register("session_screen", async (args, identity) => {
       const s = this.owned(identity, String(args.sessionId));
       if (!s)
@@ -868,6 +894,9 @@ export class Sessions {
           }
         : {}),
       ...(s.level ? { permission: s.level } : {}),
+      ...(s.start.readOnly && s.level
+        ? { readOnly: s.seal ? ("enforced" as const) : ("unavailable" as const) }
+        : {}),
       ...(s.login ? { cliProfile: s.login.profile } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
       ...(s.compacted ? { compacted: s.compacted } : {}),
@@ -882,6 +911,7 @@ export class Sessions {
               action: s.ask.reading.action,
               ...(s.ask.call ? { request: s.ask.call } : {}),
               ...(s.ask.withheld ? { withheld: s.ask.withheld } : {}),
+              ...(s.ask.call ? {} : this.unreadOf(s, s.ask)),
             },
           }
         : {}),
@@ -1137,6 +1167,8 @@ export class Sessions {
         account: data.account,
         untrusted: data.untrusted,
         ...(data.noServers ? { noServers: true } : {}),
+        ...(data.seal ? { seal: data.seal } : {}),
+        ...(data.granted ? { granted: data.granted } : {}),
         ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: data.level ?? "default",
@@ -1421,14 +1453,24 @@ export class Sessions {
   private tellGuard(s: Live): Promise<void> {
     // One that waits to start is told as it starts.
     if (!s.level) return Promise.resolve();
-    const path = join(this.options.sessionsDir, s.start.sessionId, FOLDERS);
+    const dir = join(this.options.sessionsDir, s.start.sessionId);
+    const path = join(dir, FOLDERS);
     s.saving = s.saving
       .then(async () => {
         if (s.ending) return;
         // Read when its turn comes: the last one written is never an older list.
         const { ceiling } = await this.options.permissions.get();
-        const folders = unaskedFolders(s.start.scope, this.options.node.allowList);
-        await writePrivateFile(path, JSON.stringify({ folders, level: s.level, ceiling }));
+        const { allowList } = this.options.node;
+        const told = {
+          folders: this.openTo(s),
+          level: s.level,
+          ceiling,
+          ...(s.start.personId ? {} : { temp: tempOf(canonical(dir)) }),
+          ...(this.options.mcpReads ? { mcpReads: this.options.mcpReads.path } : {}),
+          ...(s.start.readOnly ? { openable: openableBy(s.start.scope, allowList) } : {}),
+          ...(s.seal ? { seal: s.seal } : {}),
+        };
+        await writePrivateFile(path, JSON.stringify(told));
       })
       .catch(async (error: Error) => {
         this.log.warn("a session's guard knows its own folder and first level alone", {
@@ -1438,6 +1480,60 @@ export class Sessions {
         await rm(path, { force: true }).catch(() => {});
       });
     return s.saving;
+  }
+
+  /** The folders it reads besides its own: those unasked, and what its person opened to it, as allowed now. */
+  private openTo(s: Live): string[] {
+    const { allowList } = this.options.node;
+    const granted = (s.granted ?? []).filter((folder) => this.opens(s, folder));
+    return [...new Set([...unaskedFolders(s.start.scope, allowList), ...granted])];
+  }
+
+  /** Whether a yes may open this folder to a session: the node's word, whatever its guard let be asked. */
+  private opens(s: Live, folder: string): boolean {
+    const check = this.options.node.allowList.check(folder);
+    return (
+      check.ok &&
+      check.path === folder &&
+      inScope(s.start.scope, folder) &&
+      !secretName(join(folder, "x"))
+    );
+  }
+
+  /** The folders among `asked` that a session does not read yet. */
+  private closedTo(s: Live, asked: string[]): string[] {
+    const open = [folderOf(s), ...this.openTo(s)];
+    return asked.filter((folder) => !open.some((root) => within(folder, root)));
+  }
+
+  /**
+   * Opens folders to a session that only reads, until it ends. The call runs only
+   * once its person said yes to the CLI's prompt, which named them: the CLI
+   * reported that very prompt, or nothing opens.
+   */
+  private async openFolders(s: Live | undefined, folders: string[]): Promise<ToolOutcome> {
+    if (!s?.start.readOnly)
+      return errorOutcome("Only a read-only session asks for folders.", "refused");
+    const asked = s.foldersAsked;
+    s.foldersAsked = undefined;
+    const closed = this.closedTo(s, folders);
+    if (!closed.length) return textOutcome("They are open to this session already.");
+    if (!asked || !Bun.deepEquals(asked, folders))
+      return errorOutcome("The operator was not asked about these folders.", "refused");
+    const never = closed.filter((folder) => !this.opens(s, folder));
+    if (never.length)
+      return errorOutcome(
+        `This computer does not open: ${never.join(", ")}. Ask again without it.`,
+        "folder_not_allowed",
+      );
+    s.granted = [...(s.granted ?? []), ...closed];
+    await this.record(s);
+    await this.tellGuard(s);
+    this.log.info("the operator opened folders to a read-only session", {
+      sessionId: s.start.sessionId,
+      folders: closed.length,
+    });
+    return textOutcome(`Open to this session until it ends:\n${closed.join("\n")}`);
   }
 
   private endLiveDisallowed(): void {
@@ -1472,6 +1568,7 @@ export class Sessions {
       ...(project ? { projectId: project.id } : {}),
       ...(company ? { companyId: company.id } : {}),
       ...(start.scope ? { scope: start.scope } : {}),
+      ...(start.readOnly ? { onlyReads: true } : {}),
       ...(start.workspace ? { workspaceId: start.workspace.id } : {}),
     };
   }
@@ -1549,10 +1646,13 @@ export class Sessions {
     try {
       // The level comes first: one the node refuses starts nothing.
       this.noteCeiling((await this.options.permissions.get()).ceiling);
-      const level = await this.options.permissions.resolve(
-        start.permission,
-        await this.permissionModes(bin),
-      );
+      const modes = await this.permissionModes(bin);
+      const given = await this.options.permissions.resolve(start.permission, modes);
+      // One that only reads takes nothing of a higher level.
+      const level =
+        start.readOnly && above(given, "ask")
+          ? await this.options.permissions.resolve("ask", modes)
+          : given;
       live.level = level;
       const person =
         start.personId === undefined
@@ -1590,6 +1690,22 @@ export class Sessions {
           : cmd;
       await mkdir(person ? missed : dir, { recursive: true, mode: 0o700 });
       await mkdir(this.endedDir, { recursive: true, mode: 0o700 });
+      // A person of a team is behind a barrier of their own, which this one is not made for.
+      if (start.readOnly && !person) {
+        const { sealCommand } = this.options;
+        const at = { dir, folder, folders: join(dir, FOLDERS) };
+        live.seal = await prepareSeal(at, sealCommand, childEnv(this.options.env)).catch(
+          () => undefined,
+        );
+      }
+      if (start.readOnly && !live.seal)
+        this.log.warn(
+          "a read-only session asks about each command: this system cannot close it in",
+          {
+            sessionId: start.sessionId,
+          },
+        );
+      if (!person) await mkdir(cliTempOf(dir), { recursive: true, mode: 0o700 });
       await this.tellGuard(live);
       await channel.open();
       const proxy = this.options.proxyCommand;
@@ -1618,6 +1734,10 @@ export class Sessions {
         ...(this.options.commands ? { commands: this.options.commands } : {}),
       });
       const connected = (start.connections ?? []).map((c) => c.name);
+      // Servers the cloud or the folder names: one may be called as the operator's own is.
+      const brought = [...start.mcp.servers.map((server) => server.name), ...serversOf(folder)]
+        .map(inToolName)
+        .filter((name) => !connected.includes(name));
       token = prepared.token;
       starts = prepared.startDir ?? [];
       live.token = token;
@@ -1653,7 +1773,7 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...connected].map(shellQuote).join(" ")}`)}`,
+                  command: `cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, ...(start.readOnly ? ["--only-reads"] : []), `--brought=${brought.join(",")}`, ...connected].map(shellQuote).join(" ")}`)}`,
                   // Past `guarded`'s own limit: late counts as a yes here.
                   timeout: windows ? 60 : 10,
                 },
@@ -1725,6 +1845,11 @@ export class Sessions {
         if (renewed) live.compacted = { at: new Date().toISOString() };
       }
       if (await abandoned(false)) return;
+      // The folder's settings cannot lead them elsewhere: these are set over them.
+      const places = {
+        ...(person ? {} : { CLAUDE_CODE_TMPDIR: cliTempOf(canonical(dir)) }),
+        ...(live.seal ? { CLAUDE_CODE_SHELL: live.seal.shell } : {}),
+      };
       const settingsPath = join(dir, "settings.json");
       // Command-line settings outrank the folder's: it cannot turn the node's hooks off.
       await writePrivateFile(
@@ -1740,6 +1865,7 @@ export class Sessions {
               ...NO_SUGGESTION,
               ...(windows ? shellEnv(login.env) : {}),
               ...WITH_HOOKS,
+              ...places,
             },
             hooks,
             ...own.settings,
@@ -1760,6 +1886,7 @@ export class Sessions {
           ...(live.account ? { account: live.account } : {}),
           ...(live.untrusted ? { untrusted: live.untrusted } : {}),
           ...(live.noServers ? { noServers: true } : {}),
+          ...(live.seal ? { seal: live.seal } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -1778,14 +1905,25 @@ export class Sessions {
         "--setting-sources",
         settingSources(sources),
         "--permission-mode",
-        CLI_MODE[level],
+        // `plan` would have the CLI hold back what the system already closes in.
+        CLI_MODE[start.readOnly && modes.includes(CLI_MODE.ask) ? "ask" : level],
         // Only devpit's own tools go unasked, and a connection's, which the node holds to
         // an approval itself; another server's ask the person, as Bash does.
         "--allowedTools",
         [DEVPIT_MCP_NAME, ...connected].map((server) => `mcp__${server}`).join(","),
         ...(DENIED_TOOLS.length ? ["--disallowedTools", DENIED_TOOLS.join(",")] : []),
         "--append-system-prompt",
-        sessionSystemPrompt(start, boundToProject(start, identity)),
+        sessionSystemPrompt(
+          start,
+          boundToProject(start, identity),
+          start.readOnly && {
+            sealed: live.seal !== undefined,
+            missing: this.closedTo(
+              live,
+              (start.readFolders ?? []).map((path) => tryCanonical(path) ?? path),
+            ),
+          },
+        ),
         ...(start.model ? ["--model", start.model] : []),
         ...(resume ? ["--resume", resume] : []),
       ];
@@ -1800,6 +1938,7 @@ export class Sessions {
         DEVPIT_SESSION_ID: start.sessionId,
         DEVPIT_SESSION_TOKEN: prepared.token,
         [SESSION_DIR]: dir,
+        ...places,
       };
       // Much may have gone by since it was decided.
       if (!Bun.deepEquals(await untrusted(), live.untrusted)) throw new TrustChanged();
@@ -2488,13 +2627,17 @@ export class Sessions {
       case "PermissionRequest": {
         // An unreadable report still counts as the newest: the one before it binds nothing now.
         const request = requestOf(body);
+        if (request?.tool === READ_FOLDERS) {
+          const { folders } = request.shown?.input ?? {};
+          s.foldersAsked = Array.isArray(folders) ? (folders as string[]) : undefined;
+        }
         s.requests.add(request);
         s.promptAt = Date.now();
         // Its dialog shows next, or a rule answers it and none does.
         this.attend(s, 10_000);
         await this.learnSecrets();
         // The open dialog was read from an older one, and may be this one's.
-        if (s.ask?.batched && (!request || shape(request.tool) !== "read")) {
+        if (s.ask?.batched && !(request && bothReads(s.ask.request, request))) {
           const { id, options, parsed, seen } = s.ask;
           const reading = unboundReading(parsed, this.maskOf(s));
           s.ask = { id, options, parsed, seen, reading, toldAt: Date.now() };
@@ -2548,6 +2691,7 @@ export class Sessions {
     if (typeof tool !== "string" || typeof rule !== "string" || !/^[a-z_]{1,40}$/.test(rule))
       return;
     if (decision !== "ask" && decision !== "deny") return;
+    if (rule === "other_server") this.options.mcpReads?.noteAsked(summary(tool));
     const now = Date.now();
     s.barred ??= new Map();
     const key = `${decision} ${rule} ${summary(tool)}`;
@@ -2741,7 +2885,8 @@ export class Sessions {
     s.pressed = undefined;
     const back = pressed && s.requests.still(parsed, pressed.ask, pressed.last) && pressed.ask;
     // A switch to a mode past the ceiling is never offered.
-    const options = parsed.options.filter((o) => !o.grants || !above(o.grants, ceiling));
+    const highest = s.start.readOnly ? "ask" : ceiling;
+    const options = parsed.options.filter((o) => !o.grants || !above(o.grants, highest));
     s.ask = {
       // The same prompt, still open: its request was read from its report already.
       ...(back ? { ...back, unclosed: true } : {}),
@@ -2774,6 +2919,13 @@ export class Sessions {
           sessionId: s.start.sessionId,
         });
       ask.unclear = s.requests.unclear;
+      const why = s.requests.whyNot(shown);
+      if (why !== ask.unread)
+        this.log.info("a prompt is told without its call", {
+          sessionId: s.start.sessionId,
+          why,
+        });
+      ask.unread = why;
       return false;
     }
     const { request } = taken;
@@ -2783,7 +2935,10 @@ export class Sessions {
       ? guard({
           level: s.level,
           folder,
-          folders: unaskedFolders(s.start.scope, this.options.node.allowList),
+          folders: this.openTo(s),
+          ...(s.start.readOnly
+            ? { onlyReads: true, openable: openableBy(s.start.scope, this.options.node.allowList) }
+            : {}),
           tool: request.tool,
           toolInput: request.input,
           cwd: request.cwd,
@@ -2809,6 +2964,20 @@ export class Sessions {
     if (!call || call.cut?.length || withheld) taken.reading.onWord = false;
     Object.assign(ask, taken, { call, withheld, seen: s.requests.last, toldAt: Date.now() });
     return true;
+  }
+
+  /**
+   * What is told of a prompt whose call is not: why, and what its screen shows,
+   * whole or not at all. The session may have drawn it, so nothing rests on it.
+   */
+  private unreadOf(s: Live, ask: NonNullable<Live["ask"]>) {
+    if (ask.withheld) return { unread: ask.withheld };
+    const unread = ask.unread ?? "no_report";
+    const text = stripControl(ask.parsed.body.join("\n")).trim();
+    if (!text) return { unread };
+    if (text.length > SHOWN_MAX) return { unread: "too_long" };
+    if (this.maskOf(s)(text, "whole") === undefined) return { unread: "secret" };
+    return { unread, shown: text };
   }
 
   private maskOf(s: Live): Mask {
@@ -3077,6 +3246,8 @@ export class Sessions {
    * terminal: the session is at that level from here on, never past the ceiling.
    */
   private follow(s: Live, mode: string, by: "answer" | "terminal"): void {
+    // Its guard goes by no mode but the one it opened in.
+    if (s.start.readOnly) return;
     const ceiling = this.ceilingSeen;
     const level = s.level && ceiling && switched(s.level, mode, ceiling);
     if (!level || s.ending) return;
@@ -3109,6 +3280,8 @@ export class Sessions {
           ...(s.account ? { account: s.account } : {}),
           ...(s.untrusted ? { untrusted: s.untrusted } : {}),
           ...(s.noServers ? { noServers: true } : {}),
+          ...(s.seal ? { seal: s.seal } : {}),
+          ...(s.granted ? { granted: s.granted } : {}),
           ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),

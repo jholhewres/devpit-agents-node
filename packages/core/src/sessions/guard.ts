@@ -7,6 +7,7 @@ import { windows } from "../windows/path.ts";
 import { mayRunPrograms } from "./git-programs.ts";
 import { above, asLevel, switched } from "./levels.ts";
 import { partsOf } from "./line.ts";
+import { mayReadUnasked, unaskedTools } from "./mcp-reads.ts";
 import { newScan, type Scan, secretGlob, secretName, secretWithin } from "./secret-names.ts";
 
 /**
@@ -29,6 +30,18 @@ export type GuardDecision = {
   decision: "allow" | "ask" | "deny";
   reason: string;
   rule?: GuardRule;
+  /** What runs in place of the command asked for: the same one, closed in. */
+  command?: string;
+};
+
+/** What a person lets a session that only reads be asked to open (`read_folders`). */
+export type Openable = {
+  home: string;
+  /** The folders listed on this computer, and whether its common ones open too. */
+  listed: readonly string[];
+  automatic: boolean;
+  /** The agent's own limits; none when it has none. */
+  scope?: readonly string[] | undefined;
 };
 
 /** What Claude Code's PreToolUse hook gets on stdin, as far as the guard reads it. */
@@ -49,7 +62,19 @@ export type GuardInput = {
   connections?: string[];
   /** Whether git may run a program of the repository at this folder; by default git is asked. */
   mayRun?: (root: string) => boolean;
+  /** The session's own temporary folder: read unasked at every level. */
+  temp?: string | undefined;
+  /** The tools of other MCP servers a person let run unasked here, by their whole names. */
+  mcpReads?: readonly string[] | undefined;
+  /** The session only reads, and `folders` are all it may read, at any level. */
+  onlyReads?: boolean | undefined;
+  openable?: Openable | undefined;
+  /** Its commands run closed in by the system; gives what runs for a command. */
+  sealed?: ((command: string) => string) | undefined;
 };
+
+/** The tool a session that only reads asks for another folder with. */
+export const READ_FOLDERS = `mcp__${DEVPIT_MCP_NAME}__read_folders`;
 
 /** Built-in tools no session gets: the guard reads Bash, and PowerShell is another language. */
 export const DENIED_TOOLS: readonly string[] = windows ? ["PowerShell"] : [];
@@ -712,6 +737,59 @@ function guardLine(line: string, cwd: string, where: Where): GuardDecision | und
   return PLAIN;
 }
 
+const no = (rule: GuardRule, reason: string): GuardDecision => ({
+  decision: "deny",
+  rule,
+  reason: `devpit Agents: ${reason}`,
+});
+
+/** Why a person is not even asked about a folder, if they are not: a yes would not open it. */
+function neverOpens(path: unknown, { home, listed, automatic, scope }: Openable) {
+  if (typeof path !== "string" || !isAbsolute(path) || ODD.test(path.replaceAll(" ", "")))
+    return "give plain, absolute paths";
+  const real = tryCanonical(path);
+  if (real !== path) return `give the real path${real ? `, ${real}` : ""}: ${path}`;
+  if (kindOf(real) !== "folder") return `it is no folder: ${path}`;
+  if (scope && !scope.some((root) => within(real, root)))
+    return `it is outside this agent's scope: ${path}`;
+  if (secretName(join(real, "x"))) return `its name says that it holds secrets: ${path}`;
+  if (listed.some((root) => within(real, root))) return undefined;
+  const names = real === home || !within(real, home) ? ["."] : namesIn(real.slice(home.length));
+  return !automatic || names.some((name) => name.startsWith("."))
+    ? `this computer does not open it: ${path}`
+    : undefined;
+}
+
+/** A session that only reads asks to read other folders: the person answers, seeing each. */
+function guardFolders({ toolInput, folder, openable }: GuardInput, open: string[]) {
+  const asked = Array.isArray(toolInput.folders) ? toolInput.folders : [];
+  if (!openable || !asked.length) return no("outside_folder", "no folder to ask about.");
+  const why = asked.map((path) => neverOpens(path, openable)).find(Boolean);
+  if (why) return no("outside_folder", `${why}. Ask again without it, and say so in your report.`);
+  if (asked.every((path) => [folder, ...open].some((root) => within(path as string, root))))
+    return undefined;
+  return {
+    decision: "ask",
+    rule: "outside_folder",
+    reason: "devpit Agents: the session asks to read these folders, until it ends.",
+  } satisfies GuardDecision;
+}
+
+/** What a session that only reads is told in place of a question its person would not say yes to. */
+function heldToReads(said: GuardDecision): GuardDecision {
+  if (said.rule === "secret")
+    return no(
+      "secret",
+      "it may show a file whose name says that it holds a secret, which stays closed to this session. To search a folder, use grep in Bash, which passes over them. Say in your report what you did not read.",
+    );
+  if (said.rule === "outside_folder")
+    return no(
+      "outside_folder",
+      "that folder is not open to this session, which does not mean that it is not there. Ask for it with the devpit `read_folders` tool, with any other you need, in one call.",
+    );
+  return said;
+}
+
 /**
  * Holds a session to its agent's level when the operator's own settings load:
  * their allow rules, or a repository's, would otherwise run unasked what the
@@ -719,6 +797,23 @@ function guardLine(line: string, cwd: string, where: Where): GuardDecision | und
  * nothing when the CLI's own handling at that level already holds.
  */
 export function guard(input: GuardInput): GuardDecision | undefined {
+  const { tool, toolInput, onlyReads, sealed } = input;
+  if (!onlyReads) return guardAt(input);
+  if (tool === READ_FOLDERS) return guardFolders(input, [...(input.folders ?? [])]);
+  if (EDITS.has(tool)) return no("edit", "this session only reads.");
+  if ((tool === "Agent" || tool === "Task") && toolInput.isolation !== undefined)
+    return no("tool", "this session only reads, so it makes no copy to work in.");
+  if (tool === "Bash" && sealed && typeof toolInput.command === "string")
+    return {
+      decision: "allow",
+      reason: "devpit Agents: the system closes it in: it only reads.",
+      command: sealed(toolInput.command),
+    };
+  const said = guardAt(input);
+  return said && READS.has(tool) ? heldToReads(said) : said;
+}
+
+function guardAt(input: GuardInput): GuardDecision | undefined {
   const { level, folder, tool, toolInput, cwd } = input;
   if (DENIED_TOOLS.includes(tool))
     return {
@@ -727,7 +822,8 @@ export function guard(input: GuardInput): GuardDecision | undefined {
       reason: `devpit Agents: ${tool} is off on this computer. Use Bash.`,
     };
   if (!GUARDED.includes(level)) return undefined;
-  const folders = [folder, ...(level === "read-only" ? [] : (input.folders ?? []))];
+  const others = level === "read-only" && !input.onlyReads ? [] : (input.folders ?? []);
+  const folders = [folder, ...others, ...(input.temp ? [input.temp] : [])];
   const text = (key: string) =>
     typeof toolInput[key] === "string" ? (toolInput[key] as string) : undefined;
   const own = [DEVPIT_MCP_NAME, ...(input.connections ?? [])];
@@ -737,6 +833,11 @@ export function guard(input: GuardInput): GuardDecision | undefined {
     .filter((name) => tool.startsWith(`mcp__${name}__`))
     .map((name) => tool.slice(`mcp__${name}__`.length));
   if (rest.some((name) => !name.startsWith("_") && !name.includes("__"))) return undefined;
+  if (tool.startsWith("mcp__") && mayReadUnasked(tool, input.mcpReads))
+    return {
+      decision: "allow",
+      reason: "devpit Agents: the operator lets this tool run unasked on this computer.",
+    };
   if (tool.startsWith("mcp__"))
     return {
       decision: "ask",
@@ -807,12 +908,41 @@ export function guard(input: GuardInput): GuardDecision | undefined {
 /** A tool's name for a reason line: short, with no control character. */
 export const summary = (tool: string) => tool.replace(/[^\w.:-]/g, "").slice(0, 64) || "this";
 
+export type Seal = { shell: string; nonce: string };
+
+const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/** What stands between the guard's own words and the command. */
+export const SEAL_END = "exit 126; }\n";
+
+/**
+ * A command that runs closed in or not at all: in any shell but the session's
+ * own, which alone knows its word, it goes to that one first.
+ */
+export const sealedCommand =
+  ({ shell, nonce }: Seal) =>
+  (command: string) =>
+    `[ "$DEVPIT_SEALED" = ${nonce} ] || { exec ${quoted(shell)} -c ${quoted(command)}; ${SEAL_END}${command}`;
+
+const sealIn = (kept: unknown): Seal | undefined => {
+  const { shell, nonce } = (kept ?? {}) as Record<string, unknown>;
+  return typeof shell === "string" && typeof nonce === "string" && /^[a-z0-9]{16,64}$/.test(nonce)
+    ? { shell, nonce }
+    : undefined;
+};
+
 /** What the node keeps for a session's guard, in a file of its own. */
 type Kept = {
   folders: string[];
+  /** The shell that closes its commands in, tried as the session opened, and what that shell knows. */
+  seal?: Seal | undefined;
   /** The level the session is at now, and the highest one this node allows. */
   level?: PermissionLevel | undefined;
   ceiling?: PermissionLevel | undefined;
+  temp?: string | undefined;
+  /** The file of the MCP tools a person let run unasked. */
+  mcpReads?: string | undefined;
+  openable?: Openable | undefined;
 };
 
 /** Nothing when it cannot be read: the guard then knows the session's folder and first level alone. */
@@ -826,6 +956,11 @@ function keptIn(path: string): Kept {
       ),
       level: asLevel(kept.level),
       ceiling: asLevel(kept.ceiling),
+      seal: sealIn(kept.seal),
+      ...(typeof kept.temp === "string" && isAbsolute(kept.temp) ? { temp: kept.temp } : {}),
+      ...(typeof kept.mcpReads === "string" ? { mcpReads: kept.mcpReads } : {}),
+      // The node's own file, as the rest of it.
+      ...(kept.openable ? { openable: kept.openable as Openable } : {}),
     };
   } catch {
     return { folders: [] };
@@ -853,16 +988,21 @@ function levelOf(
 /**
  * The PreToolUse hook's answer: on input it cannot read, it asks. After the
  * level and the folder, `rest` is `--folders=<file>` (a session of a node from
- * before it has none) and the names of the session's connections.
+ * before it has none), `--only-reads` for a session that only reads, `--brought=`
+ * with the MCP servers somebody else named for it, and its connections' names.
  */
 export function guardHook(
   level: string,
   folder: string,
   stdin: string,
   rest: string[] = [],
-): { hookSpecificOutput: Record<string, string> } | undefined {
+): { hookSpecificOutput: Record<string, unknown> } | undefined {
   return guardCall(level, folder, stdin, rest)?.answer;
 }
+
+/** Whether a tool may be of a server the folder or the cloud named: another one of the same name. */
+const isBrought = (tool: string, servers: readonly string[] = []) =>
+  servers.some((name) => name !== "" && tool.startsWith(`mcp__${name}__`));
 
 /** What the guard held back, for the node's log: never what the call was given. */
 export type Barred = { tool: string; decision: "ask" | "deny"; rule: string };
@@ -873,11 +1013,18 @@ export function guardCall(
   folder: string,
   stdin: string,
   rest: string[] = [],
-): { answer: { hookSpecificOutput: Record<string, string> }; barred?: Barred } | undefined {
+): { answer: { hookSpecificOutput: Record<string, unknown> }; barred?: Barred } | undefined {
   let tool = "";
+  let input: Record<string, unknown> = {};
   let decided: GuardDecision | undefined;
   const file = /^--folders=(.+)$/s.exec(rest[0] ?? "")?.[1];
-  const connections = file === undefined ? rest : rest.slice(1);
+  const flags = rest.slice(1).filter((arg) => arg.startsWith("--"));
+  const onlyReads = flags.includes("--only-reads");
+  const brought = /^--brought=(.*)$/s.exec(
+    flags.find((f) => f.startsWith("--brought=")) ?? "",
+  )?.[1];
+  const connections =
+    file === undefined ? rest : rest.slice(1).filter((arg) => !arg.startsWith("--"));
   try {
     const body = JSON.parse(stdin) as {
       tool_name?: unknown;
@@ -890,30 +1037,41 @@ export function guardCall(
     const root = isAbsolute(folder) ? tryCanonical(folder) : undefined;
     if (!known || !root || typeof body.tool_name !== "string") throw new Error("unreadable");
     tool = body.tool_name;
-    const kept = file === undefined ? { folders: [] } : keptIn(file);
+    const kept: Kept = file === undefined ? { folders: [] } : keptIn(file);
+    if (body.tool_input && typeof body.tool_input === "object")
+      input = body.tool_input as Record<string, unknown>;
+    // What the CLI starts its shells with, as it has it now.
+    const seal = kept.seal?.shell === process.env.CLAUDE_CODE_SHELL ? kept.seal : undefined;
     decided = guard({
-      level: levelOf(known, kept, body),
+      // The mode its CLI is switched to opens nothing in one that only reads.
+      level: onlyReads ? known : levelOf(known, kept, body),
       folder: root,
       folders: kept.folders,
       tool: body.tool_name,
-      toolInput:
-        body.tool_input && typeof body.tool_input === "object"
-          ? (body.tool_input as Record<string, unknown>)
-          : {},
+      toolInput: input,
       cwd: typeof body.cwd === "string" && isAbsolute(body.cwd) ? body.cwd : root,
       connections,
+      temp: kept.temp,
+      mcpReads:
+        kept.mcpReads && body.tool_name.startsWith("mcp__")
+          ? unaskedTools(kept.mcpReads).filter((one) => !isBrought(one, brought?.split(",")))
+          : undefined,
+      onlyReads,
+      openable: kept.openable,
+      sealed: onlyReads && seal ? sealedCommand(seal) : undefined,
     });
   } catch {
     decided = { decision: "ask", reason: "devpit Agents could not read this call, so it asks." };
   }
   if (!decided) return undefined;
-  const { decision, reason, rule = "unreadable" } = decided;
+  const { decision, reason, rule = "unreadable", command } = decided;
   return {
     answer: {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: decision,
         permissionDecisionReason: reason,
+        ...(command === undefined ? {} : { updatedInput: { ...input, command } }),
       },
     },
     ...(decision === "allow" ? {} : { barred: { tool: summary(tool), decision, rule } }),

@@ -38,6 +38,8 @@ export type ProcessIdentity = {
   workspaceId?: string;
   /** A direct status check may inspect existing work and answer, not start or change it. */
   checkOnly?: boolean;
+  /** A session that only reads, which may ask for other folders to read. */
+  onlyReads?: boolean;
 };
 
 const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
@@ -61,9 +63,15 @@ const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
 ]);
 
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
-export function processTools(category: ToolCategory, checkOnly = false): ToolName[] {
+export function processTools(
+  category: ToolCategory,
+  checkOnly = false,
+  onlyReads = false,
+): ToolName[] {
   // Only a node that runs another CLI than Claude Code offers it, and none does yet.
-  const names = toolsFor(category).filter((name) => name !== "chat_search");
+  const names = toolsFor(category).filter(
+    (name) => name !== "chat_search" && (onlyReads || name !== "read_folders"),
+  );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
 
@@ -278,8 +286,8 @@ export class McpServer {
   }
 
   /** The devpit tools a process is offered, as it is told of them. */
-  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly">) {
-    return processTools(identity.category, identity.checkOnly).map((name) => ({
+  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly" | "onlyReads">) {
+    return processTools(identity.category, identity.checkOnly, identity.onlyReads).map((name) => ({
       name: name as string,
       description: TOOLS[name].description as string,
       inputSchema: this.inputSchema(name),
@@ -653,7 +661,7 @@ export class McpServer {
         });
       case "tools/call": {
         const requested = typeof params.name === "string" ? params.name : "";
-        const name = processTools(identity.category, identity.checkOnly).find(
+        const name = processTools(identity.category, identity.checkOnly, identity.onlyReads).find(
           (tool) => tool === requested,
         );
         if (!name) {

@@ -327,6 +327,7 @@ const TEXTS = {
       "setting-sources": ["Claude Code settings", "Which of its settings files Claude Code reads in a session.", { user: ["Only yours", "The files in your Claude Code folder."], all: ["Yours and the folder's", "Your files, and those of the folder the session opens in."] }],
       "trusted-folders": ["Folders you trust", "A project can bring settings, hooks and MCP servers that run on this computer. In a folder you neither listed nor trusted in Claude Code, sessions open without them. Add it here to load them. It counts for the folders in it too.", "/home/you/project", "None added here."],
       "project-accounts": ["Projects with their own Claude account", "A project's files cannot change the account or the address Claude Code uses. Add a folder here if you want its own to be used. If they change, add it again.", "/home/you/project", "No project. Every session uses your account."],
+      "mcp.reads": ["Lookups that do not ask", "Tools of your MCP servers that sessions may use without asking you. Add only ones that just look things up: what a session learns may be in what it looks up. One whose name says that it changes something always asks.", "mcp__server__tool", "None. Sessions ask before every tool of another MCP server.", "Asked about lately"],
       "mcp.cli-servers": ["Your Claude Code's MCP servers", "When on, your agents' MCP profiles may use the servers already set up in your Claude Code."],
       "mcp.origins": ["MCP servers on the web", "The addresses MCP profiles may reach from this computer.", "https://mcp.example.com", "No address yet."],
       "mcp.commands": ["MCP programs", "The programs MCP profiles may start on this computer. To add one, run devpit-node mcp allow in a terminal.", "", "No program yet."],
@@ -428,6 +429,7 @@ const TEXTS = {
       "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração o Claude Code lê em uma sessão.", { user: ["Só as suas", "Os arquivos da sua pasta do Claude Code."], all: ["As suas e as da pasta", "Os seus arquivos e os da pasta em que a sessão abre."] }],
       "trusted-folders": ["Pastas em que você confia", "Um projeto pode trazer configurações, hooks e servidores MCP que rodam neste computador. Em pasta que você não listou nem marcou como confiável no Claude Code, as sessões abrem sem eles. Adicione-a aqui para carregá-los. Vale também para as pastas dentro dela.", "/home/voce/projeto", "Nenhuma adicionada aqui."],
       "project-accounts": ["Projetos com conta própria do Claude", "Os arquivos de um projeto não trocam a conta nem o endereço que o Claude Code usa. Adicione a pasta aqui se quiser usar os dela. Se mudarem, adicione de novo.", "/home/voce/projeto", "Nenhum projeto. Toda sessão usa a sua conta."],
+      "mcp.reads": ["Consultas que não perguntam", "Ferramentas dos seus servidores MCP que as sessões podem usar sem perguntar a você. Adicione só as que apenas consultam: o que uma sessão sabe pode ir no que ela consulta. A que diz no nome que muda algo sempre pergunta.", "mcp__servidor__ferramenta", "Nenhuma. As sessões perguntam antes de cada ferramenta de outro servidor MCP.", "Pedidas há pouco"],
       "mcp.cli-servers": ["Servidores MCP do seu Claude Code", "Ligado, os perfis de MCP dos agentes podem usar os servidores que já estão no seu Claude Code."],
       "mcp.origins": ["Servidores MCP na web", "Os endereços que os perfis de MCP podem acessar deste computador.", "https://mcp.exemplo.com", "Nenhum endereço ainda."],
       "mcp.commands": ["Programas de MCP", "Os programas que os perfis de MCP podem iniciar neste computador. Para adicionar, rode devpit-node mcp allow em um terminal.", "", "Nenhum programa ainda."],
@@ -648,12 +650,12 @@ function computerCards(s) {
   ];
 }
 
-const LISTS = { folders: "add", "trusted-folders": "add", "project-accounts": "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.commands": "remove", secrets: "show" };
+const LISTS = { folders: "add", "trusted-folders": "add", "project-accounts": "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.reads": "add", "mcp.commands": "remove", secrets: "show" };
 const FLAGS = ["autostart", "folders.automatic", "terminal-input", "auto-update", "mcp.cli-servers"];
 const LEVELS = ["read-only", "ask", "default", "auto", "full"];
 /** One setting: its words, its control and why its last change was refused. */
 function option(key, settings) {
-  const [title, lead, extra, empty] = T.options[key === "folders" && settings["folders.automatic"] ? "foldersToo" : key];
+  const [title, lead, extra, empty, more] = T.options[key === "folders" && settings["folders.automatic"] ? "foldersToo" : key];
   const value = settings[key];
   const id = "s-" + key;
   const says = [id + "-lead"];
@@ -681,11 +683,14 @@ function option(key, settings) {
     return h("div", { class: "row" }, words(), h("div", { class: "wide" }, h("input", { ...typed, type: "text", placeholder: extra, value: value || "", onchange: (e) => save(key, e.target.value.trim() || "default") })), why);
   const items = value.map((item, i) => h("li", {}, h("span", {}, key === "folders" && icon("folder"), h("code", {}, item)),
     LISTS[key] !== "show" && h("button", { type: "button", id: id + "-" + i, class: "icon-btn small", "aria-label": T.remove + " " + item, "data-tip": T.remove, onclick: () => save(key, item, ".remove") }, icon("x"))));
+  const asked = settings[key + ".asked"] || [];
   const field = LISTS[key] === "add" && h("input", { ...typed, type: "text", placeholder: extra, "aria-labelledby": id + "-title", onkeydown: (e) => { if (e.key === "Enter") add(); } });
   const add = () => field.value.trim() && save(key, field.value.trim(), ".add");
   return h("div", { class: "row" }, words(), h("div", { class: "wide" },
     items.length ? h("ul", { class: "items" }, ...items) : h("p", { class: "hint" }, empty),
-    field && h("div", { class: "add" }, field, button(id + "-add", "", T.add, add))), why);
+    field && h("div", { class: "add" }, field, button(id + "-add", "", T.add, add)),
+    ...(asked.length ? [h("p", { class: "hint" }, more), h("ul", { class: "items" }, ...asked.map((item, i) => h("li", {}, h("span", {}, h("code", {}, item)),
+      h("button", { type: "button", id: id + "-asked-" + i, class: "btn ghost", "aria-label": T.add + " " + item, onclick: () => save(key, item, ".add") }, T.add))))] : [])), why);
 }
 function settingsCards({ settings: kept, autostart }) {
   const settings = { ...kept, autostart };
@@ -694,7 +699,7 @@ function settingsCards({ settings: kept, autostart }) {
   return [
     h("div", { class: "head" }, heading(T.settings), h("p", { class: "lead" }, T.settingsLead)),
     h("section", { class: "card" }, rows("folders.automatic", "folders")),
-    h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers")),
+    h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers", "mcp.reads")),
     h("section", { class: "card" }, rows(...(autostart === undefined ? [] : ["autostart"]), "terminal-input", "auto-update")),
     fold("advanced", T.advanced, T.advancedLead,
       group(T.claude, "claude-profile", "claude-profiles", "setting-sources", "trusted-folders", "project-accounts"),

@@ -15,6 +15,8 @@ export type NodePaths = {
   mcpCommands: string;
   /** The operator's consent to typing in live terminals from the web. */
   terminal: string;
+  /** The tools of other MCP servers sessions call without asking, as the operator said. */
+  mcpReads: string;
   /** Until when the operator wants a closer log. */
   diagnosis: string;
   state: string;
@@ -90,6 +92,7 @@ export function nodePaths(home: string): NodePaths {
     secrets: join(home, "secrets.json"),
     mcpCommands: join(home, "mcp-commands.json"),
     terminal: join(home, "terminal.json"),
+    mcpReads: join(home, "mcp-reads.json"),
     diagnosis: join(home, "diagnosis.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),

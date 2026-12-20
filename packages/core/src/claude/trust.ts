@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -193,6 +193,26 @@ export class FolderTrust {
  */
 export const bringsServers = (folder: string): boolean =>
   [...upFrom(folder)].some((at) => existsSync(join(at, ".mcp.json")));
+
+/** The names of those servers. One the folder's own plugins may bring is any plugin's. */
+export function serversOf(folder: string): string[] {
+  const named = (path: string, keys: string[]) => {
+    try {
+      const from = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      return keys.flatMap((key) => Object.keys((from[key] ?? {}) as object));
+    } catch {
+      return [];
+    }
+  };
+  return [...upFrom(folder)].flatMap((at) => [
+    ...named(join(at, ".mcp.json"), ["mcpServers"]),
+    ...["settings.json", "settings.local.json"].flatMap((file) =>
+      named(join(at, ".claude", file), ["enabledPlugins"]).map(
+        (plugin) => `plugin_${plugin.split("@")[0]}`,
+      ),
+    ),
+  ]);
+}
 
 /** The folder's trust, its list or its MCP servers changed while its session was opening. */
 export class TrustChanged extends Error {

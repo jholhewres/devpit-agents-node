@@ -15,6 +15,7 @@ import {
   loadConfig,
   MAX_PROFILES,
   McpCommands,
+  McpReads,
   ownEntry,
   ownProfile,
   PermissionPolicy,
@@ -64,6 +65,10 @@ export type LocalSettings = {
   "auto-update": boolean;
   "mcp.cli-servers": boolean;
   "mcp.origins": string[];
+  /** Tools of other MCP servers sessions call without asking, by their whole names. */
+  "mcp.reads": string[];
+  /** Those they asked about of late, which could be added. */
+  "mcp.reads.asked": string[];
   /** Added with `devpit-node mcp allow`, where the whole command line is seen. */
   "mcp.commands": string[];
   /** Names only. */
@@ -107,6 +112,8 @@ export const READERS: {
   "auto-update": ({ paths }) => new AutoUpdateConsent(paths.updates).allowed(),
   "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
   "mcp.origins": (ctx) => mcp(ctx).origins(),
+  "mcp.reads": ({ paths }) => new McpReads(paths.mcpReads).list(),
+  "mcp.reads.asked": ({ paths }) => new McpReads(paths.mcpReads).offered(),
   "mcp.commands": async (ctx) => (await mcp(ctx).list()).map(commandLine),
   secrets: ({ paths, err }) => new SecretStore(paths.secrets, sayExposed(err)).names(),
 };
@@ -322,6 +329,18 @@ const CHANGES: Record<string, Change> = {
     (await new McpCommands(paths.mcpCommands).removeOrigin(value))
       ? { ok: true }
       : no("That origin is not in the list."),
+  "mcp.reads.add": async ({ paths, env }, value) => {
+    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+    const refused = await new McpReads(paths.mcpReads).add(value);
+    if (refused === "name") return no("A tool is its whole name: mcp__SERVER__TOOL.");
+    if (refused === "changes")
+      return no("That tool's name says that it changes something, so sessions go on asking.");
+    return refused ? no("The list is full.") : { ok: true };
+  },
+  "mcp.reads.remove": async ({ paths }, value) =>
+    (await new McpReads(paths.mcpReads).remove(value))
+      ? { ok: true, note: "Sessions ask about it again, those open too." }
+      : no("That tool is not in the list."),
   "mcp.commands.remove": async ({ paths }, value) => {
     const store = new McpCommands(paths.mcpCommands);
     const found = (await store.list()).find((c) => commandLine(c) === value);

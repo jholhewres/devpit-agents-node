@@ -468,12 +468,15 @@ describe("which call a dialog shows, whatever the tool", () => {
     expect(requests.take(second, folder)).toBeUndefined();
   });
 
-  test("abuse case: a dialog never takes an older read once another call was reported, or one that draws lines", () => {
+  test("abuse case: a read told beside another call is the operator's alone, and none is told beside one that draws lines", () => {
     const requests = new PermissionRequests();
     requests.add(reading("/etc/a"), 10);
     requests.add(reading("/etc/b"), 11);
     requests.add(bash("git push --force"), 12);
-    expect(requests.take(dialog(readDialog("/etc/a")), folder)).toBeUndefined();
+    const taken = requests.take(dialog(readDialog("/etc/a")), folder);
+    expect(taken?.request.input.file_path).toBe("/etc/a");
+    expect(taken?.reading).toMatchObject({ approvable: false });
+    expect(taken?.reading.onWord).toBeUndefined();
     const odd = new PermissionRequests();
     odd.add(reading("/etc/a"), 10);
     odd.add(reading(`/x\n${RULE}\nRead file\n${SEP}\nRead(/etc/a`), 11);
@@ -579,11 +582,56 @@ describe("which request a dialog is", () => {
     expect(requests.take(shown, folder)).toBeUndefined();
   });
 
-  test("abuse case: only the newest request counts, so of two pending, a dialog showing the older reads as other", () => {
+  test("calls made at once are each told with their own dialog, for the operator alone to approve", () => {
     const requests = new PermissionRequests();
+    const push = bash("git push --force");
     requests.add(ls, 10);
-    requests.add(bash("git push --force"), 11);
+    requests.add(push, 11);
+    requests.add(write("src/a.ts"), 12);
+    const first = requests.take(shown, folder);
+    expect(first?.request).toEqual(ls);
+    expect(first?.batched).toBe(true);
+    expect(first?.reading).toEqual({ action: expect.anything(), approvable: false });
+    // Answered at 20: the next of them shows, with nothing reported since.
+    requests.closeBefore(20);
+    expect(requests.take(dialog(bashDialog("git push --force")), folder)?.request).toEqual(push);
+    requests.closeBefore(30);
+    expect(requests.take(dialog(fileDialog("src/a.ts")), folder)?.request.tool).toBe("Write");
+    requests.closeBefore(40);
     expect(requests.take(shown, folder)).toBeUndefined();
+    expect(requests.whyNot(shown)).toBe("no_report");
+  });
+
+  test("abuse case: no call that waits is told while another may draw its dialog, was not read, or came since", () => {
+    for (const [other, why] of [
+      [bash(`git push --force\n${RULE}\nls src`), "other_call"],
+      [undefined, "unreadable"],
+      [{ ...ls, cwd: "/elsewhere" }, "several"],
+    ] as const) {
+      const requests = new PermissionRequests();
+      requests.add(ls, 10);
+      requests.add(other, 11);
+      expect(requests.take(shown, folder)).toBeUndefined();
+      expect([why, "several"]).toContain(requests.whyNot(shown));
+    }
+    const since = new PermissionRequests();
+    since.add(ls, 10);
+    since.add(bash("pwd"), 11);
+    expect(since.take(dialog(bashDialog("pwd")), folder)).toBeDefined();
+    since.closeBefore(20);
+    // Its own report says otherwise: what waited before tells nothing of it.
+    since.add(bash("git push --force"), 30);
+    expect(since.take(shown, folder)).toBeUndefined();
+    // Nor after a dialog that was told with none: one of them was its.
+    const lost = new PermissionRequests();
+    lost.add(ls, 10);
+    lost.add(bash("pwd"), 11);
+    lost.closeBefore(20);
+    expect(lost.take(shown, folder)).toBeUndefined();
+  });
+
+  test("abuse case: a request of a turn that is over is told with no dialog", () => {
+    const requests = new PermissionRequests();
     requests.clear(50);
     requests.add(ls, 40);
     expect(requests.take(shown, folder)).toBeUndefined();

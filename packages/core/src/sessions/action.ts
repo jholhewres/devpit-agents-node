@@ -515,7 +515,7 @@ export type OpenAsk = {
   request?: ToolRequest;
   /** It shows only part of that request. */
   partly?: boolean;
-  /** That request is one of several reads reported at once, so not the newest. */
+  /** That request is one of several reported at once, so not the newest. */
   batched?: boolean;
   seen: number;
 };
@@ -535,7 +535,10 @@ const MAX_REPORTS = 200;
  * command that shows only `partly` binds when no other request came since that
  * dialog, and is the operator's alone to approve. Files read at once are the
  * exception: the CLI reports them all before the first dialog, which says the
- * whole path of its own.
+ * whole path of its own. So are other calls made at once: while the first
+ * of them has its dialog the rest wait, and each later dialog is told with the one
+ * of them that it shows whole, if it could be about no other. Those are the
+ * operator's alone to approve.
  */
 export class PermissionRequests {
   /** Of this turn, in the order they came; `request` is missing when the CLI's report could not be read. */
@@ -545,11 +548,17 @@ export class PermissionRequests {
   /** The reads of a batch whose dialog came, by their number. */
   private readonly used = new Set<number>();
   private after = 0;
+  /** Those reported beside a call whose dialog was told, by their number: theirs come next. */
+  private readonly beside = new Set<number>();
+  /** The dialog on screen was told with its call. */
+  private told = false;
   /** The last report so far, by its number. */
   last = 0;
 
   /** A report; one that could not be read still replaces the one before, and binds nothing. */
   add(request: ToolRequest | undefined, at = Date.now()): void {
+    // A call made since: what comes up now may be about it.
+    if (!this.told && at > this.after) this.beside.clear();
     this.reports.push({ ...(request ? { request } : {}), at, seq: ++this.last });
     if (this.reports.length > MAX_REPORTS) {
       this.reports.shift();
@@ -559,6 +568,11 @@ export class PermissionRequests {
 
   /** A dialog was on screen until `at`: no request from before then is a later dialog's. */
   closeBefore(at: number): void {
+    for (const { at: came, seq } of this.reports)
+      if (came > this.after && came <= at) this.beside.add(seq);
+    // One of them was that dialog's, and nobody can say which.
+    if (!this.told) this.beside.clear();
+    this.told = false;
     this.after = Math.max(this.after, at);
   }
 
@@ -567,6 +581,7 @@ export class PermissionRequests {
     this.reports = [];
     this.used.clear();
     this.lost = false;
+    this.told = false;
     this.closeBefore(at);
   }
 
@@ -658,25 +673,59 @@ export class PermissionRequests {
       shown === "exact"
         ? !others.some((r) => this.rivals(ask, r, newest?.request))
         : !others.length;
-    const report = shown && told ? newest : this.batch(ask);
+    const report = shown && told ? newest : (this.batch(ask) ?? this.waiting(ask));
     this.unclear = shown !== undefined && !report;
     if (!report?.request) return undefined;
     const batched = report !== newest;
     if (!batched) this.taken = report.seq;
     this.used.add(report.seq);
+    this.told = true;
     const { request } = report;
     const reading = classifyRequest(request, folder, mask);
     const partly = !batched && shown === "partly";
     // An agent approves a command whose dialog shows all of it, and nothing else.
     const approvable = reading.approvable && !partly && !batched && request.tool === BASH;
     const { action } = reading;
-    const onWord = !approvable && !partly && (reading.approvable || reading.onWord === true);
+    const onWord =
+      !approvable &&
+      !partly &&
+      (!batched || bothReads(request, request)) &&
+      (reading.approvable || reading.onWord === true);
     return {
       request,
       reading: { action, approvable, ...(onWord ? { onWord } : {}) },
       partly,
       batched,
     };
+  }
+
+  /** Those a dialog that comes up now may be about. */
+  private pending(): Report[] {
+    return this.reports.filter(
+      ({ at, seq }) => !this.used.has(seq) && (at > this.after || this.beside.has(seq)),
+    );
+  }
+
+  /**
+   * Of several calls made at once, the one a dialog shows whole, when it could be
+   * about no other that waits. None while one of them was not read, or may draw a
+   * dialog's own lines: what shows would not be all there is of it.
+   */
+  private waiting(ask: ParsedAsk): Report | undefined {
+    const pending = this.pending();
+    if (this.lost || pending.some(({ request }) => !request || draws(request))) return undefined;
+    const one = pending.findLast(({ request }) => request && renders(ask, request) === "exact");
+    return one && !pending.some((r) => r !== one && this.rivals(ask, r, one.request))
+      ? one
+      : undefined;
+  }
+
+  /** Why `take` told no call for this dialog. */
+  whyNot(ask: ParsedAsk): Unread {
+    const pending = this.pending();
+    if (!pending.length) return "no_report";
+    if (pending.some(({ request }) => !request)) return "unreadable";
+    return pending.some((report) => couldBe(ask, report)) ? "several" : "other_call";
   }
 
   /**
@@ -712,6 +761,28 @@ export class PermissionRequests {
     );
   }
 }
+
+/** Why a prompt is told without its call, as a code. */
+export type Unread = "no_report" | "unreadable" | "other_call" | "several";
+
+/** Two file reads, of which each dialog names its own. */
+export const bothReads = (one: ToolRequest | undefined, other: ToolRequest): boolean =>
+  one !== undefined && shape(one.tool) === "read" && shape(other.tool) === "read";
+
+/** Whether a call holds what could draw a dialog's own lines, or was not seen whole. */
+const draws = ({ input, shown }: ToolRequest) =>
+  shown?.cut === true ||
+  /[\u2500-\u257f]{3}|[^\P{Cc}\n\t]|[\p{Zl}\p{Zp}]/u.test(
+    Object.values(input).join("\n") + textsOf(shown?.input).join("\n"),
+  );
+
+/** Every text in a call's arguments, at any depth. */
+const textsOf = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [value]
+    : value && typeof value === "object"
+      ? Object.entries(value).flatMap(([key, one]) => [key, ...textsOf(one)])
+      : [];
 
 /** Whether a dialog could be about a report: it shows its request, or the node could not read that. */
 const couldBe = (ask: ParsedAsk, { request }: Report) =>

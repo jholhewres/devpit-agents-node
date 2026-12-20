@@ -175,6 +175,11 @@ export class AllowList {
     return home && !isRoot(home) && absolutePath.safeParse(home).success ? home : undefined;
   }
 
+  /** The person's home, resolved where it can be. */
+  get personHome(): string {
+    return tryCanonical(this.home) ?? this.home;
+  }
+
   /** Why an already resolved folder may not be on the list, if it may not. */
   private refusal(real: string): string | undefined {
     if (isRoot(real)) return "The filesystem root cannot be allowed.";
