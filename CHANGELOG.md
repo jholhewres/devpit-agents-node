@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.23
+
+- An agent on a Claude Code profile kept in the CLI's default folder now has the MCP
+  servers of that login, as the CLI has them on its own.
+- The Assistant can make an agent or a project on another computer of the account, and
+  choose an agent's Claude Code profile, once devpit Agents takes it. Until then the
+  node does not offer it.
+- An agent whose folders include a link, or a path through one, is refused on the
+  computer it works on, with the reason. Name the folder by its real path in its scope.
+
 ## 0.3.22
 
 - A session an agent keeps open for a follow-up now closes after 4 hours idle, or after
