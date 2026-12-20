@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ClosedSessions,
   DevpitNode,
@@ -22,7 +22,7 @@ import type { SessionStart, TurnStart } from "@devpit/protocol";
 import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
-import { FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
 /**
@@ -386,7 +386,9 @@ describe.if(usable)("the work of a team's person", () => {
     await until(() => !existsSync(ana.dir), 20_000);
     expect(await tmux.list()).toEqual(["dp-s2"]);
     expect(existsSync(bia.dir)).toBe(true);
-    expect(await each()).toHaveLength(1);
+    // Moved out of its place first, then deleted: only bia's is left once that is done.
+    await eventually(async () => (await each()).length === 1, 20_000);
+    expect(await each()).toEqual([basename(bia.dir)]);
     // Told again, it finds nothing to do.
     cloud.send({ v: 1, type: "person.left", personId: "ana" });
     cloud.send(turn("t2"));
