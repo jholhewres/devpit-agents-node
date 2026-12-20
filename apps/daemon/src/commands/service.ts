@@ -239,8 +239,18 @@ export async function lastEnd(
   return (shown?.stdout ?? "").trim().replace(/\s+/g, ", ");
 }
 
-async function step(ctx: CommandContext, cmd: string[]): Promise<boolean> {
-  const result = await exec(cmd, { env: ctx.env, timeoutMs: 30_000 });
+export async function step(
+  ctx: CommandContext,
+  cmd: string[],
+  timeoutMs = 30_000,
+): Promise<boolean> {
+  const result = await exec(cmd, { env: ctx.env, timeoutMs });
+  if (result.timedOut) {
+    ctx.err(
+      `\`${cmd.join(" ")}\` was stopped: it had not finished after ${timeoutMs / 1000} s. The disk may be busy or slow. Run this again.`,
+    );
+    return false;
+  }
   if (result.code !== 0) {
     ctx.err(`\`${cmd.join(" ")}\` failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     return false;
@@ -509,8 +519,9 @@ async function installSystem(
     }
     if (!found) {
       const create = ["useradd", "--system", "--user-group", "--create-home"];
-      if (!(await step(ctx, [...create, "--home-dir", SYSTEM_HOME, "--shell", "/bin/bash", user])))
-        return 1;
+      const cmd = [...create, "--home-dir", SYSTEM_HOME, "--shell", "/bin/bash", user];
+      // Stopped halfway it leaves half an account, so a slow disk gets its time.
+      if (!(await step(ctx, cmd, 120_000))) return 1;
       found = await account();
     }
     if (!found) throw new Error(`could not read the account ${user}`);

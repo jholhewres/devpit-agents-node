@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { Diagnosis, resolveCloud } from "@devpit/node-core";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { FakeCloud, until } from "../../../packages/core/test/fake-cloud.ts";
-import { accountEnv, systemdUnit } from "../src/commands/service.ts";
-import { type CommandContext, takeEnvFlag } from "../src/context.ts";
+import { accountEnv, step, systemdUnit } from "../src/commands/service.ts";
+import { type CommandContext, createContext, takeEnvFlag } from "../src/context.ts";
 import { holdInstance, instanceAlive } from "../src/instance.ts";
 
 const main = new URL("../src/main.ts", import.meta.url).pathname;
@@ -234,6 +234,21 @@ echo "$@" >> ${dir}/calls`,
     expect(await Bun.file(calls).exists()).toBe(false);
   });
 
+  test("a step of the install that is stopped for taking too long says so, and what to do", async () => {
+    const slow = await fakeBin(bin, "slow", "sleep 20");
+    const said: string[] = [];
+    const ctx = await createContext(
+      { HOME: dir, DEVPIT_NODE_HOME: home, PATH: "/usr/bin:/bin" },
+      () => {},
+      (line) => said.push(line),
+      "dev",
+    );
+    expect(await step(ctx, [slow], 200)).toBe(false);
+    expect(said.join("\n")).toContain(
+      "had not finished after 0.2 s. The disk may be busy or slow.",
+    );
+  });
+
   test("abuse case: a service value cannot add directives to the unit", async () => {
     await fakeBin(bin, "systemctl", "exit 0");
     const config = join(dir, "config");
@@ -326,8 +341,11 @@ describe("status", () => {
       expect(r.out).toContain("Waiting:    2 agent, 1 background");
       expect(r.out).toContain("Node:       64 MB, 0.4% of a core, timers up to 8 ms late");
       expect(r.out).toContain("Short of:   memory: nothing new starts until some is free");
+      expect(r.out).toMatch(/Disk: {7}0\.\d MB of its own, 0\.0 MB of its agents' conversations\n/);
       const report = JSON.parse(cli(["status", "--json"]).out);
       expect(report).toMatchObject({ running: true, runtime: { memoryBytes: 64 * 2 ** 20 } });
+      // An update waits for this answer: what takes long to count is not in it.
+      expect(report).not.toHaveProperty("disk");
     } finally {
       await instance.release();
     }
