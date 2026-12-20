@@ -7,7 +7,10 @@ Fewer permission prompts, with no more access for sessions.
 - A task that only reads can open as a read-only session. Its commands run without a
   question because the system closes them in: they write nothing but temporary files
   and reach no network or other program. It needs Linux 6.12 or later, or WSL 2 with such
-  a kernel. Elsewhere the session edits nothing and asks about each command.
+  a kernel. Elsewhere, macOS and Windows included, the session edits nothing and asks about
+  each command.
+- A read-only session can read the repository's history, a secret once committed there
+  included.
 - A read-only session that needs other folders asks for them together, once. Your yes
   holds for that session alone, and files whose names say that they hold a secret stay
   closed.
