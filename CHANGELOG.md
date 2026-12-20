@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.22
+
+- A session an agent keeps open for a follow-up now closes after 4 hours idle, or after
+  its own idle limit when that is longer. A session that runs a turn or waits on a
+  permission prompt is never idle. A closed session can be opened again with its
+  conversation.
+
 ## 0.3.21
 
 A simpler pairing, and a daily cleanup of what the node leaves on the computer.
