@@ -65,6 +65,10 @@ export class StartQueue {
     return this.entries.includes(entry);
   }
 
+  holds(agentId: string): boolean {
+    return this.entries.some((e) => e.agentId === agentId);
+  }
+
   add(entry: Entry): void {
     this.entries.push(entry);
   }

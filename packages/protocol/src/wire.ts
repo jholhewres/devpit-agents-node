@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { approvalAnswer, approvalGrantMessage, approvalRequest } from "./approvals.ts";
+import { agentsKept, agentsRemoved } from "./cleanup.ts";
 import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
 import { hello, ping, pong, refused, welcome } from "./handshake.ts";
 import {
@@ -73,6 +74,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   specialistStart,
   specialistCancel,
   personLeft,
+  agentsRemoved,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -100,6 +102,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   specialistChecked,
   specialistProgress,
   specialistDone,
+  agentsKept,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

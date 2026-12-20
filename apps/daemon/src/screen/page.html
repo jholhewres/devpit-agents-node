@@ -297,6 +297,7 @@ const TEXTS = {
     details: "Details", detailsLead: "Account, address, version and what the node itself uses",
     account: "Account", nodeId: "Computer", cloud: "Address", version: "Version", costs: "The node itself",
     cost: (mb, cpu, late) => mb + " MB, " + cpu + "% of a processor core, at most " + late + " ms late",
+    disk: "On this disk", takes: (own, talks, versions) => own + " MB of its own, " + talks + " MB of its agents' conversations" + (versions ? ", " + versions + " MB of installed versions" : ""),
     disconnect: "Disconnect this computer", disconnectAsk: "Its open sessions end, and its key is deleted from this computer. To use it again, you connect it again.", disconnectYes: "Disconnect",
     gone: "Disconnected.", notRevoked: "devpit Agents was not told. Remove this computer there too.",
     stillRunning: "A node still runs with the old connection. Stop it, because it can still open sessions.",
@@ -399,6 +400,7 @@ const TEXTS = {
     details: "Detalhes", detailsLead: "Conta, endereço, versão e o que o próprio nó consome",
     account: "Conta", nodeId: "Computador", cloud: "Endereço", version: "Versão", costs: "O próprio nó",
     cost: (mb, cpu, late) => mb + " MB, " + cpu + "% de um núcleo do processador, no máximo " + late + " ms de atraso",
+    disk: "Neste disco", takes: (own, talks, versions) => own + " MB dele mesmo, " + talks + " MB das conversas dos agentes" + (versions ? ", " + versions + " MB de versões instaladas" : ""),
     disconnect: "Desconectar este computador", disconnectAsk: "As sessões abertas nele terminam e a chave dele é apagada daqui. Para usar de novo, você conecta outra vez.", disconnectYes: "Desconectar",
     gone: "Desconectado.", notRevoked: "O devpit Agents não foi avisado. Remova este computador lá também.",
     stillRunning: "Um nó ainda roda com a conexão antiga. Pare esse nó, porque ele ainda pode abrir sessões.",
@@ -642,7 +644,8 @@ function computerCards(s) {
       s.isolated === false && h("p", { class: "hint" }, T.notIsolated)),
     fold("details", T.details, T.detailsLead, h("dl", { class: "facts" },
       ...detail(T.account, s.accountId), ...detail(T.nodeId, s.nodeId), ...detail(T.cloud, s.cloud), ...detail(T.version, s.version + (s.env === "dev" ? " · " + T.dev : "")),
-      ...(runtime ? detail(T.costs, T.cost(number(runtime.memoryBytes / 1048576, 0), number(runtime.cpuPercent, 1), number(runtime.loopDelayMs.max, 0))) : []))),
+      ...(runtime ? detail(T.costs, T.cost(number(runtime.memoryBytes / 1048576, 0), number(runtime.cpuPercent, 1), number(runtime.loopDelayMs.max, 0))) : []),
+      ...(s.disk ? detail(T.disk, T.takes(...[s.disk.home, s.disk.conversations, s.disk.versions].map((bytes) => bytes === undefined ? "" : number(bytes / 1048576, 1)))) : []))),
     asking
       ? h("section", { class: "card", "aria-labelledby": "ask" }, h("div", { class: "head" }, h("h2", { id: "ask" }, T.disconnect), h("p", { class: "hint" }, T.disconnectAsk)),
         h("div", { class: "actions" }, button("disconnect-yes", "danger", T.disconnectYes, disconnect), button("disconnect-no", "", T.cancel, () => { asking = false; render("disconnect"); })))

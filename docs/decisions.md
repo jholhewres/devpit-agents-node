@@ -2184,3 +2184,15 @@ ADRs in `docs/adr/`. Newest last.
     cannot start guards nothing.
   - Nothing isolates commands there. The local page, `doctor` and the checks the
     web shows say it.
+- **Daily cleanup (card #67).**
+  - The cloud says which agents it deleted for good, and only about those the node asked
+    of (`agents.kept`, `agents.removed`). An unknown agent is kept: it may be of an
+    account this computer was paired with before.
+  - A conversation is deleted only when the node wrote it down as the agent's and Claude
+    Code keeps it where it keeps what ran in that agent's folder. The node writes down
+    the newest 64 of each agent: older ones stay, and so do those of sessions, which are
+    in the operator's projects.
+  - A session's folder goes when tmux answers without it and, on Linux, no program it
+    started runs; elsewhere such a program cannot be told. An empty one stays: it marks a session whose processes could not be ended.
+  - Creating the service's account may take two minutes, where other steps have 30
+    seconds: stopped halfway, `useradd` leaves half an account.

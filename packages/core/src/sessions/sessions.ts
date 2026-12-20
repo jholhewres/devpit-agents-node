@@ -49,7 +49,7 @@ import {
 import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
-import { readJson, writePrivateFile } from "../files.ts";
+import { readJson, removeTree, writePrivateFile } from "../files.ts";
 import { gitBash, guarded, shellEnv } from "../git-bash.ts";
 import { gitAway, gitAwayInside } from "../git-places.ts";
 import { type LogFields, type Logger, silentLogger } from "../logger.ts";
@@ -100,6 +100,7 @@ import {
   inputShows,
   inputText,
   keepRoot,
+  leftBy,
   mayFold,
   paneRoot,
   RECORD,
@@ -1285,9 +1286,56 @@ export class Sessions {
    */
   private async discard(sessionId: string, closed: Closed, revoked: boolean): Promise<void> {
     const dir = join(this.options.sessionsDir, sessionId);
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await removeTree(dir).catch((error: Error) =>
+      this.log.warn("a closed session's folder could not be deleted", {
+        sessionId,
+        error: error.message,
+      }),
+    );
     if (revoked && (closed.stuck.length || closed.left.length))
       await mkdir(dir, { recursive: true, mode: 0o700 }).catch(() => {});
+  }
+
+  /** Whether a session of the agent is open, or one whose agent is not known may be. */
+  holds(agentId: string): boolean {
+    return (
+      this.unsettled.size + this.leaving.size > 0 ||
+      [...this.live.values()].some((s) => s.start.agentId === agentId)
+    );
+  }
+
+  /**
+   * Deletes the folders of sessions that ended and could not be deleted then;
+   * says how many. One that may still run, or left a program running, stays.
+   */
+  async clearEnded(stopped = () => false): Promise<number> {
+    await this.restoring;
+    const { sessionsDir, tmux } = this.options;
+    const known = (id: string) =>
+      [this.live, this.leaving, this.unsettled].some((ids) => ids.has(id));
+    let cleared = 0;
+    for (const id of await readdir(sessionsDir).catch(() => [] as string[])) {
+      const dir = join(sessionsDir, id);
+      if (!ID.test(id) || known(id)) continue;
+      // An empty one is kept on purpose: see `discard`.
+      if (!(await readdir(dir).catch(() => [])).length || (await leftBy(dir)).length) continue;
+      const panes = await tmux.panes();
+      // Its silence says nothing of what runs.
+      if (!panes || this.detached || stopped()) return cleared;
+      if (panes.has(`dp-${id}`) || known(id)) continue;
+      // Held meanwhile: no session may start in it.
+      this.leaving.add(id);
+      await removeTree(dir)
+        .then(() => cleared++)
+        .catch((error: Error) =>
+          this.log.warn("a closed session's folder could not be deleted", {
+            sessionId: id,
+            error: error.message,
+          }),
+        )
+        .finally(() => this.leaving.delete(id));
+    }
+    return cleared;
   }
 
   /** Says which processes of a closed session still run, and whether they should. */

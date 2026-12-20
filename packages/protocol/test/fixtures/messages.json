@@ -413,6 +413,12 @@
       "v": 1,
       "type": "specialist.cancel",
       "runId": "run_1"
+    },
+    "agents.removed": {
+      "v": 1,
+      "type": "agents.removed",
+      "queryId": "q1",
+      "agentIds": ["01MA609GS9PA1YFB85A0TZMZK1"]
     }
   },
   "nodeToCloud": {
@@ -751,6 +757,12 @@
       "commit": "abababababababababababababababababababab",
       "report": "/home/me/.devpit-node/specialists/reports/ab12/report",
       "durationMs": 60000
+    },
+    "agents.kept": {
+      "v": 1,
+      "type": "agents.kept",
+      "queryId": "q1",
+      "agentIds": ["01MA609GS9PA1YFB85A0TZMZK1", "ag2"]
     }
   }
 }

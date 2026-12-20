@@ -185,6 +185,11 @@ export class Supervisor {
     return this.count("session") === this.works.size && this.queue.length === 0;
   }
 
+  /** Whether anything of an agent runs, or waits to start. */
+  holds(agentId: string): boolean {
+    return [...this.works].some((w) => w.agentId === agentId) || this.queue.holds(agentId);
+  }
+
   /** Calls back each time work is taken or is over. */
   onChange(listener: () => void): void {
     this.changed.push(listener);

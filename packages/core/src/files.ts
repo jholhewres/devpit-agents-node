@@ -9,6 +9,7 @@ import {
   readFile,
   readlink,
   rename,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -405,4 +406,30 @@ export async function readJson(
   } catch {
     throw new SyntaxError(`${path} is not valid JSON`);
   }
+}
+
+/** Lets this account delete what is in each real folder of `path`. A link is never followed. */
+async function openUp(path: string): Promise<void> {
+  const held = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    await held.chmod(0o700);
+  } finally {
+    await held.close();
+  }
+  for (const entry of await readdir(path, { withFileTypes: true }))
+    if (entry.isDirectory()) await openUp(join(path, entry.name)).catch(() => {});
+}
+
+/**
+ * Deletes a file or a folder with all in it, also what a program made read-only
+ * (a package cache does); a link goes, never what it leads to.
+ */
+export async function removeTree(path: string): Promise<void> {
+  try {
+    return await rm(path, { recursive: true, force: true });
+  } catch (error) {
+    if (windows) throw error;
+  }
+  await openUp(path).catch(() => {});
+  await rm(path, { recursive: true, force: true });
 }
