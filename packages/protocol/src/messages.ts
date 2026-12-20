@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_TURN_IMAGES, turnImageRef } from "./chat-files.ts";
 import { carried, engineInfo } from "./engines.ts";
 import {
   absolutePath,
@@ -11,6 +12,7 @@ import {
   jsonValue,
   label,
   message,
+  messageId,
   permissionLevel,
   typedText,
   webUrl,
@@ -398,6 +400,11 @@ export const turnStart = message("turn.start", {
     source: z.enum(["operator", "report", "peer", "schedule", "nanobot"]),
     text: text(64_000),
     from: sender.optional(),
+    /**
+     * Since 1.2, to a node that announces `input.images`: pictures sent before in
+     * `turn.image`. One that did not come ends the turn with `image_missing`.
+     */
+    images: z.array(turnImageRef).min(1).max(MAX_TURN_IMAGES).optional(),
   }),
   /** The project and company the turn is about, for project and company memory. */
   project: projectRef.optional(),
@@ -513,6 +520,11 @@ export const turnDone = message("turn.done", {
     })
     .optional(),
   durationMs: z.number().int().min(0),
+  /**
+   * Since 1.2: the envelope `id` of the `turn.start` this ends, when it had one. A
+   * turn started again under its turnId ends apart from the start before it.
+   */
+  startId: messageId.optional(),
 });
 
 /* -------------------------------------------------------------- tool calls */

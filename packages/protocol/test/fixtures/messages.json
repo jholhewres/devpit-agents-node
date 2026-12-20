@@ -419,6 +419,21 @@
       "type": "agents.removed",
       "queryId": "q1",
       "agentIds": ["01MA609GS9PA1YFB85A0TZMZK1"]
+    },
+    "file.query": {
+      "v": 1,
+      "type": "file.query",
+      "queryId": "q2",
+      "agentId": "ag1",
+      "path": "/home/op/work/app/README.md"
+    },
+    "turn.image": {
+      "v": 1,
+      "type": "turn.image",
+      "turnId": "t1",
+      "imageId": "img1",
+      "mediaType": "image/png",
+      "data": "iVBORw0KGgo="
     }
   },
   "nodeToCloud": {
@@ -763,6 +778,15 @@
       "type": "agents.kept",
       "queryId": "q1",
       "agentIds": ["01MA609GS9PA1YFB85A0TZMZK1", "ag2"]
+    },
+    "file.state": {
+      "v": 1,
+      "type": "file.state",
+      "queryId": "q2",
+      "path": "/home/op/work/app/README.md",
+      "mediaType": "text/markdown",
+      "bytes": 12,
+      "text": "# App\n\nHello"
     }
   }
 }
