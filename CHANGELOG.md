@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.21
+
+A simpler pairing, and a daily cleanup of what the node leaves on the computer.
+
+- `devpit-node pair --open` opens the approval page in your browser with the code
+  filled in, and ends once the computer is paired. Over ssh, or with no browser, it
+  shows the code and the link. On Windows it opens the local page, as before.
+- While Claude Code, its login or tmux is missing, the node looks for it every 10
+  seconds for its first half hour, and then once a minute. You do not restart it.
+- A session's temporary folder goes when the session ends, read-only files in it
+  included. Once a day the node clears those that a crash left.
+- What the computer keeps of an agent that devpit Agents deleted for good goes too: the
+  agent's folder and its own conversations. Archived agents keep everything. Your
+  projects, and the Claude Code conversations you opened, are never touched.
+- `devpit-node status` and the local page say how much disk the node takes.
+- Installing on a server gives a slow disk more time to create the node's account, and
+  says so when a step takes too long.
+
 ## 0.3.20
 
 Fewer permission prompts, with no more access for sessions.
