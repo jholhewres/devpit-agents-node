@@ -61,7 +61,7 @@ let mcp: McpServer;
 let tmux: Tmux;
 let sessions: Sessions;
 /** Another node over the same home, as after a restart. */
-let newSessions: () => Sessions;
+let newSessions: (keptOpenMinutes?: number) => Sessions;
 let env: Record<string, string | undefined>;
 let logged: string[];
 let transcript: string;
@@ -113,7 +113,7 @@ beforeEach(async () => {
   mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
   mcp.start();
   tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
-  newSessions = () =>
+  newSessions = (keptOpenMinutes) =>
     new Sessions({
       node,
       mcp,
@@ -142,6 +142,7 @@ beforeEach(async () => {
       // A limit of 5 minutes passes in one second.
       minuteMs: 200,
       closeMs: 1000,
+      keptOpenMinutes,
       logger: streamLogger((line) => logged.push(line), "debug"),
     });
   sessions = newSessions();
@@ -381,6 +382,21 @@ describe.if(hasTmux)("a session's end", () => {
     say("that was all", { keepOpen: false });
     expect((await cloud.waitFor("session.ended", undefined, 15_000)).reason).toBe("idle");
   }, 60_000);
+
+  test("kept open it still closes past the longer limit, and opens again in its conversation", async () => {
+    await sessions.detach();
+    sessions = newSessions(15);
+    await open({ limits: { idleMinutes: 5 }, keepOpen: true });
+    // Past its own 5 minutes, short of the 15 a session kept open gets.
+    await sleep(1800);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("idle");
+    const before = states().length;
+    cloud.send(start({ id: "req2", resume: true }));
+    await until(() => states().length > before && lastState() === "idle", 15_000);
+    const args = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    expect(args[args.indexOf("--resume") + 1]).toBe("0b9e6b0a-5f5c-4c52-9a53-4a8f6f6f0001");
+  }, 40_000);
 
   test("a message may keep it open, and that outlives the node; sent again it undoes nothing", async () => {
     const say = (id: string, keepOpen: boolean) =>

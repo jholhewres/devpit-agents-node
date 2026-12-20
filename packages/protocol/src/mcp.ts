@@ -511,7 +511,7 @@ export const TOOLS = {
           .boolean()
           .optional()
           .describe(
-            "true keeps the session open once its work is done or it sits idle, for a follow-up you expect; close it with session_stop. Default false.",
+            "true keeps the session open once its work is done or it sits idle, for a follow-up you expect; it still closes after 4 hours idle, and can be opened again. Close it sooner with session_stop. Default false.",
           ),
         readOnly: z
           .literal(true)

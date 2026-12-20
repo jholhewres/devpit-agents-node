@@ -175,6 +175,8 @@ const WAITING_MS = MINUTE_MS;
 const READ_ANYWAY_MS = 30_000;
 /** Minutes a session may sit idle at its prompt when the cloud names no limit. */
 const IDLE_MINUTES = 30;
+/** Minutes a session kept open may sit idle before it closes anyway, unless its limit is longer. */
+const KEPT_OPEN_MINUTES = 4 * 60;
 /** A session the cloud no longer needs stays open this long after the operator last typed in it. */
 const JUST_TYPED_MS = 2 * MINUTE_MS;
 /** How long a text the node before this one was typing gets to show where it is. */
@@ -562,6 +564,8 @@ export type SessionsOptions = {
   /** How long a minute of a limit lasts, and how long a closing CLI gets per step (tests). */
   minuteMs?: number;
   closeMs?: number;
+  /** Minutes a session kept open may sit idle (tests); KEPT_OPEN_MINUTES when absent. */
+  keptOpenMinutes?: number;
   /** Paste the brief this long after start when no SessionStart hook came. */
   briefFallbackMs?: number;
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
@@ -3499,11 +3503,17 @@ export class Sessions {
     return s.state !== "idle" || s.queue.length || s.ending ? "a message came in" : undefined;
   }
 
-  /** Closes a session that sat idle past its limit, unless it is in use after all. */
+  /**
+   * Closes a session that sat idle past its limit, unless it is in use after all.
+   * One kept open gets the longer limit; one in a turn or at a prompt is never idle.
+   */
   private async closeIdle(s: Live): Promise<void> {
-    const minutes = s.start.limits?.idleMinutes;
-    if (s.state !== "idle" || s.start.keepOpen || minutes === null) return;
-    const limit = (minutes ?? IDLE_MINUTES) * (this.options.minuteMs ?? MINUTE_MS);
+    const limits = s.start.limits?.idleMinutes;
+    if (s.state !== "idle" || limits === null) return;
+    const minutes = s.start.keepOpen
+      ? Math.max(limits ?? IDLE_MINUTES, this.options.keptOpenMinutes ?? KEPT_OPEN_MINUTES)
+      : (limits ?? IDLE_MINUTES);
+    const limit = minutes * (this.options.minuteMs ?? MINUTE_MS);
     const now = Date.now();
     if (now - Math.max(s.since, s.typedAt ?? 0) < limit || now < (s.lookAgainAt ?? 0)) return;
     const use = await this.inUse(s, limit);
@@ -3513,7 +3523,8 @@ export class Sessions {
     }
     this.log.info("session idle past its limit; closing it", {
       sessionId: s.start.sessionId,
-      minutes: minutes ?? IDLE_MINUTES,
+      minutes,
+      keptOpen: s.start.keepOpen ?? false,
     });
     this.endSoon(s, "idle");
   }

@@ -1898,6 +1898,12 @@ ADRs in `docs/adr/`. Newest last.
   A stop, the operator and the limit on sessions still close it. A cloud that does
   not know the field drops it, and sessions close as before.
 
+- **2026-12-20 — A session kept open still closes after 4 hours idle.** Kept-open
+  sessions piled up, each with a CLI process. `keepOpen` now raises the idle limit
+  to 4 hours (`KEPT_OPEN_MINUTES`), or the session's own limit when longer; a limit
+  of null is still never. A turn or a permission prompt is never idle, so neither
+  is cut. The conversation is kept and opens again with `resume`.
+
 - **2026-12-19 — The Assistant approves what the operator says yes to in the chat.**
   Three levels, set on the node: `deny`, `reads`, `chat` (ADR-0003, amendment of the
   same day). The file keeps `allowed` beside `level`, so an older node put back reads

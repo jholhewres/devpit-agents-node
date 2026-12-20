@@ -604,8 +604,9 @@ export const sessionStart = message("session.start", {
    */
   limits: z.object({ idleMinutes: z.number().int().min(5).max(1440).nullish() }).optional(),
   /**
-   * Since 1.2, to a node that announces `session.keep_open`: the node does not
-   * close it for sitting idle, whatever `limits` says. False when absent.
+   * Since 1.2, to a node that announces `session.keep_open`: the node closes it
+   * for sitting idle only after 4 hours, or `limits` when longer; null is still
+   * never. False when absent.
    */
   keepOpen: z.boolean().optional(),
   /**
