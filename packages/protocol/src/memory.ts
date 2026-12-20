@@ -10,6 +10,13 @@ import { memoryCategory, TOOLS } from "./mcp.ts";
  * nothing in this file is sent.
  */
 export const MEMORY_CLOUD = "memory.cloud";
+/**
+ * Since 1.2, in `welcome.capabilities`: `memory_save` takes `projectId` and
+ * `companyId`. Without it, the node offers neither and refuses them.
+ */
+export const MEMORY_PLACES = "memory.places";
+/** The `memory_save` arguments a node offers only to a cloud that announces `memory.places`. */
+export const MEMORY_PLACE_ARGS = ["projectId", "companyId"] as const;
 
 /** The categories of a cloud that keeps the memory: those there were, and how to do something. */
 export const cloudMemoryCategory = z.enum([...memoryCategory.options, "howto"]);
@@ -34,7 +41,14 @@ const about = {
  */
 export const cloudMemoryArgs = {
   memory_search: TOOLS.memory_search.args.extend({ category: cloudMemoryCategory.optional() }),
-  memory_save: TOOLS.memory_save.args.extend({ category: cloudMemoryCategory, ...about }),
+  memory_save: TOOLS.memory_save.args.extend({
+    category: cloudMemoryCategory,
+    ...about,
+    /** With `scope: project`, one of the agent's projects; without it, the task's. */
+    projectId: entityId.optional(),
+    /** With `scope: company`, a company of one of the agent's projects. */
+    companyId: entityId.optional(),
+  }),
   memory_update: TOOLS.memory_update.args.extend({
     category: cloudMemoryCategory.optional(),
     ...about,
