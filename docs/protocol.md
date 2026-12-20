@@ -628,6 +628,9 @@ Since 1.2:
   first in a `turn.image`, and `turn.start` names them in `input.images`. The node
   keeps them in memory a minute at most, checks each is the picture it says, and ends
   the turn with `image_missing` when one did not come. A session never takes one.
+- With `memory.places` announced by the cloud, `memory_save` takes `projectId` (with
+  `scope: project`) and `companyId` (with `scope: company`); the cloud decides which the
+  agent may write to. Without it, the node offers neither and refuses them.
 - `turn.done` carries `startId`, the envelope `id` of the `turn.start` it ends, so a
   turn started again under its `turnId` is not ended by what ended the start before.
 
