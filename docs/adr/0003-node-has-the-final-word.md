@@ -274,8 +274,8 @@ be judged by its words. So a session may be opened as one that only reads
 **Read-only sessions.** Its edits are refused, and Claude Code runs its commands in a
 shell that first closes itself in, with Landlock and a system call filter:
 - it reads the session's folder and those open to it, but no file of a secret's name,
-  nor what a link of such a name leads to, nor git settings that hold a login; its other
-  tools are held to the same;
+  nor what a link of such a name leads to, nor git settings that hold a login; its search
+  tool is refused a whole folder, and its other tools a secret's name and such settings;
 - it writes in a temporary folder of the session's alone, and makes no link there;
 - it reaches no network, local socket or other process, and gets none of the node's
   variables;
@@ -315,7 +315,10 @@ or rule approves it.
 Not closed:
 - A command may use the processor and memory, and fill its temporary folder.
 - It sees that a path is there, its size and its times, wherever it is.
-- It reads what the repository's history holds. A file of a secret's name asked for by that
-  name is refused, but one that was committed shows in a log of every change.
+- It reads what the repository's history holds, a secret committed there included. Plainly
+  asking git for such a file is refused, as a help and no more.
+- What a secret's link leads to is closed to commands where the link was found in the time
+  there is to look, and not to the read tool, which goes by the name it is given.
+- An agent of a plugin that is defined to work in a copy of the repository makes that copy.
 - A file is judged by its name as the command starts: one made later in an open folder is
   read, and so is what the system's own folders, `/usr` and `/opt`, let this user read.
