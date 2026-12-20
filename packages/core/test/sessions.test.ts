@@ -428,6 +428,16 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     );
   }, 30_000);
 
+  test("abuse case: a session.start whose scope names a link is refused here, wherever the cloud checked it", async () => {
+    const link = join(root, "work", "link");
+    await symlink(work, link);
+    cloud.send(start({ scope: { kind: "folders", folders: [link] } }));
+    const refused = await cloud.waitFor("session.state", (m) => m.state === "error");
+    expect(refused.error?.code).toBe("outside_scope");
+    expect(refused.error?.message).toContain("is a link");
+    expect(await tmux.list()).toEqual([]);
+  });
+
   test("abuse case: a session.start whose folder is outside its scope is refused with outside_scope and starts nothing", async () => {
     cloud.send(start({ scope: { kind: "folders", folders: [join(root, "elsewhere")] } }));
     const refused = await cloud.waitFor("session.state", (m) => m.state === "error");

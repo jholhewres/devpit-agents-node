@@ -63,6 +63,7 @@ import {
   watchChanges,
 } from "@devpit/node-core";
 import {
+  AGENTS_PLACEMENT,
   MEMORY_CLOUD,
   MEMORY_SUMMARIZE,
   PEOPLE_APART,
@@ -92,7 +93,11 @@ function projectsOutside(args: Record<string, unknown>, identity: ProcessIdentit
 }
 
 /** The node's own answers and checks on the devpit MCP. */
-export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowList">): void {
+export function registerNodeTools(
+  mcp: McpServer,
+  node: Pick<DevpitNode, "allowList">,
+  nodeId: string,
+): void {
   mcp.register("folders_list", async (_args, identity) => {
     const folders = scopedFolders(identity.scope, node.allowList);
     const free = !identity.scope || identity.scope.kind === "free";
@@ -104,6 +109,12 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
       folders.length ? folders.join("\n") : "No folders are allowed on this node yet.",
     );
   });
+  // On another computer of the account, whose node checks its own folders as each session starts.
+  const elsewhere = (args: Record<string, unknown>) =>
+    typeof args.nodeId === "string" && args.nodeId !== nodeId;
+  // A caller kept to some folders places nothing on another computer.
+  const placed = (identity: ProcessIdentity) =>
+    identity.scope?.kind === "folders" ? outsideScope("another computer") : undefined;
   // Refused here before the cloud is asked: the node has the final word (ADR-0003).
   const inFolder = (args: Record<string, unknown>, identity: ProcessIdentity) => {
     const check = node.allowList.check(String(args.folder));
@@ -112,7 +123,9 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
     return projectsOutside(args, identity);
   };
   mcp.guard("session_start", inFolder);
-  mcp.guard("project_create", inFolder);
+  mcp.guard("project_create", (args, identity) =>
+    elsewhere(args) ? placed(identity) : inFolder(args, identity),
+  );
   // A delegated or learned project must be one the caller's scope names; the target keeps its own.
   mcp.guard("delegate", projectsOutside);
   mcp.guard("project_learn", projectsOutside);
@@ -137,7 +150,9 @@ export function registerNodeTools(mcp: McpServer, node: Pick<DevpitNode, "allowL
     // One with no scope works in every folder of this computer.
     (args.scope ?? undefined) === undefined && identity.scope?.kind === "folders"
       ? outsideScope("an agent with no scope; name the folders or projects it may work in")
-      : (settings(args, identity) ?? notAsItIs(args)),
+      : elsewhere(args)
+        ? (placed(identity) ?? settings(args, identity))
+        : (settings(args, identity) ?? notAsItIs(args)),
   );
   mcp.guard("agent_update", settings);
 }
@@ -271,7 +286,9 @@ export async function features(
     logger,
   });
   node.announce("connections");
+  node.announce(AGENTS_PLACEMENT);
   const mcp = new McpServer({
+    cloudCan: (capability) => node.cloudCan(capability),
     forward: forwardThrough(node.connection),
     version: VERSION,
     logger,
@@ -304,7 +321,7 @@ export async function features(
         logger.warn("could not send the memories that waited", { error: error.message }),
       );
   });
-  registerNodeTools(mcp, node);
+  registerNodeTools(mcp, node, credentials.nodeId);
   mcp.start();
 
   const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));

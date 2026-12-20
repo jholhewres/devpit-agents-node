@@ -42,7 +42,7 @@ import { profileBlock } from "./profile.ts";
 import type { Ask } from "./queue.ts";
 import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
-import { OUTSIDE_SCOPE, outsideScope, projectRefInScope } from "./scope.ts";
+import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { DENIED_TOOLS } from "./sessions/guard.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
@@ -477,6 +477,14 @@ export class Turns {
         ? alreadyRan(held ? "stopped" : (before.end ?? "unknown"))
         : { code: "busy", message: "The node is still letting go of this turn." };
       this.tell(turnId, "error", started, { error });
+      return;
+    }
+    // Checked here, on the computer it runs on, whichever computer the cloud checked it on.
+    const link = scopeWithLink(agent.scope);
+    if (link) {
+      this.done(turnId, "error", started, {
+        error: { code: OUTSIDE_SCOPE, message: outsideScope("its folders", link).reason },
+      });
       return;
     }
     // A project outside the agent's scope gets none of its memory or profile.

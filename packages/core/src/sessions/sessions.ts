@@ -72,7 +72,7 @@ import type { DevpitNode } from "../node.ts";
 import { type People, PeopleError, type PersonWork } from "../people/people.ts";
 import { nameOf, type Root } from "../processes.ts";
 import type { Ask, Waiting } from "../queue.ts";
-import { inScope, openableBy, outsideScope, unaskedFolders } from "../scope.ts";
+import { inScope, openableBy, outsideScope, scopeWithLink, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
@@ -928,6 +928,8 @@ export class Sessions {
   ): { folder: string; bin: string } | { code: string; reason: string } {
     const folder = this.options.node.allowList.check(start.folder);
     if (!folder.ok) return { code: "folder_not_allowed", reason: folder.reason };
+    const link = scopeWithLink(start.scope);
+    if (link) return outsideScope(start.folder, link);
     if (!inScope(start.scope, folder.path)) return outsideScope(start.folder);
     if (!this.options.node.detection.tmux.installed)
       return { code: "tmux_missing", reason: "tmux is not installed on this node." };

@@ -3,7 +3,7 @@ import { mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentScope } from "@devpit/protocol";
 import { AllowList } from "../src/allowlist.ts";
-import { inScope, projectInScope, scopedFolders } from "../src/scope.ts";
+import { inScope, projectInScope, scopedFolders, scopeWithLink } from "../src/scope.ts";
 import { tempHome } from "./helpers.ts";
 
 let tmp: Awaited<ReturnType<typeof tempHome>>;
@@ -27,6 +27,24 @@ beforeEach(async () => {
 afterEach(() => tmp.cleanup());
 
 describe("agent scope", () => {
+  test("abuse case: a scope folder that is a link holds nothing", async () => {
+    const app = join(root, "work", "app");
+    const link = join(root, "work", "link");
+    await symlink(join(root, "secret"), link);
+    expect(inScope(scope(link), join(root, "secret"))).toBe(false);
+    expect(inScope(scope(link), link)).toBe(false);
+    expect(scopeWithLink(scope(app, link))).toContain(`${link} in the agent's scope is a link`);
+    expect(scopeWithLink(scope(app, join(root, "gone")))).toBeUndefined();
+    // Through a link, or named so that the link is not its last part.
+    for (const through of [`${link}/.`, join(link, "sub"), `${app}/../link`]) {
+      await mkdir(join(root, "secret", "sub"), { recursive: true });
+      expect(scopeWithLink(scope(through))).toContain("is a link or goes through one");
+      expect(inScope(scope(through), join(root, "secret", "sub"))).toBe(false);
+    }
+    await list.add(join(root, "secret"));
+    expect(scopedFolders(scope(link), list)).toEqual([]);
+  });
+
   test("a free scope, or none, allows any path; a folders scope only paths inside its folders", () => {
     const app = join(root, "work", "app");
     expect(inScope(undefined, join(root, "work", "other"))).toBe(true);

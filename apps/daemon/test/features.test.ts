@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, McpServer, type ProcessIdentity, textOutcome } from "@devpit/node-core";
+import { AGENTS_PLACEMENT } from "@devpit/protocol";
 import { tempHome } from "../../../packages/core/test/helpers.ts";
 import { registerNodeTools } from "../src/features.ts";
 
@@ -10,6 +11,7 @@ let root: string;
 let list: AllowList;
 let mcp: McpServer;
 const forwarded: string[] = [];
+let placement = false;
 
 const technical: ProcessIdentity = { category: "technical", accountId: "acc1", agentId: "ag1" };
 
@@ -22,14 +24,16 @@ beforeEach(async () => {
   list = new AllowList(join(nodeHome, "allowlist.json"), nodeHome, join(root, "user"));
   await list.setAutomatic(false);
   forwarded.length = 0;
+  placement = false;
   mcp = new McpServer({
     version: "0.1.0",
+    cloudCan: (capability) => placement && capability === AGENTS_PLACEMENT,
     forward: async ({ tool }) => {
       forwarded.push(tool);
       return textOutcome("started");
     },
   });
-  registerNodeTools(mcp, { allowList: list });
+  registerNodeTools(mcp, { allowList: list }, "node-here");
   mcp.start();
 });
 afterEach(async () => {
@@ -284,5 +288,104 @@ describe("an agent's scope", () => {
     expect(forwarded).toEqual([]);
     await make(app);
     expect(forwarded).toEqual(["agent_create"]);
+  });
+});
+
+describe("an agent or project on another computer of the account", () => {
+  const assistant: ProcessIdentity = {
+    ...technical,
+    category: "assistant",
+    scope: { kind: "free" },
+  };
+  const agent = (more: Record<string, unknown>) => ({
+    type: "technical",
+    name: "dev",
+    prompt: "x",
+    scope: { kind: "folders", folders: ["/srv/elsewhere/app"] },
+    ...more,
+  });
+  const offered = async () => {
+    const response = await fetch(mcp.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${mcp.grant(assistant)}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    const { result } = (await response.json()) as {
+      result: { tools: { name: string; inputSchema: { properties: object } }[] };
+    };
+    const of = (name: string) =>
+      Object.keys(result.tools.find((t) => t.name === name)?.inputSchema.properties ?? {});
+    return {
+      create: of("agent_create"),
+      update: of("agent_update"),
+      project: of("project_create"),
+    };
+  };
+
+  test("abuse case: to a cloud that would drop them, the new arguments are neither offered nor sent", async () => {
+    const tools = await offered();
+    expect(tools.create).not.toContain("nodeId");
+    expect(tools.create).not.toContain("cliProfile");
+    expect(tools.update).not.toContain("cliProfile");
+    expect(tools.project).not.toContain("nodeId");
+    for (const [name, args] of [
+      ["agent_create", agent({ nodeId: "node-there" })],
+      ["agent_update", { agentId: "a2", cliProfile: null }],
+      ["project_create", { folder: "/srv/elsewhere/app", nodeId: "node-there" }],
+    ] as const) {
+      const said = await call(name, args, assistant);
+      expect(said.isError).toBe(true);
+      expect(said.content[0]?.text).toContain("does not take");
+    }
+    expect(forwarded).toEqual([]);
+  });
+
+  test("a cloud that takes them is offered them, and the folders are left to that computer", async () => {
+    placement = true;
+    const tools = await offered();
+    expect(tools.create).toEqual(expect.arrayContaining(["nodeId", "cliProfile"]));
+    expect(tools.update).toContain("cliProfile");
+    expect(tools.project).toContain("nodeId");
+    expect((await call("agent_create", agent({ nodeId: "node-there" }), assistant)).isError).toBe(
+      false,
+    );
+    const project = { folder: "/srv/elsewhere/app", nodeId: "node-there" };
+    expect((await call("project_create", project, assistant)).isError).toBe(false);
+    expect(
+      (await call("agent_update", { agentId: "a2", cliProfile: "work" }, assistant)).isError,
+    ).toBe(false);
+    expect(forwarded).toEqual(["agent_create", "project_create", "agent_update"]);
+  });
+
+  test("abuse case: naming this computer, or a caller kept to some folders, still meets every check", async () => {
+    placement = true;
+    // This computer by its id: its folders are checked here, as without one.
+    const here = await call("agent_create", agent({ nodeId: "node-here" }), assistant);
+    expect(here.content[0]?.text).toContain("There is no folder");
+    const project = await call(
+      "project_create",
+      { folder: "/srv/elsewhere/app", nodeId: "node-here" },
+      assistant,
+    );
+    expect(project.content[0]?.text).toContain("Not in the node's allow-list");
+    const kept: ProcessIdentity = {
+      ...assistant,
+      scope: { kind: "folders", folders: [join(root, "work", "app")] },
+    };
+    for (const [name, args] of [
+      [
+        "agent_create",
+        agent({
+          nodeId: "node-there",
+          scope: { kind: "folders", folders: [join(root, "work", "app")] },
+        }),
+      ],
+      ["project_create", { folder: join(root, "work", "app"), nodeId: "node-there" }],
+    ] as const)
+      expect((await call(name, args, kept)).content[0]?.text).toContain("outside_scope");
+    expect(forwarded).toEqual([]);
   });
 });

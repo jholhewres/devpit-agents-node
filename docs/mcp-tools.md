@@ -46,7 +46,7 @@ A session's context gets the project and company memory of its folder.
 | Tool | What it does |
 |---|---|
 | `agents_list` | The account's agents, their type, node and state. |
-| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds, scope and `group` (the name of a group of agents; a new name makes the group, null takes the agent out). A scoped caller may give no more than its own scope (`outside_scope`). |
+| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds, scope and `group` (the name of a group of agents; a new name makes the group, null takes the agent out). A scoped caller may give no more than its own scope (`outside_scope`). With `agents.placement`, also `nodeId` and `cliProfile` (see "Agents on another computer" in protocol.md). |
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
 | `agent_archive` | Archive an agent (never delete its history). |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. |
@@ -57,7 +57,7 @@ A session's context gets the project and company memory of its folder.
 | `reply` | Answer on the current task's origin channel. |
 | `message_agent` | Send information to an agent without creating a task. |
 | `projects_list` | The account's projects and companies, each project's folder and node. |
-| `project_create` | Since 1.2: make a project of a folder the Assistant's own computer allows, in a company if it names one. |
+| `project_create` | Since 1.2: make a project of a folder the Assistant's own computer allows, in a company if it names one; with `agents.placement`, of another computer's folder by its `nodeId`. |
 | `project_learn` | Have a technical agent learn a project, or every project of a company (exactly one of `projectId`, `companyId`). The node refuses a project outside the caller's scope, and a company to a scoped caller (`outside_scope`). |
 | `asks_list` | Since 1.2: the permission prompts open in sessions of the Assistant's chains, with what each would let happen (`action`), its options and whether a rule covers it. Data. |
 | `session_answer` | Since 1.2: answer such a prompt for the operator, `yes` or `no`, with the reason; the cloud sends it only on the operator's chat message or a rule they set. The node answers only while the operator allowed it there (`devpit-node permissions assistant-answers reads`), and for `yes` only plain reads in the session's folder (not git, whose repository config can run programs). With `chat` it also takes a file read outside the folder, an edit in it, a test, a commit and the plain commands it knows, when the operator said yes in the chat after the prompt showed, and it answers in sessions the Assistant did not start, always on such a message. Anything critical or unknown is refused with `needs_operator` and goes to the operator in the web. |

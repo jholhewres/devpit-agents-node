@@ -592,6 +592,21 @@ when it is not sure.
   one person for one agent are still `busy`, and so are two of one conversation.
 - `person.left` ends what runs for the person and deletes what was kept of them.
 
+## Agents on another computer
+
+Since 1.2, with `agents.placement` announced on both sides:
+
+- The Assistant may name `nodeId`, another computer of the account, in `agent_create`
+  and `project_create`, and `cliProfile`, a CLI profile by name, in `agent_create` and
+  `agent_update` (null goes back to the CLI's own login). Its node leaves the folders of
+  another computer to that computer, and refuses both to a caller kept to some folders
+  (`outside_scope`).
+- To a cloud that does not announce it, the node offers none of these arguments and
+  refuses them when they come anyway, so none is dropped without a word.
+- With or without it, a node checks an agent's scope where the agent works: a scope
+  folder that is a link, or is reached through one, holds nothing there, and a `turn.start` or `session.start` of
+  an agent whose scope names one is refused with `outside_scope`.
+
 ## What a computer keeps
 
 Since 1.2, with `agents.cleanup` announced on both sides:

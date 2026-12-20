@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
@@ -380,6 +380,25 @@ describe("turns", () => {
     });
     await cloud.waitFor("turn.done");
     expect(granted[0]).toMatchObject({ agentId: "ag1", scope, workspaceId: "acc1" });
+  });
+
+  test("abuse case: a turn of an agent whose scope names a link is refused on this computer", async () => {
+    const link = join(home.home, "link");
+    await mkdir(join(home.home, "real"));
+    await symlink(join(home.home, "real"), link);
+    const agent = {
+      id: "ag1",
+      type: "technical" as const,
+      name: "Dev",
+      prompt: "x",
+      cli: "claude" as const,
+      scope: { kind: "folders" as const, folders: [link] },
+    };
+    cloud.send(start({ agent }));
+    const done = await cloud.waitFor("turn.done");
+    expect(done.error?.code).toBe("outside_scope");
+    expect(done.error?.message).toContain("is a link");
+    expect(existsSync(join(home.home, "claude.calls"))).toBe(false);
   });
 
   test("abuse case: a turn about a project outside the agent's scope is refused with outside_scope", async () => {

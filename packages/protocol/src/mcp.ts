@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   absolutePath,
+  cliProfileName,
   cliToken,
   effortLevel,
   entityId,
@@ -10,6 +11,13 @@ import {
   typedText,
 } from "./envelope.ts";
 import { nanobotBudgets, nanobotMission, nanobotSelection } from "./nanobot-policy.ts";
+
+/**
+ * Announced by a cloud that takes, and by a node that checks, an agent or project
+ * placed on another computer of the account and an agent's CLI profile (since 1.2).
+ * Without the cloud's, the node offers none of `PLACEMENT_ARGS` and refuses them.
+ */
+export const AGENTS_PLACEMENT = "agents.placement";
 
 /** What the Assistant may set on an agent besides its name, prompt and model (since 1.2). */
 const agentSettings = {
@@ -346,13 +354,17 @@ export const TOOLS = {
   }),
   agent_create: tool({
     description:
-      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group).",
+      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group). When offered: nodeId, the computer it works on (yours when absent; with more than one and none named by the person, ask which), and cliProfile, the CLI profile by name (nodes_list shows each computer's).",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
       prompt: z.string().min(1).max(32_000),
       model: cliToken.optional(),
       ...agentSettings,
+      /** Since 1.2, with `agents.placement`: the account's computer it works on. */
+      nodeId: entityId.optional(),
+      /** Since 1.2, with `agents.placement`: the CLI profile it runs under, by name. */
+      cliProfile: cliProfileName.optional(),
     }),
     categories: ["assistant"],
     local: false,
@@ -360,13 +372,15 @@ export const TOOLS = {
   }),
   agent_update: tool({
     description:
-      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits, projects, scope or group (the name of a group of agents; a new name makes the group, null takes the agent out). A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused.",
+      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits, projects, scope or group (the name of a group of agents; a new name makes the group, null takes the agent out). A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused. When offered: cliProfile, its CLI profile by name, null for the CLI's own login; changing it starts the agent's conversation over.",
     args: z.object({
       agentId: entityId,
       name: label(128).pipe(z.string().min(1)).optional(),
       prompt: z.string().min(1).max(32_000).optional(),
       model: cliToken.optional(),
       ...agentSettings,
+      /** Since 1.2, with `agents.placement`: null goes back to the CLI's own login. */
+      cliProfile: cliProfileName.nullable().optional(),
     }),
     categories: ["assistant"],
     local: false,
@@ -431,7 +445,7 @@ export const TOOLS = {
   }),
   nodes_list: tool({
     description:
-      "Paired nodes, their online state and CLIs; for your own computer, the folders it allows too.",
+      "Paired nodes, their online state, CLIs and each node's CLI profiles (name, logged in); for your own computer, the folders it allows too.",
     args: z.object({}),
     categories: ["assistant", "technical"],
     local: false,
@@ -460,11 +474,13 @@ export const TOOLS = {
   }),
   project_create: tool({
     description:
-      "Make a project of a folder your own computer allows (nodes_list shows them), in a company if you name one.",
+      "Make a project of a folder your own computer allows (nodes_list shows them), in a company if you name one. When offered: nodeId, another computer of the account whose folder it is.",
     args: z.object({
       folder: absolutePath,
       name: label(128).optional(),
       companyId: entityId.nullish(),
+      /** Since 1.2, with `agents.placement`: the computer whose folder it is. */
+      nodeId: entityId.optional(),
     }),
     categories: ["assistant"],
     local: false,
@@ -706,3 +722,10 @@ export function toolsFor(category: ToolCategory): ToolName[] {
 export function mayCall(category: ToolCategory, name: string): name is ToolName {
   return isToolName(name) && (TOOLS[name].categories as readonly ToolCategory[]).includes(category);
 }
+
+/** The arguments a node offers only to a cloud that announces `agents.placement`. */
+export const PLACEMENT_ARGS = {
+  agent_create: ["nodeId", "cliProfile"],
+  agent_update: ["cliProfile"],
+  project_create: ["nodeId"],
+} as const satisfies Partial<Record<ToolName, readonly string[]>>;

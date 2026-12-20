@@ -2202,3 +2202,11 @@ ADRs in `docs/adr/`. Newest last.
     started runs; elsewhere such a program cannot be told. An empty one stays: it marks a session whose processes could not be ended.
   - Creating the service's account may take two minutes, where other steps have 30
     seconds: stopped halfway, `useradd` leaves half an account.
+- **Agents on another computer (cards #131, #132).**
+  - `nodeId` and `cliProfile` are offered only to a cloud that announces
+    `agents.placement`: a cloud before it drops arguments it does not know, and the
+    agent would be made on the Assistant's computer without a word.
+  - The Assistant's node cannot see another computer's disk, so it skips its own folder
+    checks there; the computer the agent works on checks them each time it starts a turn
+    or a session. A scope folder that is a link, or is reached through one, holds nothing; one that is not there yet
+    keeps working as before, so agents made earlier are not cut off.

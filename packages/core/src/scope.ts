@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import type { AgentScope } from "@devpit/protocol";
 import { type AllowList, type FolderCheck, tryCanonical, within } from "./allowlist.ts";
 
@@ -7,6 +9,7 @@ export const OUTSIDE_SCOPE = "outside_scope";
  * Whether `path` lies inside an agent's scope. A free scope, or none (an older
  * cloud), allows any path; a folders scope only paths inside one of its
  * folders, both resolved, so a link inside a scope folder cannot lead out of it.
+ * A scope folder that is itself a link holds nothing.
  * The allow-list is checked apart: a scope never widens it.
  */
 export function inScope(scope: AgentScope | undefined, path: string): boolean {
@@ -14,9 +17,34 @@ export function inScope(scope: AgentScope | undefined, path: string): boolean {
   const real = tryCanonical(path);
   if (!real) return false;
   return scope.folders.some((folder) => {
+    if (isLink(folder)) return false;
     const root = tryCanonical(folder);
     return root !== undefined && within(real, root);
   });
+}
+
+/**
+ * A scope folder that is a link, or is reached through one, could come to lead anywhere: checked on the computer the agent works
+ * on, whichever computer the cloud checked it on. One not there yet is not.
+ */
+function isLink(folder: string): boolean {
+  let path = resolve(folder);
+  for (;;) {
+    const is = lstatSync(path, { throwIfNoEntry: false });
+    if (is?.isSymbolicLink()) return true;
+    const parent = dirname(path);
+    if (parent === path) return false;
+    path = parent;
+  }
+}
+
+/** Why a folders scope may not be used at all: one of its folders is a link. */
+export function scopeWithLink(scope: AgentScope | undefined): string | undefined {
+  if (!scope || scope.kind === "free") return undefined;
+  const link = scope.folders.find(isLink);
+  return link
+    ? `${link} in the agent's scope is a link or goes through one: name the folder itself, ${tryCanonical(link)}.`
+    : undefined;
 }
 
 /** Whether a project is one the scope names; a free scope, or none, allows any. */
@@ -34,6 +62,7 @@ export function scopedFolders(
   if (!scope || scope.kind === "free") return allowed;
   const seen = new Set(allowed.filter((folder) => inScope(scope, folder)));
   for (const folder of scope.folders) {
+    if (isLink(folder)) continue;
     const check = allowList.check(folder);
     if (check.ok) seen.add(check.path);
   }
@@ -61,7 +90,11 @@ export function openableBy(
     listed: allowList.listed(),
     automatic: allowList.automatic,
     ...(scope?.kind === "folders"
-      ? { scope: scope.folders.flatMap((folder) => tryCanonical(folder) ?? []) }
+      ? {
+          scope: scope.folders.flatMap((folder) =>
+            isLink(folder) ? [] : (tryCanonical(folder) ?? []),
+          ),
+        }
       : {}),
   };
 }
@@ -97,7 +130,7 @@ export function scopeWithin(
 }
 
 /** The refusal text for a path or project outside the scope, with its code. */
-export const outsideScope = (what: string) => ({
-  reason: `Outside this agent's scope: ${what} (${OUTSIDE_SCOPE})`,
+export const outsideScope = (what: string, why?: string) => ({
+  reason: `Outside this agent's scope: ${what}${why ? `. ${why}` : ""} (${OUTSIDE_SCOPE})`,
   code: OUTSIDE_SCOPE,
 });
