@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.20
+
+Fewer permission prompts, with no more access for sessions.
+
+- A task that only reads can open as a read-only session. Its commands run without a
+  question because the system closes them in: they write nothing but temporary files
+  and reach no network or other program. It needs Linux 6.12 or later, or WSL 2 with such
+  a kernel. Elsewhere the session edits nothing and asks about each command.
+- A read-only session that needs other folders asks for them together, once. Your yes
+  holds for that session alone, and files whose names say that they hold a secret stay
+  closed.
+- On the local page you choose which tools of your MCP servers sessions may use without
+  asking. The list starts empty, and a tool whose name says that it changes something
+  always asks.
+- A prompt says what will run also when a session asks for several things at once. When
+  the computer cannot tell, it sends what the terminal shows, and why.
+- Each session has its own temporary folder, which it reads without asking.
+
 ## 0.3.19
 
 This version has security fixes: update every computer.
