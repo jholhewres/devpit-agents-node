@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type DiskUse,
   detect,
   gitBash,
   httpOrigin,
@@ -12,7 +13,7 @@ import {
 } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { managerOf, serviceState, setAutostart } from "../commands/service.ts";
-import { readStatus } from "../commands/status.ts";
+import { diskOf, readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
 import { isCompiled, layoutOf } from "../install.ts";
 import { readLocalState } from "../local.ts";
@@ -42,6 +43,8 @@ export const OPEN_MS = 2 * 60_000;
 const REFUSAL_LOG_MS = 60_000;
 /** How long what the system said of the service is taken as it was. */
 const AUTOSTART_MS = 10_000;
+/** How long what the node takes on the disk is shown as it was. */
+const DISK_MS = 60_000;
 
 /** Compares in the same time whatever differs. */
 function same(given: string, expected: Buffer): boolean {
@@ -227,6 +230,22 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     return autostart.on;
   };
 
+  let disk: { bytes?: DiskUse; at: number } | undefined;
+  /** As last counted: the page never waits for a folder to be read. */
+  const diskSeen = () => {
+    if (!disk || Date.now() - disk.at > DISK_MS) {
+      const counted: typeof disk = { ...disk, at: Date.now() };
+      disk = counted;
+      diskOf(ctx).then(
+        (bytes) => {
+          counted.bytes = bytes;
+        },
+        () => {},
+      );
+    }
+    return disk.bytes;
+  };
+
   const actions: Record<string, (body: unknown) => Promise<unknown>> = {
     "GET /api/state": async () => {
       const local = await readLocalState(ctx);
@@ -249,6 +268,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         missing: missing(),
         sessions: status.report.sessions,
         runtime: status.report.runtime,
+        disk: diskSeen(),
         ...(state ? { pairing: state } : {}),
         settings: await readSettings(ctx),
         autostart: await startsAlone(),

@@ -6,6 +6,7 @@ import {
   AssistantAnswers,
   Ceilings,
   ClaudeProfiles,
+  Cleanup,
   CliServers,
   Clock,
   ClosedSessions,
@@ -579,11 +580,21 @@ export async function features(
     : undefined;
 
   const quiet = () => {
+  const cleanup = new Cleanup({
+    node,
+    clock,
+    agentsDir: ctx.paths.agents,
+    conversationsDir: ctx.paths.conversations,
+    turnsDir,
+    busy: (agentId) => supervisor.holds(agentId) || sessions.holds(agentId),
+    clearSessions: (stopped) => sessions.clearEnded(stopped),
+    logger,
+  });
     lookAgain.cancel();
     updates?.stop();
     stopReporting();
     stopServers();
-    return terminals.closeAll();
+    await Promise.all([terminals.closeAll(), cleaned]);
   };
   const stopRuns = (clean = false) =>
     Promise.all([
@@ -591,6 +602,7 @@ export async function features(
       turns.stopAll(),
       nanobots.stopAll(),
       specialists?.stopAll({ clean }),
+    const cleaned = cleanup.stop();
     ]);
   return {
     stop: async () => {

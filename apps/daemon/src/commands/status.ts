@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util";
 import {
+  type DiskUse,
+  diskUse,
   isAlive,
   leftRunning,
   type NodeRuntime,
@@ -8,6 +10,7 @@ import {
   readRuntimeState,
 } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
+import { isCompiled, layoutOf } from "../install.ts";
 import { askInstance, instanceSocket, type Problem } from "../instance.ts";
 import { readLocalState } from "../local.ts";
 import { serviceState } from "./service.ts";
@@ -27,6 +30,23 @@ export type StatusReport = {
   problems?: Problem[];
   /** Whether the service of this account starts by itself, where there is one. */
   autostart?: boolean;
+};
+
+/** What the node takes on this disk, for `status` and the local page. */
+export function diskOf({ paths }: CommandContext): Promise<DiskUse> {
+  const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+  return diskUse({
+    home: paths.home,
+    agentsDir: paths.agents,
+    conversationsDir: paths.conversations,
+    ...(layout ? { versions: layout.versions } : {}),
+  });
+}
+
+/** Megabytes, with a decimal while it says something. */
+const mbOf = (bytes: number) => {
+  const mb = bytes / 1048576;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 };
 
 const PROBLEM_WORDS: Record<Problem, string> = {
@@ -83,6 +103,7 @@ export const statusCommand: Command = async (args, ctx) => {
     const service = await serviceState(ctx).catch(() => undefined);
     // A server's is root's to change.
     const own = service?.scope === "user" ? { autostart: service.autostart } : {};
+    // No disk here: an update waits for this answer, and a large folder takes long to count.
     ctx.out(JSON.stringify({ ...report, ...own }));
     return credentials ? 0 : 1;
   }
@@ -121,6 +142,10 @@ export const statusCommand: Command = async (args, ctx) => {
   for (const problem of report.problems ?? []) ctx.out(`Problem:    ${PROBLEM_WORDS[problem]}`);
   ctx.out(
     `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.automatic ? "your common folders, by themselves" : local.folders}`,
+  );
+  const disk = await diskOf(ctx);
+  ctx.out(
+    `Disk:       ${mbOf(disk.home)} of its own, ${mbOf(disk.conversations)} of its agents' conversations${disk.versions === undefined ? "" : `, ${mbOf(disk.versions)} of installed versions`}`,
   );
   // Programs the operator, or an agent, detached on purpose: the node leaves them, and says so.
   const left = await leftRunning(ctx.paths.sessions);

@@ -30,6 +30,11 @@ export class Conversations {
     return parsed.data;
   }
 
+  /** Every id kept, with the config dir it was made under. */
+  all(): Promise<Record<string, string>> {
+    return this.read();
+  }
+
   /** The config dir `id` was made under; undefined when the node never reported it. */
   async configDirOf(id: string): Promise<string | undefined> {
     const all = await this.read();

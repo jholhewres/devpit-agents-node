@@ -1240,6 +1240,46 @@ describe.if(hasTmux)("looking after sessions", () => {
     await again.detach();
   }, 30_000);
 
+  test("a folder an ended session left is cleared later; one that runs, or left a program, keeps its own", async () => {
+    await open();
+    const dirOf = (id: string) => join(root, "node", "sessions", id);
+    for (const id of ["old", "ran"]) {
+      await mkdir(join(dirOf(id), "tmp", "cli", "cache"), { recursive: true });
+      await Bun.write(join(dirOf(id), "tmp", "cli", "cache", "file"), "x");
+      await chmod(join(dirOf(id), "tmp", "cli", "cache"), 0o555);
+    }
+    // Kept on purpose: what is left of a session no longer allowed still runs.
+    await mkdir(dirOf("marked"));
+    const stays = Bun.spawn(["sleep", "60"], {
+      env: { ...process.env, DEVPIT_SESSION_DIR: dirOf("ran") },
+    });
+    started.push(stays.pid);
+    const silent = spyOn(tmux, "panes").mockResolvedValue(undefined);
+    expect(await sessions.clearEnded()).toBe(0);
+    silent.mockRestore();
+    // Nor does one that stops meanwhile go on.
+    expect(await sessions.clearEnded(() => true)).toBe(0);
+    expect(existsSync(dirOf("old"))).toBe(true);
+    expect(await sessions.clearEnded()).toBe(linux ? 1 : 2);
+    expect(existsSync(dirOf("old"))).toBe(false);
+    expect(existsSync(dirOf("ran"))).toBe(linux);
+    expect(existsSync(dirOf("marked"))).toBe(true);
+    if (linux) await chmod(join(dirOf("ran"), "tmp", "cli", "cache"), 0o700);
+    expect(existsSync(join(dirOf("s1"), "meta.json"))).toBe(true);
+    expect(lastState()).toBe("idle");
+    // Its own temporary files go as it ends, also those made read-only.
+    const cache = join(dirOf("s1"), "tmp", "cli", "cache");
+    await mkdir(cache, { recursive: true });
+    await Bun.write(join(cache, "file"), "x");
+    await chmod(cache, 0o555);
+    expect(sessions.holds("tech1")).toBe(true);
+    expect(sessions.holds("tech2")).toBe(false);
+    stop();
+    await allEnded();
+    await eventually(async () => !existsSync(dirOf("s1")));
+    expect(sessions.holds("tech1")).toBe(false);
+  }, 30_000);
+
   test("abuse case: a revoked session tmux lost still ends whole when a node starts", async () => {
     if (!linux) return;
     env.FAKE_CHILDREN = "daemon";
