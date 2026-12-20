@@ -274,7 +274,8 @@ be judged by its words. So a session may be opened as one that only reads
 **Read-only sessions.** Its edits are refused, and Claude Code runs its commands in a
 shell that first closes itself in, with Landlock and a system call filter:
 - it reads the session's folder and those open to it, but no file of a secret's name,
-  nor a link to one, nor git settings that hold a login;
+  nor what a link of such a name leads to, nor git settings that hold a login; its other
+  tools are held to the same;
 - it writes in a temporary folder of the session's alone, and makes no link there;
 - it reaches no network, local socket or other process, and gets none of the node's
   variables;
@@ -300,7 +301,7 @@ files and folders of an opened folder are read, as in the session's own.
 **Lookups in other MCP servers.** The operator may list, on the node, tools that run unasked,
 by their whole names. The list is empty until then, and neither the cloud nor a session
 changes it. A tool whose name says that it changes something is never taken, nor one of a
-server that the folder or the cloud named. The risk: the node goes by the name and the
+server that the folder, its plugins or its agents, or the cloud, may have brought. The risk: the node goes by the name and the
 operator's word, and what is asked of such a server leaves the computer.
 
 **Calls made at once.** Claude Code reports them all before the first prompt, so "only the
@@ -311,4 +312,10 @@ or rule approves it.
 
 **Temporary files.** Each session has its own folder for them, read unasked by it alone.
 
-Not closed: a command may use the processor and memory, and fill its temporary folder.
+Not closed:
+- A command may use the processor and memory, and fill its temporary folder.
+- It sees that a path is there, its size and its times, wherever it is.
+- It reads what the repository's history holds. A file of a secret's name asked for by that
+  name is refused, but one that was committed shows in a log of every change.
+- A file is judged by its name as the command starts: one made later in an open folder is
+  read, and so is what the system's own folders, `/usr` and `/opt`, let this user read.
