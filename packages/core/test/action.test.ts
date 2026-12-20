@@ -646,6 +646,23 @@ describe("which request a dialog is", () => {
     }
   });
 
+  test("abuse case: a cut dialog read again is not told with a call that came while it showed", () => {
+    const lines = ["cd src", "ls", "echo a"];
+    const cut = tall(...lines.map((line) => `│ ${line}`));
+    const requests = new PermissionRequests();
+    const own = bash(["pwd", ...lines].join("\n"));
+    requests.add(own, 10);
+    const taken = requests.take(cut, folder);
+    expect(taken?.request).toEqual(own);
+    const open = { ...taken, parsed: cut, seen: requests.last } as Parameters<
+      typeof requests.same
+    >[1];
+    requests.add(bash(["git push --force", ...lines].join("\n")), 20);
+    expect(requests.same(cut, open)).toBe(false);
+    requests.closeBefore(15);
+    expect(requests.take(cut, folder)).toBeUndefined();
+  });
+
   test("abuse case: the cut dialog of a call made at once with another is not taken for that one's", () => {
     const requests = new PermissionRequests();
     const lines = ["ls src", "echo a", "echo b", "echo c"];

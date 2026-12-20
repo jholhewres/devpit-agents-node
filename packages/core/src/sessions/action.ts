@@ -577,6 +577,8 @@ export class PermissionRequests {
     // One of them was that dialog's, and nobody can say which.
     if (!this.told) this.beside.clear();
     this.told = false;
+    // With a report since, what took its place may be the same dialog: its own call waits still.
+    if (this.shown !== undefined && this.last > this.shownAt) this.used.delete(this.shown);
     this.shown = undefined;
     this.after = Math.max(this.after, at);
   }
