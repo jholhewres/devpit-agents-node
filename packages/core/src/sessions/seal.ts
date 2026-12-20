@@ -51,7 +51,8 @@ export const RIGHTS = {
   /** A folder of its own, to do anything in. */
   own: IN_OWN_FOLDER,
 } as const;
-export type Opening = { path: string; rights: bigint };
+/** `real`: a path with no link in it, and opened as nothing when one was put there since. */
+export type Opening = { path: string; rights: bigint; real?: boolean };
 
 /**
  * System calls refused, by their numbers on each processor: those that reach
@@ -118,6 +119,9 @@ const CONTROLS = [
   0x802c542a,
 ];
 
+const OPENAT2 = 437;
+/** `RESOLVE_NO_SYMLINKS` */
+const NO_LINKS = 4n;
 /** Its flags are in memory, where a filter cannot look: programs then use the older one. */
 const CLONE3 = 435;
 /** Every `CLONE_NEW*` of the older one: a namespace of its own. */
@@ -258,9 +262,12 @@ export function seal(open: Iterable<Opening>): void {
   const rules = call(c, CREATE_RULESET, at(handled), handled.byteLength, 0);
   if (rules < 0) throw new Error("the kernel refused the rules");
   const rule = Buffer.alloc(12);
-  for (const { path, rights } of open) {
+  const how = new BigUint64Array([BigInt(O_PATH | O_CLOEXEC), 0n, NO_LINKS]);
+  for (const { path, rights, real } of open) {
     const name = text(path);
-    const fd = c.open(ptr(name), O_PATH | O_CLOEXEC, 0);
+    const fd = real
+      ? call(c, OPENAT2, 0, at(name), at(how), how.byteLength)
+      : c.open(ptr(name), O_PATH | O_CLOEXEC, 0);
     // Gone meanwhile: it stays closed.
     if (fd < 0) continue;
     rule.writeBigUInt64LE(rights, 0);

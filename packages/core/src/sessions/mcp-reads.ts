@@ -86,13 +86,17 @@ const textIn = (path: string): string | undefined => {
   }
 };
 
-/** What the files that define agents below `.claude/agents` say. */
-function agentsIn(dir: string): string[] {
+/** More files that define agents than are looked into. */
+const MAX_AGENTS = 500;
+
+/** What the files that define agents below `.claude/agents` say; nothing when they are too many to tell. */
+function agentsIn(dir: string): string[] | undefined {
   try {
-    return readdirSync(join(dir, "agents"), { recursive: true, encoding: "utf8" })
-      .filter((name) => /\.md$/i.test(name))
-      .slice(0, 500)
-      .flatMap((name) => textIn(join(dir, "agents", name)) ?? []);
+    const files = readdirSync(join(dir, "agents"), { recursive: true, encoding: "utf8" }).filter(
+      (name) => /\.md$/i.test(name),
+    );
+    if (files.length > MAX_AGENTS) return undefined;
+    return files.flatMap((name) => textIn(join(dir, "agents", name)) ?? []);
   } catch {
     return [];
   }
@@ -120,7 +124,7 @@ export function serversOf(folder: string): string[] {
       .flatMap((file) => named(join(own, file), "enabledPlugins"))
       .map((one) => (one === ANY_SERVER ? one : `plugin_${one.split("@")[0]}`));
     // YAML may spell the word in escapes.
-    const agents = agentsIn(own).some((text) => /mcpServers|\\[xuU]/.test(text));
+    const agents = agentsIn(own)?.some((text) => /mcpServers|\\[xuU]/.test(text)) ?? true;
     return [...servers, ...plugins, ...(agents ? [ANY_SERVER] : [])];
   });
 }
@@ -140,5 +144,9 @@ export const makesCopy = (
   configDir = join(homedir(), ".claude"),
 ): boolean =>
   [...[...upFrom(folder)].map((at) => join(at, ".claude")), configDir]
-    .flatMap(agentsIn)
-    .some((text) => text.includes(agent) && /^\s*["']?isolation["']?\s*:/m.test(text));
+    .map(agentsIn)
+    .some(
+      (texts) =>
+        !texts ||
+        texts.some((text) => text.includes(agent) && /isolation["']?\s*:|\\[xuU]/.test(text)),
+    );

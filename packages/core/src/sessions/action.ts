@@ -552,6 +552,10 @@ export class PermissionRequests {
   private readonly beside = new Set<number>();
   /** The dialog on screen was told with its call. */
   private told = false;
+  /** The report the dialog on screen was told with, by its number. */
+  private shown: number | undefined;
+  /** The last report when it was. */
+  private shownAt = 0;
   /** The last report so far, by its number. */
   last = 0;
 
@@ -573,6 +577,7 @@ export class PermissionRequests {
     // One of them was that dialog's, and nobody can say which.
     if (!this.told) this.beside.clear();
     this.told = false;
+    this.shown = undefined;
     this.after = Math.max(this.after, at);
   }
 
@@ -670,18 +675,27 @@ export class PermissionRequests {
     const newest = this.reports.at(-1);
     const due = newest?.request && newest.seq > this.taken && newest.at > this.after;
     const shown = due ? renders(ask, newest.request as ToolRequest) : undefined;
-    const others = this.reports.filter((r) => r.at > this.after && r !== newest);
+    const open = this.open();
+    const others = this.reports.filter(
+      (r) => r !== newest && (r.at > this.after || open.includes(r)),
+    );
     const told =
       shown === "exact"
         ? !others.some((r) => this.rivals(ask, r, newest?.request))
         : !others.length;
     const report = shown && told ? newest : (this.batch(ask) ?? this.waiting(ask));
     this.unclear = shown !== undefined && !report;
-    if (!report?.request) return undefined;
+    if (!report?.request) {
+      // Told with one before, and it may be another's: nobody can say whose it was.
+      this.told = false;
+      return undefined;
+    }
     const batched = report !== newest;
     if (!batched) this.taken = report.seq;
     this.used.add(report.seq);
     this.told = true;
+    this.shown = report.seq;
+    this.shownAt = this.last;
     const { request } = report;
     const reading = classifyRequest(request, folder, mask);
     const partly = !batched && shown === "partly";
@@ -708,15 +722,27 @@ export class PermissionRequests {
     );
   }
 
+  /** The same, with the one the dialog on screen was told with: it is not answered yet. */
+  private open(): Report[] {
+    const pending = this.pending();
+    return this.reports.filter((r) => r.seq === this.shown || pending.includes(r));
+  }
+
   /**
    * Of several calls made at once, the one a dialog shows whole, when it could be
    * about no other that waits. None while one of them was not read, or may draw a
    * dialog's own lines: what shows would not be all there is of it.
    */
   private waiting(ask: ParsedAsk): Report | undefined {
-    const pending = this.pending();
+    const pending = this.open();
     if (this.lost || pending.some(({ request }) => !request || draws(request))) return undefined;
-    const one = pending.findLast(({ request }) => request && renders(ask, request) === "exact");
+    // The one it was told with is told again only when another came since.
+    const one = pending.findLast(
+      ({ request, seq }) =>
+        (seq !== this.shown || this.last > this.shownAt) &&
+        request &&
+        renders(ask, request) === "exact",
+    );
     return one && !pending.some((r) => r !== one && this.rivals(ask, r, one.request))
       ? one
       : undefined;

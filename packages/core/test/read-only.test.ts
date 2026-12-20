@@ -121,6 +121,8 @@ describe("a session that only reads", () => {
     await writeFile(config, "url = https://u:t@example.com/x");
     for (const input of [{ pattern: "." }, { pattern: ".", path: folder }])
       expect(of("Grep", input)).toMatchObject({ decision: "deny", rule: "secret" });
+    await symlink(".", join(folder, "self"));
+    expect(of("Grep", { pattern: ".", path: "self" })?.decision).toBe("deny");
     expect(of("Read", { file_path: config })?.decision).toBe("deny");
     await writeFile(config, "url = https://example.com/x");
     expect(of("Read", { file_path: config })).toBeUndefined();
@@ -128,9 +130,14 @@ describe("a session that only reads", () => {
       "git show HEAD:.env",
       "cd x; git show 'HEAD~1:conf/.env'",
       "git log -p -- .env",
+      `git show HEAD:".env"`,
     ])
       expect(of("Bash", { command }, { sealed })).toMatchObject({ decision: "deny" });
-    for (const command of ["git log -p -- src", "git show HEAD:src/a.ts", "ls | grep -v .env"])
+    for (const command of [
+      "git log -p -- src",
+      "git show HEAD:src/a.ts",
+      "cat .git/HEAD; echo a:password",
+    ])
       expect(of("Bash", { command }, { sealed })?.decision).toBe("allow");
   });
 
@@ -141,6 +148,11 @@ describe("a session that only reads", () => {
     await writeFile(join(agents, "b.md"), "---\nname: reader\n---\n");
     expect(of("Agent", { subagent_type: "copier" })?.decision).toBe("deny");
     expect(of("Agent", { subagent_type: "reader" })?.decision).not.toBe("deny");
+    await writeFile(join(agents, "a.md"), "---\n{name: copier, isolation: worktree}\n---\n");
+    expect(of("Agent", { subagent_type: "copier" })?.decision).toBe("deny");
+    for (let i = 0; i < 501; i++) await writeFile(join(agents, `n${i}.md`), "");
+    expect(of("Agent", { subagent_type: "reader" })?.decision).toBe("deny");
+    expect(serversOf(folder)).toContain("*");
     await rm(agents, { recursive: true });
   });
 

@@ -797,18 +797,25 @@ function heldToReads(said: GuardDecision): GuardDecision {
   return said;
 }
 
-/** Whether git is asked for a file of a secret's name as some commit has it: `HEAD:.env`, or past `--`. */
+/**
+ * Whether git is plainly asked for a file of a secret's name as some commit has it:
+ * `HEAD:.env`, or past `--`. Only a help: what a commit holds is there to be read.
+ */
 const gitShowsSecret = (command: string) =>
-  /\bgit\b/.test(command) &&
-  [...command.matchAll(/:([^\s'"`;|&<>()]+)|\s--\s([^;|&<>()\n]+)/g)].some(([, of, past]) =>
-    (of ?? past ?? "").split(/[\s'"]+/).some((name) => secretGlob(name)),
-  );
+  command.split(/[;|&\n]/).some((part) => {
+    const asked = /(?:^|[\s(])git\s(.*)/.exec(part)?.[1]?.replace(/['"]/g, "") ?? "";
+    const [before = "", ...past] = asked.split(/\s--(?=\s)/);
+    return [
+      ...before.split(/[\s()]+/).flatMap((word) => word.split(":").slice(1)),
+      ...past.join(" ").split(/[\s()]+/),
+    ].some((name) => secretGlob(name));
+  });
 
 /** Whether a read shows what the shell passes over: a login in git's settings, or a search of a whole folder. */
 const showsMore = (tool: string, path: string) =>
   holdsLogin(path) ||
   holdsLogin(tryCanonical(path) ?? path) ||
-  (tool === "Grep" && kindOf(path) === "folder");
+  (tool === "Grep" && kindOf(tryCanonical(path) ?? path) === "folder");
 
 /** Whether a subagent would work in a copy of the repository. */
 const copies = ({ toolInput, folder }: GuardInput) =>

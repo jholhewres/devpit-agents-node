@@ -602,6 +602,31 @@ describe("which request a dialog is", () => {
     expect(requests.whyNot(shown)).toBe("no_report");
   });
 
+  test("abuse case: a call reported while a dialog made at once with others shows is not told with it", () => {
+    const merge = (number: number) => tool("mcp__x__merge", { repo: "a", number });
+    const requests = new PermissionRequests();
+    const lines = ["ls src", "echo a"];
+    const second = bash(lines.join("\n"));
+    requests.add(ls, 10);
+    requests.add(second, 11);
+    requests.add(merge(1), 12);
+    expect(requests.take(shown, folder)?.request).toEqual(ls);
+    requests.closeBefore(20);
+    const parsed = dialog(bashDialog(...lines));
+    expect(requests.take(parsed, folder)?.request).toEqual(second);
+    // Another agent's, whose end looks the same: the cut drawing may be of either.
+    requests.add(bash(["git push --force", ...lines].join("\n")), 30);
+    expect(requests.take({ ...parsed, cut: true }, folder)).toBeUndefined();
+    // Whole, it is still the one it was told with.
+    const again = new PermissionRequests();
+    for (const [i, one] of [ls, second, bash("pwd")].entries()) again.add(one, 10 + i);
+    again.take(shown, folder);
+    again.closeBefore(20);
+    again.take(parsed, folder);
+    again.add(bash("git push --force"), 30);
+    expect(again.take(parsed, folder)?.request).toEqual(second);
+  });
+
   test("abuse case: the cut dialog of a call made at once with another is not taken for that one's", () => {
     const requests = new PermissionRequests();
     const lines = ["ls src", "echo a", "echo b", "echo c"];
