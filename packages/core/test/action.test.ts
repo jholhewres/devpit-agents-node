@@ -627,6 +627,25 @@ describe("which request a dialog is", () => {
     expect(again.take(parsed, folder)?.request).toEqual(second);
   });
 
+  test("abuse case: a dialog that shows partly is not told with a later call while an earlier one may wait", () => {
+    const merge = (number: number) => tool("mcp__x__merge", { repo: "a", number });
+    const of = (number: number) =>
+      dialog(mcpDialog("x — Merge Tool:", 'repo: "a"', `number: ${number}`));
+    expect(renders(of(1), merge(1))).toBeDefined();
+    // Two at once, or the second while the first one's dialog shows: the third comes after that closed.
+    for (const late of [false, true]) {
+      const requests = new PermissionRequests();
+      requests.add(merge(1), 10);
+      if (!late) requests.add(merge(2), 11);
+      requests.take(of(1), folder);
+      if (late) requests.add(merge(2), 12);
+      requests.closeBefore(20);
+      requests.add(merge(3), 30);
+      const told = requests.take(of(2), folder)?.request;
+      expect([undefined, 2]).toContain(told?.shown?.input?.number as never);
+    }
+  });
+
   test("abuse case: the cut dialog of a call made at once with another is not taken for that one's", () => {
     const requests = new PermissionRequests();
     const lines = ["ls src", "echo a", "echo b", "echo c"];
@@ -697,8 +716,12 @@ describe("which request a dialog is", () => {
     requests.add(bash("cat src/a.ts\nsrc/b.ts"), 10);
     requests.add(read, 11);
     expect(requests.take(broken, folder)).toBeUndefined();
-    // Both dialogs are gone, and it is asked again by itself.
+    // The other may wait still, though a dialog closed.
     requests.closeBefore(20);
+    requests.add(read, 25);
+    expect(requests.take(broken, folder)).toBeUndefined();
+    // That turn is over, and it is asked again by itself.
+    requests.clear(26);
     requests.add(read, 30);
     expect(classifyRequest(read, folder).approvable).toBe(true);
     expect(requests.take(broken, folder)?.reading).toEqual({

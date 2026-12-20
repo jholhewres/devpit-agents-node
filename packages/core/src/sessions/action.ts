@@ -676,8 +676,11 @@ export class PermissionRequests {
     const due = newest?.request && newest.seq > this.taken && newest.at > this.after;
     const shown = due ? renders(ask, newest.request as ToolRequest) : undefined;
     const open = this.open();
+    // One that no dialog was told with may wait still, whatever closed since.
     const others = this.reports.filter(
-      (r) => r !== newest && (r.at > this.after || open.includes(r)),
+      (r) =>
+        r !== newest &&
+        (r.at > this.after || open.includes(r) || (!this.used.has(r.seq) && couldBe(ask, r))),
     );
     const told =
       shown === "exact"
