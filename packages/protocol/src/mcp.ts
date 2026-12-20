@@ -513,6 +513,19 @@ export const TOOLS = {
           .describe(
             "true keeps the session open once its work is done or it sits idle, for a follow-up you expect; close it with session_stop. Default false.",
           ),
+        readOnly: z
+          .literal(true)
+          .optional()
+          .describe(
+            "The session only reads: no edit, and its commands can write nowhere and reach no network. Set it for research, review and checks: they go without a question per command.",
+          ),
+        readFolders: z
+          .array(absolutePath)
+          .max(20)
+          .optional()
+          .describe(
+            "With readOnly: the other folders the task reads, all of them. The operator is asked once about those not open already.",
+          ),
       })
       .refine((a) => (a.purpose === "learn" ? a.projectId !== undefined : a.brief !== undefined), {
         message: "a task needs a brief; learn names its project",
@@ -589,6 +602,14 @@ export const TOOLS = {
     categories: ["session"],
     local: true,
     data: true,
+  }),
+  read_folders: tool({
+    description:
+      "Only in a read-only session: ask the operator to let it read other folders of this computer, all of them in one call. They answer once, for this session. Give real, absolute paths.",
+    args: z.object({ folders: z.array(absolutePath).min(1).max(20) }),
+    categories: ["session"],
+    local: true,
+    data: false,
   }),
   report: tool({
     description: "Close this session's part (done, blocked or question) with a summary.",

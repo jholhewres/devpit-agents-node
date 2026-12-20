@@ -608,6 +608,20 @@ export const sessionStart = message("session.start", {
    * close it for sitting idle, whatever `limits` says. False when absent.
    */
   keepOpen: z.boolean().optional(),
+  /**
+   * Since 1.2, to a node that announces `session.read_only`: the session only
+   * reads. Its edits are refused, and its commands run closed in by the system,
+   * so they go unasked. It only takes access away: the level, the folders and the
+   * ceiling hold as ever. Where the computer cannot close them in, the session
+   * opens asking about each command; `session.state` says which it is.
+   */
+  readOnly: z.literal(true).optional(),
+  /**
+   * Since 1.2, with `readOnly`: the folders the task reads besides its own. Those
+   * the computer does not read unasked are asked about together, once, as the
+   * session's call of `read_folders`; a yes holds for this session alone.
+   */
+  readFolders: z.array(absolutePath).max(20).optional(),
   /** Since 1.2: `agent` when absent. */
   priority: workPriority.optional(),
   /** Since 1.2, to a node that announces `memory.cloud`: what the session starts with. */
@@ -725,6 +739,20 @@ export const sessionAsk = z.object({
    * prompt taller than the screen. Absent when all was sent, or sent in part.
    */
   withheld: z.enum(["secret", "too_long"]).optional(),
+  /**
+   * Since 1.2, with no `request`: what the terminal shows of the prompt, when the
+   * node could not tell which call it is about. A text that may hold a secret is
+   * not sent. Data, which the session may have drawn: never what an answer rests on.
+   */
+  shown: text(4000).optional(),
+  /**
+   * Since 1.2, with no `request`: why, as a code. Known today: `no_report` (the CLI
+   * did not say which call), `unreadable` (what it said could not be read),
+   * `other_call` (the prompt shows none of those it said), `several` (it fits more
+   * than one), `secret` and `too_long`. More may come. No agent or rule approves
+   * such a prompt.
+   */
+  unread: name(40).optional(),
 });
 
 /**
@@ -789,6 +817,12 @@ export const sessionState = message("session.state", {
   error: errorInfo.optional(),
   /** Since 1.2: the level the session runs at, which the operator may change while it runs. */
   permission: permissionLevel.optional(),
+  /**
+   * Since 1.2, for one started with `readOnly`: whether the system closes its
+   * commands in (`enforced`), or each is asked about (`unavailable`). Absent until
+   * the node knows; the last one told holds.
+   */
+  readOnly: z.enum(["enforced", "unavailable"]).optional(),
   /** Since 1.2: the one of `cliProfiles` it runs with. */
   cliProfile: cliProfileName.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */

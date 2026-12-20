@@ -78,7 +78,7 @@ A session's context gets the project and company memory of its folder.
 | `nodes_list` | Nodes this agent may use. |
 | `projects_list` | Projects and companies, with their folders. |
 | `folders_list` | Folders the node opens sessions in, cut down to the caller's scope; in automatic, the home, whose common folders open. (local) |
-| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. `keepOpen: true` asks that it stay open once its work is done or it sits idle; the cloud decides, and passes it on. |
+| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. `keepOpen: true` asks that it stay open once its work is done or it sits idle; the cloud decides, and passes it on. `readOnly: true` opens it as one that only reads, and `readFolders` names the other folders it reads (`docs/protocol.md`, Read-only sessions). |
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
@@ -130,6 +130,7 @@ what it read cannot become a memory, a message or an order.
 | Tool | What it does |
 |---|---|
 | `brief` | The task, its context and how to report. (local) |
+| `read_folders` | Since 1.2, only in a read-only session: ask the operator to let it read other folders, all in one call. A yes holds for this session. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
 | `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). The answer is typed at the session's next idle prompt. |
 | `progress` | Since 1.2: a milestone for the owning agent (did X, now Y); it rides with the agent's next wake and wakes no one. |

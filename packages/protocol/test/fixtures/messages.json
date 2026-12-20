@@ -151,7 +151,11 @@
         }
       ],
       "priority": "agent",
-      "keepOpen": true
+      "keepOpen": true,
+      "readOnly": true,
+      "readFolders": [
+        "/home/op/work/site"
+      ]
     },
     "session.stop": {
       "v": 1,
