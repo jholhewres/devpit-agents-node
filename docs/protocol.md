@@ -308,7 +308,8 @@ session runs at `ask`.
   the operator's own yes is taken. It holds for that session, and is asked again
   when the session is opened again.
 - No yes opens a folder outside the agent's scope, one the computer never opens, or
-  a file whose name says that it holds a secret.
+  a file whose name says that it holds a secret. What else is in an opened folder is
+  read, its hidden files and folders included.
 
 A prompt whose call the node could not tell has no `ask.request`. It has
 `ask.unread`, why, as a code, and `ask.shown`, what the terminal shows of it, unless

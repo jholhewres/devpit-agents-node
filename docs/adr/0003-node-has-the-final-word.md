@@ -265,3 +265,50 @@ Measured on 2.1.353, opened with `--setting-sources user --strict-mcp-config` an
 answered yes: the person's own hook ran; the project's hook, its MCP server and its
 git program did not. Whether its `CLAUDE.md` is read was not settled: it is text, and
 the session's line says only that it may not be.
+
+## Amendment (2026-12-20): fewer prompts, with no more access
+A task that only reads asked about nearly every command, as a loop or a variable cannot
+be judged by its words. So a session may be opened as one that only reads
+(`session.start.readOnly`), and there the system holds each command, not a reading of it.
+
+**Read-only sessions.** Its edits are refused, and Claude Code runs its commands in a
+shell that first closes itself in, with Landlock and a system call filter:
+- it reads the session's folder and those open to it, but no file of a secret's name,
+  nor a link to one, nor git settings that hold a login;
+- it writes in a temporary folder of the session's alone, and makes no link there;
+- it reaches no network, local socket or other process, and gets none of the node's
+  variables;
+- it runs the system's programs only: those in the person's home are closed too.
+
+It only takes access away. The cloud may ask for it; folders, scope, level and ceiling hold
+as ever, and the session runs at `ask` at most, whatever mode its CLI is switched to. What
+is not a command of its shell (another MCP server, the web, a tool the node does not know)
+still asks.
+
+**Never unasked without it.** It takes Linux 6.12 or later, WSL 2 included, on x64 or arm64.
+The node opens the shell once as the session opens, and only where that try was held in does
+the session say `enforced`. Elsewhere, and for the people of a team, it says `unavailable`
+and asks about each command. Each command also checks that it is in that shell, and goes
+there or nowhere.
+
+**Other folders.** The session asks for those it needs together, in one prompt that names
+them. Only the operator answers it, and a yes opens them to that session, until it ends. The
+node opens none outside the scope, none this computer never opens, and none without Claude
+Code's own report of that prompt. Files of a secret's name stay closed in them. Other hidden
+files and folders of an opened folder are read, as in the session's own.
+
+**Lookups in other MCP servers.** The operator may list, on the node, tools that run unasked,
+by their whole names. The list is empty until then, and neither the cloud nor a session
+changes it. A tool whose name says that it changes something is never taken, nor one of a
+server that the folder or the cloud named. The risk: the node goes by the name and the
+operator's word, and what is asked of such a server leaves the computer.
+
+**Calls made at once.** Claude Code reports them all before the first prompt, so "only the
+newest report counts" left their prompts with no call to show. A prompt is now told with
+the one waiting report it shows whole, when it could be no other's; the operator alone
+answers it. With no such report it is sent with what its screen shows and why, and no agent
+or rule approves it.
+
+**Temporary files.** Each session has its own folder for them, read unasked by it alone.
+
+Not closed: a command may use the processor and memory, and fill its temporary folder.
