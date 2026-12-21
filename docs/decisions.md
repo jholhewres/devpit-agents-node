@@ -2210,3 +2210,16 @@ ADRs in `docs/adr/`. Newest last.
     checks there; the computer the agent works on checks them each time it starts a turn
     or a session. A scope folder that is a link, or is reached through one, holds nothing; one that is not there yet
     keeps working as before, so agents made earlier are not cut off.
+- **Files and pictures in the chat (cards #144, #145), and memory places (#146).**
+  - The cloud asks for a file only by the agent that named it, never by a path of its
+    own choosing: the node keeps the absolute paths each agent wrote or gave a tool in
+    its turns on this computer, in memory, the newest 256 of the latest 64 agents. A
+    file named only in a tmux session is not among them yet.
+  - A named file is still refused when its name says it holds a secret, when it is
+    reached through a link, or out of the allow-list or the agent's scope; only text
+    and pictures are read, and no folder is listed.
+  - A turn's pictures wait in memory a minute at most, and one whose bytes are not the
+    picture it says is never kept: the turn ends with `image_missing`.
+  - `nodeId`, `cliProfile`, and now `projectId` and `companyId` of `memory_save` are
+    offered only to a cloud that announces it takes them: one before drops arguments
+    it does not know without a word.

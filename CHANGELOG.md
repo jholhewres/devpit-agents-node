@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.24
+
+- The chat can show a file an agent named in its turn, text or a picture, once devpit
+  Agents asks for it. Only a file that agent named, inside its folders, and never one
+  whose name says it holds a secret.
+- A message to an agent can carry pictures.
+- An agent can save a memory to one of its projects or to their company, once devpit
+  Agents takes it.
+- A turn that was put aside and started again is no longer ended by the end of the
+  start before it.
+
 ## 0.3.23
 
 - An agent on a Claude Code profile kept in the CLI's default folder now has the MCP
