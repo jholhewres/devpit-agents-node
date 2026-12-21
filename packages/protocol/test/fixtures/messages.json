@@ -434,6 +434,11 @@
       "imageId": "img1",
       "mediaType": "image/png",
       "data": "iVBORw0KGgo="
+    },
+    "folders.query": {
+      "v": 1,
+      "type": "folders.query",
+      "queryId": "q3"
     }
   },
   "nodeToCloud": {
@@ -787,6 +792,21 @@
       "mediaType": "text/markdown",
       "bytes": 12,
       "text": "# App\n\nHello"
+    },
+    "folders.found": {
+      "v": 1,
+      "type": "folders.found",
+      "queryId": "q3",
+      "folders": [
+        {
+          "path": "/home/op/work/app",
+          "sources": ["claude", "codex"],
+          "usedAt": "2026-12-20T14:03:00.000Z",
+          "allowed": true
+        }
+      ],
+      "outside": 2,
+      "partial": false
     }
   }
 }

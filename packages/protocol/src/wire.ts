@@ -3,6 +3,7 @@ import { approvalAnswer, approvalGrantMessage, approvalRequest } from "./approva
 import { fileQuery, fileState, turnImage } from "./chat-files.ts";
 import { agentsKept, agentsRemoved } from "./cleanup.ts";
 import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
+import { foldersFound, foldersQuery } from "./folders.ts";
 import { hello, ping, pong, refused, welcome } from "./handshake.ts";
 import {
   errorMessage,
@@ -78,6 +79,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   agentsRemoved,
   fileQuery,
   turnImage,
+  foldersQuery,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -107,6 +109,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   specialistDone,
   agentsKept,
   fileState,
+  foldersFound,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

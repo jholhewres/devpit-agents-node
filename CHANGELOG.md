@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- devpit Agents can suggest projects from the folders you already use in Claude Code and
+  Codex, once it takes them. Of each session the node reads only its folder and its date.
+- The web gets the folders your agents may open, and only how many others there are.
+  `devpit-node folders suggest` lists them all on this computer, and
+  `devpit-node folders suggest allow` lets the web show the others too. It is off by
+  default, only this computer turns it on, and it opens no folder.
+
 ## 0.3.25
 
 - A message to an agent can carry pictures.

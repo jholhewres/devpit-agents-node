@@ -517,6 +517,20 @@ devpit-node mcp cli-servers allow
 A launch that needs one of these fails with a message naming the command to
 run.
 
+### Folders the web suggests
+
+The web suggests projects from the folders you already use in Claude Code and
+Codex. The node takes from each of their sessions the folder it was opened in and
+its date, and nothing else. The web gets the ones agents may open. Of the others
+it is told only how many there are, until you say here that it may show them:
+
+```
+devpit-node folders suggest         # lists them all, here only
+devpit-node folders suggest allow   # deny goes back to the number, at once
+```
+
+Showing a folder does not open it: for that there is `devpit-node folders add`.
+
 ### Typing into a session from the web
 
 The web can always watch a session's terminal. Typing into it carries raw

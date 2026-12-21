@@ -315,6 +315,7 @@ const TEXTS = {
     },
     options: {
       "folders.automatic": ["Open my folders by itself", "Agents open sessions in any common folder of yours, with nothing to add. Never in hidden folders, the system's or the node's own. At the default level a session reads and edits its own folder without asking; outside it, it waits for you. Turn it off to choose the folders."],
+      "folders.suggest-outside": ["Show my other folders on the web", "devpit Agents suggests projects from the folders you use in Claude Code and Codex. When on, it is also told the paths of those your agents may not open. When off, only how many they are. This opens no folder."],
       folders: ["Only these folders", "Agents open sessions only inside these folders.", "/home/you/project", "No folder yet. Agents cannot open a session until you add one."],
       foldersToo: ["Other folders", "Folders that do not open by themselves, such as one outside your home.", "/srv/project", "None"],
       "permissions.default": ["Usual level", "How a session works when nobody chose a level for it."],
@@ -341,7 +342,7 @@ const TEXTS = {
     staysTitle: "Never leaves this computer",
     stays: ["Your Claude Code login and this computer's key", "The values of your secrets", "Your project files, except the parts your agents read, write or quote as they work", "Claude Code's full transcripts"],
     goesTitle: "Goes to devpit Agents",
-    goes: ["Your conversations, agents, tasks and projects, and your agents' memory", "What your agents do: what they say, the tools they use, and the text of files and commands those return", "Each session's folder, state, messages and last lines on screen", "Your connected services and their keys, NanoBots and approvals", "The live terminal, only while you watch it"],
+    goes: ["Your conversations, agents, tasks and projects, and your agents' memory", "What your agents do: what they say, the tools they use, and the text of files and commands those return", "Each session's folder, state, messages and last lines on screen", "Your connected services and their keys, NanoBots and approvals", "The folders you use in Claude Code and Codex, to suggest projects: those your agents may open, and only how many others unless you allow their paths", "The live terminal, only while you watch it"],
     lists: { local: "Only on this computer", shown: "Set here and shown on the web", cloud: "Kept in devpit Agents", relayed: "Passes through and is not kept" },
     items: {
       cli_login: "Your Claude Code login. The node never reads it.", node_private_key: "This computer's private key and token",
@@ -353,6 +354,7 @@ const TEXTS = {
       session_state: "Sessions: folder, state, messages, the question they wait on, and the last lines of the screen when they end",
       mcp_profiles: "MCP profiles, with secrets by name only", cli_servers: "The names of your Claude Code's MCP servers, never what they run nor their keys", node_name_limits: "This computer's name and limits", approvals: "Approval requests, who decided them and when, and the signed approvals", nanobots: "NanoBots: what they collect from your connections, their results and their questions", connections: "Connected services such as Gmail and GitHub, their keys, which agents may use them, and which tool each call used, never its content", node_token_hash: "A hash of this computer's token, its public key and the address it connected from",
       live_terminal: "The live terminal", repository: "A repository's branch, latest commits and pull requests, when you open its project", session_screen: "A session's screen when someone asks for it, except the last lines kept when it ends",
+      folder_suggestions: "The folders you use in Claude Code and Codex, by the folder and date of each session and nothing else of it: those your agents may open, and how many others. The paths of the others only when you allow it in the settings",
     },
     shut: "This page is closed", shutLead: "To open it again, run this in a terminal:",
     broken: "The settings cannot be read", brokenLead: "The node refuses one of its own files, so this page shows nothing until it is put right.",
@@ -418,6 +420,7 @@ const TEXTS = {
     },
     options: {
       "folders.automatic": ["Abrir minhas pastas sozinho", "Os agentes abrem sessões em qualquer pasta comum sua, sem você adicionar nada. Nunca em pastas ocultas, do sistema ou do próprio nó. No nível padrão, uma sessão lê e edita a própria pasta sem perguntar; fora dela, espera por você. Desligue para escolher as pastas."],
+      "folders.suggest-outside": ["Mostrar minhas outras pastas na web", "O devpit Agents sugere projetos a partir das pastas que você usa no Claude Code e no Codex. Ligado, ele também recebe os caminhos das que os agentes não podem abrir. Desligado, só quantas são. Isto não abre nenhuma pasta."],
       folders: ["Só estas pastas", "Os agentes só abrem sessões dentro destas pastas.", "/home/voce/projeto", "Nenhuma pasta ainda. Os agentes não abrem sessão até você adicionar uma."],
       foldersToo: ["Outras pastas", "Pastas que não abrem sozinhas, como uma fora da sua pasta pessoal.", "/srv/projeto", "Nenhuma"],
       "permissions.default": ["Nível usual", "Como uma sessão trabalha quando ninguém escolheu um nível para ela."],
@@ -444,7 +447,7 @@ const TEXTS = {
     staysTitle: "Nunca sai deste computador",
     stays: ["O seu login do Claude Code e a chave deste computador", "Os valores dos seus segredos", "Os arquivos dos projetos, menos os trechos que os agentes leem, escrevem ou citam ao trabalhar", "As transcrições completas do Claude Code"],
     goesTitle: "Vai para o devpit Agents",
-    goes: ["Suas conversas, agentes, tarefas e projetos, e a memória dos agentes", "O que os agentes fazem: o que dizem, as ferramentas que usam e o texto de arquivos e comandos que elas devolvem", "A pasta, o estado, as mensagens e as últimas linhas da tela de cada sessão", "Seus serviços conectados e as chaves deles, NanoBots e aprovações", "O terminal ao vivo, só enquanto você assiste"],
+    goes: ["Suas conversas, agentes, tarefas e projetos, e a memória dos agentes", "O que os agentes fazem: o que dizem, as ferramentas que usam e o texto de arquivos e comandos que elas devolvem", "A pasta, o estado, as mensagens e as últimas linhas da tela de cada sessão", "Seus serviços conectados e as chaves deles, NanoBots e aprovações", "As pastas que você usa no Claude Code e no Codex, para sugerir projetos: as que os agentes podem abrir, e das outras só quantas são, a não ser que você permita os caminhos", "O terminal ao vivo, só enquanto você assiste"],
     lists: { local: "Só neste computador", shown: "Definido aqui e mostrado na web", cloud: "Guardado no devpit Agents", relayed: "Só passa e não é guardado" },
     items: {
       cli_login: "O seu login do Claude Code. O nó nunca lê.", node_private_key: "A chave privada e o token deste computador",
@@ -456,6 +459,7 @@ const TEXTS = {
       session_state: "Sessões: pasta, estado, mensagens, a pergunta em que estão paradas e as últimas linhas da tela quando terminam",
       mcp_profiles: "Perfis de MCP, com os segredos só pelo nome", cli_servers: "Os nomes dos servidores MCP do seu Claude Code, nunca o que eles executam nem as chaves", node_name_limits: "O nome e os limites deste computador", approvals: "Pedidos de aprovação, quem decidiu e quando, e as aprovações assinadas", nanobots: "NanoBots: o que eles coletam das suas conexões, os resultados e as perguntas", connections: "Serviços conectados, como Gmail e GitHub, as chaves deles, quais agentes podem usá-los e qual ferramenta cada chamada usou, nunca o conteúdo", node_token_hash: "Um hash do token deste computador, a chave pública dele e o endereço de onde foi conectado",
       live_terminal: "O terminal ao vivo", repository: "O branch, os últimos commits e os pull requests de um repositório, quando você abre o projeto dele", session_screen: "A tela de uma sessão quando alguém pede, menos as últimas linhas guardadas quando ela termina",
+      folder_suggestions: "As pastas que você usa no Claude Code e no Codex, pela pasta e pela data de cada sessão e nada mais dela: as que os agentes podem abrir e quantas são as outras. Os caminhos das outras só quando você permite nas configurações",
     },
     shut: "Esta página foi encerrada", shutLead: "Para abrir de novo, rode isto em um terminal:",
     broken: "Não dá para ler as configurações", brokenLead: "O nó recusa um dos próprios arquivos, então esta página não mostra nada até isso ser corrigido.",
@@ -654,7 +658,7 @@ function computerCards(s) {
 }
 
 const LISTS = { folders: "add", "trusted-folders": "add", "project-accounts": "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.reads": "add", "mcp.commands": "remove", secrets: "show" };
-const FLAGS = ["autostart", "folders.automatic", "terminal-input", "auto-update", "mcp.cli-servers"];
+const FLAGS = ["autostart", "folders.automatic", "folders.suggest-outside", "terminal-input", "auto-update", "mcp.cli-servers"];
 const LEVELS = ["read-only", "ask", "default", "auto", "full"];
 /** One setting: its words, its control and why its last change was refused. */
 function option(key, settings) {
@@ -701,7 +705,7 @@ function settingsCards({ settings: kept, autostart }) {
   const group = (title, ...keys) => h("section", {}, h("h2", {}, title), rows(...keys));
   return [
     h("div", { class: "head" }, heading(T.settings), h("p", { class: "lead" }, T.settingsLead)),
-    h("section", { class: "card" }, rows("folders.automatic", "folders")),
+    h("section", { class: "card" }, rows("folders.automatic", "folders", "folders.suggest-outside")),
     h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers", "mcp.reads")),
     h("section", { class: "card" }, rows(...(autostart === undefined ? [] : ["autostart"]), "terminal-input", "auto-update")),
     fold("advanced", T.advanced, T.advancedLead,
