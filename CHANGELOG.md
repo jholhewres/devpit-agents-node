@@ -7,6 +7,9 @@
   up to 50 projects. It can also list archived agents and bring one back as it was.
 - The Assistant can stop an agent from loading your CLI's own MCP servers, or switch some
   servers off for it. Only you switch one on again, in the web.
+- Asked to have an agent load your CLI's own MCP servers, the Assistant proposes it and
+  you confirm on a card in the chat. The computer must allow it too, as before, with
+  `devpit-node mcp cli-servers allow`.
 
 ## 0.3.25
 

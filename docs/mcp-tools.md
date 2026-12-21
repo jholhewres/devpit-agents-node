@@ -79,10 +79,16 @@ A session's context gets the project and company memory of its folder.
   clears `role`, `canDo`, `cannotDo` or `rules`. `null` puts `model`, `effort`, `avatar`,
   `limits.handOut` or `limits.sessions` back to its default, and `group: null` takes the
   agent out of its group.
-- `mcp` only takes servers away. `loadCliServers: false` stops loading the CLI's own in
+- Of itself, `mcp` only takes servers away. `loadCliServers: false` stops loading the CLI's own in
   its conversations. `turnOff` (the account's servers) and `turnOffCli` (the CLI's own)
   add names to those already off; there is no way to switch one on again but the web.
   Any other field in `mcp` is refused.
+- `mcp: {loadCliServers: true}` changes nothing by itself. Sent alone, in a turn that
+  answers the operator's own message, it puts a card in the chat, and only their click
+  there saves it; with any other change it is refused. No tool confirms it. The answer
+  and the card say whether the agent's computer allows it: without
+  `devpit-node mcp cli-servers allow` there, the agent's turns are refused
+  (`mcp_not_allowed`).
 - The whole change is saved, or none of it. The answer names what was saved in `saved`
   and gives the values kept. A node from before a field drops it in silence, so the cloud
   refuses a call that changes nothing, and a field missing from `saved` did not change.
