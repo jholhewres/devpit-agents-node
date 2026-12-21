@@ -21,6 +21,9 @@ export const CONVERSATION_MISSING = "No conversation found";
 /** How the CLI says it has no login to answer with (Claude Code 2.1.353; older ones only in words). */
 const NO_LOGIN = { error: "no_credential", text: "Not logged in" };
 
+/** How the CLI says that it never reached its API. */
+const UNREACHABLE = /^API Error: (?:Can't reach the API server|Unable to connect|Connection error)/;
+
 export type StreamResult = {
   ok: boolean;
   result?: string;
@@ -37,6 +40,8 @@ export type StreamResult = {
   conversationMissing?: boolean;
   /** The CLI had no login to answer with. */
   noLogin?: boolean;
+  /** Its API could not be reached at all: the network, not an answer. */
+  unreachable?: boolean;
 };
 
 type InitEvent = Extract<TurnEvent, { kind: "init" }>;
@@ -297,6 +302,7 @@ export function parseStreamLine(line: string): StreamItem[] {
           : {}),
         ...(missing ? { conversationMissing: true } : {}),
         ...(noLogin ? { noLogin } : {}),
+        ...(isError && UNREACHABLE.test(result ?? "") ? { unreachable: true } : {}),
       },
     });
   }

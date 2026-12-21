@@ -6,6 +6,7 @@ import { fakeBin } from "./fake-bin.ts";
  * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool),
  * deaf (as sleep, but only a kill ends it),
  * compact (compacts its conversation, then reads mail for a second), early (exits before reading its input),
+ * unreachable (its API cannot be reached, for the first $FAKE_CLAUDE_DOWN runs, after a call with $FAKE_CLAUDE_USED),
  * bare (a later CLI, whose `-p` reads no subscription login unless told to) or nologin (one that never does).
  * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
  * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
@@ -98,6 +99,10 @@ case "$mode" in
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":"survived"}]}}'
     echo '{"type":"result","subtype":"success","is_error":false,"result":"survived","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;
   badresult) printf '%s\\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"line one\\u0007\\nline two","session_id":"not a valid id!"}'; exit 1;;
+  unreachable)
+    [ "$(grep -c '^-p' "$log.calls")" -le "\${FAKE_CLAUDE_DOWN:-1}" ] || { echo '{"type":"result","subtype":"success","is_error":false,"result":"Back","session_id":"cli-sess-1"}'; exit 0; }
+    [ -z "\${FAKE_CLAUDE_USED:-}" ] || echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__devpit__agents_list","input":{}}]}}'
+    echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error: Can'"'"'t reach the API server (EAI_AGAIN)","session_id":"cli-sess-1"}'; exit 1;;
   fail) echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"cli-sess-1"}'; exit 1;;
   limit) echo '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your session limit","session_id":"cli-sess-1"}'; exit 1;;
   nomcp) echo '{"type":"system","subtype":"init","session_id":"cli-sess-1","permissionMode":"dontAsk","tools":[],"mcp_servers":[{"name":"devpit","status":"failed"}]}'; sleep 30;;

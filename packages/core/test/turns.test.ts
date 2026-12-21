@@ -147,6 +147,7 @@ beforeEach(async () => {
     get keptMs() {
       return keptMs;
     },
+    networkMs: 20,
     get minuteMs() {
       return minuteMs;
     },
@@ -887,6 +888,32 @@ exec sleep 30`,
       const calls = (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
       expect(calls.filter((call) => call.startsWith("-p"))).toHaveLength(n);
     }
+  });
+
+  test("a turn whose CLI never reached its API is run again once, unless it called a tool", async () => {
+    const runs = async () =>
+      (await Bun.file(join(home.home, "claude.calls")).text())
+        .trim()
+        .split("\n")
+        .filter((call) => call.startsWith("-p")).length;
+    mode = "unreachable";
+    cloud.send(start());
+    expect(await cloud.waitFor("turn.done")).toMatchObject({ status: "ok", result: "Back" });
+    expect(await runs()).toBe(2);
+
+    inherited = { FAKE_CLAUDE_DOWN: "9" };
+    cloud.send(start({ turnId: "turn2" }));
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).toMatchObject({
+      status: "error",
+      error: { code: "cli_error" },
+    });
+    expect(await runs()).toBe(4);
+
+    inherited = { FAKE_CLAUDE_DOWN: "9", FAKE_CLAUDE_USED: "1" };
+    cloud.send(start({ turnId: "turn3" }));
+    const used = await cloud.waitFor("turn.done", (m) => m.turnId === "turn3");
+    expect(used.status).toBe("error");
+    expect(await runs()).toBe(5);
   });
 
   test("an agent ends its turn to wait, and asks for a read-only session only to read", () => {

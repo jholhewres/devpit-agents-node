@@ -168,6 +168,8 @@ export type TurnsOptions = {
   timeoutMs?: number;
   /** How long turns go on without a connection to a cloud that waits for them. */
   keptMs?: number;
+  /** How often it looks whether the network is back (tests). */
+  networkMs?: number;
   /** How long a minute of a limit lasts (tests). */
   minuteMs?: number;
   env?: Record<string, string | undefined>;
@@ -311,6 +313,9 @@ export function claudeTurnArgs(input: {
   if (input.resume) args.push("--resume", input.resume);
   return args;
 }
+
+/** How long a turn that did nothing waits for the network to come back. */
+const NETWORK_BACK_MS = 5 * 60_000;
 
 /** Stands for the compaction before a turn, among the calls its CLI waits on. */
 const COMPACTING = "compacting";
@@ -866,6 +871,8 @@ export class Turns {
         let result: StreamResult | undefined;
         // Whether the run streamed anything: one that did was found, whatever it claims after.
         let streamed = false;
+        // Whether it called a tool: what it did then may not be done twice.
+        let used = false;
         let stopped: StreamResult | undefined;
         const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
         // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
@@ -882,6 +889,7 @@ export class Turns {
             )
               this.options.named?.note(agent.id, agent.scope, item.event);
             if (item.kind === "event" && item.event.kind === "tool_use") {
+              used = true;
               running.openTools.add(item.event.toolUseId);
               if (readsOutside(item.event.name, item.event.input)) running.outside = true;
             }
@@ -962,7 +970,7 @@ export class Turns {
         // Every id the cloud may store from this run, except one the CLI could not find.
         if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
         if (running.outside) await markOutside(...seen);
-        return { code, tail, result, stopped, streamed };
+        return { code, tail, result, stopped, streamed, used };
       };
       const file =
         resume &&
@@ -1009,6 +1017,20 @@ export class Turns {
         });
         restarted = { reason: "not_found", previous: resume };
         run = await attempt(undefined);
+      }
+      // The network was gone and nothing was done: again, once, when it is back.
+      if (
+        run.result?.unreachable &&
+        !run.used &&
+        !run.stopped &&
+        running.stalled === undefined &&
+        (await this.networkBack(running))
+      ) {
+        this.log.warn("the CLI could not reach its API: running the turn again", {
+          turnId,
+          agentId: agent.id,
+        });
+        run = await attempt(restarted ? undefined : resume);
       }
       const { code, tail, result } = run;
       await conversations.remember(seen, configDir).catch((error: Error) => {
@@ -1124,6 +1146,18 @@ export class Turns {
       this.log.info("a turn that waited gives way to the operator's", { turnId });
     }
     return undefined;
+  }
+
+  /** Waits for the node's own link, the sign that the network is back; false when the turn ended. */
+  private async networkBack(running: Running): Promise<boolean> {
+    const halted = () => running.cancelled || running.lost || running.timedOut;
+    const until = Date.now() + NETWORK_BACK_MS;
+    do {
+      // It waits; its CLI is not stuck.
+      running.heardAt = Date.now();
+      await Bun.sleep(this.options.networkMs ?? 5_000);
+    } while (!halted() && !this.options.node.connection.online && Date.now() < until);
+    return !halted() && this.options.node.connection.online;
   }
 
   cancel(turnId: string): void {
