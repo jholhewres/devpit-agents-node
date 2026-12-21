@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FileQuery, FileState } from "@devpit/protocol";
 import { AllowList } from "../src/allowlist.ts";
@@ -83,6 +83,11 @@ test("abuse case: a secret, a link, a file out of the allow-list or the scope is
   expect((await read(paths[0] as string)).refused).toBe("sensitive");
   expect((await read(paths[1] as string)).refused).toBe("not_allowed");
   expect((await read(outside)).refused).toBe("not_allowed");
+  // A second name of a file elsewhere.
+  await writeFile(join(root, "outside", "key.txt"), "secret");
+  await link(join(root, "outside", "key.txt"), join(work, "notes.txt"));
+  named.note("ag1", undefined, join(work, "notes.txt"));
+  expect((await read(join(work, "notes.txt"))).refused).toBe("not_allowed");
   // Inside the allow-list, but not in the agent's scope.
   await mkdir(join(work, "src"));
   await writeFile(join(work, "other.md"), "x");
