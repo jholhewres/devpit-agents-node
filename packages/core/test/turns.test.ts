@@ -889,6 +889,14 @@ exec sleep 30`,
     }
   });
 
+  test("an agent ends its turn to wait, and asks for a read-only session only to read", () => {
+    const agent = { ...start().agent, type: "technical" as const };
+    const technical = turnSystemPrompt(start({ agent }));
+    expect(technical).toContain("Once a session has its work, end your turn");
+    expect(technical).toContain("Set readOnly only when all of the work is reading");
+    expect(turnSystemPrompt(start())).toContain("instead of asking for a read-only session");
+  });
+
   test("a cancelled turn is not run again, even when its conversation was missing", async () => {
     missing = "prev-sess";
     mode = "sleep";

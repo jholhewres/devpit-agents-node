@@ -533,7 +533,7 @@ export const TOOLS = {
           .literal(true)
           .optional()
           .describe(
-            "The session only reads: no edit, and its commands can write nowhere and reach no network. Set it for research, review and checks: they go without a question per command.",
+            "The session only reads: no edit, and its commands can write nowhere and reach no network. Set it only when all of the work is reading: its commands go without a question each. Never for an attack, tests, a build or a fetch.",
           ),
         readFolders: z
           .array(absolutePath)
@@ -558,7 +558,8 @@ export const TOOLS = {
     data: true,
   }),
   session_screen: tool({
-    description: "Last lines of a session's pane and the question it waits on.",
+    description:
+      "Last lines of a session's pane and the question it waits on. Not for waiting: its report, question or stop wakes you.",
     args: z.object({ sessionId: entityId, lines: z.number().int().min(1).max(2000).optional() }),
     categories: ["technical"],
     local: true,
