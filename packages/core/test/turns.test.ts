@@ -423,6 +423,46 @@ describe("turns", () => {
     expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).status).toBe("ok");
   });
 
+  test("a turn's pictures go to the CLI with its text; one that is missing or not a picture ends it", async () => {
+    const png = Buffer.from("\x89PNG\r\n\x1a\n-a-picture", "binary");
+    const image = (turnId: string, data: Buffer, imageId = "img1") => ({
+      v: 1 as const,
+      type: "turn.image" as const,
+      turnId,
+      imageId,
+      mediaType: "image/png" as const,
+      data: data.toString("base64"),
+    });
+    const withImage = (turnId: string, bytes = png.length) => ({
+      ...start({ turnId }),
+      input: {
+        source: "operator" as const,
+        text: "what is this?",
+        images: [{ imageId: "img1", mediaType: "image/png" as const, bytes }],
+      },
+    });
+    cloud.send(image("turn1", png));
+    cloud.send(withImage("turn1"));
+    expect((await cloud.waitFor("turn.done")).status).toBe("ok");
+    const stdin = await Bun.file(join(home.home, "claude.stdin")).text();
+    expect(stdin).toContain(`"media_type":"image/png","data":"${png.toString("base64")}"`);
+    // Not a picture, though it says so: never kept, so the turn has none.
+    cloud.send(image("turn2", Buffer.from("#!/bin/sh\nrm -rf ~")));
+    cloud.send(withImage("turn2"));
+    const fake = await cloud.waitFor("turn.done", (m) => m.turnId === "turn2");
+    expect(fake.error?.code).toBe("image_missing");
+    // Another size than the one named, or none sent at all.
+    cloud.send(image("turn3", png));
+    cloud.send(withImage("turn3", png.length + 1));
+    expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn3")).error?.code).toBe(
+      "image_missing",
+    );
+    cloud.send(withImage("turn4"));
+    expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn4")).error?.code).toBe(
+      "image_missing",
+    );
+  });
+
   test("turn.done names the start it ends, so a turn started again is not ended by the start before", async () => {
     cloud.send({ ...start(), id: "start-1" });
     expect((await cloud.waitFor("turn.done")).startId).toBe("start-1");
