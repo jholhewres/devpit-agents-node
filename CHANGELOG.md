@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.25
+
+- A message to an agent can carry pictures.
+- An agent can save a memory to one of its projects or to their company, once devpit
+  Agents takes it.
+- A turn that was put aside and started again is no longer ended by the end of the
+  start before it.
+
 ## 0.3.24
 
 - A permission prompt taller than the session's screen can be answered from the web

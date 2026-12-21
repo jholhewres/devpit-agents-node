@@ -2210,3 +2210,12 @@ ADRs in `docs/adr/`. Newest last.
     checks there; the computer the agent works on checks them each time it starts a turn
     or a session. A scope folder that is a link, or is reached through one, holds nothing; one that is not there yet
     keeps working as before, so agents made earlier are not cut off.
+- **Pictures in the chat (card #145), memory places (#146), and files (#144).**
+  - A turn's pictures wait in memory a minute at most, and one whose bytes are not the
+    picture it says is never kept: the turn ends with `image_missing`.
+  - `projectId` and `companyId` of `memory_save` are offered only to a cloud that
+    announces `memory.places`: one before drops arguments it does not know.
+  - `files.read` is not announced yet. A turn has no file tools, so a path in what it
+    wrote proves nothing: the cloud's own prompt can put one there. It waits for a
+    source the cloud cannot write: the files an agent's own tools read or wrote in a
+    session, as the CLI's hooks tell the node, for that session only.
