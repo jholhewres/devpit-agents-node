@@ -318,6 +318,7 @@ type Told = [
     error?: ErrorInfo;
     restarted?: TurnRestart;
     cliProfile?: string;
+    startId?: string;
   },
 ];
 
@@ -429,6 +430,7 @@ export class Turns {
       ...(extra.cliProfile ? { cliProfile: extra.cliProfile } : {}),
       ...(extra.restarted ? { restarted: extra.restarted } : {}),
       ...(extra.usage ? { usage: extra.usage } : {}),
+      ...(extra.startId ? { startId: extra.startId } : {}),
       ...(extra.error
         ? { error: { code: extra.error.code, message: oneLine(extra.error.message) } }
         : {}),
@@ -446,6 +448,7 @@ export class Turns {
         message: "The turn ended with a result the node could not send.",
       },
       durationMs,
+      ...(extra.startId ? { startId: extra.startId } : {}),
     };
     this.send(instead);
     return instead;
@@ -454,6 +457,8 @@ export class Turns {
   async start(message: TurnStart): Promise<void> {
     let started = Date.now();
     const { turnId, agent } = message;
+    // Its end names this start, apart from an earlier start of the same turn.
+    const by = message.id ? { startId: message.id } : {};
     // Sent again because the cloud did not hear how it ended.
     const ended = this.ran.get(turnId) && this.kept.repeat(turnId);
     if (ended) {
@@ -464,6 +469,7 @@ export class Turns {
     this.kept.drop(turnId);
     if (!ID.test(agent.id) || !ID.test(turnId)) {
       this.done(turnId, "error", started, {
+        ...by,
         error: { code: "invalid_id", message: "Invalid agent or turn id." },
       });
       return;
@@ -476,13 +482,14 @@ export class Turns {
       const error = before
         ? alreadyRan(held ? "stopped" : (before.end ?? "unknown"))
         : { code: "busy", message: "The node is still letting go of this turn." };
-      this.tell(turnId, "error", started, { error });
+      this.tell(turnId, "error", started, { error, ...by });
       return;
     }
     // Checked here, on the computer it runs on, whichever computer the cloud checked it on.
     const link = scopeWithLink(agent.scope);
     if (link) {
       this.done(turnId, "error", started, {
+        ...by,
         error: { code: OUTSIDE_SCOPE, message: outsideScope("its folders", link).reason },
       });
       return;
@@ -490,6 +497,7 @@ export class Turns {
     // A project outside the agent's scope gets none of its memory or profile.
     if (message.project && !projectRefInScope(agent.scope, message.project)) {
       this.done(turnId, "error", started, {
+        ...by,
         error: {
           code: OUTSIDE_SCOPE,
           message: outsideScope(`project ${message.project.id}`).reason,
@@ -499,6 +507,7 @@ export class Turns {
     }
     if (agent.cli !== "claude") {
       this.done(turnId, "error", started, {
+        ...by,
         error: {
           code: "cli_unsupported",
           message: `${agent.cli} is not supported on this node yet.`,
@@ -510,12 +519,13 @@ export class Turns {
       error: { code: "cli_missing", message: claudeMissing() },
     };
     if (!this.options.claudeBin()) {
-      this.done(turnId, "error", started, missing);
+      this.done(turnId, "error", started, { ...missing, ...by });
       return;
     }
     const bash = windows ? gitBash(this.options.env) : undefined;
     if (bash && "missing" in bash) {
       this.done(turnId, "error", started, {
+        ...by,
         error: { code: "git_missing", message: bash.missing },
       });
       return;
@@ -523,7 +533,7 @@ export class Turns {
     const priority = turnPriority(message);
     const taken = this.heldBy(agent, priority, message.personId);
     if (taken) {
-      this.done(turnId, "error", started, { error: { code: "busy", message: taken } });
+      this.done(turnId, "error", started, { error: { code: "busy", message: taken }, ...by });
       return;
     }
 
@@ -581,11 +591,11 @@ export class Turns {
       this.running.delete(turnId);
       if (lost) return;
       if (cancelled) {
-        this.done(turnId, "cancelled", started);
+        this.done(turnId, "cancelled", started, by);
         return;
       }
       if (work) {
-        this.done(turnId, "error", started, missing);
+        this.done(turnId, "error", started, { ...missing, ...by });
         return;
       }
       const error = passed
@@ -597,7 +607,7 @@ export class Turns {
         agentId: agent.id,
         ...(passed ? { reason: "operator_first" } : this.supervisor.refusalFields(ask)),
       });
-      this.done(turnId, "error", started, { error });
+      this.done(turnId, "error", started, { error, ...by });
       return;
     }
     running.work = work;
@@ -1044,10 +1054,16 @@ export class Turns {
       if (!lost && running.cancelled) {
         const { cliSessionId, usage, restarted } = finish?.[2] ?? {};
         // Not kept: who cancelled it knows, and may send it again if it never started.
-        this.done(turnId, "cancelled", started, { cliSessionId, usage, restarted, cliProfile });
+        this.done(turnId, "cancelled", started, {
+          cliSessionId,
+          usage,
+          restarted,
+          cliProfile,
+          ...by,
+        });
       } else if (!lost && finish) {
         const [status, since, extra] = finish;
-        this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile }));
+        this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...by }));
       }
     }
   }

@@ -423,6 +423,22 @@ describe("turns", () => {
     expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).status).toBe("ok");
   });
 
+  test("turn.done names the start it ends, so a turn started again is not ended by the start before", async () => {
+    cloud.send({ ...start(), id: "start-1" });
+    expect((await cloud.waitFor("turn.done")).startId).toBe("start-1");
+    cloud.send(start({ turnId: "turn2" }));
+    expect((await cloud.waitFor("turn.done", (m) => m.turnId === "turn2")).startId).toBeUndefined();
+    // Refused as it comes, too.
+    const scope = { kind: "folders" as const, folders: ["/srv/app"] };
+    cloud.send({
+      ...start({ turnId: "turn3", agent: { ...start().agent, scope } }),
+      project: { id: "p9", name: "Other", folder: "/srv/other" },
+      id: "start-3",
+    });
+    const refused = await cloud.waitFor("turn.done", (m) => m.turnId === "turn3");
+    expect(refused).toMatchObject({ status: "error", startId: "start-3" });
+  });
+
   test("turn.event messages stream in order and turn.done carries the result and CLI session id", async () => {
     cloud.send(start());
     const done = await cloud.waitFor("turn.done");
