@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.24
+
+- A permission prompt taller than the session's screen can be answered from the web
+  again. Each time the live terminal changed the screen's size, the prompt was told
+  as a new one, and an answer to it came too late. This hit a prompt opened before the
+  node was updated, most of all.
+
 ## 0.3.23
 
 - An agent on a Claude Code profile kept in the CLI's default folder now has the MCP
