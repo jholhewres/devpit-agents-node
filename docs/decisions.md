@@ -2219,3 +2219,14 @@ ADRs in `docs/adr/`. Newest last.
     wrote proves nothing: the cloud's own prompt can put one there. It waits for a
     source the cloud cannot write: the files an agent's own tools read or wrote in a
     session, as the CLI's hooks tell the node, for that session only.
+- **The Assistant edits what the web edits in an agent (since 1.2).**
+  - `agent_get`, `agent_restore`, `canDo`, `cannotDo`, `rules`, null for a default and
+    `mcp` go to the cloud with no capability of their own. A cloud from before drops the
+    arguments it does not know, so **the cloud is deployed before a node with them is
+    released**. The other way round is safe: a node from before drops them itself, and the
+    cloud refuses a change with nothing in it and answers with what it saved.
+  - `mcp` is strict, unlike the rest of the tool: a server's command or address in it must
+    be refused, never dropped as if it had been taken.
+  - The words of an agent (prompt, role, `canDo`, `cannotDo`, `rules`) are the Assistant's
+    to change whatever its level. The risk is accepted by the operator and written down in
+    the cloud's `docs/decisions.md`. This node's folders, ceiling and approvals still hold.

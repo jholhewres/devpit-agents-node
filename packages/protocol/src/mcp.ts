@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   absolutePath,
   cliProfileName,
+  cliServerName,
   cliToken,
   effortLevel,
   entityId,
@@ -19,26 +20,41 @@ import { nanobotBudgets, nanobotMission, nanobotSelection } from "./nanobot-poli
  */
 export const AGENTS_PLACEMENT = "agents.placement";
 
-/** What the Assistant may set on an agent besides its name, prompt and model (since 1.2). */
+/** One part of an agent's profile: what it may do, must not do, or its rules. "" clears it. */
+const profilePart = z.string().max(4000).optional();
+
+/** The most projects one agent may have. */
+const MAX_PROJECTS = 50;
+
+/**
+ * What the Assistant may set on an agent besides its name and prompt (since 1.2). Null goes
+ * back to the default: the CLI's own model and effort, a picture chosen by the agent's id,
+ * and the account's most for a limit.
+ */
 const agentSettings = {
+  model: cliToken.nullable().optional(),
   role: label(40).optional(),
+  canDo: profilePart,
+  cannotDo: profilePart,
+  rules: profilePart,
   /** A picture from the gallery, by id. */
   avatar: z
     .string()
     .regex(/^[a-z0-9-]{1,40}$/)
+    .nullable()
     .optional(),
   cli: z.enum(["claude", "codex"]).optional(),
-  effort: effortLevel.optional(),
+  effort: effortLevel.nullable().optional(),
   permission: permissionLevel.optional(),
   limits: z
     .object({
       /** Delegated tasks it may have open at once. */
-      handOut: z.number().int().min(1).max(30).optional(),
+      handOut: z.number().int().min(1).max(30).nullable().optional(),
       /** Sessions it may have open at once. */
-      sessions: z.number().int().min(1).max(16).optional(),
+      sessions: z.number().int().min(1).max(16).nullable().optional(),
     })
     .optional(),
-  projectIds: z.array(entityId).max(32).optional(),
+  projectIds: z.array(entityId).max(MAX_PROJECTS).optional(),
   /** The group it is shown under, by name; null takes it out of its group. */
   group: label(64).pipe(z.string().min(1)).nullable().optional(),
   /** Where it may work: anywhere the node allows, or only these projects and folders. */
@@ -48,7 +64,7 @@ const agentSettings = {
       z
         .object({
           kind: z.literal("folders"),
-          projectIds: z.array(entityId).max(32).optional(),
+          projectIds: z.array(entityId).max(MAX_PROJECTS).optional(),
           folders: z.array(absolutePath).max(64).optional(),
         })
         .refine((s) => (s.projectIds?.length ?? 0) + (s.folders?.length ?? 0) > 0, {
@@ -57,6 +73,22 @@ const agentSettings = {
     ])
     .optional(),
 };
+
+/**
+ * What the Assistant changes in the MCP servers an agent loads: it only takes away. A server
+ * switched off is switched on again by the operator, in the web. Strict, so that a server's
+ * own settings are refused and not dropped.
+ */
+const agentMcp = z
+  .object({
+    /** Whether its conversations load the CLI's own servers too. */
+    loadCliServers: z.boolean().optional(),
+    /** Names of the account's servers it does without, added to those already off. */
+    turnOff: z.array(cliServerName).min(1).max(32).optional(),
+    /** Names of the CLI's own servers it does without, added to those already off. */
+    turnOffCli: z.array(cliServerName).min(1).max(64).optional(),
+  })
+  .strict();
 
 /** A project's learned profile, as a learn session saves it (`project_profile_save`). */
 export const projectProfile = z.object({
@@ -346,20 +378,28 @@ export const TOOLS = {
   }),
 
   agents_list: tool({
-    description: "The account's agents, their type, node and state.",
-    args: z.object({}),
+    description:
+      "The account's agents, their type, node and state; with archived true, the archived ones instead.",
+    args: z.object({ archived: z.boolean().optional() }),
+    categories: ["assistant"],
+    local: false,
+    data: true,
+  }),
+  agent_get: tool({
+    description:
+      "One agent as it is kept, archived or not: prompt, role, canDo, cannotDo, rules, model, limits, scope, permission level and its MCP servers by name. Read it before you change its words. The main assistant's is not shown.",
+    args: z.object({ agentId: entityId }),
     categories: ["assistant"],
     local: false,
     data: true,
   }),
   agent_create: tool({
     description:
-      "Create a normal or technical agent with a name and a prompt; optionally its role, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group). When offered: nodeId, the computer it works on (yours when absent; with more than one and none named by the person, ask which), and cliProfile, the CLI profile by name (nodes_list shows each computer's).",
+      "Create a normal or technical agent with a name; optionally its prompt (left out, its type's), role, canDo, cannotDo, rules, model, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group). When offered: nodeId, the computer it works on (yours when absent; with more than one and none named by the person, ask which), and cliProfile, the CLI profile by name (nodes_list shows each computer's).",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
-      prompt: z.string().min(1).max(32_000),
-      model: cliToken.optional(),
+      prompt: z.string().min(1).max(32_000).optional(),
       ...agentSettings,
       /** Since 1.2, with `agents.placement`: the account's computer it works on. */
       nodeId: entityId.optional(),
@@ -372,13 +412,13 @@ export const TOOLS = {
   }),
   agent_update: tool({
     description:
-      "Change an agent's name, prompt, model, role, avatar, CLI, effort, permission level, limits, projects, scope or group (the name of a group of agents; a new name makes the group, null takes the agent out). A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused. When offered: cliProfile, its CLI profile by name, null for the CLI's own login; changing it starts the agent's conversation over.",
+      "Change an agent's name, prompt, role, canDo, cannotDo, rules, model, avatar, CLI, effort, permission level, limits, projects, scope, group (the name of a group of agents; a new name makes the group, null takes the agent out) or mcp. Send only what changes; a text or a list replaces the old one. Null puts model, effort, avatar or a limit back to its default. mcp: loadCliServers false stops loading the CLI's own MCP servers in its conversations (only the operator starts it, in the web); turnOff and turnOffCli add servers it does without, by name (agent_get names them); the operator switches one on again in the web. The answer says what was saved: a field that is not in `saved` did not change. A permission level may be kept or lowered, never raised: the operator raises it in the web. A project on another computer than the agent's is refused. When offered: cliProfile, its CLI profile by name, null for the CLI's own login; changing it starts the agent's conversation over.",
     args: z.object({
       agentId: entityId,
       name: label(128).pipe(z.string().min(1)).optional(),
       prompt: z.string().min(1).max(32_000).optional(),
-      model: cliToken.optional(),
       ...agentSettings,
+      mcp: agentMcp.optional(),
       /** Since 1.2, with `agents.placement`: null goes back to the CLI's own login. */
       cliProfile: cliProfileName.nullable().optional(),
     }),
@@ -388,6 +428,14 @@ export const TOOLS = {
   }),
   agent_archive: tool({
     description: "Archive an agent; its history is kept.",
+    args: z.object({ agentId: entityId }),
+    categories: ["assistant"],
+    local: false,
+    data: false,
+  }),
+  agent_restore: tool({
+    description:
+      "Bring back an archived agent (agents_list with archived true) as it was, with the level and access it had and no more. Its schedules and NanoBots stay paused.",
     args: z.object({ agentId: entityId }),
     categories: ["assistant"],
     local: false,
