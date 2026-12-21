@@ -692,6 +692,64 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
     }, 40_000);
 
+    describe("a prompt taller than the screen with no report, drawn again at each size the web's terminal asks", () => {
+      const command = Array.from({ length: 50 }, (_, i) => `echo folder-${i}`).join("\n");
+      const ids = (after = 0) =>
+        cloud
+          .messages("session.state")
+          .slice(after)
+          .flatMap((m) => (m.sessionId === "s1" && m.ask ? [m.ask.id] : []));
+      /** The pane goes back and forth between two sizes, each drawn and read. */
+      const fight = async () => {
+        for (const rows of [30, 40, 34, 40, 30, 40]) {
+          await tmux.resize("dp-s1", 80, rows);
+          await eventually(async () =>
+            (await tmux.screen("dp-s1")).some((l) => /\u2191 \d+ more lines/.test(l)),
+          );
+          await sleep(400);
+        }
+      };
+
+      test("keeps its id, and the operator's answer is taken", async () => {
+        sessionEnv.FAKE_NO_REQUEST = "1";
+        sessionEnv.FAKE_COMMAND = command;
+        cloud.send(start({ brief: "please-permission", readOnly: true }));
+        const ask = await asked();
+        await fight();
+        expect([...new Set(ids())]).toEqual([ask.id]);
+        cloud.send(answer(ask.id, "no"));
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+        expect(cloud.messages("error").some((m) => m.re === "a1")).toBe(false);
+      }, 40_000);
+
+      test("after a restart that never had its report, too", async () => {
+        sessionEnv.FAKE_NO_REQUEST = "1";
+        sessionEnv.FAKE_COMMAND = command;
+        cloud.send(start({ brief: "please-permission", readOnly: true }));
+        await asked();
+        await sessions.detach();
+        const count = cloud.messages("session.state").length;
+        await restarted().restore();
+        await until(() => ids(count).length > 0, 10_000);
+        const [id] = ids(count);
+        await fight();
+        expect([...new Set(ids(count))]).toEqual([id as string]);
+        // Only the operator answers what no report tells.
+        answersAllowed = true;
+        cloud.send({
+          ...answer(id as string, "yes", "a0", "agent"),
+          onBehalfOf: { kind: "operator", id: "u1" },
+          basis: { kind: "rule", ref: "r1" },
+        });
+        expect((await cloud.waitFor("error", (m) => m.re === "a0", 5000)).code).toBe(
+          "needs_operator",
+        );
+        cloud.send(answer(id as string, "no"));
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+        expect(cloud.messages("error").some((m) => m.re === "a1")).toBe(false);
+      }, 40_000);
+    });
+
     describe("abuse case: a like dialog whose report comes after the operator's yes does not take it", () => {
       const command = `echo ${"0123456789".repeat(15)} && echo done`;
       /** At a width that breaks the command, it shows only in part. */

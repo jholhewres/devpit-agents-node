@@ -497,6 +497,15 @@ const flat = ({ body, question, options }: ParsedAsk) =>
     ].join(""),
   );
 
+/**
+ * Whether two drawings may be one dialog: the same text, or, of one taller than
+ * the screen, the end the other shows too. Each size shows another part of its top.
+ */
+const alike = (a: ParsedAsk, b: ParsedAsk) => {
+  const [short, long] = flat(a).length <= flat(b).length ? [a, b] : [b, a];
+  return short.cut ? flat(long).endsWith(flat(short)) : flat(short) === flat(long);
+};
+
 /** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
 export function unboundReading(ask: ParsedAsk, mask: Mask = maskTold): AskReading {
   const summary = summaryOf(tellQuestion(ask.question, mask), mask);
@@ -614,7 +623,7 @@ export class PermissionRequests {
     if (open.request) return own !== undefined && flat(now) === flat(open.parsed);
     // Nor can it be told from a newer one's whose report says nothing the screen shows.
     if (newer.length) return false;
-    return !this.reports.some((report) => couldBe(now, report)) && flat(now) === flat(open.parsed);
+    return !this.reports.some((report) => couldBe(now, report)) && alike(now, open.parsed);
   }
 
   /**
