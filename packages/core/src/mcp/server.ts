@@ -8,6 +8,8 @@ import {
   DEVPIT_MCP_NAME,
   type ErrorInfo,
   isCloudMemoryTool,
+  MEMORY_PLACE_ARGS,
+  MEMORY_PLACES,
   type MemoryCaller,
   PLACEMENT_ARGS,
   TOOLS,
@@ -284,18 +286,21 @@ export class McpServer {
     return isCloudMemoryTool(name) && this.cloudMemory !== undefined;
   }
 
-  /** The arguments of `name` a cloud that does not announce `agents.placement` would drop. */
+  /** The arguments of `name` the cloud, by what it announced, would drop. */
   private unplaced(name: ToolName): readonly string[] {
+    const can = (capability: string) => this.options.cloudCan?.(capability) === true;
+    if (name === "memory_save" && this.inCloud(name))
+      return can(MEMORY_PLACES) ? [] : MEMORY_PLACE_ARGS;
     const fields = (PLACEMENT_ARGS as Partial<Record<ToolName, readonly string[]>>)[name];
-    return fields && !this.options.cloudCan?.(AGENTS_PLACEMENT) ? fields : [];
+    return fields && !can(AGENTS_PLACEMENT) ? fields : [];
   }
 
   /** A tool's arguments as whoever answers it now takes them. */
   private argsOf(name: ToolName): z.ZodType {
-    if (this.inCloud(name)) return cloudMemoryArgs[name];
+    const all = this.inCloud(name) ? cloudMemoryArgs[name] : TOOLS[name].args;
     const unplaced = this.unplaced(name);
-    if (!unplaced.length) return TOOLS[name].args;
-    const { shape } = TOOLS[name].args as unknown as z.ZodObject;
+    if (!unplaced.length) return all;
+    const { shape } = all as unknown as z.ZodObject;
     return z.object(
       Object.fromEntries(Object.entries(shape).filter(([field]) => !unplaced.includes(field))),
     );
@@ -312,9 +317,8 @@ export class McpServer {
 
   /** The JSON schema of a tool's arguments, built once per server and per who answers it. */
   private inputSchema(name: ToolName): unknown {
-    const key = (
-      this.inCloud(name) ? `cloud:${name}` : this.unplaced(name).length ? `unplaced:${name}` : name
-    ) as ToolName;
+    const key =
+      `${this.inCloud(name) ? "cloud:" : ""}${this.unplaced(name).length ? "unplaced:" : ""}${name}` as ToolName;
     let schema = this.schemas.get(key);
     if (!schema) {
       schema = z.toJSONSchema(this.argsOf(name), { io: "input", unrepresentable: "any" });
