@@ -33,6 +33,8 @@ const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/opt", "/n
 const SYSTEM_FILES = [
   ..."ld.so.cache ld.so.conf ld.so.conf.d passwd group nsswitch.conf localtime timezone".split(" "),
   ..."locale.conf locale.alias alternatives mime.types magic os-release inputrc".split(" "),
+  // Node reads OpenSSL's settings as it starts, and stops when it may not; no key is in them.
+  ..."ssl/openssl.cnf pki/tls/openssl.cnf".split(" "),
 ].map((name) => `/etc/${name}`);
 const FACTS = ["cpuinfo", "meminfo", "stat", "version", "loadavg", "uptime", "filesystems"].map(
   (name) => `/proc/${name}`,

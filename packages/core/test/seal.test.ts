@@ -119,6 +119,14 @@ describe.if(seals)("a command that is closed in", () => {
     expect(ran.code).toBe(0);
   });
 
+  test.if(existsSync("/etc/ssl/openssl.cnf") && existsSync("/usr/bin/node"))(
+    "starts the system's Node, which reads OpenSSL's settings, and nothing beside them",
+    async () => {
+      expect(await run("/usr/bin/node -p 1+1")).toMatchObject({ stdout: "2\n", code: 0 });
+      expect((await run("ls /etc/ssl")).code).not.toBe(0);
+    },
+  );
+
   test("reads an open folder that is named only by a variable, and by parts from a closed one", async () => {
     for (const line of [
       `cd ${base} 2>/dev/null; for r in other; do cat ${base}/$r/api/r.txt; done`,
