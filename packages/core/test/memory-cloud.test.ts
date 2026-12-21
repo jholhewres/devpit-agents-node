@@ -21,7 +21,13 @@ import {
   summaryInput,
   textOutcome,
 } from "@devpit/node-core";
-import type { MemorySummarize, MemorySummarized, SessionStart, ToolResult } from "@devpit/protocol";
+import {
+  MEMORY_PLACES,
+  type MemorySummarize,
+  type MemorySummarized,
+  type SessionStart,
+  type ToolResult,
+} from "@devpit/protocol";
 import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { eventually, FakeCloud, until } from "./fake-cloud.ts";
@@ -158,7 +164,13 @@ describe("the memory a cloud keeps", () => {
     await until(() => conn.online);
     // Through whichever connection is the node's now.
     const forward: ReturnType<typeof forwardThrough> = (c, ms) => forwardThrough(conn)(c, ms);
-    mcp = new McpServer({ forward, version: "0.1.0", timeoutMs: 500 });
+    places = false;
+    mcp = new McpServer({
+      forward,
+      version: "0.1.0",
+      timeoutMs: 500,
+      cloudCan: (capability) => places && capability === MEMORY_PLACES,
+    });
     memory = new CloudMemory({
       on: () => on,
       online: () => conn.online,
@@ -174,6 +186,7 @@ describe("the memory a cloud keeps", () => {
     mcp.start();
   });
   let stopReplies = () => {};
+  let places = false;
   afterEach(async () => {
     stopReplies();
     mcp.stop();
@@ -250,6 +263,24 @@ describe("the memory a cloud keeps", () => {
     const tools = await listed(assistant);
     const schema = tools.find((t) => t.name === "memory_save")?.inputSchema;
     expect(Object.keys(schema.properties)).toContain("quote");
+  });
+
+  test("abuse case: a project or company to save to goes only to a cloud that takes it", async () => {
+    const at = { content: "Deploys go out from main", category: "howto", scope: "project" };
+    const offered = async () =>
+      Object.keys(
+        (await listed(assistant)).find((t) => t.name === "memory_save")?.inputSchema.properties,
+      );
+    expect(await offered()).not.toContain("projectId");
+    const refused = await call(assistant, "memory_save", { ...at, projectId: "p2" });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.text).toContain("does not take projectId yet");
+    expect(cloud.messages("tool.call")).toHaveLength(0);
+    places = true;
+    expect(await offered()).toEqual(expect.arrayContaining(["projectId", "companyId"]));
+    expect((await call(assistant, "memory_save", { ...at, projectId: "p2" })).isError).toBe(false);
+    const sent = await cloud.waitFor("tool.call", (m) => m.tool === "memory_save");
+    expect(sent.args).toMatchObject({ projectId: "p2" });
   });
 
   test("a cloud from before 1.2 keeps no memory, and nor does the node: it says so, nothing is sent", async () => {
