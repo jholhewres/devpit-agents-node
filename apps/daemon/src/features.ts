@@ -453,12 +453,8 @@ export async function features(
   node.announce(PEOPLE_APART, () => people.apart);
   node.announce(PEOPLE_PARALLEL, () => people.apart);
 
-  // The files the chat may show: only those an agent named in its turns.
-  const named = new NamedFiles();
-  new ChatFiles({ node, named, logger });
   const turns = new Turns({
     node,
-    named,
     people,
     toolRefresh,
     ran,

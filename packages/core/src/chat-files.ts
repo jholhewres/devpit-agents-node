@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { type FileHandle, lstat, open } from "node:fs/promises";
 import { extname, isAbsolute, resolve } from "node:path";
 import {
   type AgentScope,
@@ -68,6 +68,7 @@ export class NamedFiles {
     if (this.agents.size > AGENTS_KEPT)
       this.agents.delete(this.agents.keys().next().value as string);
     for (const raw of found) {
+      if (raw.length > 4096) continue;
       const path = resolve(raw.replace(/[.,;:!]+$/, ""));
       named.paths.delete(path);
       named.paths.add(path);
@@ -134,33 +135,43 @@ export class ChatFiles {
     if (real !== path) return { refused: "not_allowed" };
     if (!this.options.node.allowList.check(path).ok || !inScope(named.scope, path))
       return { refused: "not_allowed" };
-    const is = await lstat(path).catch(() => undefined);
-    if (!is) return { refused: "not_found" };
-    if (!is.isFile()) return { refused: "not_supported" };
     const mediaType = TYPES[extname(path).toLowerCase()];
     if (!mediaType) return { refused: "not_supported" };
-    const bytes = is.size;
-    if (mediaType.startsWith("image/")) {
-      if (Math.ceil(bytes / 3) * 4 > MAX_IMAGE_BASE64) return { refused: "too_large", bytes };
-      const data = await readUpTo(path, bytes);
-      return { mediaType, bytes, data: data.toString("base64") };
+    // Opened first, then judged by what was opened: nothing swapped in meanwhile is read.
+    const file = await open(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    ).catch(() => undefined);
+    if (!file) return { refused: "not_found" };
+    try {
+      const [is, there] = [await file.stat(), await lstat(path).catch(() => undefined)];
+      if (!is.isFile()) return { refused: "not_supported" };
+      // A second name of a file elsewhere, or not the file the path names now.
+      if (is.nlink !== 1 || !there || there.ino !== is.ino || there.dev !== is.dev)
+        return { refused: "not_allowed" };
+      const bytes = is.size;
+      if (mediaType.startsWith("image/")) {
+        if (Math.ceil(bytes / 3) * 4 > MAX_IMAGE_BASE64) return { refused: "too_large", bytes };
+        const data = await readUpTo(file, bytes);
+        return { mediaType, bytes, data: data.toString("base64") };
+      }
+      return { mediaType, bytes, ...textOf(await readUpTo(file, MAX_FILE_TEXT), bytes) };
+    } finally {
+      await file.close();
     }
-    const head = await readUpTo(path, MAX_FILE_TEXT);
-    const text = new TextDecoder().decode(head);
-    // Cut on a whole character, within the limit.
-    const fits = Buffer.byteLength(text) <= MAX_FILE_TEXT ? text : text.slice(0, -1);
-    return { mediaType, bytes, text: fits, ...(bytes > MAX_FILE_TEXT ? { truncated: true } : {}) };
   }
 }
 
-/** The first `most` bytes of a file, read without following a link. */
-async function readUpTo(path: string, most: number): Promise<Buffer> {
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const buffer = Buffer.alloc(most);
-    const { bytesRead } = await file.read(buffer, 0, most, 0);
-    return buffer.subarray(0, bytesRead);
-  } finally {
-    await file.close();
-  }
+/** A file's text, cut on a whole character within the limit. */
+function textOf(head: Buffer, bytes: number): { text: string; truncated?: true } {
+  const text = new TextDecoder().decode(head);
+  const fits = Buffer.byteLength(text) <= MAX_FILE_TEXT ? text : text.slice(0, -1);
+  return { text: fits, ...(bytes > MAX_FILE_TEXT ? { truncated: true as const } : {}) };
+}
+
+/** The first `most` bytes of an open file. */
+async function readUpTo(file: FileHandle, most: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(most);
+  const { bytesRead } = await file.read(buffer, 0, most, 0);
+  return buffer.subarray(0, bytesRead);
 }

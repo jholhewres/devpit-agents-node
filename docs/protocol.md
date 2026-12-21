@@ -614,7 +614,7 @@ Since 1.2, with `agents.placement` announced on both sides:
 
 Since 1.2:
 
-- With `files.read` on both sides, the cloud may ask with `file.query` for a file an
+- With `files.read` on both sides (no node announces it yet), the cloud may ask with `file.query` for a file an
   agent named. The node reads it only when that agent named or wrote that path in a
   turn or session on this computer, inside the agent's scope and the allow-list, and it
   is a plain file, not reached through a link. It never reads a file that may hold a
