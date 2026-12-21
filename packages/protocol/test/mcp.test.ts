@@ -242,6 +242,7 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
       ]);
     // What people and agents wrote comes back as data.
     expect(TOOLS.agent_get.data).toBe(true);
+    expect(TOOLS.agent_restore.data).toBe(true);
   });
 });
 

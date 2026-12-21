@@ -439,7 +439,7 @@ export const TOOLS = {
     args: z.object({ agentId: entityId }),
     categories: ["assistant"],
     local: false,
-    data: false,
+    data: true,
   }),
   delegate: tool({
     description:
