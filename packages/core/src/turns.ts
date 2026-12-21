@@ -3,6 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 import {
   cliToken,
   type ErrorInfo,
+  INPUT_IMAGES,
   MEMORY_CLOUD,
   type MemoryCaller,
   type NodeToCloud,
@@ -48,6 +49,7 @@ import { DENIED_TOOLS } from "./sessions/guard.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
+import { TurnImages } from "./turn-images.ts";
 import { windows } from "./windows/path.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -353,6 +355,8 @@ export class Turns {
   private readonly supervisor: Supervisor;
   /** Conversations known to have read from outside, whatever their file says. */
   private readonly outside: OutsideMarks;
+  /** Pictures sent for turns that have not started yet. */
+  private readonly images = new TurnImages();
   private readonly ran: RanTurns;
   /** How the last turns ended, to say again: what went out as a connection dropped may be lost. */
   private readonly kept = new KeptEnds(KEPT_ENDS_MS);
@@ -375,6 +379,11 @@ export class Turns {
       return run;
     });
     options.node.on("turn.cancel", (m) => this.cancel(m.turnId));
+    options.node.announce(INPUT_IMAGES);
+    options.node.on("turn.image", (m) => {
+      if (!this.images.keep(m))
+        this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
+    });
     options.node.count("turns", () => this.supervisor.count("turn"));
     options.node.holdTurns(() => [
       ...this.kept.unsure(this.unsureSince),
@@ -501,6 +510,20 @@ export class Turns {
         error: {
           code: OUTSIDE_SCOPE,
           message: outsideScope(`project ${message.project.id}`).reason,
+        },
+      });
+      return;
+    }
+    // Given up here, whether or not the turn runs: none waits past its start.
+    const pictures = message.input.images
+      ? this.images.take(turnId, message.input.images)
+      : undefined;
+    if (pictures && "missing" in pictures) {
+      this.done(turnId, "error", started, {
+        ...by,
+        error: {
+          code: "image_missing",
+          message: `The picture ${pictures.missing} did not come, or is not the picture it says.`,
         },
       });
       return;
@@ -771,6 +794,7 @@ export class Turns {
                     .join("\n\n"),
                 ),
               },
+              ...(pictures?.blocks ?? []),
             ],
           },
         };
@@ -1176,6 +1200,7 @@ export class Turns {
   /** Ends every turn; their CLIs and all they started are gone when this settles. */
   async stopAll(): Promise<void> {
     this.away?.cancel();
+    this.images.clear();
     const all = [...this.running];
     for (const [turnId, running] of all) {
       running.cancelled = true;
