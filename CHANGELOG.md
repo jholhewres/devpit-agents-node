@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.26
+
+- Node starts in a session that only reads: it may read OpenSSL's settings, which hold
+  no key.
+- An agent that gave a session its work ends its turn and is woken by the report,
+  instead of reading the session's screen over and over.
+- An agent opens a read-only session only for work that is all reading, not for an
+  attack, tests or a build.
+- A turn whose CLI never reached its API, and called no tool, runs again once when the
+  network is back.
+
 ## 0.3.25
 
 - A message to an agent can carry pictures.

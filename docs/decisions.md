@@ -2219,3 +2219,12 @@ ADRs in `docs/adr/`. Newest last.
     wrote proves nothing: the cloud's own prompt can put one there. It waits for a
     source the cloud cannot write: the files an agent's own tools read or wrote in a
     session, as the CLI's hooks tell the node, for that session only.
+- **Turns that wait, and turns the network ended (card #148).**
+  - Waiting is ending the turn: the cloud keeps the task open and starts another when a
+    session reports, asks or stops. The prompt says so, as turns of up to 15 minutes
+    were spent reading screens while others waited for the agent.
+  - A turn runs again by itself only when its CLI said it never reached its API and it
+    had called no tool, once, and after the node's own link is back: nothing it did can
+    be done twice.
+  - A read-only session may read `openssl.cnf` where Debian and Fedora keep it. Node
+    does not start without it. The rest of `/etc/ssl` stays closed.
