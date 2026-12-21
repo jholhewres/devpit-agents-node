@@ -3,6 +3,7 @@ export * from "./alone.ts";
 export * from "./approvals.ts";
 export { canonical } from "./canonical.ts";
 export * from "./ceilings.ts";
+export * from "./chat-files.ts";
 export * from "./claude/conversations.ts";
 export * from "./claude/mentions.ts";
 export * from "./claude/missing.ts";

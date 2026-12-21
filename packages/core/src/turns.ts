@@ -16,6 +16,7 @@ import {
   type WorkPriority,
 } from "@devpit/protocol";
 import { tryCanonical } from "./canonical.ts";
+import type { NamedFiles } from "./chat-files.ts";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { loginRefused } from "./claude/login-refused.ts";
 import { withoutMentions } from "./claude/mentions.ts";
@@ -132,6 +133,8 @@ export function headlessEnv(env?: Record<string, string | undefined>): Record<st
 
 export type TurnsOptions = {
   node: DevpitNode;
+  /** Keeps the paths each agent names, the only files the chat may ask for. */
+  named?: NamedFiles;
   mcp: McpServer;
   secrets: SecretStore;
   agentsDir: string;
@@ -873,6 +876,11 @@ export class Turns {
           for (const item of parseStreamLine(line)) {
             timing.hear(item);
             if (item.kind === "event") streamed = true;
+            if (
+              item.kind === "event" &&
+              (item.event.kind === "tool_use" || item.event.kind === "text")
+            )
+              this.options.named?.note(agent.id, agent.scope, item.event);
             if (item.kind === "event" && item.event.kind === "tool_use") {
               running.openTools.add(item.event.toolUseId);
               if (readsOutside(item.event.name, item.event.input)) running.outside = true;
