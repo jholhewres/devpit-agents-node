@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, renameSync, symlinkSync } from "node:fs";
 import { mkdir, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FoldersFound, FoldersQuery } from "@devpit/protocol";
@@ -238,6 +239,33 @@ describe("abuse cases on the disk", () => {
     expect(await pathsFound()).toEqual([]);
   });
 
+  test("abuse case: a folder that becomes a link while the node looks leads it nowhere", async () => {
+    const bait = await folder("bait");
+    await claude(await folder("app"));
+    const place = join(home, ".claude", "projects", "-p");
+    const outside = dirname(await claude(bait, { base: join(root, "elsewhere") }));
+    let swapped = 0;
+    // At each moment of the look at which it could be done.
+    for (let at = 1; at <= 40; at++) {
+      let calls = 0;
+      const now = () => {
+        if (++calls === at) {
+          renameSync(place, `${place}-away`);
+          symlinkSync(outside, place);
+          swapped++;
+        }
+        return 0;
+      };
+      const { folders } = await search({}, { now }).find();
+      expect(folders.map((f) => f.path)).not.toContain(bait);
+      if (existsSync(`${place}-away`)) {
+        await rm(place);
+        await rename(`${place}-away`, place);
+      }
+    }
+    expect(swapped).toBeGreaterThan(5);
+  });
+
   test("a pipe is not waited for", async () => {
     const app = await folder("app");
     await claude(app);
@@ -283,6 +311,16 @@ describe("limits", () => {
     const slow = await search({ ms: 24 }, { now: () => clock++ }).find();
     expect(slow.partial).toBe(true);
     expect(slow.folders.length).toBeLessThan(4);
+  });
+
+  test("a folder of any number of sessions is not read to its end", async () => {
+    const app = await folder("app");
+    for (let n = 0; n < 300; n++) await claude(app, { id: `s${n}` });
+    let clock = 0;
+    const { partial } = await search({ ms: 100 }, { now: () => clock++ }).find();
+    expect(partial).toBe(true);
+    // Half the time is for looking what there is: 300 names alone would be past it all.
+    expect(clock).toBeLessThan(150);
   });
 
   test("three sessions of a folder of projects, and 500 of Codex's by default", async () => {
@@ -333,7 +371,7 @@ describe("what the cloud is told", () => {
         on: ((_: string, handler: (query: object) => Promise<unknown>) => {
           ask = handler;
         }) as never,
-        send: (message: unknown) => {
+        sendNow: (message: unknown) => {
           said.push(message as FoldersFound);
           return true;
         },
@@ -423,6 +461,39 @@ describe("what the cloud is told", () => {
     await claude(join(open, "link"), { slug: "-link" });
     expect(await answer()).toMatchObject({ folders: [{ path: open }], outside: 1 });
     expect(JSON.stringify(said)).not.toMatch(/diary|link/);
+  });
+
+  test("a folder taken off the list while the node looks is not named, though the node has not noticed", async () => {
+    const list = await serve({
+      find: async () => {
+        const found = await search({ ms: 20_000 }).find();
+        const other = new AllowList(paths.allowlist, paths.home, home);
+        expect(await other.remove(join(home, "work"))).toBe(true);
+        return found;
+      },
+    } as never);
+    expect(await answer()).toMatchObject({ folders: [], outside: 2 });
+    expect(list.check(open).ok).toBe(true);
+    // And one whose list is gone or cannot be read tells nothing.
+    for (const spoil of [() => writeFile(paths.allowlist, "{"), () => rm(paths.allowlist)]) {
+      await spoil();
+      await answer();
+      expect(said.at(-1)).toMatchObject({ type: "error", code: "folders_failed" });
+    }
+    expect(JSON.stringify([said, logged])).not.toContain(home);
+  });
+
+  test("abuse case: a folder outside that becomes a link into an open one keeps its name to itself", async () => {
+    await serve({
+      find: async () => {
+        const found = await search({ ms: 20_000 }).find();
+        await rename(closed, `${closed}-away`);
+        await symlink(open, closed);
+        return found;
+      },
+    } as never);
+    expect(await answer()).toMatchObject({ folders: [{ path: open }], outside: 1 });
+    expect(JSON.stringify(said)).not.toContain("diary");
   });
 
   test("the root of a repository is what is judged, not the folder in it that was opened", async () => {

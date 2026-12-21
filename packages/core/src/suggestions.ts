@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, open, readdir, stat } from "node:fs/promises";
+import { type FileHandle, lstat, open, opendir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -13,7 +13,7 @@ import {
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import { z } from "zod";
-import type { FolderCheck } from "./allowlist.ts";
+import type { AllowList } from "./allowlist.ts";
 import { isRoot, tryCanonical, within } from "./canonical.ts";
 import { claudeConfigDir } from "./claude/conversations.ts";
 import { profileFolders } from "./config.ts";
@@ -128,17 +128,42 @@ class Look {
 }
 
 const isThere = (path: string) => lstat(path).catch(() => undefined);
-const namesOf = (folder: string) => readdir(folder).catch(() => [] as string[]);
 const newest = <T extends { at: number }>(all: T[]) => all.sort((a, b) => b.at - a.at);
 
-/** Opened first, then judged by what was opened: never a link, and never waits for a pipe's writer. */
+/** The names in a folder, as many as a share of the time gives: one may hold any number. */
+async function namesOf(folder: string, look: Look, share: number): Promise<string[]> {
+  const names: string[] = [];
+  try {
+    for await (const { name } of await opendir(folder, { bufferSize: 256 })) {
+      if (look.over(share)) break;
+      names.push(name);
+    }
+  } catch {
+    // Gone, or not to be read: what it gave until then.
+  }
+  return names;
+}
+
+/**
+ * Opened first, then judged by what was opened: never a link, and never waits for a
+ * pipe's writer. Nor through one: the folders above it were looked at earlier, and one
+ * may have been put in the place of any since. `path` is a real one but for that.
+ */
 async function openFile(path: string): Promise<FileHandle | undefined> {
   const file = await open(
     path,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
   ).catch(() => undefined);
   if (!file) return undefined;
-  if ((await file.stat().catch(() => undefined))?.isFile()) return file;
+  try {
+    const is = await file.stat();
+    if (is.isFile() && tryCanonical(path) === (windows ? path.replaceAll("\\", "/") : path)) {
+      const there = await lstat(path);
+      if (there.ino === is.ino && there.dev === is.dev) return file;
+    }
+  } catch {
+    // Gone since: as if it had not been there.
+  }
   await file.close();
   return undefined;
 }
@@ -242,7 +267,7 @@ export class FolderSuggestions {
     for (const root of roots) {
       const projects = join(root, "projects");
       if (!(await isThere(projects))?.isDirectory()) continue;
-      for (const name of await namesOf(projects)) {
+      for (const name of await namesOf(projects, look, 0.5)) {
         if (look.over(0.5)) break;
         const folder = join(projects, name);
         const is = await isThere(folder);
@@ -254,7 +279,7 @@ export class FolderSuggestions {
     for (const { folder } of folders.slice(0, claudeFolders)) {
       if (look.over(0.5)) break;
       const files: Session[] = [];
-      for (const name of await namesOf(folder)) {
+      for (const name of await namesOf(folder, look, 0.5)) {
         if (!name.endsWith(".jsonl")) continue;
         if (look.over(0.5)) break;
         const file = join(folder, name);
@@ -275,7 +300,7 @@ export class FolderSuggestions {
     const walk = async (folder: string, names: RegExp[]): Promise<boolean> => {
       const [name, ...under] = names;
       if (!(await isThere(folder))?.isDirectory()) return true;
-      for (const one of (await namesOf(folder)).sort().reverse()) {
+      for (const one of (await namesOf(folder, look, 0.25)).sort().reverse()) {
         if (name ? !name.test(one) : !/^rollout-.*\.jsonl$/.test(one)) continue;
         if (look.over(0.25)) return false;
         const path = join(folder, one);
@@ -447,8 +472,8 @@ async function mainCheckout(root: string): Promise<string | undefined> {
 }
 
 export type SuggestedFoldersOptions = {
-  node: Pick<DevpitNode, "announce" | "on" | "send" | "sendError"> & {
-    allowList: { check(path: string): FolderCheck };
+  node: Pick<DevpitNode, "announce" | "on" | "sendNow" | "sendError"> & {
+    allowList: Pick<AllowList, "check" | "fresh">;
   };
   suggestions: FolderSuggestions;
   consent: OutsideFoldersConsent;
@@ -478,11 +503,17 @@ export class SuggestedFolders {
     };
     try {
       const { folders, partial } = await suggestions.find();
-      // Both asked now, after the look: what was taken back meanwhile is not told.
+      // All asked now, after the look: what was taken back meanwhile is not told, also
+      // when the node has not yet noticed that its list was changed.
+      const now = await node.allowList.fresh();
       const told = await consent.allowed();
       const all = folders.map((folder) => ({
         ...folder,
-        allowed: node.allowList.check(folder.path).ok,
+        allowed: [node.allowList, now].every((list) => {
+          const check = list.check(folder.path);
+          // A link put there since leads elsewhere: this path is not the one that is open.
+          return check.ok && check.path === folder.path;
+        }),
       }));
       const open = all.filter((folder) => folder.allowed);
       const outside = all.filter((folder) => !folder.allowed);
@@ -496,7 +527,8 @@ export class SuggestedFolders {
         outside: outside.length,
         partial: partial || named.length > MAX_SUGGESTED_FOLDERS,
       });
-      if (found.success) node.send(found.data);
+      // Never queued: by the next connection its consent may be gone.
+      if (found.success) node.sendNow(found.data);
       else failed("invalid");
     } catch (error) {
       failed((error as NodeJS.ErrnoException).code ?? "unknown");

@@ -653,6 +653,8 @@ node answers with `folders.found`, or with `error` (`subject` the `queryId`).
   only counted (`outside`)**: their paths go only after the operator runs
   `devpit-node folders suggest allow` on the computer. It is off by default, read again
   for every answer, and no message turns it on. The count is told either way.
+- The allow-list is read again too, so a folder just taken off it is not named. An
+  answer goes at once or not at all: it never waits for the next connection.
 - Nothing here opens a folder: the allow-list never grows from it. The cloud works out
   for itself which folders are open and never takes the node's `allowed` alone.
 - One look runs at a time, for two seconds and 32 MB at most. What a limit leaves out

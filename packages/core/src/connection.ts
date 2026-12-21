@@ -178,6 +178,21 @@ export class Connection {
     return true;
   }
 
+  /**
+   * Sends now or not at all: for what may no longer be told by the time a queue goes.
+   * False when there is no welcomed connection, or the message is over the size limit.
+   */
+  sendNow(message: Outgoing): boolean {
+    if (!this.online) return false;
+    const data = encodeNodeToCloud(message);
+    if (wireBytes(data) > MAX_MESSAGE_BYTES) {
+      this.log.warn("dropped a message over the size limit", { type: message.type });
+      return false;
+    }
+    this.socket?.send(data);
+    return true;
+  }
+
   /** Sends a request and resolves with the cloud message whose `re` is its id. */
   request(message: Outgoing, timeoutMs: number): Promise<CloudToNode> {
     const id = message.id ?? nextId();
