@@ -2288,3 +2288,10 @@ ADRs in `docs/adr/`. Newest last.
   - The computer's consent for the CLI's own servers holds here too.
   - `cliProfile` in `nanobot_propose` and `nanobot_edit`: the cloud decides who may set it
     and which agents the NanoBot may then serve.
+- **2026-12-22 — A release does not wait for a Mac.** Decided with the operator.
+  - All programs were built on a Mac, so with no Mac free at GitHub nothing came out. Now
+    Linux builds its own and the protocol, and the Mac adds its programs later.
+  - The latest release stays the last whole one: nodes up to 0.3.29 look only there, for
+    `SHA256SUMS`, and one on a Mac would be refused a release without its program.
+  - The early checksums have another name, and the whole ones are written once. Writing a
+    signed file again would refuse whoever downloads it at that moment.

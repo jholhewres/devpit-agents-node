@@ -9,6 +9,7 @@ import { newKey, sign } from "./sign.ts";
 const published = await Bun.file(new URL("../../../install/node.sh", import.meta.url)).text();
 const asset = `devpit-node-${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 const LATEST = "https://github.com/jholhewres/devpit-agents-node/releases/latest/download";
+const NEWEST = LATEST.replace("latest/download", "download/newest/VERSION");
 
 let script: string;
 let key: string;
@@ -25,12 +26,14 @@ beforeEach(async () => {
   await mkdir(join(dir, "bin"));
   await mkdir(join(dir, "release"));
   await mkdir(home);
-  // Answers for GitHub with the files of `release`, and says what it was asked for.
+  // Answers for GitHub, with `release` as the latest one and the others by their tag, and says
+  // what it was asked for.
   await tool(
     "curl",
     `for a; do case "$prev" in -o) to=$a ;; esac; prev=$a; done
 echo "$a" >> '${dir}/asked'
-cp '${dir}/release/'"\${a##*/}" "$to"`,
+of=\${a%/*}; of=\${of##*/}; [ "$of" != download ] || of=release
+cp '${dir}/'"$of/\${a##*/}" "$to"`,
   );
   await tool("gh", `touch '${dir}/gh-ran'; exit 1`);
 });
@@ -39,13 +42,35 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 const tool = (name: string, body: string) =>
   writeFile(join(dir, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
-async function release(version: string, binary = `#!/bin/sh\necho ${version}\n`) {
+/** The installer sees this system, whichever runs the test: `mv` differs between the two. */
+async function on(os: "Linux" | "Darwin") {
+  const own = process.platform === "darwin" ? "-fh" : "-T";
+  await tool("uname", `[ "$1" = -s ] && echo ${os} || echo x86_64`);
+  await tool("sysctl", "exit 1");
+  await tool("mv", `case "$1" in -fh | -T) shift; set -- ${own} "$@" ;; esac; exec /bin/mv "$@"`);
+}
+const linux = "devpit-node-linux-x64";
+const mac = "devpit-node-darwin-x64";
+
+async function release(
+  version: string,
+  binary = `#!/bin/sh\necho ${version}\n`,
+  { at = "release", sums: name = "SHA256SUMS", program = asset } = {},
+) {
   const sum = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
-  const sums = `${sum(`#!/bin/sh\necho ${version}\n`)}  ${asset}\n${sum(`${version}\n`)}  VERSION\n`;
-  await writeFile(join(dir, "release", "VERSION"), `${version}\n`);
-  await writeFile(join(dir, "release", asset), binary);
-  await writeFile(join(dir, "release", "SHA256SUMS"), sums);
-  await writeFile(join(dir, "release", "SHA256SUMS.sig"), sign(key, RELEASE, sums));
+  const sums = `${sum(`#!/bin/sh\necho ${version}\n`)}  ${program}\n${sum(`${version}\n`)}  VERSION\n`;
+  await mkdir(join(dir, at), { recursive: true });
+  await writeFile(join(dir, at, "VERSION"), `${version}\n`);
+  await writeFile(join(dir, at, program), binary);
+  await writeFile(join(dir, at, name), sums);
+  await writeFile(join(dir, at, `${name}.sig`), sign(key, RELEASE, sums));
+}
+
+/** One out for Linux and Windows, still without the Mac's programs. */
+async function early(version: string, program: string) {
+  await release(version, undefined, { at: `v${version}`, sums: "SHA256SUMS-early", program });
+  await mkdir(join(dir, "newest"), { recursive: true });
+  await writeFile(join(dir, "newest", "VERSION"), `${version}\n`);
 }
 
 /** What `curl ... | sh` runs: the script, or as much of it as came, on the shell's input. */
@@ -63,6 +88,8 @@ function piped(text = script, ...args: string[]) {
 describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
   test("it installs the latest release over https, with no login, and again over it", async () => {
     await release("1.2.3");
+    // A Mac asks nothing of the one still without its program.
+    const newest = process.platform === "darwin" ? [] : [NEWEST];
     for (const _ of [1, 2]) {
       const r = piped();
       expect(r.out).toContain("Installing devpit-node 1.2.3");
@@ -81,7 +108,9 @@ describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
     expect(piped().code).toBe(0);
     const asked = new Set((await Bun.file(join(dir, "asked")).text()).trim().split("\n"));
     expect([...asked]).toEqual(
-      ["VERSION", "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) => `${LATEST}/${file}`),
+      ["VERSION", ...newest, "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) =>
+        file === NEWEST ? file : `${LATEST}/${file}`,
+      ),
     );
     expect(existsSync(join(dir, "gh-ran"))).toBe(false);
   });
@@ -104,6 +133,49 @@ describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
     expect(await asks("Darwin", "x86_64", "1")).toBe(of("darwin-arm64"));
     await tool("uname", `[ "$1" = -s ] && echo FreeBSD || echo amd64`);
     expect(piped().out).toContain("for Linux and macOS");
+  });
+
+  test("Linux takes a release still without the Mac's programs; a Mac takes the last one that has its own", async () => {
+    const version = () => readlink(join(root, "current")).catch(() => "none");
+    // With the Mac's: both take it.
+    await release("1.2.3", undefined, { program: mac });
+    await on("Darwin");
+    expect(piped().code).toBe(0);
+    // Not yet: a Mac is not told of the new one, and does not fail.
+    await early("1.2.4", linux);
+    await rm(join(dir, "asked"));
+    expect(piped().out).toContain("Installing devpit-node 1.2.3");
+    expect(await version()).toBe("versions/1.2.3");
+    expect(await Bun.file(join(dir, "asked")).text()).not.toContain("newest");
+    await on("Linux");
+    expect(piped().out).toContain("Installing devpit-node 1.2.4");
+    expect(await version()).toBe("versions/1.2.4");
+    // They came later: it is the latest one now.
+    await release("1.2.4", undefined, { program: mac });
+    await rm(root, { recursive: true });
+    await on("Darwin");
+    expect(piped().out).toContain("Installing devpit-node 1.2.4");
+    expect(await version()).toBe("versions/1.2.4");
+  });
+
+  test("abuse case: the name of the newest one is only a hint", async () => {
+    await on("Linux");
+    await release("1.2.3", undefined, { program: linux });
+    const hint = async (text: string) => {
+      await mkdir(join(dir, "newest"), { recursive: true });
+      await writeFile(join(dir, "newest", "VERSION"), text);
+      return piped();
+    };
+    // Older, not a version, or a release that is not there: the latest one is taken.
+    for (const text of ["1.2.2\n", "../../evil\n", "1.2.9\n"])
+      expect((await hint(text)).out).toContain("Installing devpit-node 1.2.3");
+    // One whose files are not signed with the project's key is refused.
+    await early("1.2.4", linux);
+    await writeFile(join(dir, "v1.2.4", "SHA256SUMS-early.sig"), "no");
+    const r = piped();
+    expect(r.out).toContain("signature is not the project's");
+    expect(r.code).toBe(1);
+    expect(await readlink(join(root, "current"))).toBe("versions/1.2.3");
   });
 
   test("it takes a release signed with the reserve key, and no more the key that was taken out", async () => {

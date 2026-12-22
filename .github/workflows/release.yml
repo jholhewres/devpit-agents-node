@@ -10,8 +10,12 @@ permissions:
 # What the dependencies run, what makes the files and what publishes them are apart:
 # - `check` runs the tests, so the dependencies' code. Nothing of it is kept.
 # - `build` bundles the dependencies and runs none of them.
-# - `publish` alone may write to the repository and has the signing key, and runs
+# - `publish` and `whole` alone may write to the repository and have the signing key, and run
 #   only `ssh-keygen` and `gh`.
+#
+# Linux and Windows do not wait for a Mac (docs/releasing.md): `publish` puts them out, named by
+# the release `newest`. `whole` adds the Mac's programs when `mac` has made them, and only then
+# is it the latest release, which is all a Mac, and any node up to 0.3.29, looks at.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -65,8 +69,7 @@ jobs:
           enableCrossOsArchive: true
   build:
     needs: [check, windows]
-    # A Mac's programs are signed on a Mac; the others are the same built there.
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.files.outputs.key }}
       digest: ${{ steps.files.outputs.digest }}
@@ -88,15 +91,11 @@ jobs:
           fail-on-cache-miss: true
           enableCrossOsArchive: true
       - name: They are the files Windows made
-        run: test "$(cd dist/windows && shasum -a 256 * | shasum -a 256 | cut -d ' ' -f 1)" = "$DIGEST"
+        run: test "$(cd dist/windows && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
         env:
           DIGEST: ${{ needs.windows.outputs.digest }}
       # Not `bun run release`: that would look for programs among the dependencies' first.
-      - run: bun apps/daemon/scripts/release.ts --with dist/windows
-      - name: The Mac's programs are whole, and run
-        run: |
-          for arch in arm64 x64; do codesign --verify --strict "dist/release/devpit-node-darwin-$arch"; done
-          test "v$(dist/release/devpit-node-darwin-arm64 --version)" = "$GITHUB_REF_NAME"
+      - run: bun apps/daemon/scripts/release.ts --with dist/windows --sums SHA256SUMS-early
       - name: The changelog's section is the notes
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/release/notes.md
@@ -113,17 +112,22 @@ jobs:
         with:
           key: ${{ steps.files.outputs.key }}
           path: dist/release
-  # Built on a Mac, so run where it is for. Apart from `publish`, which runs nothing of ours.
+  # Run where each is for. Apart from `publish`, which runs nothing of what it signs.
   linux:
     needs: build
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: x64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           key: ${{ needs.build.outputs.key }}
           path: dist/release
           fail-on-cache-miss: true
-      - run: test "v$(dist/release/devpit-node-linux-x64 --version)" = "$GITHUB_REF_NAME"
+      - run: test "v$(dist/release/devpit-node-linux-${{ matrix.arch }} --version)" = "$GITHUB_REF_NAME"
   publish:
     needs: [build, linux]
     runs-on: ubuntu-latest
@@ -151,17 +155,118 @@ jobs:
           key=$(mktemp -p /dev/shm)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
-          ssh-keygen -Y sign -q -f "$key" -n devpit-node-release dist/release/SHA256SUMS
+          ssh-keygen -Y sign -q -f "$key" -n devpit-node-release dist/release/SHA256SUMS-early
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
       # Signed with another key, every computer would refuse it.
       - name: The installer takes the signature
         run: |
           sed -n 's/^RELEASE_KEYS="\(.*\)"$/\1/p' dist/release/install.sh | tr ',' '\n' | sed 's/^/devpit-node /' > "$RUNNER_TEMP/keys"
-          ssh-keygen -Y verify -f "$RUNNER_TEMP/keys" -I devpit-node -n devpit-node-release -s dist/release/SHA256SUMS.sig < dist/release/SHA256SUMS
+          ssh-keygen -Y verify -f "$RUNNER_TEMP/keys" -I devpit-node -n devpit-node-release -s dist/release/SHA256SUMS-early.sig < dist/release/SHA256SUMS-early
+      # Not the latest: a Mac would find nothing of its own there.
       - name: Publish
         run: |
           mv dist/release/notes.md notes.md
-          gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --title "devpit-node ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" dist/release/* --latest=false --title "devpit-node ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+      # A hint, not signed: the version it names is checked as any other.
+      - name: Name it the newest for Linux and Windows
+        run: |
+          gh release view newest > /dev/null 2>&1 ||
+            gh release create newest --prerelease --latest=false --title "Newest for Linux and Windows" --notes "Names the newest release out for Linux and Windows. Its programs are in that release."
+          version=${GITHUB_REF_NAME#v}
+          now=$(gh release download newest --pattern VERSION --output - 2> /dev/null || echo 0.0.0)
+          test "$(printf '%s\n' "$now" "$version" | sort -V | tail -n 1)" = "$version" || exit 0
+          echo "$version" > VERSION
+          gh release upload newest VERSION --clobber
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+  # Its own computer: a Mac's programs are signed on a Mac. Nothing of the others waits for it.
+  mac:
+    needs: check
+    runs-on: macos-latest
+    outputs:
+      key: ${{ steps.files.outputs.key }}
+      digest: ${{ steps.files.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun apps/daemon/scripts/release.ts --targets darwin-x64,darwin-arm64 --programs
+      - name: They are whole, and run
+        run: |
+          for arch in arm64 x64; do codesign --verify --strict "dist/release/devpit-node-darwin-$arch"; done
+          test "v$(dist/release/devpit-node-darwin-arm64 --version)" = "$GITHUB_REF_NAME"
+      - name: Which files these are
+        id: files
+        run: |
+          # Not to be guessed: what ran in `check` cannot have left another under it.
+          export LC_ALL=C
+          echo "key=mac-$(openssl rand -hex 16)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(cd dist/release && shasum -a 256 * | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ steps.files.outputs.key }}
+          path: dist/release
+  # The release has every program from here on.
+  whole:
+    needs: [publish, mac]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ needs.mac.outputs.key }}
+          path: dist/release
+          fail-on-cache-miss: true
+      - name: They are the files that were built
+        run: LC_ALL=C; test "$(cd dist/release && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
+        env:
+          DIGEST: ${{ needs.mac.outputs.digest }}
+      - name: The checksums that are out, as they were signed
+        run: gh release download "$GITHUB_REF_NAME" --pattern "SHA256SUMS-early*" --pattern install.sh --dir out
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Sign them with the Mac's
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::The environment 'release' has no RELEASE_SIGNING_KEY (docs/releasing.md)"; exit 1; }
+          umask 077
+          key=$(mktemp -p /dev/shm)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          echo "devpit-node $(ssh-keygen -y -f "$key")" > "$RUNNER_TEMP/own"
+          ssh-keygen -Y verify -f "$RUNNER_TEMP/own" -I devpit-node -n devpit-node-release -s out/SHA256SUMS-early.sig < out/SHA256SUMS-early
+          cd dist/release
+          { cat ../../out/SHA256SUMS-early; sha256sum devpit-node-darwin-*; } > SHA256SUMS
+          ssh-keygen -Y sign -q -f "$key" -n devpit-node-release SHA256SUMS
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+      - name: The installer takes the signature
+        run: |
+          grep -q " install.sh$" out/SHA256SUMS-early
+          (cd out && grep " install.sh$" SHA256SUMS-early | sha256sum -c -)
+          sed -n 's/^RELEASE_KEYS="\(.*\)"$/\1/p' out/install.sh | tr ',' '\n' | sed 's/^/devpit-node /' > "$RUNNER_TEMP/keys"
+          ssh-keygen -Y verify -f "$RUNNER_TEMP/keys" -I devpit-node -n devpit-node-release -s dist/release/SHA256SUMS.sig < dist/release/SHA256SUMS
+      - name: Add them, and make it the latest
+        run: |
+          # The checksums last: with them it is whole. Again after a failure, they take the same place.
+          gh release upload "$GITHUB_REF_NAME" dist/release/devpit-node-darwin-* --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/release/SHA256SUMS dist/release/SHA256SUMS.sig --clobber
+          # A Mac that came late does not put an older version over a newer one.
+          latest=$(gh release view --json tagName --jq .tagName 2> /dev/null || echo v0.0.0)
+          test "$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -n 1)" = "$GITHUB_REF_NAME" || exit 0
+          gh release edit "$GITHUB_REF_NAME" --latest
+        env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

@@ -20,6 +20,10 @@ const { values } = parseArgs({
     version: { type: "string", default: pkg.version },
     /** A folder of files made elsewhere, as Windows' are: part of the release as they are. */
     with: { type: "string" },
+    /** The programs alone, for a release that is out already without them. */
+    programs: { type: "boolean", default: false },
+    /** The checksums' name: SHA256SUMS-early in one still without the Mac's programs. */
+    sums: { type: "string", default: "SHA256SUMS" },
     /** Signs the checksums; CI does it apart, where no dependency's code ran (release.yml). */
     sign: { type: "string" },
     /** In place of the project's keys, in the binaries and the installer (build.ts). */
@@ -60,6 +64,7 @@ for (const target of values.targets.split(",")) {
 }
 // Each binary has its source maps inside: the copies beside it are no part of a release.
 for (const file of await readdir(out)) if (file.endsWith(".map")) await rm(join(out, file));
+if (values.programs) process.exit(0);
 // node.sh is also install.sh, the name its one-line command asks for; windows.ps1 runs node.sh.
 for (const [from, file] of [
   ["node.sh", "node.sh"],
@@ -100,10 +105,10 @@ for (const file of files) {
   const hash = createHash("sha256").update(await Bun.file(join(out, file)).bytes());
   sums.push(`${hash.digest("hex")}  ${file}`);
 }
-await writeFile(join(out, "SHA256SUMS"), `${sums.join("\n")}\n`);
+await writeFile(join(out, values.sums), `${sums.join("\n")}\n`);
 if (values.sign) {
   const sign = ["ssh-keygen", "-Y", "sign", "-q", "-f", resolve(values.sign), "-n", RELEASE];
-  const signed = Bun.spawnSync([...sign, join(out, "SHA256SUMS")], { stderr: "inherit" });
+  const signed = Bun.spawnSync([...sign, join(out, values.sums)], { stderr: "inherit" });
   if (signed.exitCode !== 0) process.exit(signed.exitCode ?? 1);
 }
 console.log(`devpit-node ${values.version}: ${out}`);
