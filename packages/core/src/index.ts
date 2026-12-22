@@ -83,6 +83,7 @@ export * from "./specialists/signed.ts";
 export * from "./specialists/specialists.ts";
 export * from "./specialists/store.ts";
 export * from "./state.ts";
+export * from "./suggestions.ts";
 export * from "./supervisor.ts";
 export * from "./turns.ts";
 export * from "./unpair.ts";

@@ -322,3 +322,13 @@ Not closed:
 - An agent of a plugin that is defined to work in a copy of the repository makes that copy.
 - A file is judged by its name as the command starts: one made later in an open folder is
   read, and so is what the system's own folders, `/usr` and `/opt`, let this user read.
+
+## Amendment (2026-12-21): paths of folders outside the allow-list
+The node finds the project folders the operator uses in Claude Code and Codex, so that
+the web may suggest them. Those the allow-list opens are told. A folder outside it says
+something of the operator's work that nothing here needs, so the cloud is told how many
+there are and no path. The operator may let the paths go too, with `devpit-node folders
+suggest allow` on the node (`deny` takes it back, at once). It is off by default, read
+on every answer, and refused inside a session; the cloud and the web cannot turn it on.
+Neither way does a suggestion open a folder: the allow-list grows only by the operator's
+hand.

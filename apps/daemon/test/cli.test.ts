@@ -604,6 +604,41 @@ describe("folders", () => {
     expect(cli(["folders", "add", "/"]).code).toBe(1);
     expect(cli(["folders", "remove", work]).code).toBe(0);
   });
+
+  test("folders suggest lists those used in the CLIs; the web gets the others' paths only once allowed", async () => {
+    const [work, diary] = [join(dir, "work"), join(dir, "diary")];
+    for (const [i, cwd] of [work, diary].entries()) {
+      await mkdir(cwd);
+      const session = `${JSON.stringify({ type: "user", cwd, message: { content: "the words" } })}\n`;
+      await Bun.write(join(dir, ".claude", "projects", `-${i}`, "s.jsonl"), session);
+    }
+    const meta = { type: "session_meta", payload: { cwd: work } };
+    const day = join(dir, ".codex", "sessions", "2026", "12", "01");
+    await Bun.write(join(day, "rollout-1.jsonl"), JSON.stringify(meta));
+    expect(cli(["folders", "add", work]).code).toBe(0);
+    expect(cli(["folders", "only"]).code).toBe(0);
+    const [open, outside = ""] = cli(["folders", "suggest"]).out.split("Outside");
+    expect(open).toContain(`${work}  (Claude Code, Codex, `);
+    expect(open).not.toContain(diary);
+    expect(outside).toContain(diary);
+    expect(outside).toContain("told how many these are, not which");
+    expect(outside).not.toContain("the words");
+    // What a session prints goes to the web.
+    const inside = { DEVPIT_SESSION_ID: "s1" };
+    const said = cli(["folders", "suggest"], inside).out;
+    expect(said).toContain("And 1 outside");
+    expect(said).not.toContain(diary);
+    expect(cli(["folders", "suggest", "allow"], inside).code).toBe(1);
+    expect(cli(["config", "set", "folders.suggest-outside", "allow"], inside).code).toBe(1);
+    expect(cli(["config", "show", "--json"]).out).toContain('"folders.suggest-outside": false');
+    expect(cli(["folders", "suggest", "allow"]).out).toContain("told the paths");
+    expect(cli(["folders", "suggest"]).out).toContain("The web is told these paths");
+    expect(cli(["folders", "suggest", "deny"], inside).out).toContain("never which");
+    expect(cli(["folders", "suggest", "maybe"]).code).toBe(2);
+    expect(cli(["folders", "suggest", "allow", "/work"]).code).toBe(2);
+    // It opened nothing.
+    expect(cli(["folders", "list"]).out.trim()).toBe(work);
+  }, 20_000);
 });
 
 describe("approvals", () => {

@@ -265,6 +265,11 @@ export class DevpitNode {
     return this.connection.send(message);
   }
 
+  /** Sends now or not at all: never kept for the next connection. */
+  sendNow(message: NodeToCloud): boolean {
+    return this.connection.sendNow(message);
+  }
+
   sendError(error: ErrorInfo, re?: string, subject?: string): void {
     this.send({
       v: PROTOCOL_MAJOR,

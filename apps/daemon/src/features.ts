@@ -18,6 +18,7 @@ import {
   Devflow,
   type DevpitNode,
   detectTmux,
+  FolderSuggestions,
   FolderTrust,
   forwardThrough,
   freeNow,
@@ -31,6 +32,7 @@ import {
   NanobotOperations,
   Nanobots,
   namedClaude,
+  OutsideFoldersConsent,
   onlyOurs,
   outsideScope,
   PermissionPolicy,
@@ -49,6 +51,7 @@ import {
   SpecialistAdmission,
   SpecialistStore,
   Specialists,
+  SuggestedFolders,
   Summaries,
   Supervisor,
   scopedFolders,
@@ -510,6 +513,12 @@ export async function features(
 
   node.announce("repo");
   const repositories = new Repositories({ node, env: ctx.env, logger });
+  new SuggestedFolders({
+    node,
+    suggestions: new FolderSuggestions({ paths: ctx.paths, env: ctx.env }),
+    consent: new OutsideFoldersConsent(ctx.paths.folderSuggestions),
+    logger,
+  });
 
   const tmux = panesOf(ctx.paths.home, pinnedCommand("session-host"));
   tmux.onSilence = (silent) =>

@@ -43,6 +43,8 @@ Commands:
                                      never what was typed, shown or run
   folders [list|add PATH|remove PATH]
                                      The folders agents may open
+  folders suggest [allow|deny]       The folders you use in Claude Code and Codex, and whether
+                                     the web is told those agents may not open (off by default)
   service <install|start|stop|restart|uninstall|status>
                                      Run the node as a service: your own (systemd --user,
                                      or a login agent on a Mac),

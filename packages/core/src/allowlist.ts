@@ -128,6 +128,17 @@ export class AllowList {
     return this.reload(false);
   }
 
+  /**
+   * The list as its file has it at this moment, for what cannot be taken back once
+   * told: `watch` brings a removal a little later. Throws when the file cannot be read.
+   */
+  async fresh(): Promise<AllowList> {
+    const { path, nodeHome, home, platform, profiles, loaded } = this;
+    const list = new AllowList(path, nodeHome, home, platform, profiles);
+    await list.reload(loaded !== undefined && loaded !== NO_FILE);
+    return list;
+  }
+
   /** `kept`: there was a file, so none is no list of nobody's, but one that is gone. */
   private async reload(kept: boolean): Promise<string[]> {
     // Taken before the read: a write after it is a change `watch` picks up.
