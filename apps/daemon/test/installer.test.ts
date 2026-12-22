@@ -42,6 +42,16 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 const tool = (name: string, body: string) =>
   writeFile(join(dir, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
+/** The installer sees this system, whichever runs the test: `mv` differs between the two. */
+async function on(os: "Linux" | "Darwin") {
+  const own = process.platform === "darwin" ? "-fh" : "-T";
+  await tool("uname", `[ "$1" = -s ] && echo ${os} || echo x86_64`);
+  await tool("sysctl", "exit 1");
+  await tool("mv", `case "$1" in -fh | -T) shift; set -- ${own} "$@" ;; esac; exec /bin/mv "$@"`);
+}
+const linux = "devpit-node-linux-x64";
+const mac = "devpit-node-darwin-x64";
+
 async function release(
   version: string,
   binary = `#!/bin/sh\necho ${version}\n`,
@@ -57,7 +67,7 @@ async function release(
 }
 
 /** One out for Linux and Windows, still without the Mac's programs. */
-async function early(version: string, program = asset) {
+async function early(version: string, program: string) {
   await release(version, undefined, { at: `v${version}`, sums: "SHA256SUMS-early", program });
   await mkdir(join(dir, "newest"), { recursive: true });
   await writeFile(join(dir, "newest", "VERSION"), `${version}\n`);
@@ -78,6 +88,8 @@ function piped(text = script, ...args: string[]) {
 describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
   test("it installs the latest release over https, with no login, and again over it", async () => {
     await release("1.2.3");
+    // A Mac asks nothing of the one still without its program.
+    const newest = process.platform === "darwin" ? [] : [NEWEST];
     for (const _ of [1, 2]) {
       const r = piped();
       expect(r.out).toContain("Installing devpit-node 1.2.3");
@@ -96,7 +108,7 @@ describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
     expect(piped().code).toBe(0);
     const asked = new Set((await Bun.file(join(dir, "asked")).text()).trim().split("\n"));
     expect([...asked]).toEqual(
-      ["VERSION", NEWEST, "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) =>
+      ["VERSION", ...newest, "SHA256SUMS", "SHA256SUMS.sig", asset].map((file) =>
         file === NEWEST ? file : `${LATEST}/${file}`,
       ),
     );
@@ -124,13 +136,7 @@ describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
   });
 
   test("Linux takes a release still without the Mac's programs; a Mac takes the last one that has its own", async () => {
-    const on = (os: string) => tool("uname", `[ "$1" = -s ] && echo ${os} || echo x86_64`);
-    const linux = "devpit-node-linux-x64";
-    const mac = "devpit-node-darwin-x64";
     const version = () => readlink(join(root, "current")).catch(() => "none");
-    await tool("sysctl", "exit 1");
-    // `mv` on a Mac takes -h where GNU's takes -T.
-    await tool("mv", `[ "$1" != -fh ] || { shift; set -- -T "$@"; }; exec /bin/mv "$@"`);
     // With the Mac's: both take it.
     await release("1.2.3", undefined, { program: mac });
     await on("Darwin");
@@ -153,7 +159,8 @@ describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
   });
 
   test("abuse case: the name of the newest one is only a hint", async () => {
-    await release("1.2.3");
+    await on("Linux");
+    await release("1.2.3", undefined, { program: linux });
     const hint = async (text: string) => {
       await mkdir(join(dir, "newest"), { recursive: true });
       await writeFile(join(dir, "newest", "VERSION"), text);
@@ -163,7 +170,7 @@ describe.if(process.getuid?.() !== 0)("the installer, piped", () => {
     for (const text of ["1.2.2\n", "../../evil\n", "1.2.9\n"])
       expect((await hint(text)).out).toContain("Installing devpit-node 1.2.3");
     // One whose files are not signed with the project's key is refused.
-    await early("1.2.4");
+    await early("1.2.4", linux);
     await writeFile(join(dir, "v1.2.4", "SHA256SUMS-early.sig"), "no");
     const r = piped();
     expect(r.out).toContain("signature is not the project's");
