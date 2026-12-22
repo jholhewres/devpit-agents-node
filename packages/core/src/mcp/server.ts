@@ -50,6 +50,7 @@ const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "task_get",
   "tasks_list",
   "agents_list",
+  "agent_get",
   "nodes_list",
   "projects_list",
   "folders_list",

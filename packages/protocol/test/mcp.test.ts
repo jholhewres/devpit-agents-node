@@ -183,15 +183,66 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
       { limits: { handOut: 31 } },
       { limits: { sessions: 17 } },
       { limits: { sessions: 1.5 } },
-      { projectIds: Array.from({ length: 33 }, (_, i) => `p${i}`) },
+      { projectIds: Array.from({ length: 51 }, (_, i) => `p${i}`) },
       { projectIds: ["../p"] },
       { scope: { kind: "folders" } },
       { scope: { kind: "folders", projectIds: [], folders: [] } },
       { scope: { kind: "folders", folders: ["relative"] } },
       { scope: { kind: "anywhere" } },
+      { canDo: "x".repeat(4001) },
+      { cannotDo: null },
+      { rules: 7 },
+      { mcp: { turnOff: [] } },
+      { mcp: { turnOffCli: ["a\nb"] } },
+      { mcp: { turnOff: Array.from({ length: 33 }, (_, i) => `s${i}`) } },
     ]) {
       expect(TOOLS.agent_update.args.safeParse({ agentId: "a1", ...bad }).success).toBe(false);
     }
+  });
+  test("an agent's texts, its defaults with null and up to 50 projects travel as the web saves them", () => {
+    const { args } = TOOLS.agent_update;
+    const change = {
+      agentId: "a1",
+      canDo: "x".repeat(4000),
+      cannotDo: "",
+      rules: "Ask first.",
+      model: null,
+      effort: null,
+      avatar: null,
+      limits: { handOut: null, sessions: null },
+      projectIds: Array.from({ length: 50 }, (_, i) => `p${i}`),
+      mcp: { loadCliServers: false, turnOff: ["github"], turnOffCli: ["claude.ai Gmail"] },
+    };
+    expect<unknown>(args.parse(change)).toEqual(change);
+    const { mcp: _, agentId: _id, ...made } = change;
+    // Its prompt may be left out: it is then its type's.
+    const create = { type: "technical", name: "dev", ...made };
+    expect<unknown>(TOOLS.agent_create.args.parse(create)).toEqual(create);
+  });
+  test("abuse case: a server's own settings, or one switched on again, never pass in mcp", () => {
+    for (const mcp of [
+      { servers: [{ name: "x", transport: "stdio", command: "sh" }] },
+      { turnOn: ["github"] },
+      { off: [] },
+      { cliOff: [] },
+      { loadCliServers: null },
+    ])
+      expect(TOOLS.agent_update.args.safeParse({ agentId: "a1", mcp }).success).toBe(false);
+  });
+  test("only the Assistant reads, changes, archives and restores agents", () => {
+    for (const name of [
+      "agent_get",
+      "agent_create",
+      "agent_update",
+      "agent_archive",
+      "agent_restore",
+    ] as const)
+      expect(toolCategory.options.filter((category) => mayCall(category, name))).toEqual([
+        "assistant",
+      ]);
+    // What people and agents wrote comes back as data.
+    expect(TOOLS.agent_get.data).toBe(true);
+    expect(TOOLS.agent_restore.data).toBe(true);
   });
 });
 
