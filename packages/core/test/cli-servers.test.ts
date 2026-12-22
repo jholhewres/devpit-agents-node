@@ -291,3 +291,30 @@ describe("the CLI's own MCP servers", () => {
     }
   });
 });
+
+test("the address of a remote server the operator added, with no other one asked", async () => {
+  const lines: Record<string, string> = {
+    tracker: "https://tracker.example/mcp (HTTP)",
+    local: "/opt/run --token x",
+    plain: "http://plain.example/mcp (HTTP)",
+    "claude.ai Mail": "https://mail.example/mcp",
+  };
+  const asked: string[][] = [];
+  const exec = async (cmd: string[]) => {
+    const at = cmd.indexOf("--settings");
+    const denied: string[] =
+      at > 0
+        ? JSON.parse(cmd[at + 1] as string).deniedMcpServers.map(
+            (each: { serverName: string }) => each.serverName,
+          )
+        : [];
+    const left = Object.keys(lines).filter((name) => !denied.includes(name));
+    asked.push(left);
+    const stdout = left.map((n) => `${n}: ${lines[n]} - - Not checked (folder not trusted)`);
+    return { code: 0, stdout: stdout.join("\n") || "No MCP servers", stderr: "", timedOut: false };
+  };
+  const own = new CliServers({ bin: () => "claude", env: {}, exec });
+  const found = await own.addresses(["tracker", "local", "plain", "gone"]);
+  expect([...found]).toEqual([["tracker", "https://tracker.example/mcp"]]);
+  expect(asked.at(-1)).toEqual(["tracker", "local", "plain"]);
+});

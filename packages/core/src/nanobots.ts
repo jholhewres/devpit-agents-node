@@ -8,6 +8,7 @@ import {
   type NanobotDone,
   type NanobotOutcome,
   type NanobotStart,
+  namedAsRead,
   nanobotAgent,
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
@@ -48,6 +49,7 @@ import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
 import { projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
+import { refusedRead } from "./sessions/mcp-reads.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
 import { headlessEnv } from "./turns.ts";
@@ -68,7 +70,7 @@ export type AgentRunDeps = {
   accountId: string;
   nodeId: string;
   commands?: McpCommands;
-  cliServers?: Pick<CliServers, "known">;
+  cliServers?: Pick<CliServers, "known"> & Partial<Pick<CliServers, "addresses">>;
   profiles?: Pick<ClaudeProfiles, "choose">;
 };
 
@@ -92,6 +94,8 @@ export type NanobotsOptions = {
   /** How long a run may take (tests). */
   timeoutMs?: number;
 };
+
+const NO_SERVER = "A mission tool has no matching server on this node.";
 
 type Ended = Pick<
   NanobotDone,
@@ -430,14 +434,19 @@ export class Nanobots {
     const { mission } = agent;
     const profile = { ...agent.mcp, loadCliServers: false };
     let files = "";
+    /** The mission's servers that are the CLI's own. */
+    let own: string[] = [];
     if (mission) {
       // Filter before prepareMcp: unselected servers must not start or resolve secrets.
       const selected = new Set(mission.tools.map((name) => name.split("__")[1]));
       profile.servers = profile.servers.filter(
         (s) => selected.has(s.name) && (!s.nodeId || s.nodeId === deps.nodeId),
       );
-      if (profile.servers.length !== selected.size)
-        return fails("no_tools", "A mission tool has no matching profile server on this node.");
+      own = [...selected].filter(
+        (name): name is string => !!name && !profile.servers.some((s) => s.name === name),
+      );
+      const refused = await this.ownRefused(own, agent, deps);
+      if (refused) return refused;
       files = await missionFiles(mission, agent.scope, this.options.allowList);
       if (run.stopped) return stoppedAs(run.stopped);
     }
@@ -456,8 +465,14 @@ export class Nanobots {
     };
     let prepared: Awaited<ReturnType<typeof prepareMcp>>;
     let login: ClaudeLogin;
+    let remote = new Map<string, string>();
     try {
       login = await loginFor(agent.cliProfiles, { ...deps, env: this.options.env });
+      if (own.length) {
+        remote = (await login.cliServers?.addresses?.(own)) ?? remote;
+        if (run.stopped) return stoppedAs(run.stopped);
+        if (remote.size !== own.length) return fails("no_tools", NO_SERVER);
+      }
       prepared = await prepareMcp({
         mcp: deps.mcp,
         identity: {
@@ -467,7 +482,7 @@ export class Nanobots {
           ...(agent.scope ? { scope: agent.scope } : {}),
           ...(agent.workspace ? { workspaceId: agent.workspace.id } : {}),
         },
-        // The CLI's own servers are the operator's, not the agent's: never in a NanoBot's run.
+        // The CLI's own servers are never loaded as such: a mission's are given one by one below.
         profile,
         secrets: deps.secrets,
         nodeId: deps.nodeId,
@@ -491,14 +506,20 @@ export class Nanobots {
       if (!promptPath) throw new Error("prepareMcp wrote no prompt file");
       const given = tools && this.options.tools ? cliFiles(tools, this.options.tools) : undefined;
       const settingsPath = join(dir, "settings.json");
-      if (given) {
-        // The run's own tools, beside the agent's servers in the config the node wrote.
+      if (given || remote.size) {
+        // Beside the agent's servers in the config the node wrote: the run's own tools, and the
+        // CLI's servers a mission reads, by address alone, as the CLI holds their logins.
         const config = (await Bun.file(configPath).json()) as { mcpServers: object };
-        config.mcpServers = { ...config.mcpServers, ...given.servers };
+        const urls = [...remote].map(([name, url]) => [name, { type: "http", url }]);
+        config.mcpServers = {
+          ...config.mcpServers,
+          ...Object.fromEntries(urls),
+          ...given?.servers,
+        };
         await writePrivateFile(configPath, JSON.stringify(config));
-        await writePrivateFile(settingsPath, JSON.stringify(given.settings));
       }
-      const servers = [...prepared.servers, ...(given ? [RUN_SERVER] : [])];
+      if (given) await writePrivateFile(settingsPath, JSON.stringify(given.settings));
+      const servers = [...prepared.servers, ...remote.keys(), ...(given ? [RUN_SERVER] : [])];
       const builtIn = tools ? [CLI_SEARCH] : [];
       // The devpit MCP has no tools here and the connection relay only permits reads.
       const connections = (agent.connections ?? []).map((s) => s.name);
@@ -547,7 +568,7 @@ export class Nanobots {
               connections.some((server) => name.startsWith(`mcp__${server}__`))
           : offered,
         servers,
-        required: mission ? profile.servers.map((s) => s.name) : undefined,
+        required: mission ? [...profile.servers.map((s) => s.name), ...own] : undefined,
         devpit: true,
         open: true,
       };
@@ -565,6 +586,32 @@ export class Nanobots {
       // Its token and its config, which may hold resolved secrets, live only as long as the run.
       await prepared.dispose().catch(() => {});
     }
+  }
+
+  /** Why a mission may not have these servers of the CLI's own, if it may not. */
+  private async ownRefused(
+    own: string[],
+    { mcp, mission }: NanobotAgent,
+    { commands }: AgentRunDeps,
+  ): Promise<Ended | undefined> {
+    if (!own.length) return undefined;
+    // One the profile has for another computer is not the CLI's of the same name.
+    const kept = [...(mcp.cliServersOff ?? []), ...mcp.servers.map((s) => s.name)];
+    if (!mcp.loadCliServers || own.some((name) => kept.includes(name)))
+      return fails("no_tools", NO_SERVER);
+    if (!(await commands?.cliServersAllowed()))
+      return fails(
+        "mcp_not_allowed",
+        "This node does not allow the CLI's own MCP servers. If you want that, run: devpit-node mcp cli-servers allow",
+      );
+    // Their tools may write with the operator's own login: only what is named as a read goes.
+    const writes = mission?.tools.filter(
+      (tool) =>
+        own.includes(tool.split("__")[1] ?? "") && (!namedAsRead(tool) || refusedRead(tool)),
+    );
+    return writes?.length
+      ? fails("mission_invalid", `Not tools that only read: ${writes.join(", ")}.`)
+      : undefined;
   }
 
   /** Why the CLI gave no answer. What it says of it may quote what it was given, so it is not told. */

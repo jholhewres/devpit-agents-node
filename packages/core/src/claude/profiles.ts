@@ -10,6 +10,8 @@ import { CliServers } from "./servers.ts";
 
 type Env = Record<string, string | undefined>;
 
+type LoginServers = Pick<CliServers, "known"> & Partial<Pick<CliServers, "addresses">>;
+
 /** The Claude Code login a process runs with. */
 export type ClaudeLogin = {
   /** The profile's name, when the cloud asked for one. */
@@ -17,7 +19,7 @@ export type ClaudeLogin = {
   configDir: string;
   env: Env;
   /** What the CLI has of its own under it. */
-  cliServers?: Pick<CliServers, "known">;
+  cliServers?: LoginServers;
 };
 
 export class ProfileUnavailable extends Error {
@@ -172,7 +174,7 @@ export async function loginFor(
   node: {
     profiles?: Pick<ClaudeProfiles, "choose"> | undefined;
     env?: Env | undefined;
-    cliServers?: Pick<CliServers, "known"> | undefined;
+    cliServers?: LoginServers | undefined;
   },
 ): Promise<ClaudeLogin> {
   const own = node.cliServers ? { cliServers: node.cliServers } : {};

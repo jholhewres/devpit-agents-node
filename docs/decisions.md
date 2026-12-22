@@ -2278,3 +2278,13 @@ ADRs in `docs/adr/`. Newest last.
     the home, the node's folders, the CLIs' and temporary ones.
   - A folder in a repository is suggested as the repository's root, and the root is what
     the allow-list judges: with only a part of a repository allowed, the root is outside.
+- **2026-12-22 — A mission reads with the CLI's own servers.** Decided with the operator.
+  - `nanobots.cli_reads`: a NanoBot's mission may name tools of the remote servers the
+    operator added to their own CLI. Loading the CLI's user settings would bring its hooks,
+    plugins and every server, so the run is given the address alone and the CLI finds the
+    login it already holds.
+  - Their tools run with the operator's own login, which may write. Only those named as
+    reads are taken, checked here as well as in the cloud, and the CLI refuses the rest.
+  - The computer's consent for the CLI's own servers holds here too.
+  - `cliProfile` in `nanobot_propose` and `nanobot_edit`: the cloud decides who may set it
+    and which agents the NanoBot may then serve.

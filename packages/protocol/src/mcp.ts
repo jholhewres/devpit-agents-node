@@ -212,6 +212,12 @@ const nanobotSettings = {
       "Allow host MCP servers for isolated runs. For missions only explicitly selected tools are allowed.",
     ),
   model: cliToken.nullish(),
+  /** Since 1.2. */
+  cliProfile: cliProfileName
+    .nullish()
+    .describe(
+      "Assistant only, on the operator's own request: the Claude profile it runs with, from nodes_list, or default. All its agents must use that profile. Null follows its first agent.",
+    ),
 };
 const nanobotModes =
   "Use limits (calls, seconds, tokens, maxAttempts, maxQuestions), not permission. Only the Assistant may set agentIds or choose a fixed operation: copy {nodeId, action, target, revision} exactly from nanobot_list. If absent, report the blocker. Fixed operations require operator review, take only limits.seconds and no commands, reads, MCP, web, retries or questions.";

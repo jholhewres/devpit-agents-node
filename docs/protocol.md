@@ -270,8 +270,8 @@ its own, announced by a node where it works.
 **A run as its agent** (`nanobots.agent`). An order with `agent` runs as that
 agent: its `prompt` after the CLI's own system prompt, then the job; its MCP
 profile's servers, the devpit Agents MCP and the `connections` the order names,
-and nothing else. The CLI's own servers of the operator are never loaded,
-whatever `loadCliServers` says. Its conversation is its own: no `--resume`,
+and nothing else. The CLI's own servers of the operator are never loaded as
+such, whatever `loadCliServers` says; a mission may name tools of them, below. Its conversation is its own: no `--resume`,
 nothing kept after it (`--no-session-persistence`), none of the operator's
 settings, an empty folder. It does not take its agent's turn.
 
@@ -291,6 +291,14 @@ settings, an empty folder. It does not take its agent's turn.
 - Stopped by `nanobot.cancel`, a limit or `no_answer`, `nanobot.done` brings
   `partial`: the end of what it wrote, at most 4,000 characters, as plain text
   with nothing hidden in it. Show it as text.
+- **The CLI's own servers in a mission** (`nanobots.cli_reads`). A tool in
+  `mission.tools` whose server is not in the profile is one of the operator's CLI,
+  only with `mcp.loadCliServers`, not in `cliServersOff`, and with
+  `devpit-node mcp cli-servers allow` (`mcp_not_allowed`). The server must be a remote
+  one over https that the operator added (`no_tools` otherwise). The run is given its
+  address alone, the CLI holds its login, and no other server or setting of the
+  operator's comes with it. Only tools named as reads (`namedAsRead`) are taken;
+  any other is `mission_invalid`, and the CLI refuses what the mission does not name.
 - `no_agent_runs`: this node does not run them; it then does not announce
   `nanobots.agent`.
 
