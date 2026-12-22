@@ -486,6 +486,23 @@ export const TOOLS = {
     local: false,
     data: false,
   }),
+  /** Since 1.2: the node makes each as a `project_create` of its own. */
+  projects_create: tool({
+    description:
+      "Make projects of several folders in one call, as project_create does each; it says how each went. Use it whenever there is more than one.",
+    args: z.object({
+      projects: z
+        .array(z.object({ folder: absolutePath, name: label(128).optional() }))
+        .min(1)
+        .max(50),
+      companyId: entityId.nullish(),
+      /** With `agents.placement`: the computer whose folders they are. */
+      nodeId: entityId.optional(),
+    }),
+    categories: ["assistant"],
+    local: true,
+    data: false,
+  }),
   project_learn: tool({
     description:
       "Have a technical agent learn a project, or every project of a company, into memory.",
@@ -729,4 +746,5 @@ export const PLACEMENT_ARGS = {
   agent_create: ["nodeId", "cliProfile"],
   agent_update: ["cliProfile"],
   project_create: ["nodeId"],
+  projects_create: ["nodeId"],
 } as const satisfies Partial<Record<ToolName, readonly string[]>>;

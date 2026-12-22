@@ -758,6 +758,24 @@ export class McpServer {
     }
   }
 
+  /** Makes several projects, each checked and forwarded as one asked for by itself. */
+  private async eachProject(
+    { projects, ...shared }: Record<string, unknown>,
+    identity: ProcessIdentity,
+    token: string,
+  ): Promise<ToolOutcome> {
+    const told: string[] = [];
+    let made = 0;
+    for (const project of projects as { folder: string }[]) {
+      const outcome = await this.call("project_create", { ...shared, ...project }, identity, token);
+      if (outcome.ok) made += 1;
+      const text = outcome.content.map((part) => part.text).join(" ");
+      told.push(`${project.folder}: ${outcome.ok ? "" : "not made: "}${text}`);
+    }
+    const all = `${made} of ${told.length} projects made.\n${told.join("\n")}`;
+    return made ? textOutcome(all) : errorOutcome(all, "refused");
+  }
+
   private async call(
     name: ToolName,
     raw: unknown,
@@ -784,6 +802,7 @@ export class McpServer {
       );
     }
     const args = parsed.data as Record<string, unknown>;
+    if (name === "projects_create") return this.eachProject(args, identity, token);
     const guard = this.guards.get(name);
     if (!guard && NODE_CHECKED.has(name)) {
       return errorOutcome(`${name} is not available on this node.`, "unavailable");

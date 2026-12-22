@@ -80,6 +80,29 @@ test("session_start is refused on the node for a folder outside the allow-list",
   expect(forwarded).toEqual(["session_start"]);
 });
 
+test("projects_create makes each folder it may, and says which it did not and why", async () => {
+  const assistant: ProcessIdentity = { ...technical, category: "assistant" };
+  await list.add(join(root, "work"));
+  const projects = [
+    { folder: join(root, "work", "app"), name: "App" },
+    { folder: join(root, "elsewhere") },
+    { folder: join(root, "work", "api") },
+  ];
+  const some = await call("projects_create", { projects }, assistant);
+  expect(some.isError).toBe(false);
+  expect(forwarded).toEqual(["project_create", "project_create"]);
+  expect(some.content[0]?.text).toContain("2 of 3 projects made.");
+  expect(some.content[0]?.text).toContain(`${join(root, "elsewhere")}: not made: `);
+  // Abuse case: the caller's scope holds for each, and only the Assistant has it.
+  const scope = { kind: "folders" as const, folders: [join(root, "work", "api")], projects: [] };
+  const kept = await call("projects_create", { projects }, { ...assistant, scope });
+  expect(kept.content[0]?.text).toContain("1 of 3 projects made.");
+  expect(kept.content[0]?.text).toContain("outside_scope");
+  expect(forwarded).toHaveLength(3);
+  await call("projects_create", { projects }, technical).catch(() => undefined);
+  expect(forwarded).toHaveLength(3);
+});
+
 test("abuse case: project_create is refused for a folder outside the allow-list or the caller's scope", async () => {
   const assistant: ProcessIdentity = { ...technical, category: "assistant" };
   const folder = join(root, "work", "app");
