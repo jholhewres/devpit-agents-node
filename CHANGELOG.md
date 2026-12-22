@@ -1,17 +1,15 @@
 # Changelog
 
-## Unreleased
-
-- On Linux and Windows, `devpit-node update` and the installer find a new version as soon as
-  its programs are out, without waiting for the Mac's. A Mac is told of it once it has its own.
-
-## 0.3.29
+## 0.3.30
 
 - A NanoBot with a mission can read with exact tools of the MCP servers you added to your
   own Claude Code, such as an issue tracker, when its agent loads them and this computer
   allows it (`devpit-node mcp cli-servers allow`). Only remote servers and only tools named
   as reads: it gets no other server, no setting and no tool that writes.
 - The Assistant can set the Claude profile a NanoBot runs with, when you ask for it.
+- On Linux and Windows, `devpit-node update` and the installer find a new version as soon as
+  its programs are out, without waiting for the Mac's. A Mac is told of it once it has its own.
+- 0.3.29 was never released: what it had is here.
 
 ## 0.3.28
 
