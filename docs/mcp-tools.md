@@ -45,10 +45,12 @@ A session's context gets the project and company memory of its folder.
 
 | Tool | What it does |
 |---|---|
-| `agents_list` | The account's agents, their type, node and state. |
-| `agent_create` | Create an agent: type (`normal` or `technical`), name, prompt, model; since 1.2 optionally role, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds, scope and `group` (the name of a group of agents; a new name makes the group, null takes the agent out). A scoped caller may give no more than its own scope (`outside_scope`). With `agents.placement`, also `nodeId` and `cliProfile` (see "Agents on another computer" in protocol.md). |
-| `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. |
+| `agents_list` | The account's agents, their type, node and state; with `archived: true`, the archived ones instead. |
+| `agent_get` | Since 1.2: one agent as it is kept, archived or not, with its prompt, `canDo`, `cannotDo` and `rules`. Of its MCP servers it gives names only, never a command, variable, address or header. The main assistant's is refused. Data. |
+| `agent_create` | Create an agent: type (`normal` or `technical`), name, and optionally its prompt (left out, its type's) and model; since 1.2 also role, canDo, cannotDo, rules, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds (50 at most), scope and `group` (the name of a group of agents; a new name makes the group, null takes the agent out). A scoped caller may give no more than its own scope (`outside_scope`). With `agents.placement`, also `nodeId` and `cliProfile` (see "Agents on another computer" in protocol.md). |
+| `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. See "Changing an agent". |
 | `agent_archive` | Archive an agent (never delete its history). |
+| `agent_restore` | Since 1.2: bring an archived agent back as it was, within the account's limit of agents. It gets the level, the approvals given beforehand and the access it had, and no more; its schedules and NanoBots stay paused. Data. |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
@@ -71,6 +73,30 @@ A session's context gets the project and company memory of its folder.
 | `nanobot_stop` | Since 1.2: stop a run on its way and get its partial result. Data. |
 | `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents. |
 | `nanobot_archive` | Since 1.2: delete a NanoBot it answers to; one shared with other agents goes on for them. |
+
+### Changing an agent
+
+- A field left out does not change; a text or a list replaces the old one, and `""`
+  clears `role`, `canDo`, `cannotDo` or `rules`. `null` puts `model`, `effort`, `avatar`,
+  `limits.handOut` or `limits.sessions` back to its default, and `group: null` takes the
+  agent out of its group.
+- Of itself, `mcp` only takes servers away. `loadCliServers: false` stops loading the CLI's own in
+  its conversations. `turnOff` (the account's servers) and `turnOffCli` (the CLI's own)
+  add names to those already off; there is no way to switch one on again but the web.
+  Any other field in `mcp` is refused.
+- `mcp: {loadCliServers: true}` changes nothing by itself. Sent alone, in a turn that
+  answers the operator's own message, it puts a card in the chat, and only their click
+  there saves it; with any other change it is refused. No tool confirms it. The answer
+  and the card say whether the agent's computer allows it: without
+  `devpit-node mcp cli-servers allow` there, the agent's turns are refused
+  (`mcp_not_allowed`).
+- The whole change is saved, or none of it. The answer names what was saved in `saved`
+  and gives the values kept. A node from before a field drops it in silence, so the cloud
+  refuses a call that changes nothing, and a field missing from `saved` did not change.
+- Only the operator, in the web: raises or confirms a level, has an agent follow its
+  computer, approves beforehand, chooses whom it talks with and whether it learns, writes
+  a group's context, renames or deletes a group, changes the main assistant, extends a
+  connection, adds an MCP server of the agent's own, and moves it to another computer.
 
 ## `technical` — developer agents
 

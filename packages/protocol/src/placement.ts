@@ -32,7 +32,7 @@ export const DATA_PLACES = {
     "node_token_hash",
   ],
   /** Passes through the cloud while someone watches, and is not kept. */
-  relayed: ["live_terminal", "session_screen", "repository"],
+  relayed: ["live_terminal", "session_screen", "repository", "folder_suggestions"],
 } as const;
 
 export type DataPlace = keyof typeof DATA_PLACES;

@@ -8,6 +8,20 @@
 - A long conversation is compacted before it slows its agent down: from 150,000 tokens
   before a report, and from 250,000 before your own message.
 - The Assistant can make up to 50 projects in one call.
+- The Assistant can read an agent's settings and change what it may do, must not do and
+  its rules, put its model, effort, picture and limits back to the default, and give it
+  up to 50 projects. It can also list archived agents and bring one back as it was.
+- The Assistant can stop an agent from loading your CLI's own MCP servers, or switch some
+  servers off for it. Only you switch one on again, in the web.
+- Asked to have an agent load your CLI's own MCP servers, the Assistant proposes it and
+  you confirm on a card in the chat. The computer must allow it too, as before, with
+  `devpit-node mcp cli-servers allow`.
+- devpit Agents can suggest projects from the folders you already use in Claude Code and
+  Codex, once it takes them. Of each session the node reads only its folder and its date.
+- The web gets the folders your agents may open, and only how many others there are.
+  `devpit-node folders suggest` lists them all on this computer, and
+  `devpit-node folders suggest allow` lets the web show the others too. It is off by
+  default, only this computer turns it on, and it opens no folder.
 
 ## 0.3.26
 

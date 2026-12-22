@@ -6,6 +6,7 @@ import {
   assistantLevel,
   cliProfileName,
   cliProfiles,
+  cliServerName,
   cliToken,
   entityId,
   instant,
@@ -254,14 +255,6 @@ export const mcpServer = z.discriminatedUnion("transport", [
     from: label(64).optional(),
   }),
 ]);
-
-/** A CLI's own MCP server as that CLI names it, which is freer than a profile's may be. */
-export const cliServerName = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[^\p{Cc}]+$/u)
-  .refine((name) => name === name.trim(), { message: "a name neither begins nor ends in spaces" });
 
 /** A server the operator's own CLI has: never what it runs, its address or a credential. */
 export const cliServer = z.object({

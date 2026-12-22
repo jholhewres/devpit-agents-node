@@ -180,6 +180,26 @@ describe("queue and timers", () => {
     expect(delivered()).toEqual([1, 2]);
   });
 
+  test("what is sent now or not at all is not kept for the next connection", async () => {
+    let hello: string | undefined;
+    cloud = new FakeCloud({
+      onHello: (h) => {
+        hello = h.id;
+        return undefined;
+      },
+    });
+    connect(cloud);
+    expect(conn?.sendNow(event(0))).toBe(false);
+    await until(() => hello !== undefined);
+    expect(conn?.sendNow(event(1))).toBe(false);
+    cloud.send(welcome(hello));
+    await until(() => conn?.online === true);
+    expect(conn?.sendNow(event(2))).toBe(true);
+    conn?.send(event(3));
+    await until(() => delivered().length === 2);
+    expect(delivered()).toEqual([2, 3]);
+  });
+
   test("the offline queue is also bounded by size", async () => {
     let hello: string | undefined;
     cloud = new FakeCloud({

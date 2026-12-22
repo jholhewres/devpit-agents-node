@@ -628,3 +628,39 @@ describe("refusals name what was refused", () => {
     ]);
   });
 });
+
+describe("suggested folders (since 1.2)", () => {
+  const found = messages.nodeToCloud["folders.found"];
+  const [folder] = found.folders;
+  const node = (m: object) => decodeNodeToCloud(JSON.stringify(m));
+
+  test("a folder has a plain path, a known source, a moment and nothing else that is kept", () => {
+    expect(node({ ...found, folders: [], outside: 0 })).toMatchObject({ ok: true });
+    for (const bad of [
+      { path: "work/app" },
+      { path: "/work/../etc" },
+      { path: "/work/\u001b[2J" },
+      { sources: [] },
+      { sources: ["cursor"] },
+      { usedAt: "yesterday" },
+      { allowed: undefined },
+    ])
+      expect(node({ ...found, folders: [{ ...folder, ...bad }] })).toMatchObject({ ok: false });
+    const more = node({ ...found, folders: [{ ...folder, title: "Fix the login" }] });
+    expect(JSON.stringify(more)).not.toContain("Fix the login");
+  });
+
+  test("at most 100 folders, with the count and whether it is all", () => {
+    const many = (length: number) => Array.from({ length }, () => folder);
+    expect(node({ ...found, folders: many(100) })).toMatchObject({ ok: true });
+    expect(node({ ...found, folders: many(101) })).toMatchObject({ ok: false });
+    for (const bad of [{ outside: -1 }, { outside: undefined }, { partial: undefined }])
+      expect(node({ ...found, ...bad })).toMatchObject({ ok: false });
+  });
+
+  test("abuse case: nothing the cloud adds to its question gets through as a consent", () => {
+    const query = { ...messages.cloudToNode["folders.query"], outside: true, consent: "allow" };
+    const decoded = decodeCloudToNode(JSON.stringify(query));
+    if (decoded.ok) expect(decoded.message).toEqual(messages.cloudToNode["folders.query"] as never);
+  });
+});

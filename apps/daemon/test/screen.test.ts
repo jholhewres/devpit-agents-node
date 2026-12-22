@@ -223,6 +223,8 @@ esac`,
     expect(await set("permissions.ceiling", "auto")).toEqual({ ok: true });
     expect(await set("permissions.default", "ask")).toEqual({ ok: true });
     expect(await set("assistant-answers", "chat")).toEqual({ ok: true });
+    expect((await state()).settings["folders.suggest-outside"]).toBe(false);
+    expect(await set("folders.suggest-outside", "allow")).toEqual({ ok: true });
     expect(await set("terminal-input", "allow")).toEqual({ ok: true });
     expect(await set("setting-sources", "user")).toEqual({ ok: true });
     expect((await state()).settings["auto-update"]).toBe(true);
@@ -254,6 +256,7 @@ esac`,
       "permissions.ceiling": "auto",
       "permissions.default": "ask",
       "assistant-answers": "chat",
+      "folders.suggest-outside": true,
       "terminal-input": true,
       "auto-update": false,
       "setting-sources": "user",
@@ -289,6 +292,7 @@ esac`,
       ["mcp.commands.add", "sh -c evil"],
       ["folders.add", "relative"],
       ["folders.automatic", "yes"],
+      ["folders.suggest-outside", "true"],
       ["folders.add", "/"],
       ["folders.add", home],
       ["permissions.ceiling", "root"],

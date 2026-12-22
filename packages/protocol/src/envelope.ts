@@ -180,3 +180,11 @@ export function parseWith<S extends z.ZodType>(schema: S, data: unknown): ParseR
     ? { ok: true, value: result.data }
     : { ok: false, issues: issuesOf(result.error) };
 }
+
+/** A CLI's own MCP server as that CLI names it, which is freer than a profile's may be. */
+export const cliServerName = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[^\p{Cc}]+$/u)
+  .refine((name) => name === name.trim(), { message: "a name neither begins nor ends in spaces" });

@@ -3,6 +3,7 @@ export * from "./chat-files.ts";
 export * from "./cleanup.ts";
 export * from "./engines.ts";
 export * from "./envelope.ts";
+export * from "./folders.ts";
 export * from "./handshake.ts";
 export * from "./mcp.ts";
 export * from "./memory.ts";

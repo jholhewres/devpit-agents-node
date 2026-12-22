@@ -16,6 +16,7 @@ import {
   MAX_PROFILES,
   McpCommands,
   McpReads,
+  OutsideFoldersConsent,
   ownEntry,
   ownProfile,
   PermissionPolicy,
@@ -46,6 +47,8 @@ export type LocalSettings = {
   folders: string[];
   /** The person's common folders are open too; off, only `folders` are. */
   "folders.automatic": boolean;
+  /** The web is told the paths of used folders that are not open, not only how many. */
+  "folders.suggest-outside": boolean;
   "permissions.default": PermissionLevel;
   "permissions.ceiling": PermissionLevel;
   "assistant-answers": AssistantLevel;
@@ -91,6 +94,8 @@ export const READERS: {
     await list.load();
     return list.automatic;
   },
+  "folders.suggest-outside": ({ paths }) =>
+    new OutsideFoldersConsent(paths.folderSuggestions).allowed(),
   "permissions.default": async ({ paths }) =>
     (await new PermissionPolicy(paths.permissions).get()).default,
   "permissions.ceiling": async ({ paths }) =>
@@ -197,6 +202,10 @@ const CHANGES: Record<string, Change> = {
     env.DEVPIT_SESSION_ID && value === "allow"
       ? no(IN_SESSION)
       : consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
+  "folders.suggest-outside": async ({ paths, env }, value) =>
+    env.DEVPIT_SESSION_ID && value === "allow"
+      ? no(IN_SESSION)
+      : consent(value, (on) => new OutsideFoldersConsent(paths.folderSuggestions).set(on)),
   "permissions.default": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
     if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
