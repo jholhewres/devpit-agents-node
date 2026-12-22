@@ -408,7 +408,7 @@ export const TOOLS = {
     }),
     categories: ["assistant"],
     local: false,
-    data: false,
+    data: true,
   }),
   agent_update: tool({
     description:
@@ -424,7 +424,7 @@ export const TOOLS = {
     }),
     categories: ["assistant"],
     local: false,
-    data: false,
+    data: true,
   }),
   agent_archive: tool({
     description: "Archive an agent; its history is kept.",

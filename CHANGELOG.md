@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- What an agent's settings say reaches the Assistant as data, not as instructions, also in
+  the answer to making or changing an agent.
+
 ## 0.3.27
 
 - A turn of any agent begins with only the few devpit tools it nearly always needs. Every

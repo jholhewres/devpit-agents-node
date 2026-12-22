@@ -240,9 +240,9 @@ describe("agent settings the Assistant may set (since 1.2)", () => {
       expect(toolCategory.options.filter((category) => mayCall(category, name))).toEqual([
         "assistant",
       ]);
-    // What people and agents wrote comes back as data.
-    expect(TOOLS.agent_get.data).toBe(true);
-    expect(TOOLS.agent_restore.data).toBe(true);
+    // What people and agents wrote comes back as data, also in the answer to a change.
+    for (const name of ["agent_get", "agent_create", "agent_update", "agent_restore"] as const)
+      expect([name, TOOLS[name].data]).toEqual([name, true]);
   });
 });
 

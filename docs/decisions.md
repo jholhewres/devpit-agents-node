@@ -2251,8 +2251,12 @@ ADRs in `docs/adr/`. Newest last.
   - `agent_get`, `agent_restore`, `canDo`, `cannotDo`, `rules`, null for a default and
     `mcp` go to the cloud with no capability of their own. A cloud from before drops the
     arguments it does not know, so **the cloud is deployed before a node with them is
-    released**. The other way round is safe: a node from before drops them itself, and the
-    cloud refuses a change with nothing in it and answers with what it saved.
+    installed**. The release comes before both, as the cloud pins the protocol published
+    with it: the release, the cloud's pin, its deploy, then the node on each computer. The
+    other way round is safe: a node from before drops them itself, and the cloud refuses a
+    change with nothing in it and answers with what it saved.
+  - `agent_create` and `agent_update` answer with the texts the agent keeps, so their
+    answers are data, as those of `agent_get` and `agent_restore` are.
   - `mcp` is strict, unlike the rest of the tool: a server's command or address in it must
     be refused, never dropped as if it had been taken.
   - The words of an agent (prompt, role, `canDo`, `cannotDo`, `rules`) are the Assistant's
