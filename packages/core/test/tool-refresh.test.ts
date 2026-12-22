@@ -37,11 +37,12 @@ const kept = (...tools: ReturnType<typeof tool>[]) =>
   })}\n`;
 const BOUNDARY = `${JSON.stringify({ type: "system", subtype: "compact_boundary" })}\n`;
 const make = () => new ToolRefresh(join(home.home, "refreshed.json"));
-const renew = (offered: ReturnType<typeof tool>[], refresh = make()) =>
+const renew = (offered: ReturnType<typeof tool>[], refresh = make(), limit?: number) =>
   refresh.renew({
     conversation: "c1",
     transcript,
     offered,
+    limit,
     bin: "claude",
     sources: "user",
     spawn: async (cmd) => {
@@ -87,6 +88,43 @@ describe("a conversation begun with other tools", () => {
     transcript = join(home.home, "none.jsonl");
     expect(await renew([tool("reply", "text")])).toBe(false);
     expect(ran).toEqual([]);
+  });
+
+  test("is compacted once it holds more than its turn may take on, counted since the last time", async () => {
+    const answer = (tokens: number) =>
+      `${JSON.stringify({
+        type: "assistant",
+        message: {
+          usage: {
+            input_tokens: 10,
+            cache_read_input_tokens: tokens - 30,
+            cache_creation_input_tokens: 20,
+          },
+        },
+      })}\n`;
+    const same = [tool("reply", "text")];
+    await writeFile(transcript, kept(...same) + answer(150_001) + answer(150_000));
+    expect(await renew(same, make(), 150_000)).toBe(false);
+    // One with no limit goes on, whatever it holds.
+    await appendFile(transcript, answer(400_000));
+    expect(await renew(same)).toBe(false);
+    expect(ran).toEqual([]);
+    expect(await renew(same, make(), 150_000)).toBe(true);
+    await appendFile(transcript, BOUNDARY);
+    expect(await renew(same, make(), 150_000)).toBe(false);
+    expect(ran).toHaveLength(1);
+  });
+
+  test("a long one that could not be compacted is not tried again at each turn", async () => {
+    await writeFile(
+      transcript,
+      `${JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 200_000 } } })}\n`,
+    );
+    says = "echo '{}'; exit 1";
+    const refresh = make();
+    expect(await renew([], refresh, 150_000)).toBe(false);
+    expect(await renew([], refresh, 150_000)).toBe(false);
+    expect(ran).toHaveLength(1);
   });
 
   test("goes on as it is when it cannot be compacted, and is tried again the next time", async () => {

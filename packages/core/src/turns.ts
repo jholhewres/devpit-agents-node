@@ -268,6 +268,24 @@ export function withoutContent(servers: string[]): (event: TurnEvent) => TurnEve
   };
 }
 
+/** The one built-in tool of a turn: it only finds the MCP tools the turn already has. */
+const FINDER = "ToolSearch";
+
+/**
+ * A turn's environment. Every tool but the few of devpit's it nearly always needs waits
+ * until it looks for it: all of them in each call would fill most of what the model reads.
+ */
+export function turnEnv(env?: Record<string, string | undefined>): Record<string, string> {
+  return { ...headlessEnv(env), ENABLE_TOOL_SEARCH: "true" };
+}
+
+/**
+ * The tokens a conversation may hold before a turn has it compacted, which takes about
+ * a minute. The operator's own message waits for it only when it is much longer.
+ */
+const LONG = 150_000;
+const LONG_FOR_OPERATOR = 250_000;
+
 /** Builds the headless CLI command for a turn. Input goes on stdin, never through a shell. */
 export function claudeTurnArgs(input: {
   bin: string;
@@ -298,9 +316,9 @@ export function claudeTurnArgs(input: {
     input.settingsPath ?? JSON.stringify({ env: WITH_HOOKS }),
     "--setting-sources",
     settingSources(input.sources ?? "user"),
-    // No built-in tools: Read, Grep and the like run unasked in the working folder.
+    // No other built-in tool: Read, Grep and the like run unasked in the working folder.
     "--tools",
-    "",
+    FINDER,
     "--permission-mode",
     "dontAsk",
     "--allowedTools",
@@ -712,7 +730,7 @@ export class Turns {
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
-      const env = headlessEnv(login.env);
+      const env = turnEnv(login.env);
       const { configDir } = login;
       const conversations = new Conversations(
         // Beside a person's folders, where their processes do not see it, and gone with them.
@@ -911,7 +929,9 @@ export class Turns {
               if (!stopped) result = item.result;
             } else if (item.kind === "setup") {
               // The node's rule rests on these flags: a CLI that ignored them is stopped.
-              const builtIn = item.tools?.filter((t) => !t.startsWith("mcp__")) ?? ["(unreported)"];
+              const builtIn = item.tools?.filter((t) => t !== FINDER && !t.startsWith("mcp__")) ?? [
+                "(unreported)",
+              ];
               if (builtIn.length || item.permissionMode !== "dontAsk") {
                 this.log.error("the CLI started with built-in tools or another permission mode", {
                   turnId,
@@ -984,6 +1004,7 @@ export class Turns {
             conversation: resume,
             transcript: file,
             offered: this.options.mcp.offered(identity),
+            limit: message.input.source === "operator" ? LONG_FOR_OPERATOR : LONG,
             bin,
             sources,
             model: agent.model,

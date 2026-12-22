@@ -26,6 +26,21 @@ const keptTool = z.object({
   input_schema: z.record(z.string(), z.unknown()),
 });
 
+/** What the model was given at a call, as the CLI writes it down. */
+const spent = z.object({
+  type: z.literal("assistant"),
+  isSidechain: z.literal(false).optional(),
+  message: z.object({
+    usage: z.object({
+      input_tokens: z.number(),
+      cache_read_input_tokens: z.number().default(0),
+      cache_creation_input_tokens: z.number().default(0),
+    }),
+  }),
+});
+/** A long conversation that could not be compacted is left alone this long. */
+const TRY_AGAIN_MS = 60 * 60_000;
+
 /** A value as text, the same however its fields are ordered. */
 const told = (value: unknown): string =>
   JSON.stringify(value, (_, held) =>
@@ -66,14 +81,42 @@ async function toolsKept(transcript: string): Promise<Map<string, string>> {
   return new Map();
 }
 
+/** The tokens the conversation's last call held; none when it was compacted since. */
+async function held(transcript: string): Promise<number> {
+  for await (const line of linesFromEnd(transcript)) {
+    const boundary = line.includes('"compact_boundary"');
+    if (!boundary && !line.includes('"input_tokens"')) continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const { type, subtype } = (entry ?? {}) as Record<string, unknown>;
+    if (type === "system" && subtype === "compact_boundary") return 0;
+    const usage = spent.safeParse(entry).data?.message.usage;
+    // A call that failed is written down with none.
+    const tokens =
+      (usage?.input_tokens ?? 0) +
+      (usage?.cache_read_input_tokens ?? 0) +
+      (usage?.cache_creation_input_tokens ?? 0);
+    if (tokens) return tokens;
+  }
+  return 0;
+}
+
 /**
  * Has a conversation that goes on use the devpit tools as they are now. After
  * the node is updated, Claude Code would go on with the fields and the words
  * they had when it began. Compacting it, as the CLI does by itself to a long
  * one, makes it take them again: it keeps its id and a summary of what was said.
+ * One that holds more than `limit` is compacted too, long before the CLI would:
+ * each call reads all of it again, and answers later for it.
  */
 export class ToolRefresh {
   private readonly log: Logger;
+  /** Long conversations that could not be compacted, and when. */
+  private readonly failed = new Map<string, number>();
 
   constructor(
     /** Which tools each conversation was last compacted for: never twice for the same. */
@@ -88,6 +131,8 @@ export class ToolRefresh {
     conversation: string;
     transcript: string;
     offered: OfferedTool[];
+    /** The most tokens it may go on with; any number when there is none. */
+    limit?: number | undefined;
     bin: string;
     sources: SourceChoice;
     /** A file of settings that outrank those `sources` load. */
@@ -101,9 +146,9 @@ export class ToolRefresh {
       const before = kept.get(name);
       return before !== undefined && before !== form(description, inputSchema);
     });
-    if (!changed.length) return false;
+    if (!changed.length) return this.shorten(input);
     const now = new Bun.CryptoHasher("sha256").update(told(offered)).digest("hex");
-    if ((await this.read())[conversation] === now) return false;
+    if ((await this.read())[conversation] === now) return this.shorten(input);
     this.log.info("a conversation's tools changed: compacting it, so that it takes them", {
       conversation,
       tools: changed.map((t) => t.name).join(" "),
@@ -123,6 +168,25 @@ export class ToolRefresh {
       this.log.warn("could not write down a conversation's tools", { error: error.message }),
     );
     return true;
+  }
+
+  /** Compacts a conversation that holds more than it may. */
+  private async shorten(input: Parameters<ToolRefresh["renew"]>[0]): Promise<boolean> {
+    const { conversation, transcript, limit } = input;
+    if (limit === undefined) return false;
+    if (Date.now() - (this.failed.get(conversation) ?? 0) < TRY_AGAIN_MS) return false;
+    const tokens = await held(transcript).catch(() => 0);
+    if (tokens <= limit) return false;
+    this.log.info("a conversation is long: compacting it", { conversation, tokens, limit });
+    if (await this.compact(input)) {
+      this.failed.delete(conversation);
+      return true;
+    }
+    this.failed.set(conversation, Date.now());
+    this.log.warn("a long conversation could not be compacted: it goes on as it is", {
+      conversation,
+    });
+    return false;
   }
 
   private async read(): Promise<Record<string, string>> {

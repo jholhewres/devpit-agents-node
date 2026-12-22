@@ -1,6 +1,6 @@
 import type { TurnStart } from "@devpit/protocol";
 import { markData, markRelayed } from "../mcp/data.ts";
-import { processTools } from "../mcp/server.ts";
+import { atHand, processTools } from "../mcp/server.ts";
 import { connectionsPrompt } from "./connections.ts";
 
 const ROLE: Record<TurnStart["agent"]["type"], string> = {
@@ -47,6 +47,7 @@ Work sequentially: verify each change, respect pending review, and wait for an a
 /** The text appended to the CLI's system prompt for an agent turn. */
 export function turnSystemPrompt(start: TurnStart): string {
   const checkOnly = isStatusCheck(start.input);
+  const tools = processTools(start.agent.type, checkOnly);
   const parts = [
     ROLE[start.agent.type],
     `Your name is ${JSON.stringify(start.agent.name)}.`,
@@ -70,7 +71,7 @@ export function turnSystemPrompt(start: TurnStart): string {
     );
   parts.push(
     SCOPE,
-    `Call exposed MCP tools directly using their current schemas; there is no ToolSearch or shell here. Under mcp__devpit__ your tools are: ${processTools(start.agent.type, checkOnly).join(", ")}.`,
+    `There is no shell here, only MCP tools. These of mcp__devpit__ are loaded already, so never search for them: ${atHand(start.agent.type, tools).join(", ")}. Any other tool is listed by name alone; when the work needs one, load it with ToolSearch, together with the others you foresee ("select:mcp__devpit__memory_search,mcp__devpit__tasks_list"). mcp__devpit__ also has: ${tools.filter((name) => !atHand(start.agent.type, tools).includes(name)).join(", ")}.`,
   );
   if (start.taskId) parts.push(`Current task: ${JSON.stringify(start.taskId)}.`);
   if (checkOnly)

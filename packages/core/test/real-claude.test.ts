@@ -61,6 +61,18 @@ beforeAll(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
   });
+  // A turn may answer by its own tool too, which waits for the cloud's word.
+  const answered = new Set<string>();
+  const answerReply = async (): Promise<void> => {
+    const isNew = (c: { id?: string; tool: string }) =>
+      c.tool === "reply" && !answered.has(c.id ?? "");
+    const { id = "" } = await cloud.waitFor("tool.call", isNew, 600_000);
+    answered.add(id);
+    const content = [{ type: "text" as const, text: "sent" }];
+    cloud.send({ v: 1, type: "tool.result", re: id, ok: true, content, data: false });
+    return answerReply();
+  };
+  answerReply().catch(() => {});
   await node.start();
   await until(() => node.connection.online);
 });

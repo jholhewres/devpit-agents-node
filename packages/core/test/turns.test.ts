@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
@@ -687,9 +687,9 @@ exec sleep 30`,
     expect(argv).toContain("-p");
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("dontAsk");
     expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("mcp__devpit");
-    // Only the operator's settings without a store; built-in tools stay off.
+    // Only the operator's settings without a store; of the built-in tools, only the one that finds MCP tools.
     expect(argv[argv.indexOf("--setting-sources") + 1]).toBe("user");
-    expect(argv[argv.indexOf("--tools") + 1]).toBe("");
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("ToolSearch");
     expect(argv[argv.indexOf("--resume") + 1]).toBe("prev-sess");
   });
 
@@ -709,8 +709,8 @@ exec sleep 30`,
     cloud.send(start());
     await cloud.waitFor("turn.done");
     const argv = (await Bun.file(join(home.home, "claude.argv")).text()).split("\n");
-    // Read, Grep and the like run unasked in the working folder: none is given.
-    expect(argv[argv.indexOf("--tools") + 1]).toBe("");
+    // Read, Grep and the like run unasked in the working folder: none is given, only what finds MCP tools.
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("ToolSearch");
     const prompt = argv[argv.indexOf("--append-system-prompt-file") + 1] ?? "";
     expect(prompt.startsWith(join(home.home, "node", "run", "agents", "ag1", "mcp-"))).toBe(true);
     expect(await Bun.file(join(home.home, "claude.prompt")).text()).toContain("Be brief.");
@@ -1051,6 +1051,32 @@ exec sleep 30`,
     cloud.send(start({ turnId: "turn2" }));
     await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
     expect(await calls()).toHaveLength(3);
+  });
+
+  test("a long conversation is compacted before a report, and before the operator's message only when much longer", async () => {
+    const calls = async () =>
+      (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+    await begunBefore();
+    cloud.send(start());
+    await cloud.waitFor("turn.done");
+    const file = join(home.home, "config-a", "projects", "p", "prev-sess.jsonl");
+    const holds = (tokens: number) =>
+      appendFile(
+        file,
+        `${JSON.stringify({ type: "assistant", message: { usage: { input_tokens: tokens } } })}\n`,
+      );
+    const before = (await calls()).length;
+    await holds(200_000);
+    cloud.send(start({ turnId: "turn2" }));
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
+    expect(await calls()).toHaveLength(before + 1);
+    cloud.send(start({ turnId: "turn3", source: "report" }));
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn3");
+    expect((await calls())[before + 1]).toStartWith("-p /compact --resume prev-sess");
+    await holds(300_000);
+    cloud.send(start({ turnId: "turn4" }));
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn4");
+    expect((await calls())[before + 3]).toStartWith("-p /compact --resume prev-sess");
   });
 
   test("a turn cancelled while its conversation is compacted ends, and its CLI with it", async () => {

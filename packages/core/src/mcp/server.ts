@@ -66,6 +66,34 @@ const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "report_up",
 ]);
 
+/**
+ * The tools a turn has from its start: those about one in ten turns or more call. Any
+ * other waits, by name alone, until the turn looks for it. A session's are left to its CLI;
+ * a NanoBot's run is given only those it was made with, all at hand.
+ */
+const AT_HAND: Record<ToolCategory, readonly ToolName[]> = {
+  assistant: ["reply", "delegate", "message_agent", "task_get"],
+  technical: [
+    "report_up",
+    "session_start",
+    "session_message",
+    "session_screen",
+    "session_transcript",
+    "session_stop",
+    "sessions_list",
+    "memory_search",
+    "memory_save",
+    "memory_update",
+  ],
+  normal: ["report_up"],
+  session: [],
+  nanobot: [],
+};
+
+/** Those of `names` at hand from the start. */
+export const atHand = (category: ToolCategory, names: ToolName[]): ToolName[] =>
+  names.filter((name) => AT_HAND[category].includes(name));
+
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
 export function processTools(
   category: ToolCategory,
@@ -679,7 +707,11 @@ export class McpServer {
         return rpcResult(id, {});
       case "tools/list":
         return rpcResult(id, {
-          tools: this.offered(identity),
+          tools: this.offered(identity).map((tool) =>
+            AT_HAND[identity.category].includes(tool.name as ToolName)
+              ? { ...tool, _meta: { "anthropic/alwaysLoad": true } }
+              : tool,
+          ),
         });
       case "tools/call": {
         const requested = typeof params.name === "string" ? params.name : "";

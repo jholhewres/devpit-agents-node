@@ -144,6 +144,26 @@ describe("devpit MCP", () => {
     expect(hooks).toHaveLength(1);
   });
 
+  test("only the tools a turn nearly always needs are at hand from its start; a session's are its CLI's to load", async () => {
+    const marked = async (category: ProcessIdentity["category"]) => {
+      const token = mcp.grant({ category, accountId: "acc1", agentId: "ag1", sessionId: "s1" });
+      const via = category === "session" ? "unix" : "tcp";
+      const { body } = await rpc(token, "tools/list", {}, {}, via);
+      const tools = body.result.tools as { name: string; _meta?: Record<string, unknown> }[];
+      expect(tools.length).toBeGreaterThan(10);
+      return tools.filter((t) => t._meta?.["anthropic/alwaysLoad"] === true).map((t) => t.name);
+    };
+    expect((await marked("assistant")).sort()).toEqual([
+      "delegate",
+      "message_agent",
+      "reply",
+      "task_get",
+    ]);
+    expect(await marked("technical")).toHaveLength(10);
+    expect(await marked("normal")).toEqual(["report_up"]);
+    expect(await marked("session")).toEqual([]);
+  });
+
   test("initialize answers as the devpit server and the health check passes", async () => {
     const token = mcp.grant(technical);
     const init = await rpc(token, "initialize", {
