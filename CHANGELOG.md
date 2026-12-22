@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.28
 
 - What an agent's settings say reaches the Assistant as data, not as instructions, also in
   the answer to making or changing an agent.
