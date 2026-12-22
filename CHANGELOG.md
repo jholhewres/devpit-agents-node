@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.27
+
+- A turn of any agent begins with only the few devpit tools it nearly always needs. Every
+  other tool, devpit's and other MCP servers', is loaded when the turn looks for it,
+  instead of being sent to the model at each call.
+- A long conversation is compacted before it slows its agent down: from 150,000 tokens
+  before a report, and from 250,000 before your own message.
+- The Assistant can make up to 50 projects in one call.
+
 ## 0.3.26
 
 - Node starts in a session that only reads: it may read OpenSSL's settings, which hold

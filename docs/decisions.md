@@ -2228,3 +2228,22 @@ ADRs in `docs/adr/`. Newest last.
     be done twice.
   - A read-only session may read `openssl.cnf` where Debian and Fedora keep it. Node
     does not start without it. The rest of `/etc/ssl` stays closed.
+- **A lighter Assistant (card #149).**
+  - Turns had tool search off, for with no built-in tool the CLI could not look for the
+    tools it deferred. On a profile of 18 servers that put 520 tools in every call: a new
+    conversation began at 335,000 tokens. `--tools ToolSearch` gives a turn that one
+    built-in tool, which reads nothing but the tools the turn has already, and the same
+    conversation begins at 25,000 (Claude Code 2.1.354). A CLI that starts with any other
+    is still stopped.
+  - The same holds for devpit's own tools and for every agent, not the Assistant alone.
+    A turn starts with those that about one in ten turns or more called over 14 days,
+    marked one by one with `_meta["anthropic/alwaysLoad"]`: a tool looked for costs one
+    more call to the model. The rest wait by name. A session keeps its CLI's own way.
+  - A conversation keeps the tools it began with until it is compacted, so an old one
+    changes at its next compaction. That is why a limit also exists: over it, the node has
+    the CLI compact the conversation before the turn, as it does when devpit's tools
+    changed. This is for turns only; the node still compacts no session by itself.
+    Compacting takes about a minute, so the operator's own message has a higher limit. One
+    that fails is not tried again for an hour.
+  - `projects_create` is split by the node into `project_create` calls, each checked and
+    forwarded as one asked for by itself: no cloud has to learn it, and no check is new.
