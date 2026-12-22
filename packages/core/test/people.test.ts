@@ -6,6 +6,7 @@ import { ClosedSessions, type Exec, People, PeopleError } from "@devpit/node-cor
 import { bubblewrap, TooBroad, whichFolder } from "../src/people/bubblewrap.ts";
 import { loginCommandEnv } from "../src/people/login.ts";
 import { tryAttempts, withSockets } from "../src/people/probe.ts";
+import { abstractListeners } from "../src/people/scope.ts";
 import { tempHome } from "./helpers.ts";
 
 const linux = process.platform === "linux";
@@ -260,7 +261,7 @@ describe.if(linux)("the attempt to cross the barrier", () => {
   test("finds out a barrier that holds nothing", async () => {
     const theirs = join(root, "theirs");
     await writeFile(theirs, "x");
-    const reached = await withSockets(root, (sockets) =>
+    const reached = await withSockets(root, true, (sockets) =>
       tryAttempts({
         own: theirs,
         files: [theirs],
@@ -309,7 +310,7 @@ console.log(String(c.symbols.syscall(${process.arch === "arm64" ? 219 : 250}, 0,
 test.if(linux)("the probe sees a socket it can reach, also one that closes at once", async () => {
   const own = join(root, "own");
   await writeFile(own, "");
-  const found = await withSockets(root, (sockets) =>
+  const found = await withSockets(root, true, (sockets) =>
     Promise.all(
       sockets.map((socket) =>
         tryAttempts({
@@ -357,3 +358,35 @@ test("the closed sessions of who left are forgotten, and no other", async () => 
   expect((await closed.get("s2"))?.personId).toBe("bia");
   expect(await closed.get("s3")).toBeDefined();
 });
+
+test("the sockets with no file that something listens on are told by name, once each", () => {
+  const table = [
+    "Num       RefCount Protocol Flags    Type St Inode Path",
+    "0000000000000000: 00000002 00000000 00010000 0001 01  3799 @/org/kernel/linux/storage/multipathd",
+    "0000000000000000: 00000002 00000000 00010000 0001 01  3800 @/org/kernel/linux/storage/multipathd",
+    "0000000000000000: 00000003 00000000 00000000 0001 03  6697 @connected",
+    "0000000000000000: 00000002 00000000 00010000 0001 01  6698 /run/with-a-file.sock",
+    "",
+  ].join("\n");
+  expect(abstractListeners(() => table)).toEqual(["@/org/kernel/linux/storage/multipathd"]);
+  expect(abstractListeners(() => "")).toEqual([]);
+  // What cannot be read is not taken as none.
+  expect(
+    abstractListeners(() => {
+      throw new Error("no /proc");
+    }),
+  ).toBeUndefined();
+});
+
+test.if(linux)(
+  "the attempt listens on no such socket where the system cannot hide it",
+  async () => {
+    const mine = () => abstractListeners()?.filter((name) => opened.includes(name));
+    let opened: string[] = [];
+    for (const abstract of [true, false])
+      await withSockets(root, abstract, async (sockets) => {
+        opened = sockets.map((path) => path.replace("\0", "@"));
+        expect(mine()?.length).toBe(abstract ? 1 : 0);
+      });
+  },
+);

@@ -59,6 +59,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y tmux
       # The command installs it.
       - run: sudo apt-get remove -y bubblewrap
+      # Before Linux 6.12 nothing may listen on a socket that has no file (ADR-0015), and the
+      # runner's image starts two services that do.
+      - if: matrix.runner == 'ubuntu-22.04'
+        run: sudo systemctl stop multipathd.socket multipathd.service iscsid.socket iscsid.service
       - run: bun install --frozen-lockfile
       - run: bun run build --target bun-linux-x64
       - name: The command gives the computer to a team

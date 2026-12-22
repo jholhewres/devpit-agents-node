@@ -49,18 +49,22 @@ export function canScope(): boolean {
   }
 }
 
-/** Whether anything listens on a socket that has no file. Unsure counts as yes. */
-export function abstractListeners(): boolean {
+/** The sockets that have no file and that something listens on; undefined when it cannot be told. */
+export function abstractListeners(
+  table = () => readFileSync("/proc/net/unix", "utf8"),
+): string[] | undefined {
   try {
-    // Num RefCount Protocol Flags Type St Inode Path; this flag is a socket that listens.
-    return readFileSync("/proc/net/unix", "utf8")
+    const names = table()
       .split("\n")
-      .some((line) => {
+      .flatMap((line) => {
+        // Num RefCount Protocol Flags Type St Inode Path; this flag is a socket that listens.
         const [, , , flags, , , , path] = line.trim().split(/\s+/);
-        return path?.startsWith("@") && (Number.parseInt(flags ?? "", 16) & 0x10000) !== 0;
+        const listens = (Number.parseInt(flags ?? "", 16) & 0x10000) !== 0;
+        return listens && path?.startsWith("@") ? [path] : [];
       });
+    return [...new Set(names)];
   } catch {
-    return true;
+    return undefined;
   }
 }
 

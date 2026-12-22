@@ -4,6 +4,7 @@ import { mkdir, readlink, realpath, rename, symlink, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { exec, type NotApart, People, type PersonWork } from "@devpit/node-core";
 import { withSockets } from "../src/people/probe.ts";
+import { canScope } from "../src/people/scope.ts";
 import { tempHome } from "./helpers.ts";
 
 /**
@@ -149,7 +150,7 @@ grep CapEff /proc/self/status; grep NoNewPrivs /proc/self/status; true`,
     // With its own client, as the one on the PATH only says why it is off.
     const reach = (path: string) =>
       `const s = require("net").connect({ path: ${JSON.stringify(path)} }); s.on("connect", () => { console.log("reached"); process.exit() }); s.on("error", (e) => { if (!["ENOENT", "ECONNREFUSED", "EACCES", "EPERM"].includes(e.code)) console.log("reached"); process.exit() })`;
-    await withSockets(join(owner, "node"), async (held) => {
+    await withSockets(join(owner, "node"), canScope(), async (held) => {
       const all = [...held, "/var/run/docker.sock", "/run/docker.sock"].filter(
         (path) => path.startsWith("\0") || existsSync(path),
       );
@@ -165,6 +166,11 @@ grep CapEff /proc/self/status; grep NoNewPrivs /proc/self/status; true`,
         expect([path, said.code, said.stdout]).toEqual([path, 0, ""]);
       }
     });
+    // Where the system cannot hide one with no file, nothing starts while one listens.
+    if (!canScope())
+      await withSockets(join(owner, "node"), true, async () => {
+        expect(() => ana.wrap(["/bin/true"], project)).toThrow("cannot be hidden from a team");
+      });
   }, 60_000);
 
   test("docker and ssh say why they are off", async () => {

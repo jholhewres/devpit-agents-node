@@ -21,7 +21,8 @@ not stop that.
   still reached the account's service manager and Docker, and either leads out.
   It is used for one thing bubblewrap leaves open, sockets that have no file
   (Linux 6.12). On an older kernel there must be no such socket listening, as on
-  a server without a desktop.
+  a server without a desktop. Ubuntu Server starts two that do, `multipathd` and
+  `iscsid`: on 22.04 they are named, and the owner decides whether they may stop.
 - The node tries to cross the barrier on every start, and announces
   `people.apart` only when it could not. In doubt it does not. Work for a person
   is then refused, never run without it.

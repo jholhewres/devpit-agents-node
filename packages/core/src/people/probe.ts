@@ -64,13 +64,17 @@ export async function tryAttempts(attempts: Attempts): Promise<string[]> {
   return [...new Set(reached)];
 }
 
-/** The two that listen outside while it is tried: one with a file, one without. */
+/**
+ * What listens outside while it is tried: a socket with a file and, with `abstract`, one
+ * without. Where the system cannot hide that one, it would itself be what a person reaches.
+ */
 export async function withSockets<T>(
   dir: string,
+  abstract: boolean,
   use: (sockets: string[]) => Promise<T>,
 ): Promise<T> {
   const held = await mkdtemp(join(dir, "s-"));
-  const sockets = [join(held, "s"), `\0devpit-${crypto.randomUUID()}`];
+  const sockets = [join(held, "s"), ...(abstract ? [`\0devpit-${crypto.randomUUID()}`] : [])];
   const servers: Server[] = [];
   try {
     for (const path of sockets) {

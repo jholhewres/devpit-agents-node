@@ -22,6 +22,10 @@
   `devpit-node folders suggest` lists them all on this computer, and
   `devpit-node folders suggest allow` lets the web show the others too. It is off by
   default, only this computer turns it on, and it opens no folder.
+- A computer with a Linux before 6.12, as Ubuntu 22.04, can be given to a team: the node's
+  own check no longer counts as a program that stands in the way.
+- `devpit-node team enable` names the programs that keep a team from using a computer with
+  a Linux before 6.12, instead of calling every such computer a desktop.
 
 ## 0.3.26
 

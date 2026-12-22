@@ -224,17 +224,13 @@ export class People {
       const theirs = join(second.place.home, "theirs");
       await writePrivateFile(own, "own");
       await writePrivateFile(theirs, "theirs");
-      return await withSockets(this.options.dir, async (sockets) => {
+      return await withSockets(this.options.dir, canScope(), async (sockets) => {
         const attempts: Attempts = {
           own,
           files: [theirs, this.file],
           folders: [second.place.dir, join(this.options.home, "credentials.json")],
           link: join(first.place.home, "link"),
-          sockets: [
-            ...sockets.filter((path) => canScope() || !path.startsWith("\0")),
-            "/var/run/docker.sock",
-            ...this.userSockets(),
-          ],
+          sockets: [...sockets, "/var/run/docker.sock", ...this.userSockets()],
           pids: readlinkSync("/proc/self/ns/pid"),
           ...(isWsl() ? { windows: "/mnt/c/Windows/System32/whoami.exe" } : {}),
         };
@@ -270,11 +266,19 @@ export class People {
 
   /** An older kernel hides no socket that has no file, as a desktop's: then there must be none. */
   private exposed(): NotApart | undefined {
-    if (canScope() || !abstractListeners()) return undefined;
+    if (canScope()) return undefined;
+    const open = abstractListeners();
+    if (open && !open.length) return undefined;
+    // Any program names its own: only plain characters are told.
+    const names = (open ?? [])
+      .slice(0, 3)
+      .map((name) => name.replace(/[^\w@./:-]/g, "?").slice(0, 80));
+    const which = names.length
+      ? ` (${names.join(", ")}${(open?.length ?? 0) > 3 ? ", …" : ""})`
+      : "";
     return {
       code: "unsupported_system",
-      message:
-        "On a computer with a desktop, keeping people apart needs Linux 6.12 or later, with Landlock on.",
+      message: `Programs of this computer listen on sockets that cannot be hidden from a team${which}. Keeping people apart here needs Linux 6.12 or later, with Landlock on, or none of those programs running.`,
     };
   }
 
