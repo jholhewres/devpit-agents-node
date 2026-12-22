@@ -2,7 +2,27 @@
 
 A release is a `v*` tag: set the version in `apps/daemon/package.json`, give it a
 section in `CHANGELOG.md` and push the tag. `release.yml` tests, builds, signs and
-publishes the files.
+publishes the files, in two steps:
+
+1. **Linux and Windows.** `publish` puts out their programs, the installers and the
+   protocol, with `SHA256SUMS-early` signed. The release `newest` then names the version.
+   It is not the latest release yet.
+2. **The Mac.** GitHub may take hours to find a Mac, and nothing above waits for it.
+   When `mac` has made its programs, `whole` adds them with `SHA256SUMS`, signed, for
+   every file. The release is the latest one from then on.
+
+| Who looks | Where | What it takes |
+| --- | --- | --- |
+| The installer and `devpit-node update` on Linux and Windows | `newest`, then the latest | The newer of the two |
+| The same on a Mac | The latest | The last release that has the Mac's programs |
+| Any node up to 0.3.29 | The latest | The same: it never sees one without the Mac's |
+| A node that updates itself | The latest, once let out | As below |
+
+No signed file is ever written again. What `newest` says is a hint and not signed: the
+release it names is checked as any other, and one older than the latest is not taken.
+
+If `mac` finds no computer, run it again: `gh run rerun RUN --failed`. What is out stays
+out, and only the Mac's part runs.
 
 ## The signing key
 

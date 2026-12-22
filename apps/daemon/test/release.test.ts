@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layoutAt, layoutOf } from "../src/install.ts";
@@ -8,6 +8,7 @@ import {
   compareVersions,
   fetchHttps,
   latestRelease,
+  newestRelease,
   releaseSource,
   stage,
 } from "../src/release.ts";
@@ -141,6 +142,38 @@ describe("release", () => {
     expect(releaseSource().name).toBe(
       "https://github.com/jholhewres/devpit-agents-node/releases/latest/download",
     );
+  });
+
+  test("a system takes the newest release that has its program, a Mac the latest whole one", async () => {
+    const layout = layoutAt(join(dir, "root"));
+    const whole = await release("1.2.3");
+    const web: Record<string, string> = { "latest/download": whole };
+    const pick = (os: string) =>
+      newestRelease(os, dir, (address) =>
+        releaseSource(web[address.split("/releases/")[1] ?? ""] ?? join(dir, "nowhere")),
+      );
+    // Nothing named, or named before its files are there: the latest one.
+    expect((await pick("linux")).version).toBe("1.2.3");
+    const next = await release("1.2.4");
+    web["download/newest"] = next;
+    expect((await pick("linux")).version).toBe("1.2.3");
+    // Out for Linux and Windows alone.
+    for (const end of ["", ".sig"])
+      await rename(join(next, `SHA256SUMS${end}`), join(next, `SHA256SUMS-early${end}`));
+    web["download/v1.2.4"] = next;
+    for (const os of ["linux", "windows"]) expect((await pick(os)).version).toBe("1.2.4");
+    expect((await pick("darwin")).version).toBe("1.2.3");
+    await stage(layout, await pick("linux"), "node", { keys });
+    expect(await readdir(layout.versions)).toEqual(["1.2.4"]);
+    await expect(stage(layout, await pick("linux"), "node", {})).rejects.toThrow(
+      "not the project's",
+    );
+    // The Mac's came: it is the latest one.
+    web["latest/download"] = next;
+    expect((await pick("darwin")).version).toBe("1.2.4");
+    // The name left behind an older one is not followed back.
+    web["latest/download"] = await release("1.2.5");
+    expect((await pick("linux")).version).toBe("1.2.5");
   });
 
   test("abuse case: a release never comes over plain http or another scheme", () => {

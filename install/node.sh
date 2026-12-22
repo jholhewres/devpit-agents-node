@@ -21,7 +21,10 @@ set -eu
 
 # One block: piped from curl, it is read whole before any of it runs.
 {
-LATEST="https://github.com/jholhewres/devpit-agents-node/releases/latest/download"
+RELEASES="https://github.com/jholhewres/devpit-agents-node/releases"
+# The latest has every system's program; `newest` names the one out for Linux before the Mac's are in.
+LATEST="$RELEASES/latest/download"
+NEWEST="$RELEASES/download/newest"
 # What releases are signed with, and the reserve, as in apps/daemon/src/signature.ts.
 RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILNhISUGST8byyLtMymDZe6JISqBnKSUMiOVv8vZ9Nyv,ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIJixLeJk4vwVOhe4LvIMn9OL9LhGfyqJKM8WAkPgq0M"
 
@@ -126,37 +129,55 @@ sum() { # file
   if has sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
 }
 
-get() { # file
+release=$LATEST
+look() { # file
   case "$from" in
     https://*) from_web "${from%/}" "$1" ;;
     *://*) die "a release comes over https or from a folder" ;;
     ?*) cp "$from/$1" "$scratch/$1" ;;
-    *) from_web "$LATEST" "$1" ;;
-  esac || die "could not get $1 from ${from:-$LATEST}"
+    *) from_web "$release" "$1" ;;
+  esac
 }
+get() { look "$1" || die "could not get $1 from ${from:-$release}"; } # file
+named() { # the version in VERSION
+  named=$(head -c 32 "$scratch/VERSION" | tr -d '\n')
+  printf '%s' "$named" | grep -Eq '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$'
+}
+newer() { printf '%s\n' "$1" "$2" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1; }
 
 get VERSION
-version=$(head -c 32 "$scratch/VERSION" | tr -d '\n')
-printf '%s' "$version" | grep -Eq '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$' || die "the release names no version"
+named || die "the release names no version"
+version=$named
+if [ -z "$from" ] && [ "$os" = linux ] && from_web "$NEWEST" VERSION 2>/dev/null && named &&
+  [ "$named" != "$version" ] && [ "$(newer "$named" "$version")" = "$named" ]; then
+  early=$named
+  if from_web "$RELEASES/download/v$early" VERSION 2>/dev/null && named && [ "$named" = "$early" ]; then
+    version=$early
+    release="$RELEASES/download/v$early"
+  fi
+fi
+# As it was before the look at the other one.
+printf '%s\n' "$version" > "$scratch/VERSION"
 # An old release in the latest one's place is not taken for it.
 if [ -z "$from" ] && now=$(readlink "$root/current"); then
   now=${now##*/}
-  newest=$(printf '%s\n' "$now" "$version" | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1)
-  [ "$newest" = "$version" ] || die "$now is installed and is newer than the release, $version; nothing was installed"
+  [ "$(newer "$now" "$version")" = "$version" ] || die "$now is installed and is newer than the release, $version; nothing was installed"
 fi
 say "Installing devpit-node $version in $root..."
-get SHA256SUMS
+# One still without the Mac's programs has the others' checksums under a name of their own.
+sums=SHA256SUMS
+look $sums 2>/dev/null || { sums=SHA256SUMS-early; look $sums 2>/dev/null; } || die "could not get SHA256SUMS from ${from:-$release}"
 if [ -z "$unsigned" ]; then
   has ssh-keygen || die "ssh-keygen is needed to check the release's signature: install OpenSSH's client"
-  get SHA256SUMS.sig
+  get $sums.sig
   printf '%s\n' "$RELEASE_KEYS" | tr ',' '\n' | sed 's/^/devpit-node /' > "$scratch/keys"
   ssh-keygen -Y verify -f "$scratch/keys" -I devpit-node -n devpit-node-release \
-    -s "$scratch/SHA256SUMS.sig" < "$scratch/SHA256SUMS" >/dev/null 2>&1 ||
+    -s "$scratch/$sums.sig" < "$scratch/$sums" >/dev/null 2>&1 ||
     die "the release's signature is not the project's; nothing was installed"
 fi
 get "$asset"
 for file in VERSION "$asset"; do
-  want=$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$scratch/SHA256SUMS")
+  want=$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$scratch/$sums")
   got=$(sum "$scratch/$file")
   [ -n "$want" ] && [ "$want" = "$got" ] || die "$file does not match its checksum; nothing was installed"
 done

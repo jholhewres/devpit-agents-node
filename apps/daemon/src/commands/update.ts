@@ -9,7 +9,14 @@ import { awake } from "../awake.ts";
 import type { Command, CommandContext } from "../context.ts";
 import { inUse, isCompiled, type Layout, layoutOf, use } from "../install.ts";
 import { nodeArch, nodeOs } from "../platform.ts";
-import { assetName, compareVersions, latestRelease, releaseSource, stage } from "../release.ts";
+import {
+  assetName,
+  compareVersions,
+  latestRelease,
+  newestRelease,
+  releaseSource,
+  stage,
+} from "../release.ts";
 import { VERSION } from "../version.ts";
 import {
   accountEnv,
@@ -257,12 +264,13 @@ export const updateCommand: Command = async (args, ctx) => {
   }
   const scratch = await mkdtemp(join(tmpdir(), "devpit-node-update-"));
   try {
-    const release = await latestRelease(releaseSource(values.from), scratch).catch(
-      async (error: Error) => {
-        if (layout && !values.check) await record(layout, `refused: ${error.message}`);
-        throw error;
-      },
-    );
+    const found = values.from
+      ? latestRelease(releaseSource(values.from), scratch)
+      : newestRelease(nodeOs(), scratch);
+    const release = await found.catch(async (error: Error) => {
+      if (layout && !values.check) await record(layout, `refused: ${error.message}`);
+      throw error;
+    });
     const { version } = release;
     const newer = compareVersions(version, VERSION);
     if (values.check) {

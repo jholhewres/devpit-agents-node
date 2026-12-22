@@ -6,8 +6,11 @@ import { exec } from "@devpit/node-core";
 import { BINARY, type Layout } from "./install.ts";
 import { RELEASE, signedFor } from "./signature.ts";
 
-/** The project's latest release. */
-const LATEST = "https://github.com/jholhewres/devpit-agents-node/releases/latest/download";
+const RELEASES = "https://github.com/jholhewres/devpit-agents-node/releases";
+/** The project's latest release that has every system's program. */
+const LATEST = `${RELEASES}/latest/download`;
+/** Names the newest one out for Linux and Windows, which do not wait for the Mac's programs. */
+const NEWEST = `${RELEASES}/download/newest`;
 
 /** A release's small files, and the largest binary taken. */
 const MAX_TEXT = 64 * 1024;
@@ -129,11 +132,18 @@ export type Trust = { keys?: readonly string[]; unsigned?: boolean };
 
 /** Why a release of no signature, or of another's, is not installed. */
 async function signedSums(source: Source, scratch: string, trust: Trust): Promise<string> {
-  const file = join(scratch, "SHA256SUMS");
-  await source.get("SHA256SUMS", file, MAX_TEXT);
+  // One still without the Mac's programs has the checksums of the others under a name of their own.
+  let name = "SHA256SUMS";
+  await source.get(name, join(scratch, name), MAX_TEXT).catch(async (error: Error) => {
+    name = "SHA256SUMS-early";
+    await source.get(name, join(scratch, name), MAX_TEXT).catch(() => {
+      throw error;
+    });
+  });
+  const file = join(scratch, name);
   const sums = await readFile(file, "utf8");
   if (trust.unsigned) return sums;
-  await source.get("SHA256SUMS.sig", `${file}.sig`, MAX_TEXT).catch((error: Error) => {
+  await source.get(`${name}.sig`, `${file}.sig`, MAX_TEXT).catch((error: Error) => {
     throw new Error(`The release is not signed (${error.message}); nothing was installed.`);
   });
   const signature = await readFile(`${file}.sig`, "utf8");
@@ -153,6 +163,31 @@ export async function latestRelease(source: Source, scratch: string): Promise<Re
   } catch (error) {
     throw new Error(`No release found.\n  ${source.name}: ${(error as Error).message}`);
   }
+}
+
+/**
+ * The project's newest release with a program for this system. A Mac takes the latest, which
+ * is only named so once it has the Mac's; the others also look at the one still without them.
+ */
+export async function newestRelease(
+  os: string,
+  scratch: string,
+  open: (address: string) => Source = webSource,
+): Promise<Release> {
+  const latest = latestRelease(open(LATEST), scratch);
+  if (os === "darwin") return latest;
+  const whole = await latest.catch((error: Error) => error);
+  try {
+    const { version } = await latestRelease(open(NEWEST), scratch);
+    if (whole instanceof Error || compareVersions(version, whole.version) > 0) {
+      const early = await latestRelease(open(`${RELEASES}/download/v${version}`), scratch);
+      if (early.version === version) return early;
+    }
+  } catch {
+    // No such name, or a release not there yet: the latest one is.
+  }
+  if (whole instanceof Error) throw whole;
+  return whole;
 }
 
 /**

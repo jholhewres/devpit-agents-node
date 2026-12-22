@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On Linux and Windows, `devpit-node update` and the installer find a new version as soon as
+  its programs are out, without waiting for the Mac's. A Mac is told of it once it has its own.
+
 ## 0.3.29
 
 - A NanoBot with a mission can read with exact tools of the MCP servers you added to your
