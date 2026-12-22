@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.29
+
+- A NanoBot with a mission can read with exact tools of the MCP servers you added to your
+  own Claude Code, such as an issue tracker, when its agent loads them and this computer
+  allows it (`devpit-node mcp cli-servers allow`). Only remote servers and only tools named
+  as reads: it gets no other server, no setting and no tool that writes.
+- The Assistant can set the Claude profile a NanoBot runs with, when you ask for it.
+
 ## 0.3.28
 
 - What an agent's settings say reaches the Assistant as data, not as instructions, also in

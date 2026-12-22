@@ -30,6 +30,28 @@ export const nanobotMission = z
   .refine((m) => !m.files.length || !!m.projectId, "Documents require a linked project");
 export type NanobotMission = z.infer<typeof nanobotMission>;
 
+/**
+ * Since 1.2: a node that announces it lets a mission read with exact tools of the CLI's own
+ * remote servers. The cloud then sends that agent's `mcp.loadCliServers` and `cliServersOff`.
+ */
+export const NANOBOTS_CLI_READS = "nanobots.cli_reads";
+const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
+/** A second thing it does, or the open web, where what was read could leave. */
+const MORE = /^(?:and|or|then|url|urls|web|webpage|website|browser|http|https)$/;
+
+/** Whether a tool of the CLI's own servers is named as one that only reads (`mcp__SERVER__TOOL`). */
+export function namedAsRead(name: string): boolean {
+  if (!missionTool.safeParse(name).success) return false;
+  const words = (name.split("__")[2] ?? "")
+    .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, end, next, last) =>
+      last ? `${last}_` : `${end}_${next}`,
+    )
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return LOOKS.test(words[0] ?? "") && !words.some((word) => MORE.test(word));
+}
+
 /** nanobots.operation v1: names from the node's catalog, never executable text. */
 const alias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 export const nanobotOperation = z

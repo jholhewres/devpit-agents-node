@@ -71,7 +71,7 @@ A session's context gets the project and company memory of its folder.
 | `nanobot_propose` | Since 1.2: propose a NanoBot, a draft until the operator confirms it in the web. It may read nothing before it runs, and use only the connections in `connectionIds`. |
 | `nanobot_runs` | Since 1.2: a NanoBot's latest runs, with how each went and its result or partial result. Data. |
 | `nanobot_stop` | Since 1.2: stop a run on its way and get its partial result. Data. |
-| `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents. |
+| `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents and, on the operator's own request, its `cliProfile`. |
 | `nanobot_archive` | Since 1.2: delete a NanoBot it answers to; one shared with other agents goes on for them. |
 
 ### Changing an agent
@@ -122,7 +122,7 @@ A session's context gets the project and company memory of its folder.
 | `nanobot_propose` | Since 1.2: propose a NanoBot, a draft until the operator confirms it in the web. It may read nothing before it runs, and use only the connections in `connectionIds`. |
 | `nanobot_runs` | Since 1.2: a NanoBot's latest runs, with how each went and its result or partial result. Data. |
 | `nanobot_stop` | Since 1.2: stop a run on its way and get its partial result. Data. |
-| `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents. |
+| `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents and, on the operator's own request, its `cliProfile`. |
 | `nanobot_archive` | Since 1.2: delete a NanoBot it answers to; one shared with other agents goes on for them. |
 
 With devflow on (ADR-0010, after the MVP), technical agents also get
@@ -143,7 +143,7 @@ With devflow on (ADR-0010, after the MVP), technical agents also get
 | `nanobot_propose` | Since 1.2: propose a NanoBot, a draft until the operator confirms it in the web. It may read nothing before it runs, and use only the connections in `connectionIds`. |
 | `nanobot_runs` | Since 1.2: a NanoBot's latest runs, with how each went and its result or partial result. Data. |
 | `nanobot_stop` | Since 1.2: stop a run on its way and get its partial result. Data. |
-| `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents. |
+| `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents and, on the operator's own request, its `cliProfile`. |
 | `nanobot_archive` | Since 1.2: delete a NanoBot it answers to; one shared with other agents goes on for them. |
 
 ## `nanobot` — a NanoBot's run as its agent

@@ -131,6 +131,28 @@ export class CliServers {
     return { listed, hidden };
   }
 
+  /**
+   * The addresses of these remote servers the operator added to the CLI, for a run that is
+   * given them alone; one that is not there, not over https or not theirs is left out. The
+   * CLI keeps their logins. An address may hold a secret: it is never logged nor kept.
+   */
+  async addresses(names: string[]): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    const known = await this.known();
+    if (!known) return found;
+    // The others denied, the CLI asks no other server.
+    const others = [...known.listed, ...known.hidden].filter((name) => !names.includes(name));
+    const settings = JSON.stringify(withoutServers(others, []));
+    const args = others.length ? ["--settings", settings] : [];
+    const printed = await this.run([...args, "mcp", "list"], "/");
+    if (!printed || !parseServers(printed)) return found;
+    for (const line of printed.split("\n")) {
+      const [, name = "", address = ""] = /^([\w-]+): (https:\/\/\S+) \(HTTP\) - /.exec(line) ?? [];
+      if (names.includes(name) && URL.canParse(address)) found.set(name, address);
+    }
+    return found;
+  }
+
   private async run(args: string[], cwd: string): Promise<string | undefined> {
     const bin = this.options.bin();
     if (!bin) return undefined;

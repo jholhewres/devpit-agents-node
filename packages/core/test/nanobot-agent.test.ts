@@ -53,6 +53,7 @@ let logged: string[];
 let asked: string[];
 let runDir: string;
 let make: (agents: boolean) => Nanobots;
+let commands: McpCommands;
 
 const agent = (over: Partial<NanobotAgent> = {}): NanobotAgent => ({
   id: "ag1",
@@ -166,7 +167,7 @@ beforeEach(async () => {
     }),
   });
   mcp.start();
-  const commands = new McpCommands(paths.mcpCommands);
+  commands = new McpCommands(paths.mcpCommands);
   await commands.allowOrigin(`http://127.0.0.1:${notes.port}`);
   runDir = join(paths.run, "nanobots");
   make = (agents) =>
@@ -184,6 +185,15 @@ beforeEach(async () => {
               mcp,
               secrets: new SecretStore(paths.secrets),
               commands,
+              cliServers: {
+                known: async () => undefined,
+                addresses: async (names) =>
+                  new Map(
+                    names.includes("tracker")
+                      ? [["tracker", `http://127.0.0.1:${notes.port}/mcp`]]
+                      : [],
+                  ),
+              },
               accountId: "acc1",
               nodeId: "n1",
             },
@@ -531,7 +541,7 @@ describe("a NanoBot mission", () => {
 
   test("the selected server must match this node and actually provide the exact tool", async () => {
     for (const [n, servers] of [[], [{ ...notesServer(), nodeId: "other" }]].entries()) {
-      const request = { ...withNotes(), mcp: { servers, loadCliServers: true } };
+      const request = { ...withNotes(), mcp: { servers, loadCliServers: false } };
       expect(await run({ runId: `missing${n}`, agent: request })).toMatchObject({
         error: { code: "no_tools" },
       });
@@ -553,6 +563,54 @@ describe("a NanoBot mission", () => {
         error: { code: "not_isolated" },
       });
     }
+  });
+
+  describe("with a server of the CLI's own", () => {
+    const get = "mcp__tracker__getIssue";
+    const tracked = (tools = [get], mcp: Partial<NanobotAgent["mcp"]> = {}) =>
+      agent({
+        mission: { ...mission, tools },
+        mcp: { servers: [], loadCliServers: true, ...mcp },
+      });
+
+    test("it reads with the exact tool, and gets the address alone", async () => {
+      await commands.setCliServers(true);
+      await steps([
+        { start: { tools: [get, "mcp__tracker__createIssue"] } },
+        { call: "getIssue", server: "tracker" },
+        { answer: RESULT },
+      ]);
+      expect(await run({ agent: tracked() })).toMatchObject({ status: "ok", outcome: RESULT });
+      expect(noted).toEqual(["getIssue"]);
+      const argv = (await read("argv")).split("\n");
+      expect(argv[argv.indexOf("--allowedTools") + 1]).toBe(`mcp__devpit,${get}`);
+      expect(argv).toContain("--strict-mcp-config");
+      expect(argv[argv.indexOf("--setting-sources") + 1]).toBe("");
+      const { tracker } = JSON.parse(await read("mcp.json")).mcpServers;
+      expect(tracker).toEqual({ type: "http", url: `http://127.0.0.1:${notes.port}/mcp` });
+    });
+
+    test("abuse case: no write, no server switched off or unknown, and only with the computer's leave", async () => {
+      expect(await run({ agent: tracked() })).toMatchObject({ error: { code: "mcp_not_allowed" } });
+      await commands.setCliServers(true);
+      const tries: [NanobotAgent, string][] = [
+        [tracked([get, "mcp__tracker__createIssue"]), "mission_invalid"],
+        [tracked(["mcp__tracker__executeRead"]), "mission_invalid"],
+        [tracked(["mcp__tracker__getOrCreateIssue"]), "mission_invalid"],
+        [tracked(["mcp__tracker__fetchUrl"]), "mission_invalid"],
+        [tracked([get], { cliServersOff: ["tracker"] }), "no_tools"],
+        [tracked([get], { loadCliServers: false }), "no_tools"],
+        [tracked(["mcp__gone__getIssue"]), "no_tools"],
+        // One of the profile for another computer is not taken for the CLI's of its name.
+        [
+          tracked([get], { servers: [{ ...notesServer(), name: "tracker", nodeId: "n2" }] }),
+          "no_tools",
+        ],
+      ];
+      for (const [n, [request, code]] of tries.entries())
+        expect(await run({ runId: `own${n}`, agent: request })).toMatchObject({ error: { code } });
+      expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+    });
   });
 
   test("even without local files a mission cannot use another project's context", async () => {
