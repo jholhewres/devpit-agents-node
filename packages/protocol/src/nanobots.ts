@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { cliProfiles, cliToken, entityId, jsonValue, label, message } from "./envelope.ts";
+import { canonicalJson } from "./approvals.ts";
+import {
+  cliProfiles,
+  cliToken,
+  entityId,
+  jsonValue,
+  label,
+  message,
+  PROTOCOL_MAJOR,
+} from "./envelope.ts";
 import { nanobotField as field, nanobotFieldName as fieldName } from "./mcp.ts";
 import {
   agentScope,
@@ -11,7 +20,12 @@ import {
   projectRef,
   workspaceRef,
 } from "./messages.ts";
-import { nanobotLimits, nanobotMission, signedNanobotOperation } from "./nanobot-policy.ts";
+import {
+  nanobotLimits,
+  nanobotMission,
+  signedMissionTools,
+  signedNanobotOperation,
+} from "./nanobot-policy.ts";
 
 export * from "./nanobot-policy.ts";
 
@@ -82,6 +96,8 @@ export const nanobotAgent = z.object({
     })
     .refine((m) => m.projectId === m.project?.id && (!m.context || m.memory || !!m.project))
     .optional(),
+  /** Only to a node that announces `nanobots.approved_tools`, for the mission's tools that need it. */
+  missionTools: signedMissionTools.optional(),
 });
 
 /**
@@ -114,6 +130,22 @@ export const nanobotStart = message("nanobot.start", {
   /** Only with nanobots.operation: one fixed operation, no model or tool access. */
   operation: signedNanobotOperation.optional(),
 });
+
+/**
+ * What an approval of a mission's tools covers of its order, as the text whose SHA-256 is
+ * `orderDigest`: all of it but the envelope and the approval itself. Both sides read the order
+ * by its schema first, so a default or a trimmed text gives both the same. Throws for no order.
+ */
+export function missionOrderText(
+  order: Omit<z.input<typeof nanobotStart>, "v" | "type" | "id" | "re">,
+): string {
+  const { v, type, id, re, agent, ...rest } = nanobotStart.parse({
+    ...order,
+    v: PROTOCOL_MAJOR,
+    type: "nanobot.start",
+  });
+  return canonicalJson({ ...rest, agent: agent && { ...agent, missionTools: undefined } });
+}
 
 /** Cloud → node: the run is no longer wanted. */
 export const nanobotCancel = message("nanobot.cancel", { runId: entityId });
@@ -160,12 +192,17 @@ export const nanobotDone = message("nanobot.done", {
     .optional(),
   /**
    * The tools a run called and how often, never with what or what they said:
-   * `web_search`, `web_open`, or an MCP server's own name for its tool.
+   * `web_search`, `web_open`, or an MCP server's own name for its tool, and then
+   * since 1.2 the server's. A call with no answer counts as failed.
    */
   calls: z
     .array(
       z.object({
         tool: toolName,
+        server: z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{1,64}$/)
+          .optional(),
         ok: z.number().int().min(0),
         failed: z.number().int().min(0),
       }),

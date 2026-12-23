@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
-import { entityId, instant, typedText } from "./envelope.ts";
-import { missionToolOf } from "./tool-words.ts";
+import { cliProfileName, entityId, instant, typedText } from "./envelope.ts";
+import {
+  type MissionToolClass,
+  missionToolClass,
+  missionToolOf,
+  missionToolParts,
+} from "./tool-words.ts";
 
 /** nanobots.mission v1. Only the server can hydrate project paths and memory. */
 const documentName = z
@@ -36,6 +41,76 @@ export type NanobotMission = z.infer<typeof nanobotMission>;
  * remote servers. The cloud then sends that agent's `mcp.loadCliServers` and `cliServersOff`.
  */
 export const NANOBOTS_CLI_READS = "nanobots.cli_reads";
+
+/**
+ * Since 1.2: a node that announces it takes `agent.missionTools`, the operator's approval of
+ * the tools of the CLI's own servers whose names do not say whether they change anything
+ * (`missionToolClass`: `ask`). Any other node drops it and refuses the mission.
+ */
+export const NANOBOTS_APPROVED_TOOLS = "nanobots.approved_tools";
+/** The longest such an approval lives: it has to arrive within that, not to run. */
+export const MISSION_TOOLS_GRANT_MS = 5 * 60_000;
+
+/**
+ * The operator's approval, for one attempt of one run: signed by the cloud over
+ * `canonicalJson(grant)`. Unknown keys are refused, so what is checked is what was signed.
+ */
+export const missionToolsGrant = z
+  .object({
+    kind: z.literal("nanobot.mission_tools"),
+    /** This grant's alone: it is good once. Each attempt brings a new one. */
+    id: entityId,
+    /** What the operator approved, as the cloud keeps it; the same in every run under it. */
+    approvalId: entityId,
+    runId: entityId,
+    nanobotId: entityId,
+    agentId: entityId,
+    nodeId: entityId,
+    /** The CLI profile it runs with, always named: `default` when the order names none. */
+    cliProfile: cliProfileName,
+    /** All the mission's tools that need it, each by its whole name, and no other. */
+    tools: z
+      .array(missionTool)
+      .min(1)
+      .max(12)
+      .refine((tools) => new Set(tools).size === tools.length, "The same tool twice"),
+    /** The SHA-256, in hex, of `missionOrderText` of the order it goes in. */
+    orderDigest: argsDigest,
+    issuedAt: instant,
+    expiresAt: instant,
+  })
+  .strict()
+  .refine(
+    ({ issuedAt, expiresAt }) => {
+      const span = Date.parse(expiresAt) - Date.parse(issuedAt);
+      return span > 0 && span <= MISSION_TOOLS_GRANT_MS;
+    },
+    { message: "valid for at most five minutes" },
+  );
+export type MissionToolsGrant = z.infer<typeof missionToolsGrant>;
+export const signedMissionTools = z
+  .object({
+    grant: missionToolsGrant,
+    keyId: approvalKeyId,
+    signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+  })
+  .strict();
+export type SignedMissionTools = z.infer<typeof signedMissionTools>;
+
+/**
+ * A mission's tools of the CLI's own servers, by what may be done with them. `configured` are
+ * the servers the agent's profile has for that computer: their tools need no approval.
+ */
+export function missionToolsBy(
+  tools: readonly string[],
+  configured: readonly string[],
+): Record<MissionToolClass, string[]> {
+  const by: Record<MissionToolClass, string[]> = { read: [], ask: [], never: [] };
+  for (const tool of new Set(tools))
+    if (!configured.includes(missionToolParts(tool)?.server ?? ""))
+      by[missionToolClass(tool)].push(tool);
+  return by;
+}
 
 /** nanobots.operation v1: names from the node's catalog, never executable text. */
 const alias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);

@@ -11,8 +11,10 @@ import {
   CONNECTIONS_NAME,
   canonicalJson,
   entityId,
+  MISSION_TOOLS_GRANT_MS,
   type NanobotStart,
   PROTOCOL_MAJOR,
+  type SignedMissionTools,
   type SignedSpecialistGrant,
   SPECIALIST_GRANT_MS,
 } from "@devpit/protocol";
@@ -159,6 +161,7 @@ const MAX_SPENT = 10_000;
 /** How many different writes one turn or session may have waiting on the operator. */
 const MAX_ASKED = 10;
 
+type SignedOperation = NonNullable<NanobotStart["operation"]>;
 type Answer = { kind: "granted" } | { kind: "asked" | "refused"; message?: string };
 
 /**
@@ -271,10 +274,18 @@ export class Approvals {
     this.loaded = next;
   }
 
-  /** Consume a signed run once, on disk, in the same lane as the welcome that pins its key. */
-  claimOperation(operation: NonNullable<NanobotStart["operation"]>): Promise<boolean> {
+  /**
+   * Uses a signed grant once: on disk before this settles, in the same lane as the welcome that
+   * pins its key. False when it is not good here now, or was used before.
+   */
+  private claimOnce(
+    { grant, keyId, signature }: SignedSpecialistGrant | SignedMissionTools | SignedOperation,
+    /** What it is kept by; ":" cannot occur in a connection grant's id. */
+    as: string,
+    /** The longest it may live, and how far ahead of this computer's clock it may begin. */
+    { most, ahead = SKEW_MS, until }: { most: number; ahead?: number; until?: number },
+  ): Promise<boolean> {
     return this.next(async () => {
-      const { grant, keyId, signature } = operation;
       const key = (await this.trusted()).find((k) => k.id === keyId);
       if (
         !key ||
@@ -285,37 +296,35 @@ export class Approvals {
       const now = Date.now();
       const issued = Date.parse(grant.issuedAt);
       const expires = Date.parse(grant.expiresAt);
-      if (!(issued <= now && now < expires && expires - issued <= 300_000)) return false;
-      // ":" cannot occur in a connection grant id. Keep runs beyond the reconnect window too.
-      const id = `nanobot:${grant.runId}`;
+      if (!(issued <= now + ahead && now < expires && expires - issued <= most)) return false;
       const { held, spent } = await this.read();
-      if (Object.hasOwn(spent, id) || Object.keys(spent).length >= MAX_SPENT) return false;
-      await this.save({ held, spent: { ...spent, [id]: now + 75 * 60_000 } });
+      if (Object.hasOwn(spent, as) || Object.keys(spent).length >= MAX_SPENT) return false;
+      await this.save({ held, spent: { ...spent, [as]: until ?? expires } });
       return true;
     });
   }
 
-  /** Uses the operator's click for a Specialist, once and on disk; false when it is not good here. */
-  claimSpecialist({ grant, keyId, signature }: SignedSpecialistGrant): Promise<boolean> {
-    return this.next(async () => {
-      const key = (await this.trusted()).find((k) => k.id === keyId);
-      if (
-        !key ||
-        grant.nodeId !== this.options.nodeId ||
-        !signedBy(key.publicKey, grant, signature)
-      )
-        return false;
-      const now = Date.now();
-      const issued = Date.parse(grant.issuedAt);
-      const expires = Date.parse(grant.expiresAt);
-      if (!(issued <= now + SKEW_MS && now < expires && expires - issued <= SPECIALIST_GRANT_MS))
-        return false;
-      // ":" cannot occur in another grant's id.
-      const id = `specialist:${grant.id}`;
-      const { held, spent } = await this.read();
-      if (Object.hasOwn(spent, id) || Object.keys(spent).length >= MAX_SPENT) return false;
-      await this.save({ held, spent: { ...spent, [id]: expires } });
-      return true;
+  /** Uses a fixed operation's approval. Its run is kept beyond the reconnect window too. */
+  claimOperation(operation: SignedOperation): Promise<boolean> {
+    return this.claimOnce(operation, `nanobot:${operation.grant.runId}`, {
+      most: 300_000,
+      ahead: 0,
+      until: Date.now() + 75 * 60_000,
+    });
+  }
+
+  /** Uses the operator's click for a Specialist. */
+  claimSpecialist(signed: SignedSpecialistGrant): Promise<boolean> {
+    return this.claimOnce(signed, `specialist:${signed.grant.id}`, { most: SPECIALIST_GRANT_MS });
+  }
+
+  /** Uses the operator's approval of a mission's tools, for one attempt of one run. */
+  claimMissionTools(signed: SignedMissionTools): Promise<boolean> {
+    const { id, expiresAt } = signed.grant;
+    return this.claimOnce(signed, `mission:${id}`, {
+      most: MISSION_TOOLS_GRANT_MS,
+      // Kept past its time too, for a clock that is set back.
+      until: Date.parse(expiresAt) + SKEW_MS,
     });
   }
 

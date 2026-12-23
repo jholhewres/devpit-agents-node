@@ -4,11 +4,14 @@ import {
   decodeNodeToCloud,
   isToolName,
   mayCall,
+  missionOrderText,
   missionTool,
+  missionToolsBy,
   NANOBOT_ITEMS_BYTES,
   NANOBOT_LIMITS,
   NANOBOT_PARTIAL_CHARS,
   NANOBOT_TOOLS,
+  type NanobotStart,
   namedAsRead,
   TOOLS,
   toolsFor,
@@ -242,6 +245,96 @@ describe("NanoBots (since 1.2)", () => {
       "board_list",
     ])
       expect([name, namedAsRead(`mcp__gate__${name}`)]).toEqual([name, false]);
+  });
+
+  const tool = "mcp__gate__tracker__board_list";
+  const mission = {
+    skill: " Read the board ",
+    restrictions: "Read only",
+    memory: false,
+    files: [],
+    tools: [tool],
+  };
+  const grant = {
+    kind: "nanobot.mission_tools",
+    id: "grant1",
+    approvalId: "approval1",
+    runId: "run1",
+    nanobotId: "bot1",
+    agentId: "a1",
+    nodeId: "n1",
+    cliProfile: "default",
+    tools: [tool],
+    orderDigest: "a".repeat(64),
+    issuedAt: "2026-12-23T00:00:00Z",
+    expiresAt: "2026-12-23T00:05:00Z",
+  };
+
+  test("an approval of a mission's tools goes beside the mission, whole and short-lived", () => {
+    const signed = (over: object, more: object = {}) =>
+      cloud({
+        agent: {
+          ...agent,
+          mission,
+          missionTools: {
+            grant: { ...grant, ...over },
+            keyId: "k1",
+            signature: "a".repeat(86),
+            ...more,
+          },
+        },
+      });
+    expect(signed({})).toMatchObject({ ok: true, message: { agent: { missionTools: { grant } } } });
+    for (const wrong of [
+      { expiresAt: "2026-12-23T00:05:01Z" },
+      { expiresAt: grant.issuedAt },
+      { tools: [] },
+      { tools: [tool, tool] },
+      { tools: ["mcp__gate__*"] },
+      { tools: ["mcp__gate"] },
+      { kind: "nanobot.operation" },
+      { cliProfile: undefined },
+      { server: "gate" },
+    ])
+      expect([wrong, signed(wrong).ok]).toEqual([wrong, false]);
+    expect(signed({}, { note: "x" }).ok).toBe(false);
+    // Never inside the mission, which an agent writes.
+    expect(cloud({ agent: { ...agent, mission: { ...mission, missionTools: {} } } }).ok).toBe(
+      false,
+    );
+  });
+
+  test("both sides get one text of an order, and any change in it another", () => {
+    const { v, type, id, ...sent } = start;
+    const order = { ...sent, items: [], answers: [], agent: { ...agent, mission } };
+    const text = missionOrderText(order as unknown as NanobotStart);
+    const got = cloud(order);
+    if (!got.ok) throw new Error("not an order");
+    // What the node has was read by the schema: trimmed, and with its defaults.
+    expect(missionOrderText(got.message as NanobotStart)).toBe(text);
+    const signed = { grant, keyId: "k1", signature: "a".repeat(86) };
+    const withIt = { ...order, agent: { ...order.agent, missionTools: signed } };
+    expect(missionOrderText(withIt as unknown as NanobotStart)).toBe(text);
+    for (const other of [
+      { instruction: "Another." },
+      { model: "opus" },
+      { limits: { calls: 1 } },
+      { fields: [] },
+      { nanobot: { id: "bot2", name: "Invoices" } },
+      { agent: { ...order.agent, mission: { ...mission, skill: "Another" } } },
+      { agent: { ...order.agent, mcp: { servers: [], loadCliServers: true } } },
+      { agent: { ...order.agent, cliProfiles: ["work"] } },
+    ])
+      expect(missionOrderText({ ...order, ...other } as unknown as NanobotStart)).not.toBe(text);
+  });
+
+  test("a mission's tools are told apart but those of the profile's own servers", () => {
+    const tools = ["mcp__notes__save", "mcp__gate__getUser", tool, tool, "mcp__gate__salvar"];
+    expect(missionToolsBy(tools, ["notes"])).toEqual({
+      read: ["mcp__gate__getUser"],
+      ask: [tool],
+      never: ["mcp__gate__salvar"],
+    });
   });
 
   test("an agent's run carries its agent, its MCP and only the chosen connections", () => {

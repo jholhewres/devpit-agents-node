@@ -1,20 +1,22 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  DEFAULT_PROFILE,
   DEVPIT_MCP_NAME,
+  missionOrderText,
   missionToolParts,
+  missionToolsBy,
   NANOBOT_LIMITS,
   NANOBOT_PARTIAL_CHARS,
   type NanobotAgent,
   type NanobotDone,
   type NanobotOutcome,
   type NanobotStart,
-  namedAsRead,
   nanobotAgent,
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import type { AllowList } from "./allowlist.ts";
-import { digestOf } from "./approvals.ts";
+import { type Approvals, digestOf } from "./approvals.ts";
 import { loginRefused } from "./claude/login-refused.ts";
 import { claudeMissing } from "./claude/missing.ts";
 import {
@@ -50,7 +52,6 @@ import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
 import { projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
-import { refusedRead } from "./sessions/mcp-reads.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
 import { headlessEnv } from "./turns.ts";
@@ -90,6 +91,8 @@ export type NanobotsOptions = {
   allowList?: Pick<AllowList, "check">;
   /** Only the node's own registered executables, with a signed one-run approval. */
   operations?: NanobotOperations;
+  /** Uses the operator's approval of a mission's tools; without it, none is good here. */
+  approvals?: Pick<Approvals, "claimMissionTools">;
   env?: Record<string, string | undefined>;
   logger?: Logger;
   /** How long a run may take (tests). */
@@ -124,6 +127,10 @@ type Run = {
   spent?: Map<string, number>;
   /** Mission calls across the entire conversation, including a corrected answer. */
   missionCalls?: number;
+  /** A mission's tools the operator approved for this run, by their whole names. */
+  approved?: string[];
+  /** What a mission called, by whole name: how often it went well and not. */
+  called?: Map<string, NonNullable<NanobotDone["calls"]>[number]>;
 };
 
 /** The same order sent again is the same work; with one more answer it goes further. */
@@ -153,7 +160,10 @@ function givenBy(order: NanobotStart): Given {
 export class Nanobots {
   /** Those that run and those that wait to. */
   private readonly runs = new Map<string, Run>();
-  private readonly ended = new Map<string, { at: number; message: NanobotDone }>();
+  private readonly ended = new Map<
+    string,
+    { at: number; message: NanobotDone; grantId?: string | undefined }
+  >();
   private readonly log: Logger;
   private closed = false;
   /** The CLI here showed that it has no web search the node can hold to a limit. */
@@ -168,6 +178,11 @@ export class Nanobots {
   /** Whether a NanoBot may run as its agent here. */
   get runsAgents(): boolean {
     return this.options.agents !== undefined;
+  }
+
+  /** Whether a mission may use tools the operator approved by name. */
+  get takesApprovedTools(): boolean {
+    return this.runsAgents && this.options.approvals !== undefined;
   }
 
   /** Whether runs may search the web, as far as is known. */
@@ -195,7 +210,10 @@ export class Nanobots {
     }
     const key = keyOf(order);
     const before = this.ended.get(key);
-    if (before) {
+    const grantId = order.agent?.missionTools?.grant.id;
+    // One that failed is tried again under a new approval; one that went well never is.
+    const again = !!grantId && before?.grantId !== grantId && before?.message.status === "error";
+    if (before && !again) {
       this.options.node.send(before.message);
       return;
     }
@@ -228,6 +246,18 @@ export class Nanobots {
     const run: Run = { key, order, timing: new Timing() };
     if (order.agent || (!web && order.limits?.tokens)) run.spent = new Map();
     this.runs.set(key, run);
+    if (agent?.mission) {
+      // On arrival: an approval does not run out while its run waits for a place.
+      const refused = await this.admit(run, agent).catch((error: Error) => {
+        this.log.error("nanobot failed", { runId: order.runId, error: error.message });
+        return fails("node_error", "The node could not run the NanoBot.");
+      });
+      if (refused || run.stopped) {
+        this.runs.delete(key);
+        if (!this.closed) this.done(order, asked, refused ?? { status: "cancelled" });
+        return;
+      }
+    }
     const work = await this.options.supervisor.place({
       kind: "extraction",
       id: key,
@@ -325,6 +355,7 @@ export class Nanobots {
     } else if ((bounded || run.spent) && (run.stopped === "timeout" || run.stopped === "tokens")) {
       ended = { ...ended, reached: [run.stopped === "timeout" ? "seconds" : "tokens"] };
     }
+    if (run.called) ended = { ...ended, calls: [...run.called.values()] };
     if ((run.missionCalls ?? 0) >= limits.calls)
       ended = { ...ended, reached: [...(ended.reached ?? []), "calls"] };
     // What a run as its agent had written, when it did not finish: plain text, its end.
@@ -440,13 +471,10 @@ export class Nanobots {
     if (mission) {
       // Filter before prepareMcp: unselected servers must not start or resolve secrets.
       const selected = new Set(mission.tools.map((name) => missionToolParts(name)?.server));
-      profile.servers = profile.servers.filter(
-        (s) => selected.has(s.name) && (!s.nodeId || s.nodeId === deps.nodeId),
-      );
-      own = [...selected].filter(
-        (name): name is string => !!name && !profile.servers.some((s) => s.name === name),
-      );
-      const refused = await this.ownRefused(own, agent, deps);
+      profile.servers = configuredFor(agent, deps.nodeId).filter((s) => selected.has(s.name));
+      own = ownServersOf(agent, deps.nodeId);
+      // Again: the computer's leave may have been taken back while it waited.
+      const refused = await this.ownRefused(own, agent, deps, run.approved);
       if (refused) return refused;
       files = await missionFiles(mission, agent.scope, this.options.allowList);
       if (run.stopped) return stoppedAs(run.stopped);
@@ -589,12 +617,58 @@ export class Nanobots {
     }
   }
 
+  /**
+   * Checks and uses the operator's approval of a mission's tools, when its order has one or needs
+   * one: why the run may not go on, if it may not. An approval is used up last, so an order
+   * refused for anything else leaves it good.
+   */
+  private async admit(run: Run, agent: NanobotAgent): Promise<Ended | undefined> {
+    const { mission, missionTools: signed } = agent;
+    const { agents: deps, approvals } = this.options;
+    if (!mission || !deps) return undefined;
+    const { ask } = missionToolsBy(
+      mission.tools,
+      configuredFor(agent, deps.nodeId).map((s) => s.name),
+    );
+    // One that only reads is checked when it runs, as ever.
+    if (!signed && !ask.length) return undefined;
+    const own = ownServersOf(agent, deps.nodeId);
+    // With an approval, whether it names them all is seen below.
+    const refused = await this.ownRefused(own, agent, deps, signed && ask);
+    if (refused) return refused;
+    if (!signed) return undefined;
+    const { grant } = signed;
+    const no = (why: string) => {
+      this.log.warn("refused the approval of a mission's tools", {
+        runId: run.order.runId,
+        grantId: grant.id,
+        why,
+      });
+      return fails("approval_invalid", `The approval of the mission's tools is not good: ${why}.`);
+    };
+    const other = otherThanApproved(run.order, agent, deps.nodeId, ask, grant);
+    if (other) return no(other);
+    const good = await approvals?.claimMissionTools(signed).catch(() => false);
+    if (!good) return no("its signature, its time or its one use does not hold on this computer");
+    run.approved = grant.tools;
+    this.log.info("approval of a mission's tools used", {
+      runId: run.order.runId,
+      grantId: grant.id,
+      approvalId: grant.approvalId,
+      tools: grant.tools.join(","),
+    });
+    return undefined;
+  }
+
   /** Why a mission may not have these servers of the CLI's own, if it may not. */
   private async ownRefused(
     own: string[],
-    { mcp, mission }: NanobotAgent,
-    { commands }: AgentRunDeps,
+    agent: NanobotAgent,
+    { commands, nodeId }: AgentRunDeps,
+    /** Its tools the operator approved, by their whole names. */
+    approved: string[] = [],
   ): Promise<Ended | undefined> {
+    const { mcp, mission } = agent;
     if (!own.length) return undefined;
     // One the profile has for another computer is not the CLI's of the same name.
     const kept = [...(mcp.cliServersOff ?? []), ...mcp.servers.map((s) => s.name)];
@@ -605,14 +679,16 @@ export class Nanobots {
         "mcp_not_allowed",
         "This node does not allow the CLI's own MCP servers. If you want that, run: devpit-node mcp cli-servers allow",
       );
-    // Their tools may write with the operator's own login: only what is named as a read goes.
-    const writes = mission?.tools.filter(
-      (tool) =>
-        own.includes(missionToolParts(tool)?.server ?? "") &&
-        (!namedAsRead(tool) || refusedRead(tool)),
+    // Their tools may write with the operator's own login: only what is named as a read goes,
+    // or what the operator approved by name, unless it says itself that it writes.
+    const { ask, never } = missionToolsBy(
+      mission?.tools ?? [],
+      configuredFor(agent, nodeId).map((s) => s.name),
     );
-    return writes?.length
-      ? fails("mission_invalid", `Not tools that only read: ${writes.join(", ")}.`)
+    if (never.length) return fails("mission_invalid", `Not tools that only read: ${named(never)}.`);
+    const unasked = ask.filter((tool) => !approved.includes(tool));
+    return unasked.length
+      ? fails("mission_invalid", `Not approved by the operator: ${named(unasked)}.`)
       : undefined;
   }
 
@@ -672,6 +748,8 @@ export class Nanobots {
     const outside = new Set<string>();
     const searches = new Set<string>();
     const found = new Map<string, string[]>();
+    /** A mission's calls not answered yet: each counts as failed until it is. */
+    const waiting = new Map<string, NonNullable<NanobotDone["calls"]>[number]>();
     let result: StreamResult | undefined;
     const more = (said: string) => {
       if (run.stopped) return;
@@ -724,6 +802,8 @@ export class Nanobots {
           } else if (!shape.fits(name)) outside.add(toolUseId);
           else if (run.order.agent?.mission) {
             run.missionCalls = (run.missionCalls ?? 0) + 1;
+            const call = tally(run, name);
+            if (call) waiting.set(toolUseId, call);
             if (run.missionCalls > (run.order.limits?.calls ?? NANOBOT_LIMITS.calls))
               this.stop(run, "no_answer");
           } else tools?.calling(name, item.event.input);
@@ -733,6 +813,11 @@ export class Nanobots {
         if (item.kind === "event" && item.event.kind === "tool_result") {
           const { toolUseId, isError } = item.event;
           if (outside.has(toolUseId) && !isError) more(item.event.kind);
+          const call = waiting.get(toolUseId);
+          if (waiting.delete(toolUseId) && call && !isError) {
+            call.ok++;
+            call.failed--;
+          }
           // A CLI that does not ask the node before it searches keeps to no limit.
           const asked = searches.delete(toolUseId);
           if (asked && !tools?.searched(toolUseId, !isError, found.get(toolUseId)))
@@ -823,14 +908,14 @@ export class Nanobots {
       error?.code !== "operation_invalid" &&
       status !== "cancelled"
     )
-      this.keep(keyOf(order), message);
+      this.keep(keyOf(order), message, order.agent?.missionTools?.grant.id);
     this.options.node.send(message);
   }
 
   /** Kept in memory alone, in case the connection it went out on was already gone. */
-  private keep(key: string, message: NanobotDone): void {
+  private keep(key: string, message: NanobotDone, grantId?: string): void {
     const now = Date.now();
-    this.ended.set(key, { at: now, message });
+    this.ended.set(key, { at: now, message, grantId });
     for (const [old, { at }] of this.ended)
       if (this.ended.size > MAX_KEPT || now - at > KEPT_MS) this.ended.delete(old);
   }
@@ -921,6 +1006,58 @@ function agentRefusal(agent: NanobotAgent, order: NanobotStart, can: boolean): E
   if (order.tools?.web && holds)
     return fails("web_with_private", "A run that searches the web is given nothing private.");
   return undefined;
+}
+
+/** Tools as an error names them: it holds no more than 2,000 characters. */
+const named = (tools: string[]) => tools.join(", ").slice(0, 1500);
+
+/** The servers of an agent's profile that this node has. */
+const configuredFor = ({ mcp }: NanobotAgent, nodeId: string) =>
+  mcp.servers.filter((s) => !s.nodeId || s.nodeId === nodeId);
+
+/** The servers a mission names that its agent's profile does not have here: the CLI's own. */
+function ownServersOf(agent: NanobotAgent, nodeId: string): string[] {
+  const configured = configuredFor(agent, nodeId).map((s) => s.name);
+  const servers = (agent.mission?.tools ?? []).flatMap((t) => missionToolParts(t)?.server ?? []);
+  return [...new Set(servers)].filter((name) => !configured.includes(name));
+}
+
+/** What of an order is not what the operator approved; undefined when all of it is. */
+function otherThanApproved(
+  order: NanobotStart,
+  agent: NanobotAgent,
+  nodeId: string,
+  /** The mission's tools that need the approval. */
+  ask: string[],
+  grant: NonNullable<NanobotAgent["missionTools"]>["grant"],
+): string | undefined {
+  if (grant.nodeId !== nodeId) return "it is for another computer";
+  if (grant.runId !== order.runId) return "it is for another run";
+  if (grant.nanobotId !== order.nanobot.id) return "it is for another NanoBot";
+  if (grant.agentId !== agent.id) return "it is for another agent";
+  const [profile = DEFAULT_PROFILE, ...others] = agent.cliProfiles ?? [];
+  if (others.length || grant.cliProfile !== profile) return "it is for another CLI profile";
+  if (grant.tools.length !== ask.length || !ask.every((tool) => grant.tools.includes(tool)))
+    return "it does not name exactly the tools that need it";
+  const digest = new Bun.CryptoHasher("sha256").update(missionOrderText(order)).digest("hex");
+  return grant.orderDigest === digest ? undefined : "the order is not the one approved";
+}
+
+/** A tool's name and its server's, as `nanobot.done` may carry them. */
+const COUNTED = /^mcp__([A-Za-z0-9_-]{1,64}?)__([A-Za-z0-9_.-]{1,128})$/;
+/** As many tools as `nanobot.done` counts. */
+const MAX_COUNTED = 64;
+
+/** Counts a mission's call, as failed until it is answered. A name the model made up may not fit. */
+function tally(run: Run, name: string) {
+  const [, server, tool] = COUNTED.exec(name) ?? [];
+  if (!server || !tool) return undefined;
+  run.called ??= new Map();
+  const call = run.called.get(name) ?? { tool, server, ok: 0, failed: 0 };
+  if (!run.called.has(name) && run.called.size >= MAX_COUNTED) return undefined;
+  call.failed++;
+  run.called.set(name, call);
+  return call;
 }
 
 /** What a run is and may call, as the CLI is held to it. */

@@ -152,6 +152,7 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(hello.capabilities).toContain("turn.once");
     expect(hello.capabilities).toContain("turn.keep");
     expect(hello.capabilities).toContain("nanobots.operation");
+    expect(hello.capabilities).toContain("nanobots.approved_tools");
     // This one does not say whom it is logged in to, so whether it searches is not known.
     expect(hello.capabilities).not.toContain("nanobots.web");
     const settings = await cloud.waitFor("settings.state", () => true, 10_000);
