@@ -18,6 +18,9 @@ import {
   Devflow,
   type DevpitNode,
   detectTmux,
+  type Exec,
+  errorOutcome,
+  exec,
   FolderSuggestions,
   FolderTrust,
   forwardThrough,
@@ -75,6 +78,7 @@ import {
   PEOPLE_APART,
   PEOPLE_PARALLEL,
   SPECIALISTS,
+  TERMINAL_HISTORY,
   TURN_KEEP,
 } from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
@@ -163,6 +167,50 @@ export function registerNodeTools(
   mcp.guard("agent_update", settings);
 }
 
+/** What devflow is asked of a folder: each only reads. */
+const DEVFLOW_ASKS = [["status"], ["status", "--attack"], ["doctor"]];
+
+/**
+ * devflow's own words about a folder, where the operator has it installed (ADR-0010).
+ * The node adds nothing of its own: what it says is what the agent passes on.
+ */
+export function registerDevflow(
+  mcp: McpServer,
+  node: Pick<DevpitNode, "allowList">,
+  env: Record<string, string | undefined>,
+  run: Exec = exec,
+): void {
+  const bin = () => Bun.which("devflow", { PATH: env.PATH ?? "" });
+  mcp.guard("devflow_status", (args, identity) => {
+    const check = node.allowList.check(String(args.folder));
+    if (!check.ok) return check.reason;
+    return inScope(identity.scope, check.path) ? undefined : outsideScope(String(args.folder));
+  });
+  mcp.registerOptional(
+    "devflow_status",
+    async (args) => {
+      const devflow = bin();
+      const check = node.allowList.check(String(args.folder));
+      if (!devflow || !check.ok) return errorOutcome("devflow is not on this computer.", "refused");
+      const said = await Promise.all(
+        DEVFLOW_ASKS.map(async (ask) => {
+          const result = await run([devflow, "--root", check.path, ...ask], {
+            cwd: check.path,
+            env: { ...childEnv(env), DEVFLOW_NO_UPDATE: "1", NO_COLOR: "1" },
+            timeoutMs: DEVFLOW_MS,
+            maxBytes: 64 * 1024,
+          });
+          const text = `${result.stdout}\n${result.stderr}`.trim();
+          const words = result.timedOut ? "(it did not answer in time)" : text || "(nothing)";
+          return `$ devflow ${ask.join(" ")}\n${words}`;
+        }),
+      );
+      return textOutcome(`Folder: ${check.path}\n\n${said.join("\n\n")}`, true);
+    },
+    () => bin() !== null,
+  );
+}
+
 /**
  * How often the operator's own choices are read again, whatever the system told
  * of their files, and how often this computer is checked.
@@ -172,6 +220,8 @@ const LOOK_AGAIN_MS = 10_000;
 /** So often while the computer is being set up; then once a minute. */
 const SETTING_UP_MS = 30 * 60_000;
 const CHECKS_MS = 5 * 60_000;
+/** How long devflow has to look at a project and at the CLIs it works with. */
+const DEVFLOW_MS = 30_000;
 const FIRST_SERVERS_MS = 5000;
 
 /** Keeps the web told of what is chosen and found on this computer; returns how to stop. */
@@ -328,6 +378,7 @@ export async function features(
       );
   });
   registerNodeTools(mcp, node, credentials.nodeId);
+  registerDevflow(mcp, node, ctx.env);
   mcp.start();
 
   const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
@@ -467,6 +518,7 @@ export async function features(
     secrets,
     commands,
     cliServers,
+    mcpReads: new McpReads(ctx.paths.mcpReads),
     profiles,
     agentsDir: ctx.paths.agents,
     conversationsDir: ctx.paths.conversations,
@@ -596,6 +648,7 @@ export async function features(
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
+  node.announce(TERMINAL_HISTORY);
   const terminals = new Terminals({
     node,
     tmux,

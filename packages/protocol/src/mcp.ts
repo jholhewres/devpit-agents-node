@@ -337,6 +337,25 @@ export const NANOBOT_TOOLS = {
   },
 } as const;
 
+/**
+ * Since 1.2: the task of another system that work is for, as it was read there. It goes down
+ * the chain as it is: what a card means is its own text, never a retelling.
+ */
+export const outsideCard = z
+  .object({
+    ref: label(200).pipe(z.string().min(1)).describe("Its code or id there, such as ABC-12."),
+    title: label(300).optional(),
+    column: label(200).optional().describe("The column or status it is in now."),
+    text: typedText(16_000)
+      .optional()
+      .describe(
+        "Its description and criteria, copied word for word. Leave out if you could not read it.",
+      ),
+  })
+  .describe(
+    "The one card of another system this work is for. Read it there first and copy it; never fill it from memory. Cards only mentioned do not go here.",
+  );
+
 export const TOOLS = {
   memory_search: tool({
     description: "Hybrid search over the memories this process may read.",
@@ -467,6 +486,7 @@ export const TOOLS = {
             .max(2),
         })
         .optional(),
+      card: outsideCard.optional(),
     }),
     categories: ["assistant"],
     local: false,
@@ -583,6 +603,14 @@ export const TOOLS = {
     local: true,
     data: false,
   }),
+  devflow_status: tool({
+    description:
+      "What devflow itself says of a folder on this computer: whether it is set up and on, its attack, the command that comes next and the consent that waits for the operator. Read it before telling anyone how to set up, switch on or use devflow, and pass on its commands as written.",
+    args: z.object({ folder: absolutePath }),
+    categories: ["assistant", "technical"],
+    local: true,
+    data: true,
+  }),
   session_start: tool({
     description:
       "Open a session in an allowed folder: a task with a brief, or purpose learn for a project or company.",
@@ -613,6 +641,7 @@ export const TOOLS = {
           .describe(
             "With readOnly: the other folders the task reads, all of them. The operator is asked once about those not open already.",
           ),
+        card: outsideCard.optional(),
       })
       .refine((a) => (a.purpose === "learn" ? a.projectId !== undefined : a.brief !== undefined), {
         message: "a task needs a brief; learn names its project",
@@ -645,7 +674,7 @@ export const TOOLS = {
   }),
   session_message: tool({
     description:
-      "Send a session a message: typed at its next idle prompt; with questionId, the answer to its ask.",
+      "Send a session a message: read before its next tool call while it works, else typed at its prompt; with questionId, the answer to its ask.",
     args: z.object({
       sessionId: entityId,
       text: typedText(32_000),
@@ -724,7 +753,15 @@ export const TOOLS = {
   progress: tool({
     description:
       "Tell the owning agent where the work stands at a milestone (did X, now Y). It reaches the agent with its next wake; it does not wake it.",
-    args: z.object({ text: typedText(2000) }),
+    args: z.object({
+      text: typedText(2000),
+      effect: z
+        .literal(true)
+        .optional()
+        .describe(
+          "Set it when this says that you changed something real outside this computer: wrote to an external system, deployed, published, deleted. Say what, where, and whether it still stands. Tell it at once: the operator sees it.",
+        ),
+    }),
     categories: ["session"],
     local: false,
     data: false,

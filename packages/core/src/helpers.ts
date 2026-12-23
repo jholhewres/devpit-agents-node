@@ -5,5 +5,5 @@
  */
 
 export { guardCall } from "./sessions/guard.ts";
-export { postBarred, postHook } from "./sessions/hook-client.ts";
+export { heldBack, postBarred, postHook } from "./sessions/hook-client.ts";
 export { runMcpProxy } from "./sessions/proxy.ts";

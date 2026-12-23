@@ -483,6 +483,30 @@ export const turnEventMessage = message("turn.event", {
   event: turnEvent,
 });
 
+const count = z.number().int().min(0);
+
+/**
+ * Where a turn's time and context went on its computer. `queueMs` waited for a place,
+ * `prepareMs` got it ready (`compactMs` of it compacting its conversation, for `compacted`),
+ * `openMs` started the CLI and `firstTextMs` is from there to its first words. A part that
+ * did not happen is left out.
+ */
+export const turnMeasured = z.object({
+  queueMs: count.optional(),
+  prepareMs: count.optional(),
+  compactMs: count.optional(),
+  compacted: z.enum(["tools", "long"]).optional(),
+  openMs: count.optional(),
+  firstTextMs: count.optional(),
+  totalMs: count,
+  cacheReadTokens: count,
+  cacheWriteTokens: count,
+  modelCalls: count,
+  /** What the model was given at its first call and at its last. */
+  contextFirst: count.optional(),
+  contextLast: count.optional(),
+});
+
 export const errorInfo = z.object({
   code: z.string().regex(/^[a-z_]{1,64}$/),
   message: label(2000),
@@ -518,6 +542,8 @@ export const turnDone = message("turn.done", {
    * turn started again under its turnId ends apart from the start before it.
    */
   startId: messageId.optional(),
+  /** Since 1.2, of a turn that had its place on the computer. Numbers alone. */
+  measured: turnMeasured.optional(),
 });
 
 /* -------------------------------------------------------------- tool calls */
@@ -658,6 +684,11 @@ export const sessionSend = message("session.send", {
   from: sender.optional(),
   /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
   keepOpen: z.boolean().optional(),
+  /**
+   * Since 1.2, to a node that announces `session.send.now`: a session at work is
+   * told it before its next tool call, which does not run.
+   */
+  now: z.boolean().optional(),
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */
@@ -791,6 +822,37 @@ export const sessionAnswer = message("session.answer", {
     .optional(),
 });
 
+/**
+ * Since 1.2: a form an MCP server asks the session's person to fill in (its
+ * elicitation), told by the CLI itself. Data: `server`, `message` and `field` are
+ * the server's words, its secrets hidden on the node.
+ */
+export const sessionForm = z.object({
+  /** New for each form, so a stale answer never lands on the next one. */
+  id: entityId,
+  server: name(128),
+  /** The whole of what it asks: the terminal shows only its first lines. */
+  message: text(8000),
+  /** Its only field, a yes or no. */
+  field: z.object({ title: text(200), description: text(4000).optional() }).optional(),
+  /**
+   * `accept` (with the field on yes, when there is one), `without` (accept, with the
+   * field on no) and `decline`. None when only the session's terminal can answer it.
+   */
+  options: z.array(z.enum(["accept", "without", "decline"])).max(3),
+});
+
+/**
+ * Since 1.2, cloud → node: the operator's answer to the form a session waits on. No
+ * agent and no rule answers one: the node refuses any other `by`.
+ */
+export const sessionFormAnswer = message("session.form", {
+  sessionId: entityId,
+  formId: entityId,
+  choice: z.enum(["accept", "without", "decline"]),
+  by: sender,
+});
+
 export const sessionStateKind = z.enum(["starting", "busy", "idle", "waiting", "ended", "error"]);
 
 /**
@@ -834,12 +896,19 @@ export const sessionState = message("session.state", {
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
   interrupted: sessionInterrupted.optional(),
   /**
+   * Since 1.2, with `idle`: how many tasks and timers of its own the CLI still runs, one of
+   * which starts its next turn. Absent when there is none.
+   */
+  background: z.number().int().positive().optional(),
+  /**
    * Since 1.2: when the conversation was last compacted, by the CLI itself, the
    * operator or the node. What it was told before may be gone from it.
    */
   compacted: z.object({ at: instant }).optional(),
   /** Since 1.2: the permission prompt it waits on, while the screen shows one. */
   ask: sessionAsk.optional(),
+  /** Since 1.2: the form it waits on, while the screen shows one. */
+  form: sessionForm.optional(),
   /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */
   queued: z.object(queued).optional(),
 });
@@ -864,11 +933,18 @@ export const sessionEnded = message("session.ended", {
 
 const base64 = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/);
 
+/** Since 1.2, in `hello.capabilities`: an open may ask for more of the pane's past. */
+export const TERMINAL_HISTORY = "terminal.history";
+/** The most lines of it one open gets. */
+export const MAX_TERMINAL_HISTORY = 5000;
+
 export const terminalOpen = message("terminal.open", {
   streamId: entityId,
   sessionId: entityId,
   cols: z.number().int().min(10).max(500).optional(),
   rows: z.number().int().min(5).max(300).optional(),
+  /** Since 1.2: lines of scrollback before the screen in the first chunk (200 without it). */
+  history: z.number().int().min(0).max(MAX_TERMINAL_HISTORY).optional(),
 });
 /** Cloud → node: the operator's keystrokes, raw bytes as base64. */
 export const terminalInput = message("terminal.input", {
@@ -1002,12 +1078,15 @@ export type McpProfile = z.infer<typeof mcpProfile>;
 export type TurnStart = z.infer<typeof turnStart>;
 export type TurnEvent = z.infer<typeof turnEvent>;
 export type TurnDone = z.infer<typeof turnDone>;
+export type TurnMeasured = z.infer<typeof turnMeasured>;
 export type ToolCall = z.infer<typeof toolCall>;
 export type ToolResult = z.infer<typeof toolResult>;
 export type SessionStart = z.infer<typeof sessionStart>;
 export type SessionSend = z.infer<typeof sessionSend>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
+export type SessionForm = z.infer<typeof sessionForm>;
+export type SessionFormAnswer = z.infer<typeof sessionFormAnswer>;
 export type AskAction = z.infer<typeof askAction>;
 export type AskRequest = z.infer<typeof askRequest>;
 export type SessionStateKind = z.infer<typeof sessionStateKind>;

@@ -2,6 +2,7 @@ import type { SessionStart } from "@devpit/protocol";
 import { connectionsPrompt } from "../claude/connections.ts";
 import { markData, markRelayed } from "../mcp/data.ts";
 import { profileBlock } from "../profile.ts";
+import { typedText } from "./text.ts";
 
 /** The system prompt appended to a session's CLI. */
 /** What a session that only reads is told: what is closed to it, and how it asks for a folder. */
@@ -28,7 +29,7 @@ export function sessionSystemPrompt(
 ): string {
   return [
     "You are a devpit Agents session, working for a technical agent in this folder.",
-    "Your task and how to report are in the devpit `brief` tool; read it first if you lose track.",
+    "Your task, what was changed in it since and how to report are in the devpit `brief` tool; read it first if you lose track or your conversation was compacted.",
     "Stay within the requested objective. A status check is read-only, not a request to diagnose, fix or investigate the platform. A later operator correction, pause or stop supersedes earlier work, even after resuming.",
     "Complete authorized routine steps yourself. Use `ask` only for a missing decision that should not close the task. Respect permission prompts and refusals; never work around them.",
     reads ? readsOnly(reads.sealed, reads.missing) : "",
@@ -87,14 +88,62 @@ export function learnBrief(start: SessionStart): string {
   return steps.join("\n");
 }
 
-/** What the `brief` tool answers a session: its task and how to report. */
-export function briefText(start: SessionStart, brief: string, withProfile: boolean): string {
+/** What the operator or its agent wrote to a session after its brief. */
+export type LaterWord = {
+  id?: string | undefined;
+  at: string;
+  kind: "operator" | "agent";
+  from?: { kind: string; id?: string | undefined; name?: string | undefined } | undefined;
+  text: string;
+};
+
+/** The most of them a brief carries, in characters: the newest stay. */
+const LATER_CHARS = 48_000;
+
+/** Adds one, once, and lets the oldest go when there is no room for all. */
+export function withLater(words: readonly LaterWord[], word: LaterWord): LaterWord[] {
+  if (word.id && words.some(({ id }) => id === word.id)) return [...words];
+  let room = LATER_CHARS;
+  const all = [...words, word];
+  const from = all.findLastIndex((one) => {
+    room -= one.text.length;
+    return room < 0;
+  });
+  return all.slice(from + 1);
+}
+
+/** What changed since the brief, oldest first, or nothing. */
+function laterText(words: readonly LaterWord[]): string {
+  if (!words.length) return "";
+  return [
+    "What you were told after that, oldest first. Where it differs from the brief or from an earlier message, the latest holds:",
+    ...words.map(({ at, kind, from, text }) => {
+      const who = kind === "operator" ? "the operator" : "your agent";
+      const sender = from && {
+        kind: from.kind,
+        ...(from.id ? { id: from.id } : {}),
+        ...(from.name ? { name: from.name } : {}),
+      };
+      return `[${at}] ${who}:\n${typedText(kind, text, sender)}`;
+    }),
+  ].join("\n\n");
+}
+
+/** What the `brief` tool answers a session: its task, what was changed in it since and how to report. */
+export function briefText(
+  start: SessionStart,
+  brief: string,
+  withProfile: boolean,
+  later: readonly LaterWord[] = [],
+): string {
   return [
     `Session ${start.sessionId} of task ${start.taskId}, in ${start.folder}.`,
     start.project ? `Project: ${named(start.project.name)} (${start.project.id}).` : "",
     start.company ? `Company: ${named(start.company.name)} (${start.company.id}).` : "",
     "",
     brief,
+    "",
+    laterText(later),
     "",
     withProfile && start.projectProfile ? profileBlock(start.projectProfile) : "",
     "",

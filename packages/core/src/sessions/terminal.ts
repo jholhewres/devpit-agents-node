@@ -6,7 +6,7 @@ import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
 import { watchChanges } from "../watch.ts";
 import { typedKind } from "./keys.ts";
-import type { Panes, Snapshot } from "./panes.ts";
+import type { Panes, Size, Snapshot } from "./panes.ts";
 import type { Sessions } from "./sessions.ts";
 
 /** Largest pane chunk sent in one terminal.output, in bytes (the wire allows more). */
@@ -15,7 +15,7 @@ export const TERMINAL_CHUNK_BYTES = 16_384;
 const MAX_STREAM_BYTES = 64 * 1024 * 1024;
 /** Most of the pane file read in one poll. */
 const READ_BYTES = 1024 * 1024;
-/** Lines of scrollback in a new stream's snapshot. */
+/** Lines of scrollback in a new stream's snapshot, unless its open asks for others. */
 const SNAPSHOT_LINES = 200;
 /** Output is told by the system as it comes; this finds what an event did not. */
 const POLL_MS = 1000;
@@ -25,12 +25,12 @@ const DROPPED_MS = 1000;
 /** Terminal messages waiting their turn; past it, input is refused. */
 const MAX_QUEUED = 256;
 
-/** What draws a pane in an empty terminal of its size and leaves the cursor where the pane has it. */
+/** What draws a pane on a terminal of its size and leaves the cursor where the pane has it. */
 function drawn({ lines, cursor }: Snapshot): string {
   // Counted from the last row: the scrollback above may have moved the first.
   const up = cursor.up ? `\x1b[${cursor.up}A` : "";
   const right = cursor.column ? `\x1b[${cursor.column}C` : "";
-  return `\x1b[2J\x1b[H${lines.join("\r\n")}\x1b[m\r${up}${right}${cursor.hidden ? "\x1b[?25l" : ""}`;
+  return `\x1b[2J\x1b[H${lines.join("\r\n")}\x1b[m\r${up}${right}\x1b[?25${cursor.hidden ? "l" : "h"}`;
 }
 
 type CloseReason = "closed" | "session_ended" | "error";
@@ -50,8 +50,16 @@ type Stream = {
   /** More came while it was read. */
   more: boolean;
   closed: boolean;
-  /** Bytes typed from the web, logged when the stream closes. */
+  /** The size it was last asked for and has not been given yet. */
+  size?: Size | undefined;
+  fitting: boolean;
+  /** Its pane's output moves to another file: nothing is read meanwhile. */
+  moving: boolean;
+  /** How many files it had. */
+  files: number;
+  /** Bytes typed from the web and bytes refused, logged when the stream closes; never which. */
   typed: number;
+  refused: number;
   /** The first refused keystroke is logged; the rest would only repeat it. */
   refusedLogged: boolean;
   /** When it was last told that input was dropped for a prompt that moved. */
@@ -89,6 +97,8 @@ export class Terminals {
    * it changes something, so closes cannot pile up, and never dropped after a re-open.
    */
   private lastQueued = new Map<string, { kind: "open" | "close" }>();
+  /** Sizes asked for streams whose open still waits its turn. */
+  private early = new Map<string, Size>();
   /** A backlog's refusals are logged once, until the queue drains. */
   private backlogLogged = false;
   private stopped = false;
@@ -112,6 +122,8 @@ export class Terminals {
     node.on("terminal.input", (m) => {
       if (this.queued >= MAX_QUEUED) {
         this.backlog("terminal.input");
+        const stream = this.streams.get(m.streamId);
+        if (stream) stream.refused += Buffer.byteLength(m.data, "base64");
         node.sendError(
           { code: "input_backlog", message: "The terminal is not keeping up; input dropped." },
           m.id,
@@ -139,12 +151,15 @@ export class Terminals {
       return this.inOrder(() => this.input(m.streamId, Buffer.from(m.data, "base64"), m.id));
     });
     node.on("terminal.resize", (m) => {
-      // A resize behind a backlog is stale by the time it runs: dropped.
-      if (this.queued >= MAX_QUEUED) return;
-      return this.inOrder(async () => {
-        const stream = this.streams.get(m.streamId);
-        if (stream) await options.tmux.resize(stream.name, m.cols, m.rows);
-      });
+      // Never behind the keys: only the last size asked counts, whenever the pane takes it.
+      const size = { cols: m.cols, rows: m.rows };
+      const stream = this.streams.get(m.streamId);
+      if (stream) {
+        stream.size = size;
+        void this.fit(stream);
+      } else if (this.lastQueued.get(m.streamId)?.kind === "open") {
+        this.early.set(m.streamId, size);
+      }
     });
     node.on("terminal.close", (m) => {
       const last = this.lastQueued.get(m.streamId);
@@ -173,8 +188,85 @@ export class Terminals {
     const op = { kind };
     this.lastQueued.set(streamId, op);
     return this.inOrder(run).finally(() => {
-      if (this.lastQueued.get(streamId) === op) this.lastQueued.delete(streamId);
+      if (this.lastQueued.get(streamId) !== op) return;
+      this.lastQueued.delete(streamId);
+      this.early.delete(streamId);
     });
+  }
+
+  /** Gives a pane a size and looks at the one it has; asked once more when it is another. */
+  private async sized(stream: Stream, { cols, rows }: Size): Promise<void> {
+    let has: Size | undefined;
+    for (let tries = 0; tries < 2 && !stream.closed; tries++) {
+      has = await this.options.tmux.resize(stream.name, cols, rows);
+      if (has?.cols === cols && has.rows === rows) return;
+    }
+    if (!stream.closed)
+      this.log.warn("a terminal did not take the size it was given", {
+        streamId: stream.streamId,
+        asked: `${cols}x${rows}`,
+        has: has ? `${has.cols}x${has.rows}` : "no answer",
+      });
+  }
+
+  /** Gives an open stream's pane the last size asked for, then draws its screen again. */
+  private async fit(stream: Stream): Promise<void> {
+    // Not open yet: it is called again once it is.
+    if (stream.fitting || !stream.timer || !stream.size) return;
+    stream.fitting = true;
+    try {
+      while (stream.size && !stream.closed) {
+        const { size } = stream;
+        stream.size = undefined;
+        await this.sized(stream, size);
+      }
+      // The web and the pane wrap old lines each its own way: both start from one screen again.
+      if (!stream.closed && this.queued < MAX_QUEUED) await this.inOrder(() => this.redraw(stream));
+    } catch (error) {
+      this.log.warn("a terminal could not be drawn again", {
+        streamId: stream.streamId,
+        error: (error as Error).message,
+      });
+    } finally {
+      stream.fitting = false;
+    }
+    void this.fit(stream);
+  }
+
+  /** Sends the screen as it is now, and what comes after it from a new file. */
+  private async redraw(stream: Stream): Promise<void> {
+    if (stream.closed) return;
+    const before = stream.file;
+    const file = join(this.options.dir, `term-${stream.streamId}-${++stream.files}.out`);
+    await writePrivateFile(file, "");
+    stream.moving = true;
+    try {
+      while (stream.reading) await Bun.sleep(1);
+      const snapshot = await this.options.tmux.pipeToFile(stream.name, file);
+      stream.file = file;
+      stream.offset = 0;
+      this.output(stream, new TextEncoder().encode(drawn(snapshot)));
+    } finally {
+      stream.moving = false;
+      await rm(stream.file === file ? before : file, { force: true }).catch(() => {});
+      if (stream.closed) await this.undo(stream);
+      else {
+        this.watch(stream);
+        void this.read(stream);
+      }
+    }
+  }
+
+  /** What a stream closed while its pane was being piped leaves. */
+  private async undo(stream: Stream): Promise<void> {
+    await this.options.tmux.unpipe(stream.name).catch(() => {});
+    await rm(stream.file, { force: true }).catch(() => {});
+  }
+
+  private watch(stream: Stream): void {
+    stream.unwatch?.();
+    if (this.options.events !== false)
+      stream.unwatch = watchChanges(stream.file, () => void this.read(stream));
   }
 
   private backlog(type: string): void {
@@ -199,6 +291,7 @@ export class Terminals {
     const allowed = (await input?.allowed()) ?? false;
     node.noteTerminalInput(allowed);
     if (!allowed) {
+      stream.refused += bytes.length;
       if (!stream.refusedLogged)
         this.log.warn("terminal input refused: typing from the web is off on this node", {
           streamId,
@@ -222,6 +315,7 @@ export class Terminals {
       (kind === "tap" || kind === "keys") &&
       this.options.sessions.promptMoves(stream.sessionId)
     ) {
+      stream.refused += bytes.length;
       const now = Date.now();
       if (now - (stream.droppedAt ?? 0) < DROPPED_MS) return;
       stream.droppedAt = now;
@@ -266,6 +360,7 @@ export class Terminals {
       await tmux.bytes(stream.name, bytes);
       stream.typed += bytes.length;
     } catch (error) {
+      stream.refused += bytes.length;
       this.log.warn("terminal input not typed", { streamId, error: (error as Error).message });
       node.sendError(
         { code: "not_typed", message: "The session's terminal does not answer; input dropped." },
@@ -333,14 +428,21 @@ export class Terminals {
       reading: false,
       more: false,
       closed: false,
+      fitting: false,
+      moving: false,
+      files: 0,
       typed: 0,
+      refused: 0,
       refusedLogged: false,
     };
     this.streams.set(message.streamId, stream);
     try {
-      if (message.cols && message.rows) await tmux.resize(name, message.cols, message.rows);
-      const snapshot = await tmux.pipeToFile(name, file, SNAPSHOT_LINES);
-      this.output(stream, new TextEncoder().encode(drawn(snapshot)));
+      const { cols, rows, history = SNAPSHOT_LINES } = message;
+      const size = this.early.get(message.streamId) ?? (cols && rows ? { cols, rows } : undefined);
+      this.early.delete(message.streamId);
+      if (size) await this.sized(stream, size);
+      const snapshot = await tmux.pipeToFile(name, file, history);
+      this.output(stream, new TextEncoder().encode((snapshot.modes ?? "") + drawn(snapshot)));
     } catch (error) {
       this.log.error("terminal stream could not pipe the pane; closed", {
         streamId: stream.streamId,
@@ -352,16 +454,13 @@ export class Terminals {
     // Closed while the pipe was being set (session end, size limit, shutdown): undo it.
     // The node began shutting down while the pipe was being set: closeAll did not see this stream.
     if (this.stopped && !stream.closed) await this.close(stream.streamId, "closed");
-    if (stream.closed) {
-      await tmux.unpipe(name).catch(() => {});
-      await rm(file, { force: true }).catch(() => {});
-      return;
-    }
+    if (stream.closed) return this.undo(stream);
     stream.timer = setInterval(() => this.read(stream), this.options.pollMs ?? POLL_MS);
-    if (this.options.events !== false)
-      stream.unwatch = watchChanges(file, () => void this.read(stream));
+    this.watch(stream);
     // What came before the watch.
     void this.read(stream);
+    // Asked for another size while it opened.
+    void this.fit(stream);
     this.log.info("terminal stream opened", {
       streamId: stream.streamId,
       sessionId: stream.sessionId,
@@ -369,7 +468,7 @@ export class Terminals {
   }
 
   private async read(stream: Stream): Promise<void> {
-    if (stream.closed) return;
+    if (stream.closed || stream.moving) return;
     if (stream.reading) {
       stream.more = true;
       return;
@@ -442,6 +541,7 @@ export class Terminals {
       sessionId: stream.sessionId,
       reason,
       typedBytes: stream.typed,
+      refusedBytes: stream.refused,
     });
     if (reason !== "session_ended") await this.options.tmux.unpipe(stream.name).catch(() => {});
     await rm(stream.file, { force: true }).catch(() => {});

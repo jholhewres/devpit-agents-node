@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.31
+
+- A session's terminal on the web opens at the size it is shown at, follows a change of
+  size without waiting behind what is typed, and is drawn again after it.
+- Opened again, the terminal takes pastes and arrow keys as its program asked, and can show
+  up to 5,000 lines of its past.
+- Sessions start with a terminal of 256 colours and more, instead of 8.
+- The node's page turns typing from the web on with one press.
+- Where you have devflow installed, the Assistant and your technical agents can read what it
+  says of a project, with its own commands, before they tell you what to do with it.
+- The log says how many bytes typed from the web were refused, never which.
+- When a tool in a session asks you to confirm something, such as devflow before it is
+  switched on, you can answer from the web. Only you can: no agent answers for you.
+- A message sent to a session waits while such a form is open, instead of answering it.
+- A session that ended its turn while work of its own still runs in the background says so to
+  devpit Agents, which no longer takes it for a session with nothing left to do.
+- The Assistant can read in your other MCP servers, such as a task board, with the lookups you let
+  run unasked. One it was refused shows on this computer's page, for you to allow.
+- What you or its agent writes to a session at work reaches it before its next tool call, which
+  does not run, and no longer waits for the turn to end.
+- A session's `brief` tool also gives what you or its agent wrote to it later, with the date,
+  so a session that lost its thread goes by the latest word and not by the first one.
+- How long each part of a turn took, and how much context it read, is told to the web app:
+  the wait for this computer, the compaction, the CLI's start and its first words.
+- A long conversation is compacted while its agent rests, from 80,000 tokens, or 60,000 for
+  the Assistant, so your next message does not wait for it. A turn that comes in stops the compaction.
+- After an update, a conversation is compacted before a turn only when a tool changed in a
+  way that would make its calls wrong. A smaller change waits until the agent rests.
+- The Assistant loads your CLI's own MCP servers only to answer your messages, not for the
+  reports and results it reads on its own.
+- The log says how busy the computer is, and how much it takes, when a turn waits to start.
+
 ## 0.3.30
 
 - A NanoBot with a mission can read with exact tools of the MCP servers you added to your

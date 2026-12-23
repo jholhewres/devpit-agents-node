@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { guardCall, postBarred, postHook, runMcpProxy } from "@devpit/node-core/helpers";
+import { guardCall, heldBack, postBarred, postHook, runMcpProxy } from "@devpit/node-core/helpers";
 
 const stdin = () => new Response(Bun.stdin.stream()).text().catch(() => "");
 
@@ -19,7 +19,8 @@ async function main(args: string[]): Promise<number> {
     } else {
       // Called by a session's Claude Code hooks; never fails the CLI.
       const notice = await postHook(process.env, event ?? "", await stdin());
-      if (notice) process.stdout.write(`${JSON.stringify({ systemMessage: notice })}\n`);
+      const answer = event === "NextCall" ? heldBack(notice ?? "") : { systemMessage: notice };
+      if (notice) process.stdout.write(`${JSON.stringify(answer)}\n`);
     }
     return 0;
   }

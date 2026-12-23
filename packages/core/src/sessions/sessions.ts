@@ -14,6 +14,8 @@ import {
   type SessionAnswer,
   type SessionAsk,
   type SessionEnded,
+  type SessionForm,
+  type SessionFormAnswer,
   type SessionSend,
   type SessionStart,
   type SessionState,
@@ -88,7 +90,14 @@ import {
   type Withheld,
 } from "./action.ts";
 import { type AskOption, menuOn, outOfView, parseAsk } from "./ask.ts";
-import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
+import {
+  briefPrompt,
+  briefText,
+  type LaterWord,
+  learnBrief,
+  sessionSystemPrompt,
+  withLater,
+} from "./briefs.ts";
 import { callOf, checkoutOf } from "./call.ts";
 import { SessionChannel } from "./channel.ts";
 import {
@@ -108,6 +117,7 @@ import {
   worksBehind,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
+import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, GUARDED, guard, READ_FOLDERS, type Seal, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
@@ -163,6 +173,10 @@ const MISSED_DIR = "missed";
 const TEAM_LOGIN = "team";
 /** The folders its guard reads without asking, in its own folder. */
 const FOLDERS = "folders.json";
+/** In a session's folder while something waits to be told before its next tool call. */
+const NOW = "now";
+/** Calls that come this soon after one was held back were made with it, before anything was read. */
+const SAME_CALLS_MS = 1500;
 /** How long a starting node waits for the sessions it closes; the rest go on behind it. */
 const RESTORE_MS = 10_000;
 /** How often a screen that matters is read; the sweep of all sessions comes every fifth time. */
@@ -255,6 +269,8 @@ type Message = {
   fold?: string | undefined;
   /** It could not be kept on disk, and the cloud was told so. */
   refused?: boolean;
+  /** Told before the next tool call of a running turn, and confirmed only then. */
+  now?: boolean | undefined;
 };
 const savedMessage = z.object({
   id: z.string().optional(),
@@ -263,6 +279,7 @@ const savedMessage = z.object({
   fold: z.string().max(100).optional(),
   /** Typed as soon as the CLI can take it, not at its next prompt. */
   first: z.boolean().optional(),
+  now: z.boolean().optional(),
 });
 /** One that went into the input and that the node did not send: somebody's to send, or to clear. */
 const leftMessage = z.object({
@@ -334,6 +351,19 @@ const meta = z.object({
   start: z.unknown(),
   token: z.string(),
   brief: z.string(),
+  later: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        at: z.string(),
+        kind: z.enum(["operator", "agent"]),
+        from: z
+          .object({ kind: z.string(), id: z.string().optional(), name: z.string().optional() })
+          .optional(),
+        text: z.string(),
+      }),
+    )
+    .optional(),
   transcript: z.string().optional(),
   /** The private socket its MCP proxy and hooks reach the node through. */
   channel: z.string().optional(),
@@ -381,6 +411,8 @@ type Live = {
   name: string;
   token: string;
   brief: string;
+  /** What the operator and its agent wrote to it since, which the brief may contradict. */
+  later?: LaterWord[] | undefined;
   state: SessionStateKind;
   /** What it waits on, as last reported. */
   question?: string;
@@ -440,6 +472,8 @@ type Live = {
   entered?: boolean;
   /** The last one the cloud was told is taken. */
   newest?: string | undefined;
+  /** When a tool call of its was last held back for something it was told. */
+  toldAt?: number;
   transcript?: string;
   ending: boolean;
   stopRequested: boolean;
@@ -477,6 +511,14 @@ type Live = {
     /** It did not close at an answer before: that key may still be on its way to it. */
     unclosed?: boolean;
   };
+  /** Forms the CLI reported and nobody answered yet, the newest last. */
+  forms?: FormRequest[] | undefined;
+  /** The one of them on its screen; answered from the web by its id. */
+  form?: { id: string; request: FormRequest } | undefined;
+  /** Reads in a row that did not find it. */
+  formMissed?: number;
+  /** The node is pressing its keys. */
+  filling?: boolean;
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
   /** When the open dialog was last seen on screen. */
@@ -614,6 +656,10 @@ const halfTyped = (what: string) =>
 const TYPED_OVER = halfTyped("Somebody typed");
 const DRAFT =
   "There is text in the session's input, so the next message waits. Send or clear it in its terminal.";
+const TOLD_NOW =
+  "This call did not run: the text below was written to you while you worked. Read it first. It holds over your brief and over what you were doing. If it changes this work, change it now; if it is about something else, finish what you are doing and then see to it. Make this call again only if it still fits.";
+const CALL_HELD =
+  "This call did not run: you were just told something, in the answer to the call made with this one. Read that first, and make this call again only if it still fits.";
 const NOT_SENT =
   "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
 const NOT_KEPT =
@@ -734,11 +780,22 @@ export class Sessions {
     node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
     node.on("session.send", (m) => this.send(m));
     node.announce("session.send.once");
+    node.announce("session.send.now");
     node.on("session.answer", (m) => {
       this.answer(m).catch((error: Error) => {
         this.log.error("permission answer failed", { error: error.message });
         node.sendError(
           { code: "ask_closed", message: "The node could not answer that prompt." },
+          m.id,
+          m.sessionId,
+        );
+      });
+    });
+    node.on("session.form", (m) => {
+      this.answerForm(m).catch((error: Error) => {
+        this.log.error("form answer failed", { error: error.message });
+        node.sendError(
+          { code: "form_closed", message: "The node could not answer that form." },
           m.id,
           m.sessionId,
         );
@@ -758,7 +815,10 @@ export class Sessions {
     mcp.register("brief", async (_args, identity) => {
       const s = this.sessionOf(identity);
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
-      return textOutcome(briefText(s.start, s.brief, boundToProject(s.start, identity)), true);
+      return textOutcome(
+        briefText(s.start, s.brief, boundToProject(s.start, identity), s.later),
+        true,
+      );
     });
     mcp.register("read_folders", (args, identity) =>
       this.openFolders(this.sessionOf(identity), args.folders as string[]),
@@ -839,12 +899,13 @@ export class Sessions {
    * what it holds to type is the node's to deliver. Answers whether it is on disk.
    */
   private save(s: Live): Promise<boolean> {
-    const kept = ({ id, text, begun, fold }: Message, first: boolean) => ({
+    const kept = ({ id, text, begun, fold, now }: Message, first: boolean) => ({
       ...(id ? { id } : {}),
       text,
       ...(begun ? { begun } : {}),
       ...(begun && fold ? { fold } : {}),
       ...(first ? { first } : {}),
+      ...(now ? { now } : {}),
     });
     const messages = [
       ...[...s.going, ...s.untyped].map((m) => kept(m, true)),
@@ -903,6 +964,7 @@ export class Sessions {
         : {}),
       ...(s.login ? { cliProfile: s.login.profile } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
+      ...(s.state === "idle" && s.background ? { background: s.background } : {}),
       ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
       ...(s.ask
@@ -919,7 +981,29 @@ export class Sessions {
             },
           }
         : {}),
+      ...(s.form ? { form: this.tellForm(s, s.form) } : {}),
     });
+  }
+
+  /** A form as the cloud is told it. What hides a secret is read in full at the terminal alone. */
+  private tellForm(s: Live, { id, request }: NonNullable<Live["form"]>): SessionForm {
+    const told = (value: string) => tellQuestion(value, this.maskOf(s));
+    const { server, message, field, options } = request;
+    const description = field?.description && told(field.description).slice(0, 4000);
+    return {
+      id,
+      server,
+      message: told(message).slice(0, 8000),
+      ...(field
+        ? {
+            field: {
+              title: told(field.title).slice(0, 200),
+              ...(description ? { description } : {}),
+            },
+          }
+        : {}),
+      options,
+    };
   }
 
   /** Where and with what a session may start now, or why it may not. */
@@ -1151,6 +1235,7 @@ export class Sessions {
         name,
         token: data.token,
         brief: data.brief,
+        later: data.later,
         state: last.state,
         ...(last.question ? { question: last.question } : {}),
         // The idle clock starts again: what the operator typed before is not known.
@@ -1420,7 +1505,7 @@ export class Sessions {
     // While tmux holds the text, none of it reached the CLI.
     const typed = begun.length > 0 && !(pane && (await this.options.tmux.unpasted(pane)));
     const toType = messages.filter((m) => !(typed && m.begun));
-    const bare = ({ id, text }: Message): Message => ({ id, text });
+    const bare = ({ id, text, now }: Message): Message => ({ id, text, ...(now ? { now } : {}) });
     // Where one may still be in the input, no other is typed before the next prompt.
     const now = (m: { first?: boolean | undefined }) => m.first === true && !typed;
     const held = {
@@ -1818,7 +1903,24 @@ export class Sessions {
             hooks: [{ type: "command", command: `${hook} PermissionRequest`, timeout: 10 }],
           },
         ],
+        // Only told: the hook answers nothing, and the form shows in the terminal.
+        Elicitation: [
+          {
+            matcher: "*",
+            hooks: [{ type: "command", command: `${hook} Elicitation`, timeout: 10 }],
+          },
+        ],
       });
+      // What the operator or the agent writes to a turn at work holds back its next call. The
+      // node is asked only while something waits: a program at each call would slow every turn.
+      const waits = shellQuote(join(dir, NOW));
+      const told = {
+        matcher: "*",
+        hooks: [
+          { type: "command", command: `test ! -e ${waits} || { ${hook} NextCall; }`, timeout: 10 },
+        ],
+      };
+      Object.assign(hooks, { PreToolUse: [told] });
       // Below `auto` the operator's own allow rules, or the folder's, would run unasked
       // what the level asks about: the guard holds the level, ahead of every rule.
       if (GUARDED.includes(level))
@@ -1835,6 +1937,7 @@ export class Sessions {
                 },
               ],
             },
+            told,
           ],
         });
       const chosen = (await this.options.sources?.get()) ?? "user";
@@ -2173,7 +2276,10 @@ export class Sessions {
       if (again) s.untyped.unshift(message);
       else s.untyped.push(message);
     };
-    const done = () => this.typedIn(s, message);
+    const done = () => {
+      this.typedIn(s, message);
+      if (message.now) this.confirm(s, message.id);
+    };
     let pasted = false;
     s.going.push(message);
     s.unsent = true;
@@ -2444,6 +2550,42 @@ export class Sessions {
   }
 
   /** Its text went into the pane: it is never typed again. */
+  /** Says that the session has a message; again at each connection, while it is the newest. */
+  private confirm(s: Live, id: string | undefined): void {
+    if (!id) return;
+    s.newest = id;
+    this.report(s, id);
+  }
+
+  /** Keeps the file that has the session's hook ask the node before each tool call. */
+  private async markNow(s: Live): Promise<void> {
+    const path = join(this.options.sessionsDir, s.start.sessionId, NOW);
+    const recent = Date.now() - (s.toldAt ?? 0) < SAME_CALLS_MS;
+    if (recent || s.queue.some((m) => m.now)) await writePrivateFile(path, "").catch(() => {});
+    else await rm(path, { force: true }).catch(() => {});
+  }
+
+  /** Why the session's next tool call does not run: what it was written while it worked. */
+  private async beforeCall(s: Live): Promise<string | undefined> {
+    const waiting = s.queue.filter((m) => m.now);
+    if (!waiting.length) {
+      if (Date.now() - (s.toldAt ?? 0) < SAME_CALLS_MS) return CALL_HELD;
+      await this.markNow(s);
+      return;
+    }
+    s.toldAt = Date.now();
+    s.queue = s.queue.filter((m) => !m.now);
+    for (const message of waiting) this.typedIn(s, message);
+    await this.save(s);
+    for (const { id } of waiting) this.confirm(s, id);
+    this.clock.after(SAME_CALLS_MS, () => this.markNow(s));
+    this.log.info("a tool call was held back for a message", {
+      sessionId: s.start.sessionId,
+      messages: waiting.length,
+    });
+    return [TOLD_NOW, ...waiting.map((m) => m.text)].join("\n\n");
+  }
+
   private typedIn(s: Live, message: Message): void {
     s.going = s.going.filter((m) => m !== message);
     if (message.id) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
@@ -2542,6 +2684,8 @@ export class Sessions {
     if (s && id && !s.ending && (await this.stillLeft(s, id))) return;
     if (s && id && holds()) {
       await s.saving;
+      // Not told yet: its word comes when it is.
+      if (s.queue.some((m) => m.id === id && m.now)) return;
       // Once more only its word; its session's end refuses one not typed.
       if (holds() && !(s.ending && pending().some((m) => m.id === id && !m.begun)))
         this.report(s, id);
@@ -2577,6 +2721,7 @@ export class Sessions {
       );
       return;
     } else {
+      if (message.now && s.state === "busy") taken.now = true;
       s.queue.push(taken);
       this.save(s);
     }
@@ -2586,9 +2731,19 @@ export class Sessions {
       await this.record(s);
     }
     const kept = await s.kept;
+    if (message.kind !== "peer" && kept && !s.ending && !taken.refused) {
+      const { kind, text, from } = message;
+      s.later = withLater(s.later ?? [], { id, at: new Date().toISOString(), kind, from, text });
+      await this.record(s);
+    }
     // Without an id nothing can be said of it: it stays held while this node lives.
     if (!id || s.ending || taken.refused) return;
     if (!kept) return this.refuseUnkept(s, taken);
+    if (taken.now) {
+      // Told already, or its turn ended meanwhile and it was typed: that said so.
+      if (s.queue.includes(taken)) await this.markNow(s);
+      return;
+    }
     s.newest = id;
     this.report(s, id);
   }
@@ -2604,6 +2759,8 @@ export class Sessions {
       s.hooked = true;
       if (!s.briefed) this.save(s);
     }
+    // A subagent's calls go on: what was written is for the session itself.
+    if (event === "NextCall") return body.subagent ? undefined : this.beforeCall(s);
     const notice =
       event === "SessionStart" || event === "UserPromptSubmit"
         ? this.ignoredOf(s).catch(() => undefined)
@@ -2677,6 +2834,7 @@ export class Sessions {
         s.takenBack = undefined;
         s.background = 0;
         s.ask = undefined;
+        s.form = s.forms = undefined;
         s.foldersAsked = undefined;
         s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy", "prompt_submitted");
@@ -2709,6 +2867,12 @@ export class Sessions {
         }
         return;
       }
+      case "Elicitation": {
+        const form = formOf(body);
+        if (form) s.forms = [...(s.forms ?? []), form].slice(-8);
+        this.attend(s, 10_000);
+        return;
+      }
       case "Notification": {
         const text =
           typeof body.message === "string" ? body.message : "The session is waiting for input.";
@@ -2717,7 +2881,10 @@ export class Sessions {
         const known = s.state === "waiting" ? s.question : undefined;
         await this.readAsk(s, true);
         // The prompt on screen, or what is already told, says more than that one waits.
-        const told = s.ask?.parsed.question ?? (NOTICE.test(text) ? known : undefined);
+        const told =
+          s.ask?.parsed.question ??
+          s.form?.request.message ??
+          (NOTICE.test(text) ? known : undefined);
         this.state(s, "waiting", "cli_notice", told ?? text);
         return;
       }
@@ -2776,6 +2943,7 @@ export class Sessions {
   private async turnOver(s: Live, background: number, why: string): Promise<void> {
     s.background = background;
     s.ask = undefined;
+    s.form = s.forms = undefined;
     s.requests.clear();
     const prompted = s.promptedAt;
     const still = await this.settleLeft(s);
@@ -2911,6 +3079,7 @@ export class Sessions {
       this.attend(s, WAITING_MS);
       return;
     }
+    if (!s.ask) this.readForm(s, screen, quiet);
     const recent =
       parsed !== undefined &&
       s.answered !== undefined &&
@@ -2961,6 +3130,49 @@ export class Sessions {
     if (!back) this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
     if (!quiet) this.state(s, "waiting", "prompt_read", parsed.question);
+  }
+
+  /**
+   * Reads the form on a session's screen into `form`: only one the CLI reported, and none
+   * when two that wait look the same there. One gone clears it.
+   */
+  private readForm(s: Live, screen: string[], quiet: boolean): void {
+    if (s.filling || (s.form && outOfView(screen))) return;
+    const shown = parseForm(screen);
+    if (shown && s.form && showsForm(shown, s.form.request)) {
+      s.formMissed = 0;
+      this.attend(s, WAITING_MS);
+      return;
+    }
+    const fits = shown ? (s.forms ?? []).filter((form) => showsForm(shown, form)) : [];
+    if (!shown && s.form) {
+      s.formMissed = (s.formMissed ?? 0) + 1;
+      if (s.formMissed < 2) {
+        this.attend(s, 5000);
+        return;
+      }
+    }
+    const [request] = fits;
+    const before = s.form;
+    if (before) this.formOver(s, before.request);
+    s.formMissed = 0;
+    s.form =
+      request && request !== before?.request
+        ? {
+            id: `form-${randomBytes(9).toString("base64url")}`,
+            request: fits.length > 1 ? { ...request, options: [] } : request,
+          }
+        : undefined;
+    if (s.form) this.attend(s, WAITING_MS);
+    if (quiet) return;
+    if (s.form) this.state(s, "waiting", "form_read", s.form.request.message);
+    // Answered at the terminal: the CLI has moved on.
+    else if (before) this.state(s, s.state === "waiting" ? "busy" : s.state, "form_gone");
+  }
+
+  private formOver(s: Live, request: FormRequest): void {
+    s.form = undefined;
+    s.forms = s.forms?.filter((form) => form !== request);
   }
 
   /**
@@ -3161,6 +3373,86 @@ export class Sessions {
     if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");
   }
 
+  /** Answers the form a session waits on, as the operator alone may. */
+  async answerForm(m: SessionFormAnswer): Promise<void> {
+    const who = { sessionId: m.sessionId, formId: m.formId, choice: m.choice, by: m.by.kind };
+    const refuse = (code: string, message: string) => {
+      this.log.info("form answer refused", { ...who, code });
+      this.options.node.sendError({ code, message }, m.id, m.sessionId);
+    };
+    if (m.by.kind !== "operator")
+      return refuse("not_operator", "Only the operator answers a form in a session.");
+    const s = this.live.get(m.sessionId);
+    const form = s?.form;
+    if (!s || s.ending || s.filling || form?.id !== m.formId)
+      return refuse("form_closed", "That form is no longer open.");
+    if (!form.request.options.includes(m.choice))
+      return refuse("choice_not_offered", "That form is answered in the session's terminal.");
+    s.filling = true;
+    const filled = this.fill(s, form.request, m.choice);
+    s.typing = filled.then(
+      () => undefined,
+      () => undefined,
+    );
+    const end = await filled.catch((error: Error) => {
+      this.log.warn("could not answer a form", { ...who, error: error.message });
+      return "unsure" as const;
+    });
+    s.filling = false;
+    if (s.form !== form || s.ending) return;
+    if (end === "taken") {
+      this.formOver(s, form.request);
+      this.log.info("form answered", who);
+      if (!s.ask && s.state === "waiting") this.state(s, "busy", "form_answered");
+      this.attend(s, 10_000);
+      return;
+    }
+    // A key may still be on its way to it: from here on only the terminal answers it.
+    if (end === "unsure") form.request.options = [];
+    // As it stands now, under a new id: this answer never counts twice.
+    form.id = `form-${randomBytes(9).toString("base64url")}`;
+    this.state(s, "waiting", "form_read", form.request.message);
+    await this.readAsk(s).catch(() => {});
+    refuse(
+      end === "unsure" ? "form_unsure" : "form_unread",
+      end === "unsure"
+        ? "The node cannot say whether the form took this answer. If it is still open, answer it in the session's terminal."
+        : "The form did not show what the node expected, so it was not answered.",
+    );
+  }
+
+  /**
+   * Presses a form's keys one at a time, each only once the screen shows what the one before
+   * did: Enter goes out with the right button selected on that same form, or not at all.
+   */
+  private async fill(
+    s: Live,
+    form: FormRequest,
+    choice: SessionFormAnswer["choice"],
+  ): Promise<"taken" | "left" | "unsure"> {
+    await s.typing.catch(() => {});
+    const until = Date.now() + ANSWER_MS;
+    const read = async () => parseForm(await this.options.tmux.screen(s.name));
+    let shown = await read();
+    while (Date.now() < until) {
+      const key = shown && showsForm(shown, form) ? formKey(shown, form, choice) : undefined;
+      if (!shown || !key) return "left";
+      const before = JSON.stringify(shown);
+      await this.press(s, key);
+      const wait = Date.now() + CLOSE_MS;
+      // One read may fall in the middle of a drawing: Enter counts once two of them say so.
+      let changed = 0;
+      while (changed < (key === "Enter" ? 2 : 1) && Date.now() < wait) {
+        await Bun.sleep(60);
+        shown = await read();
+        changed = JSON.stringify(shown) === before ? 0 : changed + 1;
+      }
+      if (!changed) return "unsure";
+      if (key === "Enter") return "taken";
+    }
+    return "left";
+  }
+
   /**
    * Why the node leaves an agent's answer to the operator, if it does: the
    * operator has not allowed it here, it would switch the mode, or a `yes` would
@@ -3330,6 +3622,7 @@ export class Sessions {
           start: s.start,
           token: s.token,
           brief: s.brief,
+          ...(s.later?.length ? { later: s.later } : {}),
           ...(s.transcript ? { transcript: s.transcript } : {}),
           channel: (s.start.personId && this.peopleChannel ? this.peopleChannel : this.channel)
             .path,
@@ -3496,6 +3789,7 @@ export class Sessions {
     if (s.state !== "idle" || !s.ready || !s.briefed)
       return s.state === "idle" ? "starting" : s.state;
     if (s.ask) return "permission prompt";
+    if (s.form) return "a form is open";
     if (s.background) return "background work";
     s.typedAt = Math.max(s.typedAt ?? 0, await this.options.tmux.lastInput(s.name));
     if (Date.now() - s.typedAt < quietMs) return "the operator typed";

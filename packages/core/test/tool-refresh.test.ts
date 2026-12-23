@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ToolRefresh } from "../src/claude/tool-refresh.ts";
+import { justCompacted, stillTakes, ToolRefresh } from "../src/claude/tool-refresh.ts";
 import { tempHome } from "./helpers.ts";
 
 let home: Awaited<ReturnType<typeof tempHome>>;
@@ -37,8 +37,14 @@ const kept = (...tools: ReturnType<typeof tool>[]) =>
   })}\n`;
 const BOUNDARY = `${JSON.stringify({ type: "system", subtype: "compact_boundary" })}\n`;
 const make = () => new ToolRefresh(join(home.home, "refreshed.json"));
-const renew = (offered: ReturnType<typeof tool>[], refresh = make(), limit?: number) =>
+const renew = (
+  offered: ReturnType<typeof tool>[],
+  refresh = make(),
+  limit?: number,
+  waited?: boolean,
+) =>
   refresh.renew({
+    waited,
     conversation: "c1",
     transcript,
     offered,
@@ -74,6 +80,56 @@ describe("a conversation begun with other tools", () => {
     expect(await renew(now)).toBe(false);
     expect(ran).toHaveLength(1);
     expect(await renew([tool("reply", "text", "more")])).toBe(true);
+  });
+
+  test("while somebody waits, only a change that would make its calls wrong compacts it", async () => {
+    await writeFile(transcript, kept(tool("reply", "text")));
+    const more = [{ ...tool("reply", "text", "more"), description: "other words" }];
+    expect(await renew(more, make(), undefined, true)).toBe(false);
+    expect(ran).toEqual([]);
+    expect(await renew([tool("reply", "words")], make(), undefined, true)).toBe(true);
+    // Nobody waits: it takes the small one too.
+    expect(await renew(more)).toBe(true);
+  });
+
+  test("a call that was right stays right only if nothing it may hold is refused now", () => {
+    const of = (properties: object, required: string[] = []) => ({
+      ...{ type: "object", properties, required },
+    });
+    const text = { type: "string" };
+    const kind = (...values: string[]) => of({ kind: { type: "string", enum: values } });
+    expect(stillTakes(of({ a: text }), of({ a: { ...text, description: "x" }, b: text }))).toBe(
+      true,
+    );
+    expect(stillTakes(kind("a"), kind("a", "b"))).toBe(true);
+    expect(stillTakes(kind("a", "b"), kind("a"))).toBe(false);
+    expect(stillTakes(of({ a: text }), kind("a"))).toBe(false);
+    expect(stillTakes(of({ kind: text }), kind("a"))).toBe(false);
+    expect(stillTakes(of({ a: text }), of({ a: text }, ["a"]))).toBe(false);
+    expect(stillTakes(of({ a: text }), of({ a: { type: "number" } }))).toBe(false);
+    const all = (items: object) => of({ list: { type: "array", items } });
+    expect(stillTakes(all(kind("a")), all(kind("a", "b")))).toBe(true);
+    expect(stillTakes(all(text), all({ type: "number" }))).toBe(false);
+  });
+
+  test("one compacted with no call since is known, and stopping it is no failure", async () => {
+    const call = `${JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 9 } } })}\n`;
+    await writeFile(transcript, call + BOUNDARY);
+    expect(await justCompacted(transcript)).toBe(true);
+    await appendFile(transcript, call);
+    expect(await justCompacted(transcript)).toBe(false);
+    expect(await justCompacted(join(home.home, "none.jsonl"))).toBe(false);
+    says = "exit 1";
+    const refresh = make();
+    const input = { conversation: "c1", transcript, offered: [], limit: 1, bin: "claude" };
+    const stopped = () => true;
+    const spawn = async (cmd: string[]) => {
+      ran.push(cmd);
+      return Bun.spawn(["sh", "-c", says], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    };
+    expect(await refresh.renew({ ...input, sources: "user", stopped, spawn })).toBe(false);
+    says = `echo '${BOUNDARY.trim()}'`;
+    expect(await refresh.renew({ ...input, sources: "user", spawn })).toBe(true);
   });
 
   test("goes on as it is when none changed, whatever is new or gone", async () => {

@@ -15,7 +15,7 @@ export const terminalCommand: Command = async (args, ctx) => {
   ctx.out(
     (await consent.allowed())
       ? "The web may type into the live terminal of this node's sessions."
-      : "The web may watch, but not type into, the live terminal of this node's sessions.",
+      : "The web may watch, but not type into, the live terminal of this node's sessions. To let it type: devpit-node terminal input allow",
   );
   return 0;
 };

@@ -6,12 +6,14 @@ import {
   type Credentials,
   DevpitNode,
   forwardThrough,
+  type LaterWord,
   McpServer,
   nodePaths,
   SecretStore,
   Sessions,
   Tmux,
   tmuxSocketFor,
+  withLater,
 } from "@devpit/node-core";
 import type { SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
@@ -752,4 +754,134 @@ describe.if(hasTmux)("somebody types right after the node pastes a message", () 
     expect(await times("goes once")).toBe(1);
     expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
   }, 40_000);
+});
+
+/** What the session's own `brief` tool answers now. */
+async function brief(): Promise<string> {
+  const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+  const response = await fetch("http://localhost/mcp", {
+    unix: sessions.channel.path,
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${meta.token}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      ...{ jsonrpc: "2.0", id: 1, method: "tools/call" },
+      params: { name: "brief", arguments: {} },
+    }),
+  });
+  const answer = (await response.json()) as { result: { content: { text: string }[] } };
+  return answer.result.content[0]?.text ?? "";
+}
+
+describe.if(hasTmux)("the brief holds what was said later", () => {
+  test("each later word of the operator and the agent once, dated and in order, also after a restart; a peer's is not one", async () => {
+    await open({ brief: "Write nothing to the real system. No push or merge." });
+    expect(await brief()).not.toContain("after that, oldest first");
+    const from = { kind: "agent" as const, id: "tech1", name: "Builder" };
+    const send = (id: string, kind: "agent" | "peer", text: string) =>
+      cloud.send({ v: 1, type: "session.send", id, sessionId: "s1", kind, text, from });
+    send("m204", "agent", "Writing is allowed for the test person only.");
+    await until(() => confirmed("m204").length > 0, 10_000);
+    send("m204", "agent", "Writing is allowed for the test person only.");
+    send("m205", "peer", "I would merge it.");
+    say("m209", "Merge it and deploy to staging.");
+    await until(() => confirmed("m209").length > 0, 10_000);
+    const holds = async () => {
+      const text = await brief();
+      const at = (part: string) => text.indexOf(part);
+      expect(at("No push or merge.")).toBeGreaterThan(0);
+      expect(at("the latest holds")).toBeGreaterThan(at("No push or merge."));
+      expect(at("test person only")).toBeGreaterThan(at("the latest holds"));
+      expect(at("deploy to staging")).toBeGreaterThan(at("test person only"));
+      expect(text.split("test person only")).toHaveLength(2);
+      expect(text).toMatch(/\[20\d\d-\d\d-\d\dT[^\]]+\] your agent:/);
+      expect(text).toMatch(/\[20\d\d-\d\d-\d\dT[^\]]+\] the operator:/);
+      expect(text).not.toContain("I would merge it");
+    };
+    await holds();
+    await restart();
+    await holds();
+  }, 60_000);
+
+  test("with too much said, the newest stays", () => {
+    const at = "2026-12-23T00:24:39.000Z";
+    let words: LaterWord[] = [];
+    for (let i = 0; i < 5; i++)
+      words = withLater(words, { id: `m${i}`, at, kind: "operator", text: `${i}`.repeat(15_000) });
+    expect(words.map(({ id }) => id)).toEqual(["m2", "m3", "m4"]);
+  });
+});
+
+/** What Claude Code gets from the hooks it runs before a tool call. */
+async function calls(extra: Record<string, unknown> = {}): Promise<string | undefined> {
+  const dir = join(root, "node", "sessions", "s1");
+  const { hooks } = await Bun.file(join(dir, "settings.json")).json();
+  const { token, channel } = await Bun.file(join(dir, "meta.json")).json();
+  const run = Bun.spawn(["sh", "-c", hooks.PreToolUse.at(-1).hooks[0].command], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      DEVPIT_NODE_SOCKET: channel ?? sessions.channel.path,
+      DEVPIT_SESSION_ID: "s1",
+      DEVPIT_SESSION_TOKEN: token,
+    },
+    stdin: Buffer.from(JSON.stringify({ tool_name: "Bash", tool_input: {}, cwd: work, ...extra })),
+    stdout: "pipe",
+  });
+  const said = await new Response(run.stdout).text();
+  if (!said) return;
+  const { hookSpecificOutput: answer } = JSON.parse(said);
+  expect(answer).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+  return answer.permissionDecisionReason;
+}
+
+describe.if(hasTmux)("what is written to a session at work", () => {
+  const now = (id: string, text: string) =>
+    cloud.send({
+      ...{ v: 1, type: "session.send", id, sessionId: "s1", text, now: true },
+      ...{ kind: "agent", from: { kind: "agent", id: "tech1", name: "Builder" } },
+    });
+  const waits = () => Bun.file(join(root, "node", "sessions", "s1", "now")).exists();
+
+  test("holds back its next call, and is confirmed only then, once; the calls after it run", async () => {
+    expect(cloud.messages("hello")[0]?.capabilities).toContain("session.send.now");
+    const end = await working();
+    expect(await calls()).toBeUndefined();
+    now("m204", "Use gcloud. If the ssh read did not run yet, cancel it.");
+    await eventually(waits, 5000);
+    // Sent again, as after a link that dropped: it is held once, and not told yet.
+    now("m204", "Use gcloud. If the ssh read did not run yet, cancel it.");
+    await restart();
+    expect(confirmed("m204")).toHaveLength(0);
+    // A subagent's call is not the session's.
+    expect(await calls({ agent_id: "a1" })).toBeUndefined();
+
+    // Two calls made together: neither runs.
+    const both = await Promise.all([calls(), calls()]);
+    expect(both.filter((said) => said?.includes("cancel it"))).toHaveLength(1);
+    expect(both.every((said) => said?.startsWith("This call did not run"))).toBe(true);
+    await until(() => confirmed("m204").length === 1);
+    expect(confirmed("m204")[0]?.state).toBe("busy");
+
+    await eventually(async () => !(await waits()), 5000);
+    expect(await calls()).toBeUndefined();
+    await end();
+    await until(() => lastState()?.state === "idle", 10_000);
+    expect(await shown()).not.toContain("cancel it");
+  }, 60_000);
+
+  test("with no call left in the turn, is typed at the prompt", async () => {
+    const end = await working();
+    now("m1", "One more thing.");
+    await eventually(waits, 5000);
+    expect(confirmed("m1")).toHaveLength(0);
+    await end();
+    await until(() => confirmed("m1").length > 0, 10_000);
+    await eventually(async () => (await shown()).includes("One more thing."), 10_000);
+    expect(await calls()).toBeUndefined();
+    expect(await waits()).toBe(false);
+  }, 60_000);
 });

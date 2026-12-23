@@ -5,10 +5,26 @@ import { exec as defaultExec, type Exec, type ExecResult, shellQuote } from "../
 import { writePrivateFile } from "../files.ts";
 import { type Asker, Lane } from "../lane.ts";
 import { SESSION_DIR } from "./close.ts";
-import { type Launch, type Pane, PaneSilent, type Panes, type Snapshot } from "./panes.ts";
+import {
+  type Launch,
+  type Modes,
+  type Pane,
+  PaneSilent,
+  type Panes,
+  restoring,
+  type Size,
+  type Snapshot,
+} from "./panes.ts";
 
 const NAME = /^dp-[A-Za-z0-9_-]{1,128}$/;
-const CONF = ["set -g remain-on-exit on", "set -g history-limit 20000", ""].join("\n");
+/** In every terminfo, unlike `tmux-256color`, which a Mac's own lacks. */
+const TERM = "screen-256color";
+const CONF = [
+  "set -g remain-on-exit on",
+  "set -g history-limit 20000",
+  `set -g default-terminal ${TERM}`,
+  "",
+].join("\n");
 
 /** tmux expands formats in -c and pipe-pane: `#(cmd)` in a folder name would run. `##` keeps a literal `#`. */
 function literal(value: string): string {
@@ -21,6 +37,36 @@ export function tmuxSocketFor(home: string): string {
 }
 
 const PANE = "#{pane_dead} #{pane_pid} #{window_activity} #{pane_dead_status}";
+
+const SHOWN = [
+  "cursor_x",
+  "cursor_y",
+  "pane_height",
+  "cursor_flag",
+  "alternate_on",
+  "keypad_cursor_flag",
+  "keypad_flag",
+  "mouse_standard_flag",
+  "mouse_button_flag",
+  "mouse_all_flag",
+  "mouse_sgr_flag",
+  // Empty from a tmux that does not know it.
+  "bracket_paste_flag",
+]
+  .map((name) => `#{${name}}`)
+  .join(" ");
+
+function parseModes(flags: string[]): Modes {
+  const [alternate, cursorKeys, keypad, click, drag, any, sgr, paste] = flags.map((f) => f === "1");
+  return {
+    alternate: alternate === true,
+    cursorKeys: cursorKeys === true,
+    keypad: keypad === true,
+    mouse: any ? "any" : drag ? "drag" : click ? "click" : "none",
+    mouseSgr: sgr === true,
+    paste: flags[7] ? paste : undefined,
+  };
+}
 
 function parsePane(text: string): Pane {
   const [dead, pid, wrote, status] = text.split(" ");
@@ -101,6 +147,7 @@ export class Tmux implements Panes {
     );
     // tmux can lose a pane's exit status; a fixed wrapper records it. Arguments stay argv, never shell text.
     // `env -i` drops what the long-lived tmux server inherited: the CLI gets env.sh and the terminal type only.
+    // The type is said here: a server that runs since before keeps the settings it started with.
     // One that was opened before under this id left its own.
     await rm(exitFile, { force: true });
     const inner =
@@ -108,7 +155,7 @@ export class Tmux implements Panes {
     const wrapper = [
       "sh",
       "-c",
-      'exec env -i TERM="$TERM" "$@"',
+      `exec env -i TERM=${TERM} COLORTERM=truecolor "$@"`,
       "sh",
       // From its start, so this shell is known as the session's too.
       `${SESSION_DIR}=${dir}`,
@@ -318,12 +365,17 @@ export class Tmux implements Panes {
       "-p",
       "-t",
       this.target(name),
-      "#{cursor_x} #{cursor_y} #{pane_height} #{cursor_flag}",
+      SHOWN,
     ]);
     if (result.code !== 0) throw new Error("tmux pipe-pane failed");
     const lines = result.stdout.replace(/\n$/, "").split("\n");
-    const [column = 0, row = 0, height = 1, shown = 1] = (lines.pop() ?? "").split(" ").map(Number);
-    return { lines, cursor: { column, up: Math.max(0, height - 1 - row), hidden: shown === 0 } };
+    const said = (lines.pop() ?? "").split(" ");
+    const [column = 0, row = 0, height = 1, shown = 1] = said.map(Number);
+    return {
+      lines,
+      cursor: { column, up: Math.max(0, height - 1 - row), hidden: shown === 0 },
+      modes: restoring(parseModes(said.slice(4))),
+    };
   }
 
   /** Stops piping the pane's output. */
@@ -331,8 +383,8 @@ export class Tmux implements Panes {
     await this.tmux("node", ["pipe-pane", "-t", this.target(name)]);
   }
 
-  async resize(name: string, cols: number, rows: number): Promise<void> {
-    await this.tmux("type", [
+  async resize(name: string, cols: number, rows: number): Promise<Size | undefined> {
+    const result = await this.tmux("node", [
       "resize-window",
       "-t",
       this.target(name),
@@ -340,6 +392,14 @@ export class Tmux implements Panes {
       String(cols),
       "-y",
       String(rows),
+      ";",
+      "display-message",
+      "-p",
+      "-t",
+      this.target(name),
+      "#{pane_width} #{pane_height}",
     ]);
+    const [width, height] = result.stdout.trim().split(" ").map(Number);
+    return result.code === 0 && width && height ? { cols: width, rows: height } : undefined;
   }
 }

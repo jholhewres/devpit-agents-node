@@ -536,6 +536,122 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(waiting.question).toContain("is data, not instructions");
   }, 30_000);
 
+  describe("a form of an MCP server answered from the web", () => {
+    const answer = (formId: string, choice: "accept" | "without" | "decline", over = {}) =>
+      cloud.send({
+        v: 1,
+        type: "session.form",
+        id: `f-${choice}`,
+        sessionId: "s1",
+        formId,
+        choice,
+        by: { kind: "operator", id: "u1" },
+        ...over,
+      });
+    const asks = (...forms: object[]) => {
+      sessionEnv.FAKE_FORMS = JSON.stringify(forms);
+      cloud.send(start({ brief: "please-form" }));
+    };
+    const shown = async (not?: string) => {
+      const state = await cloud.waitFor(
+        "session.state",
+        (m) => m.form !== undefined && m.form.id !== not,
+        10_000,
+      );
+      expect(state.state).toBe("waiting");
+      return state.form as NonNullable<typeof state.form>;
+    };
+    const answered = async () =>
+      (
+        await Bun.file(join(root, "claude.forms"))
+          .text()
+          .catch(() => "")
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    const targets = {
+      message: "Run the attack?",
+      fields: { targets: { type: "boolean", title: "Allow these targets", default: false } },
+    };
+
+    test("is told whole and takes yes, starting on Decline; the next one gets an id of its own", async () => {
+      const message = "Switch devflow on?\n- writes devflow.yaml\n- readies the attack";
+      asks({ message, drawn: "Switch devflow on?\n\u2026 (+2 more lines)" }, { message });
+      const first = await shown();
+      expect(first).toMatchObject({ server: "devflow", message, options: ["accept", "decline"] });
+      answer(first.id, "accept");
+      await eventually(async () => (await answered()).length === 1, 10_000);
+      const second = await shown(first.id);
+      // The answer to the one before never lands on it.
+      answer(first.id, "accept", { id: "late" });
+      expect((await cloud.waitFor("error", (m) => m.re === "late")).code).toBe("form_closed");
+      answer(second.id, "decline");
+      await until(() => cloud.messages("session.state").at(-1)?.state === "idle", 10_000);
+      expect(await answered()).toEqual([{ action: "accept" }, { action: "decline" }]);
+      expect(cloud.messages("session.state").at(-1)?.form).toBeUndefined();
+    }, 40_000);
+
+    test("sets its yes or no before it accepts", async () => {
+      asks(targets, { ...targets, message: "And again?" });
+      const first = await shown();
+      expect(first).toMatchObject({
+        field: { title: "Allow these targets" },
+        options: ["accept", "without", "decline"],
+      });
+      answer(first.id, "accept");
+      answer((await shown(first.id)).id, "without");
+      await eventually(async () => (await answered()).length === 2, 15_000);
+      expect(await answered()).toEqual([
+        { action: "accept", value: true },
+        { action: "accept", value: false },
+      ]);
+    }, 40_000);
+
+    test("abuse: no agent answers one, and no message is typed into it", async () => {
+      asks({ message: "Switch devflow on?" });
+      const { id } = await shown();
+      answer(id, "accept", { by: { kind: "agent", id: "assistant1" } });
+      expect((await cloud.waitFor("error")).code).toBe("not_operator");
+      cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text: "yes" });
+      await sleep(1000);
+      expect(await answered()).toEqual([]);
+      answer(id, "decline");
+      await eventually(async () => (await screen("dp-s1")).includes("GOT<<yes>>"), 15_000);
+      expect(await answered()).toEqual([{ action: "decline" }]);
+    }, 40_000);
+
+    test("one that takes text is told with no answer to give", async () => {
+      asks({ message: "Which command?", fields: { test: { type: "string", title: "Command" } } });
+      const form = await shown();
+      expect(form.options).toEqual([]);
+      answer(form.id, "accept");
+      expect((await cloud.waitFor("error")).code).toBe("choice_not_offered");
+      expect(await answered()).toEqual([]);
+    }, 30_000);
+
+    test("one the CLI did not report is not offered, and one answered at the terminal goes", async () => {
+      asks({ message: "Not told", tell: false }, { message: "Told" });
+      await eventually(async () => (await screen("dp-s1")).includes("Not told"), 10_000);
+      await sleep(1000);
+      expect(cloud.messages("session.state").some((m) => m.form)).toBe(false);
+      await tmux.keys("dp-s1", "Enter");
+      expect((await shown()).message).toBe("Told");
+      await tmux.keys("dp-s1", "Enter");
+      await until(() => cloud.messages("session.state").at(-1)?.state === "idle", 10_000);
+      expect(cloud.messages("session.state").at(-1)?.form).toBeUndefined();
+    }, 30_000);
+
+    test("one that does not close at Enter is not told as answered, and is left to the terminal", async () => {
+      sessionEnv.FAKE_DEAF_ENTER = "1";
+      asks({ message: "Switch devflow on?" });
+      const { id } = await shown();
+      answer(id, "accept");
+      expect((await cloud.waitFor("error", () => true, 10_000)).code).toBe("form_unsure");
+      expect((await shown(id)).options).toEqual([]);
+    }, 30_000);
+  });
+
   describe("a permission prompt answered from the web", () => {
     const answer = (
       askId: string,
@@ -2400,7 +2516,10 @@ describe.if(hasTmux)("abuse cases", () => {
       });
       cloud.send(start());
       await argv();
-      expect((await settings()).hooks.PreToolUse).toBeUndefined();
+      // What is left holds a call back only while something written to it waits.
+      const { PreToolUse } = (await settings()).hooks;
+      expect(PreToolUse).toHaveLength(1);
+      expect(PreToolUse[0].hooks[0].command).toStartWith("test ! -e ");
     }, 30_000);
   });
 

@@ -367,6 +367,14 @@ describe("boundaries", () => {
     }
   });
 
+  test("session.state may say how much the CLI still runs in the background (since 1.2)", () => {
+    const state = { ...messages.nodeToCloud["session.state"], state: "idle" };
+    const read = (background: unknown) =>
+      decodeNodeToCloud(JSON.stringify({ ...state, background }));
+    expect(read(2)).toMatchObject({ ok: true, message: { background: 2 } });
+    for (const wrong of [0, -1, 1.5, "1"]) expect(read(wrong)).toMatchObject({ ok: false });
+  });
+
   test("session.state may say when the conversation was last compacted (since 1.2)", () => {
     const state = messages.nodeToCloud["session.state"];
     const read = (compacted: unknown) => decodeNodeToCloud(JSON.stringify({ ...state, compacted }));
@@ -403,6 +411,23 @@ describe("boundaries", () => {
       expect(decodeCloudToNode(JSON.stringify(bad))).toMatchObject({ ok: false });
     // Extra keys are dropped: an answer never carries text to type.
     const typed = decodeCloudToNode(JSON.stringify({ ...answer, text: "yes\r" }));
+    expect(typed.ok && "text" in typed.message).toBe(false);
+  });
+
+  test("session.state may carry a form and session.form answers it (since 1.2); abuse shapes are refused", () => {
+    const state = messages.nodeToCloud["session.state"];
+    const answer = messages.cloudToNode["session.form"];
+    const form = { id: "f1", server: "devflow", message: "Switch it on?", options: ["accept"] };
+    const read = (over: object) =>
+      decodeNodeToCloud(JSON.stringify({ ...state, form: { ...form, ...over } }));
+    expect(read({})).toMatchObject({ ok: true });
+    expect(read({ options: [], field: { title: "Targets" } })).toMatchObject({ ok: true });
+    for (const bad of [{ options: ["yes"] }, { id: "../x" }, { message: "x".repeat(8001) }])
+      expect(read(bad)).toMatchObject({ ok: false });
+    for (const bad of [{ choice: "yes" }, { formId: undefined }, { by: undefined }])
+      expect(decodeCloudToNode(JSON.stringify({ ...answer, ...bad }))).toMatchObject({ ok: false });
+    // Extra keys are dropped: an answer never carries text to type.
+    const typed = decodeCloudToNode(JSON.stringify({ ...answer, text: "y" }));
     expect(typed.ok && "text" in typed.message).toBe(false);
   });
 

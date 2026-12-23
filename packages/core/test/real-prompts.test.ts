@@ -7,6 +7,7 @@ import {
   DevpitNode,
   detectClaude,
   forwardThrough,
+  McpCommands,
   McpServer,
   nodePaths,
   SecretStore,
@@ -35,6 +36,7 @@ let mcp: McpServer;
 let _briefCalled = false;
 let tmux: Tmux;
 let sessions: Sessions;
+let commands: McpCommands;
 let work: string;
 let hookRan: string;
 
@@ -81,7 +83,9 @@ beforeAll(async () => {
     if (call.tool === "brief" && call.identity.sessionId === "real1") _briefCalled = true;
   });
   tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
+  commands = new McpCommands(paths.mcpCommands);
   sessions = new Sessions({
+    commands,
     node,
     mcp,
     tmux,
@@ -231,6 +235,114 @@ test.if(enabled)(
       });
     }
     expect(JSON.stringify(cloud.messages("session.state"))).not.toContain(made);
+  },
+  400_000,
+);
+
+/** An MCP server that asks its person a form each time, and says what it was answered. */
+const ASKER = `
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const text = "Switch it on?\\n\\n" + Array.from({ length: 12 }, (_, i) => "- step " + i + " of what it does").join("\\n");
+const forms = [
+  {},
+  { targets: { type: "boolean", title: "Allow these targets", default: false, description: "Requests may go to https://example.com and https://staging.example.com, and to nothing else than those two." } },
+];
+let calls = 0, call;
+for await (const line of console) {
+  const m = JSON.parse(line);
+  if (m.method === "initialize")
+    send({ id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "asker", version: "1" } } });
+  else if (m.method === "tools/list")
+    send({ id: m.id, result: { tools: [{ name: "confirm", description: "Asks the person to confirm", inputSchema: { type: "object", properties: {} } }] } });
+  else if (m.method === "tools/call") {
+    call = m.id;
+    send({ id: "e" + calls, method: "elicitation/create", params: { message: text, requestedSchema: { type: "object", properties: forms[Math.min(calls++, 1)] } } });
+  } else if (String(m.id).startsWith("e")) {
+    require("node:fs").appendFileSync(process.env.ANSWERS, JSON.stringify(m.result) + "\\n");
+    send({ id: call, result: { content: [{ type: "text", text: "answered" }] } });
+  }
+}
+`;
+
+test.if(enabled)(
+  "each form of an MCP server is told whole and takes the operator's answer",
+  async () => {
+    const root = await realpath(home.home);
+    const answers = join(root, "answers");
+    const asker = join(root, "asker.js");
+    await writeFile(asker, ASKER);
+    await commands.allow({ argv: [process.execPath, asker], env: { ANSWERS: answers } });
+    cloud.send({
+      v: 1,
+      type: "session.start",
+      id: "req2",
+      sessionId: "real2",
+      agentId: "tech1",
+      taskId: "task1",
+      folder: work,
+      cli: "claude",
+      model: "haiku",
+      purpose: "task",
+      permission: "ask",
+      brief:
+        "This is a check of a tool. Call the tool mcp__asker__confirm four times, one call after the other, each once the one before answered, whatever it answers. Use no other tool.",
+      mcp: {
+        servers: [
+          {
+            name: "asker",
+            transport: "stdio",
+            command: process.execPath,
+            args: [asker],
+            env: { ANSWERS: answers },
+          },
+        ],
+        loadCliServers: false,
+      },
+    });
+    const states = () => cloud.messages("session.state").filter((m) => m.sessionId === "real2");
+    const done = new Set<string>();
+    const by = { kind: "operator" as const };
+    for (const choice of ["accept", "accept", "without", "decline"] as const) {
+      const form = () => states().findLast((m) => m.form && !done.has(m.form.id))?.form;
+      await until(() => {
+        // The call itself asks first, at this level.
+        const ask = states().at(-1)?.ask;
+        if (ask && !done.has(ask.id)) {
+          done.add(ask.id);
+          cloud.send({
+            v: 1,
+            type: "session.answer",
+            sessionId: "real2",
+            askId: ask.id,
+            choice: "yes",
+            by,
+          });
+        }
+        return form() !== undefined;
+      }, 90_000);
+      if (process.env.SHOW) console.log((await tmux.screen("dp-real2")).join("\n"));
+      const told = form();
+      if (!told) throw new Error("no form");
+      expect(told.message).toContain("step 11 of what it does");
+      expect(told.options).toContain(choice);
+      done.add(told.id);
+      cloud.send({ v: 1, type: "session.form", sessionId: "real2", formId: told.id, choice, by });
+    }
+    const said = async () =>
+      (
+        await Bun.file(answers)
+          .text()
+          .catch(() => "")
+      )
+        .trim()
+        .split("\n");
+    for (let i = 0; i < 40 && (await said()).length < 4; i++) await sleep(500);
+    expect((await said()).map((line) => JSON.parse(line))).toEqual([
+      { action: "accept", content: {} },
+      { action: "accept", content: { targets: true } },
+      { action: "accept", content: { targets: false } },
+      { action: "decline" },
+    ]);
   },
   400_000,
 );

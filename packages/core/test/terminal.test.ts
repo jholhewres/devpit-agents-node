@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type DevpitNode,
+  type Logger,
+  type Sessions,
+  silentLogger,
+  Terminals,
+  Tmux,
+  tmuxSocketFor,
+} from "@devpit/node-core";
+import { terminalOpen } from "@devpit/protocol";
+import { eventually } from "./fake-cloud.ts";
+import { tempHome } from "./helpers.ts";
+
+type Message = { type: string; streamId: string } & Record<string, unknown>;
+
+let home: Awaited<ReturnType<typeof tempHome>>;
+let tmux: Tmux;
+let terminals: Terminals;
+let allowed: boolean;
+const handlers = new Map<string, (message: Message) => unknown>();
+let sent: Message[];
+let logs: { message: string; fields: Record<string, unknown> }[];
+
+const deliver = (message: Message) => handlers.get(message.type)?.(message);
+/** What a stream sent, as text. */
+const output = (from = 0) =>
+  sent
+    .filter((m) => m.type === "terminal.output")
+    .slice(from)
+    .map((m) => Buffer.from(String(m.data), "base64").toString())
+    .join("");
+const count = () => sent.filter((m) => m.type === "terminal.output").length;
+
+beforeEach(async () => {
+  home = await tempHome("dpn-terminal-");
+  tmux = new Tmux(tmuxSocketFor(home.home), join(home.home, "tmux.conf"));
+  sent = [];
+  logs = [];
+  allowed = true;
+  const say = (message: string, fields: Record<string, unknown> = {}) => {
+    logs.push({ message, fields });
+  };
+  const node = {
+    on: (type: string, handler: (message: Message) => unknown) => handlers.set(type, handler),
+    send: (message: Message) => sent.push(message),
+    announce: () => {},
+    noteTerminalInput: () => {},
+    sendError: () => {},
+  } as unknown as DevpitNode;
+  terminals = new Terminals({
+    node,
+    tmux,
+    sessions: {
+      tmuxName: () => "dp-t1",
+      onEnded: () => () => {},
+      promptMoves: () => false,
+      typed: () => {},
+    } as unknown as Sessions,
+    dir: join(home.home, "run"),
+    pollMs: 50,
+    logger: { ...silentLogger, info: say, warn: say } as Logger,
+    input: { allowed: async () => allowed },
+  });
+  await mkdir(join(home.home, "run"), { recursive: true });
+});
+
+afterEach(async () => {
+  await terminals.closeAll();
+  await tmux.kill("dp-t1");
+  await home.cleanup();
+});
+
+const run = (script: string) =>
+  tmux.newSession({ name: "dp-t1", cwd: home.home, env: {}, command: ["/bin/sh", "-c", script] });
+const shows = (text: string) =>
+  eventually(async () => (await tmux.screen("dp-t1")).join("\n").includes(text), 10_000);
+const open = (more: object = {}) =>
+  deliver({ type: "terminal.open", streamId: "st1", sessionId: "s1", ...more });
+const close = () => deliver({ type: "terminal.close", streamId: "st1" });
+
+test("a pane answers the size it has once it is given one", async () => {
+  await run("sleep 60");
+  expect(await tmux.resize("dp-t1", 47, 30)).toEqual({ cols: 47, rows: 30 });
+  expect(await tmux.resize("dp-none", 47, 30)).toBeUndefined();
+});
+
+test("a stream opens with the modes its program set, so pastes and arrows go as it asked", async () => {
+  await run("printf '\\033[?1h\\033[?1002h\\033[?1006h\\033[?2004hready'; sleep 60");
+  await shows("ready");
+  await open({ cols: 80, rows: 24 });
+  const first = output();
+  for (const mode of [1, 1002, 1006, 2004]) expect(first).toContain(`\x1b[?${mode}h`);
+  expect(first).not.toContain("\x1b[?1049h");
+  expect(first.indexOf("\x1b[?1h")).toBeLessThan(first.indexOf("ready"));
+});
+
+test("an open may ask for more of the past than the usual 200 lines", async () => {
+  await run('i=0; while [ $i -lt 900 ]; do i=$((i+1)); echo "line $i."; done; sleep 60');
+  await shows("line 900.");
+  await open({ cols: 80, rows: 24 });
+  expect(output()).toContain("line 800.");
+  expect(output()).not.toContain("line 300.");
+  await close();
+  sent = [];
+  await open({ cols: 80, rows: 24, history: 1000 });
+  expect(output()).toContain("line 1.");
+  const asks = (history: number) =>
+    terminalOpen.safeParse({ v: 1, type: "terminal.open", streamId: "a", sessionId: "b", history })
+      .success;
+  expect([asks(5000), asks(5001), asks(-1)]).toEqual([true, false, false]);
+});
+
+test("a burst of sizes gives the pane the last one, draws its screen again, and loses nothing after", async () => {
+  await run('echo first; while read l; do echo "GOT<<$l>>"; done');
+  await shows("first");
+  await open({ cols: 120, rows: 30 });
+  const resize = tmux.resize.bind(tmux);
+  const given: number[] = [];
+  tmux.resize = (name, cols, rows) => {
+    given.push(cols);
+    return resize(name, cols, rows);
+  };
+  const before = count();
+  for (let cols = 119; cols >= 60; cols--)
+    deliver({ type: "terminal.resize", streamId: "st1", cols, rows: 20 });
+  await eventually(async () => output(before).includes("first"), 5000);
+  expect(given.at(-1)).toBe(60);
+  expect(given.length).toBeLessThan(5);
+  await tmux.keys("dp-t1", "after", "Enter");
+  await eventually(async () => output(before).includes("GOT<<after>>"), 5000);
+  expect(output(before).split("GOT<<after>>")).toHaveLength(2);
+  const seqs = sent.filter((m) => m.type === "terminal.output").map((m) => m.seq);
+  expect(seqs).toEqual(seqs.map((_, i) => i));
+});
+
+test("a size asked while the stream opens is the one it opens with", async () => {
+  await run("echo hi; sleep 60");
+  const opening = open({ cols: 120, rows: 30 });
+  deliver({ type: "terminal.resize", streamId: "st1", cols: 50, rows: 40 });
+  await opening;
+  const size = Bun.spawnSync(
+    ["tmux", "-L", tmuxSocketFor(home.home), "display", "-p", "-t", "dp-t1", "#{pane_width}"],
+    { stdout: "pipe" },
+  ).stdout.toString();
+  expect(size.trim()).toBe("50");
+});
+
+test("a pane that does not take its size is asked once more, and told in the log", async () => {
+  await run("sleep 60");
+  let asked = 0;
+  tmux.resize = async () => {
+    asked++;
+    return { cols: 200, rows: 50 };
+  };
+  await open({ cols: 80, rows: 24 });
+  expect(asked).toBe(2);
+  expect(logs.find((l) => l.message.includes("did not take the size"))?.fields).toMatchObject({
+    asked: "80x24",
+    has: "200x50",
+  });
+});
+
+test("the log counts the bytes typed and refused, and never says which", async () => {
+  await run("cat");
+  await open();
+  const type = (text: string) =>
+    deliver({
+      type: "terminal.input",
+      streamId: "st1",
+      data: Buffer.from(text).toString("base64"),
+    });
+  allowed = false;
+  await type("s3cret");
+  allowed = true;
+  await type("typed");
+  await close();
+  const closed = logs.find((l) => l.message === "terminal stream closed");
+  expect(closed?.fields).toMatchObject({ typedBytes: 5, refusedBytes: 6 });
+  expect(JSON.stringify(logs)).not.toContain("s3cret");
+});

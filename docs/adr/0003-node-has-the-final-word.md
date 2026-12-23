@@ -304,6 +304,9 @@ changes it. A tool whose name says that it changes something is never taken, nor
 server that the folder, its plugins or its agents, or the cloud, may have brought. The risk: the node goes by the name and the
 operator's word, and what is asked of such a server leaves the computer.
 
+The Assistant's turns run the same listed tools, and no other of those servers: a turn has nobody
+to ask. One it was refused is offered on the computer's page as those of a session are.
+
 **Calls made at once.** Claude Code reports them all before the first prompt, so "only the
 newest report counts" left their prompts with no call to show. A prompt is now told with
 the one waiting report it shows whole, when it could be no other's; the operator alone
@@ -332,3 +335,16 @@ suggest allow` on the node (`deny` takes it back, at once). It is off by default
 on every answer, and refused inside a session; the cloud and the web cannot turn it on.
 Neither way does a suggestion open a folder: the allow-list grows only by the operator's
 hand.
+
+## Amendment (2026-12-22): forms of MCP servers
+An MCP server may ask the person in a session to confirm something (elicitation).
+Claude Code tells the node through its `Elicitation` hook, which answers nothing:
+the form shows in the terminal, and whoever is there can answer it. The node tells
+the cloud the server's name, its whole text and its options, and takes the answer
+(`session.form`) on the same trust as a permission prompt's, with these limits:
+
+- Only the operator answers. No agent, rule or pre-approval does.
+- Only a form with no field, or with one yes or no. Any other is for the terminal.
+- The node acts on the form the hook told, matched by server, text and field. It
+  presses one key at a time, reads the screen after each, and presses Enter only
+  with the right button selected. When it cannot read that, it does not answer.

@@ -5,7 +5,14 @@ import { z } from "zod";
 import { privateDir, readJson, writePrivateFile } from "../files.ts";
 import { alive, type Root, rootOf } from "../processes.ts";
 import type { Hosted } from "./host.ts";
-import { type Launch, type Pane, PaneSilent, type Panes, type Snapshot } from "./panes.ts";
+import {
+  type Launch,
+  type Pane,
+  PaneSilent,
+  type Panes,
+  type Size,
+  type Snapshot,
+} from "./panes.ts";
 
 const NAME = /^dp-[A-Za-z0-9_-]{1,128}$/;
 const ANSWER_MS = 10_000;
@@ -256,7 +263,12 @@ export class HostedPanes implements Panes {
     await this.ask(name, "unpipe").catch(() => {});
   }
 
-  async resize(name: string, cols: number, rows: number): Promise<void> {
-    await this.ask(name, "resize", { cols, rows }).catch(() => {});
+  async resize(name: string, cols: number, rows: number): Promise<Size | undefined> {
+    const size = { cols, rows };
+    // A host opened by an older version answers nothing, and did it.
+    return this.ask<Size | null>(name, "resize", size).then(
+      (has) => has ?? size,
+      () => undefined,
+    );
   }
 }
