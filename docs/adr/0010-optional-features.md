@@ -20,5 +20,10 @@ Status: Accepted (2026-12-11).
   - a session's `report(done)` is accepted only with a passing devflow gate,
     and the gate's evidence is attached to the report;
   - the web shows the work item, its stage and its gate.
+- Amended 2026-12-22: until the feature above exists, the node has one tool of devflow's,
+  `devflow_status`, offered to the Assistant and to technical agents only while the
+  operator has devflow installed on that computer. It runs devflow in a folder the caller
+  may use and gives back what it said. It only reads: no rule, schema or prompt of
+  devflow's is in the core.
 - Features never weaken the core rules: the devpit Agents MCP stays mandatory,
   the allow-list and approvals still apply.

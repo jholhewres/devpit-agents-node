@@ -8,6 +8,8 @@
   up to 5,000 lines of its past.
 - Sessions start with a terminal of 256 colours and more, instead of 8.
 - The node's page turns typing from the web on with one press.
+- Where you have devflow installed, the Assistant and your technical agents can read what it
+  says of a project, with its own commands, before they tell you what to do with it.
 - The log says how many bytes typed from the web were refused, never which.
 
 ## 0.3.30
