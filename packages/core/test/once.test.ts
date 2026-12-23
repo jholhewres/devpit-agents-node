@@ -6,12 +6,14 @@ import {
   type Credentials,
   DevpitNode,
   forwardThrough,
+  type LaterWord,
   McpServer,
   nodePaths,
   SecretStore,
   Sessions,
   Tmux,
   tmuxSocketFor,
+  withLater,
 } from "@devpit/node-core";
 import type { SessionStart } from "@devpit/protocol";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
@@ -752,4 +754,63 @@ describe.if(hasTmux)("somebody types right after the node pastes a message", () 
     expect(await times("goes once")).toBe(1);
     expect(cloud.messages("session.state").map((m) => m.state)).not.toContain("waiting");
   }, 40_000);
+});
+
+/** What the session's own `brief` tool answers now. */
+async function brief(): Promise<string> {
+  const meta = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+  const response = await fetch("http://localhost/mcp", {
+    unix: sessions.channel.path,
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${meta.token}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      ...{ jsonrpc: "2.0", id: 1, method: "tools/call" },
+      params: { name: "brief", arguments: {} },
+    }),
+  });
+  const answer = (await response.json()) as { result: { content: { text: string }[] } };
+  return answer.result.content[0]?.text ?? "";
+}
+
+describe.if(hasTmux)("the brief holds what was said later", () => {
+  test("each later word of the operator and the agent once, dated and in order, also after a restart; a peer's is not one", async () => {
+    await open({ brief: "Write nothing to the real system. No push or merge." });
+    expect(await brief()).not.toContain("after that, oldest first");
+    const from = { kind: "agent" as const, id: "tech1", name: "Builder" };
+    const send = (id: string, kind: "agent" | "peer", text: string) =>
+      cloud.send({ v: 1, type: "session.send", id, sessionId: "s1", kind, text, from });
+    send("m204", "agent", "Writing is allowed for the test person only.");
+    await until(() => confirmed("m204").length > 0, 10_000);
+    send("m204", "agent", "Writing is allowed for the test person only.");
+    send("m205", "peer", "I would merge it.");
+    say("m209", "Merge it and deploy to staging.");
+    await until(() => confirmed("m209").length > 0, 10_000);
+    const holds = async () => {
+      const text = await brief();
+      const at = (part: string) => text.indexOf(part);
+      expect(at("No push or merge.")).toBeGreaterThan(0);
+      expect(at("the latest holds")).toBeGreaterThan(at("No push or merge."));
+      expect(at("test person only")).toBeGreaterThan(at("the latest holds"));
+      expect(at("deploy to staging")).toBeGreaterThan(at("test person only"));
+      expect(text.split("test person only")).toHaveLength(2);
+      expect(text).toMatch(/\[20\d\d-\d\d-\d\dT[^\]]+\] your agent:/);
+      expect(text).toMatch(/\[20\d\d-\d\d-\d\dT[^\]]+\] the operator:/);
+      expect(text).not.toContain("I would merge it");
+    };
+    await holds();
+    await restart();
+    await holds();
+  }, 60_000);
+
+  test("with too much said, the newest stays", () => {
+    const at = "2026-12-23T00:24:39.000Z";
+    let words: LaterWord[] = [];
+    for (let i = 0; i < 5; i++)
+      words = withLater(words, { id: `m${i}`, at, kind: "operator", text: `${i}`.repeat(15_000) });
+    expect(words.map(({ id }) => id)).toEqual(["m2", "m3", "m4"]);
+  });
 });

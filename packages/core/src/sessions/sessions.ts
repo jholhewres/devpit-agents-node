@@ -88,7 +88,14 @@ import {
   type Withheld,
 } from "./action.ts";
 import { type AskOption, menuOn, outOfView, parseAsk } from "./ask.ts";
-import { briefPrompt, briefText, learnBrief, sessionSystemPrompt } from "./briefs.ts";
+import {
+  briefPrompt,
+  briefText,
+  type LaterWord,
+  learnBrief,
+  sessionSystemPrompt,
+  withLater,
+} from "./briefs.ts";
 import { callOf, checkoutOf } from "./call.ts";
 import { SessionChannel } from "./channel.ts";
 import {
@@ -334,6 +341,19 @@ const meta = z.object({
   start: z.unknown(),
   token: z.string(),
   brief: z.string(),
+  later: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        at: z.string(),
+        kind: z.enum(["operator", "agent"]),
+        from: z
+          .object({ kind: z.string(), id: z.string().optional(), name: z.string().optional() })
+          .optional(),
+        text: z.string(),
+      }),
+    )
+    .optional(),
   transcript: z.string().optional(),
   /** The private socket its MCP proxy and hooks reach the node through. */
   channel: z.string().optional(),
@@ -381,6 +401,8 @@ type Live = {
   name: string;
   token: string;
   brief: string;
+  /** What the operator and its agent wrote to it since, which the brief may contradict. */
+  later?: LaterWord[] | undefined;
   state: SessionStateKind;
   /** What it waits on, as last reported. */
   question?: string;
@@ -758,7 +780,10 @@ export class Sessions {
     mcp.register("brief", async (_args, identity) => {
       const s = this.sessionOf(identity);
       if (!s) return errorOutcome("This session is not known to the node.", "unknown_session");
-      return textOutcome(briefText(s.start, s.brief, boundToProject(s.start, identity)), true);
+      return textOutcome(
+        briefText(s.start, s.brief, boundToProject(s.start, identity), s.later),
+        true,
+      );
     });
     mcp.register("read_folders", (args, identity) =>
       this.openFolders(this.sessionOf(identity), args.folders as string[]),
@@ -1152,6 +1177,7 @@ export class Sessions {
         name,
         token: data.token,
         brief: data.brief,
+        later: data.later,
         state: last.state,
         ...(last.question ? { question: last.question } : {}),
         // The idle clock starts again: what the operator typed before is not known.
@@ -2587,6 +2613,11 @@ export class Sessions {
       await this.record(s);
     }
     const kept = await s.kept;
+    if (message.kind !== "peer" && kept && !s.ending && !taken.refused) {
+      const { kind, text, from } = message;
+      s.later = withLater(s.later ?? [], { id, at: new Date().toISOString(), kind, from, text });
+      await this.record(s);
+    }
     // Without an id nothing can be said of it: it stays held while this node lives.
     if (!id || s.ending || taken.refused) return;
     if (!kept) return this.refuseUnkept(s, taken);
@@ -3331,6 +3362,7 @@ export class Sessions {
           start: s.start,
           token: s.token,
           brief: s.brief,
+          ...(s.later?.length ? { later: s.later } : {}),
           ...(s.transcript ? { transcript: s.transcript } : {}),
           channel: (s.start.personId && this.peopleChannel ? this.peopleChannel : this.channel)
             .path,

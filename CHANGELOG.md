@@ -4,6 +4,8 @@
 
 - A session that ended its turn while work of its own still runs in the background says so to
   devpit Agents, which no longer takes it for a session with nothing left to do.
+- A session's `brief` tool also gives what you or its agent wrote to it later, with the date,
+  so a session that lost its thread goes by the latest word and not by the first one.
 
 ## 0.3.30
 

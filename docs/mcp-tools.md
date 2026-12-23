@@ -156,7 +156,7 @@ what it read cannot become a memory, a message or an order.
 
 | Tool | What it does |
 |---|---|
-| `brief` | The task, its context and how to report. (local) |
+| `brief` | The task, its context and how to report, with what the operator and the agent wrote to the session since, dated, the latest holding. (local) |
 | `read_folders` | Since 1.2, only in a read-only session: ask the operator to let it read other folders, all in one call. A yes holds for this session. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
 | `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). The answer is typed at the session's next idle prompt. |
