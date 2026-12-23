@@ -791,6 +791,37 @@ export const sessionAnswer = message("session.answer", {
     .optional(),
 });
 
+/**
+ * Since 1.2: a form an MCP server asks the session's person to fill in (its
+ * elicitation), told by the CLI itself. Data: `server`, `message` and `field` are
+ * the server's words, its secrets hidden on the node.
+ */
+export const sessionForm = z.object({
+  /** New for each form, so a stale answer never lands on the next one. */
+  id: entityId,
+  server: name(128),
+  /** The whole of what it asks: the terminal shows only its first lines. */
+  message: text(8000),
+  /** Its only field, a yes or no. */
+  field: z.object({ title: text(200), description: text(4000).optional() }).optional(),
+  /**
+   * `accept` (with the field on yes, when there is one), `without` (accept, with the
+   * field on no) and `decline`. None when only the session's terminal can answer it.
+   */
+  options: z.array(z.enum(["accept", "without", "decline"])).max(3),
+});
+
+/**
+ * Since 1.2, cloud → node: the operator's answer to the form a session waits on. No
+ * agent and no rule answers one: the node refuses any other `by`.
+ */
+export const sessionFormAnswer = message("session.form", {
+  sessionId: entityId,
+  formId: entityId,
+  choice: z.enum(["accept", "without", "decline"]),
+  by: sender,
+});
+
 export const sessionStateKind = z.enum(["starting", "busy", "idle", "waiting", "ended", "error"]);
 
 /**
@@ -840,6 +871,8 @@ export const sessionState = message("session.state", {
   compacted: z.object({ at: instant }).optional(),
   /** Since 1.2: the permission prompt it waits on, while the screen shows one. */
   ask: sessionAsk.optional(),
+  /** Since 1.2: the form it waits on, while the screen shows one. */
+  form: sessionForm.optional(),
   /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */
   queued: z.object(queued).optional(),
 });
@@ -1015,6 +1048,8 @@ export type SessionStart = z.infer<typeof sessionStart>;
 export type SessionSend = z.infer<typeof sessionSend>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
+export type SessionForm = z.infer<typeof sessionForm>;
+export type SessionFormAnswer = z.infer<typeof sessionFormAnswer>;
 export type AskAction = z.infer<typeof askAction>;
 export type AskRequest = z.infer<typeof askRequest>;
 export type SessionStateKind = z.infer<typeof sessionStateKind>;

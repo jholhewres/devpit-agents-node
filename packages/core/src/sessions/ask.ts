@@ -1,4 +1,5 @@
 import type { PermissionLevel, SessionAsk } from "@devpit/protocol";
+import { parseForm } from "./form.ts";
 
 type AskChoice = SessionAsk["options"][number];
 
@@ -78,7 +79,7 @@ export const outOfView = (screen: string[]): boolean => OUT_OF_VIEW.test(footer(
 
 /** Whether a screen shows a choice, of any kind: any Enter would make it. */
 export function menuOn(screen: string[]): boolean {
-  if (parseAsk(screen) !== undefined || outOfView(screen)) return true;
+  if (parseAsk(screen) !== undefined || parseForm(screen) || outOfView(screen)) return true;
   const keys = footer(screen);
   if (MENU.test(keys)) return true;
   const top = screen.findLastIndex((line) => BORDER.test(line));
