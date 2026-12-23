@@ -25,7 +25,7 @@ import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/prof
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
 import { type CliServers, passesFor } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
-import type { ToolRefresh } from "./claude/tool-refresh.ts";
+import { justCompacted, type ToolRefresh } from "./claude/tool-refresh.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { gitBash, windowsEnv } from "./git-bash.ts";
@@ -170,6 +170,9 @@ export type TurnsOptions = {
   keptMs?: number;
   /** How often it looks whether the network is back (tests). */
   networkMs?: number;
+  /** How long an agent rests before its conversation is compacted, and past how many tokens (tests). */
+  restsMs?: number;
+  longAtRest?: number;
   /** How long a minute of a limit lasts (tests). */
   minuteMs?: number;
   env?: Record<string, string | undefined>;
@@ -335,6 +338,13 @@ export function claudeTurnArgs(input: {
 /** How long a turn that did nothing waits for the network to come back. */
 const NETWORK_BACK_MS = 5 * 60_000;
 
+/**
+ * An agent that did nothing for this long has a conversation of more than so many tokens
+ * compacted, with nobody waiting for it: the next turn starts at once and reads less.
+ */
+const RESTS_MS = 60_000;
+const LONG_AT_REST = 80_000;
+
 /** Stands for the compaction before a turn, among the calls its CLI waits on. */
 const COMPACTING = "compacting";
 
@@ -359,6 +369,8 @@ export class Turns {
   private running = new Map<string, Running>();
   /** Each turn until all of it is over, with whom it is for. */
   private readonly starts = new Map<Promise<void>, string | undefined>();
+  /** Conversations to be compacted while nobody waits for them, and how each is let go. */
+  private readonly resting = new Map<string, () => Promise<void>>();
   private readonly readings = new Readings();
 
   /** What the node knows of a turn's process for the memory: whether its conversation read from outside. */
@@ -632,6 +644,8 @@ export class Turns {
         : {}),
     };
     const timing = new Timing();
+    // Before it asks for a place: what it stops may hold the only one.
+    if (agent.cliSessionId) await this.resting.get(agent.cliSessionId)?.();
     const work = await this.supervisor.place(ask);
     started = Date.now();
     // It may have waited: what it needs is looked for now.
@@ -673,6 +687,7 @@ export class Turns {
     // Whether a CLI was given the message: from then on the turn never runs again.
     let given = false;
     let cliProfile: string | undefined;
+    let atRest: (() => void) | undefined;
     try {
       const { personId } = message;
       if (personId && !this.options.people)
@@ -717,7 +732,12 @@ export class Turns {
       prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
-        profile: message.mcp,
+        // The Assistant's reports and results need none of the CLI's own servers, which are for
+        // what the operator asks of it.
+        profile:
+          agent.type === "assistant" && message.input.source !== "operator"
+            ? { ...message.mcp, loadCliServers: false }
+            : message.mcp,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
         dir: filesDir,
@@ -1006,6 +1026,8 @@ export class Turns {
             conversation: resume,
             transcript: file,
             offered: this.options.mcp.offered(identity),
+            waited: true,
+            stopped: () => running.cancelled || running.lost === true || running.timedOut,
             tried: (why, ms) => timing.compacting(ms, why),
             limit: message.input.source === "operator" ? LONG_FOR_OPERATOR : LONG,
             bin,
@@ -1019,6 +1041,7 @@ export class Turns {
           })) ?? false;
         running.openTools.delete(COMPACTING);
         running.heardAt = Date.now();
+        renewed ||= await justCompacted(file);
         // The cloud tells it again, from now on, what it was told before.
         if (renewed) sendEvent({ kind: "compacted", trigger: "manual" });
         if (running.cancelled || running.lost) return;
@@ -1084,6 +1107,20 @@ export class Turns {
         ];
       } else if (result?.ok && code === 0) {
         finish = ["ok", started, { ...result, restarted }];
+        const conversation = seen.at(-1);
+        if (conversation && !person && !identity.checkOnly)
+          atRest = () =>
+            this.rest(turnId, agent.id, conversation, async (place, stopped) => {
+              const transcript = await conversationFile(configDir, conversation);
+              if (!transcript) return;
+              await this.options.toolRefresh?.renew({
+                ...{ conversation, transcript, bin, sources, model: agent.model },
+                stopped,
+                offered: this.options.mcp.offered(identity),
+                limit: this.options.longAtRest ?? LONG_AT_REST,
+                spawn: (cmd) => place.spawn(cmd, { cwd: dir, env }),
+              });
+            });
       } else {
         if (tail && !running.cancelled) this.log.debug("CLI stderr", { turnId, tail });
         const refused =
@@ -1145,8 +1182,54 @@ export class Turns {
       } else if (!lost && finish) {
         const [status, since, extra] = finish;
         this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...spent, ...by }));
+        atRest?.();
       }
     }
+  }
+
+  /**
+   * Compacts a conversation once its agent rested a while. A turn of it stops that, and where
+   * there is no room to spare it is not done: the next turn sees to one that is far too long.
+   */
+  private rest(
+    turnId: string,
+    agentId: string,
+    conversation: string,
+    compact: (place: Work, stopped: () => boolean) => Promise<void>,
+  ): void {
+    if (!this.options.toolRefresh) return;
+    let stopped = false;
+    let place: Work | undefined;
+    let over: Promise<void> | undefined;
+    const run = async () => {
+      try {
+        const id = `rest-${turnId}`;
+        const ask: Ask = { kind: "turn", id, agentId, priority: "background", size: 0 };
+        place = await this.supervisor.place(ask);
+        if (place && !stopped) await compact(place, () => stopped);
+      } catch (error) {
+        if (!stopped)
+          this.log.warn("could not compact a conversation at rest", {
+            conversation,
+            error: (error as Error).message,
+          });
+      } finally {
+        await place?.close();
+        if (this.resting.get(conversation) === stop) this.resting.delete(conversation);
+      }
+    };
+    const alarm = this.clock.after(this.options.restsMs ?? RESTS_MS, () => {
+      over = run();
+    });
+    const stop = async () => {
+      stopped = true;
+      alarm.cancel();
+      this.resting.delete(conversation);
+      await place?.stop();
+      await over;
+    };
+    void this.resting.get(conversation)?.();
+    this.resting.set(conversation, stop);
   }
 
   /**
@@ -1276,7 +1359,10 @@ export class Turns {
       this.supervisor.leave("turn", turnId);
       this.stop(running);
     }
-    await Promise.all(all.map(([, running]) => running.work?.stop()));
+    await Promise.all([
+      ...all.map(([, running]) => running.work?.stop()),
+      ...[...this.resting.values()].map((stop) => stop()),
+    ]);
   }
 
   /** Ends the turn's CLI and everything it started: asked first, then made to. */
