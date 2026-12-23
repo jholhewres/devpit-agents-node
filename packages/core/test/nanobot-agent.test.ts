@@ -884,8 +884,9 @@ describe("a NanoBot mission", () => {
         { runId: "first", status: "ok" },
         { runId: "run1", status: "ok", outcome: RESULT },
       ]);
-      const begun = logged.find((l) => l.includes("nanobot started") && l.includes("run1"));
-      expect(begun).toBeDefined();
+      // Used while the other still ran: by the time it had its place it was over.
+      const at = (what: string) => logged.findIndex((line) => line.includes(what));
+      expect(at("approval of a mission's tools used")).toBeLessThan(at("nanobot ended"));
       expect(noted).toEqual(["taskboards__board_list"]);
     });
 
