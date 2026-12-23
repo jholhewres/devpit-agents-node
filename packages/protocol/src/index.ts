@@ -13,5 +13,11 @@ export * from "./pairing.ts";
 export * from "./placement.ts";
 export * from "./specialists.ts";
 export * from "./summaries.ts";
+export {
+  type MissionToolClass,
+  missionToolClass,
+  missionToolParts,
+  namedAsRead,
+} from "./tool-words.ts";
 export * from "./version.ts";
 export * from "./wire.ts";

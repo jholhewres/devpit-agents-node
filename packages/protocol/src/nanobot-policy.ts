@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
 import { entityId, instant, typedText } from "./envelope.ts";
+import { missionToolOf } from "./tool-words.ts";
 
 /** nanobots.mission v1. Only the server can hydrate project paths and memory. */
 const documentName = z
@@ -9,28 +10,14 @@ const documentName = z
   .regex(
     /^(?:(?:\.claude|\.agents)\/skills\/[A-Za-z0-9_-]+\/SKILL\.md|(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:md|txt))$/,
   );
-/**
- * The server and the tool in `mcp__SERVER__TOOL`: the server's name goes up to the first `__`,
- * and the tool's own may have more, as one behind a gateway does (`mail__read`). No part is empty.
- */
-export function missionToolParts(name: string): { server: string; tool: string } | undefined {
-  const [prefix, server, ...tool] = name.split("__");
-  if (prefix !== "mcp" || !server || !tool.length || tool.includes("")) return undefined;
-  return { server, tool: tool.join("__") };
-}
 export const missionTool = z
   .string()
   .max(200)
   .regex(/^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/)
-  .refine((name) => {
-    const parts = missionToolParts(name);
-    return (
-      !!parts &&
-      parts.server.length <= 64 &&
-      parts.tool.length <= 128 &&
-      !/^(devpit|run|composio.*)$/i.test(parts.server)
-    );
-  }, "Not mcp__SERVER__TOOL of a server that a mission may use");
+  .refine(
+    (name) => missionToolOf(name) !== undefined,
+    "Not mcp__SERVER__TOOL of a server that a mission may use",
+  );
 export const nanobotMission = z
   .object({
     skill: typedText(3000).trim().min(1),
@@ -49,29 +36,6 @@ export type NanobotMission = z.infer<typeof nanobotMission>;
  * remote servers. The cloud then sends that agent's `mcp.loadCliServers` and `cliServersOff`.
  */
 export const NANOBOTS_CLI_READS = "nanobots.cli_reads";
-const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
-/** A second thing it does, or the open web, where what was read could leave. */
-const MORE = /^(?:and|or|then|url|urls|web|webpage|website|browser|http|https)$/;
-
-const wordsOf = (tool: string) =>
-  tool
-    .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, end, next, last) =>
-      last ? `${last}_` : `${end}_${next}`,
-    )
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-
-/**
- * Whether a tool of the CLI's own servers is named as one that only reads (`mcp__SERVER__TOOL`).
- * Behind a gateway its own name says it, not what is before it: `search__rebuild` is no search.
- */
-export function namedAsRead(name: string): boolean {
-  if (!missionTool.safeParse(name).success) return false;
-  const tool = missionToolParts(name)?.tool ?? "";
-  const [first = ""] = wordsOf(tool.split("__").at(-1) ?? "");
-  return LOOKS.test(first) && !wordsOf(tool).some((word) => MORE.test(word));
-}
 
 /** nanobots.operation v1: names from the node's catalog, never executable text. */
 const alias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
