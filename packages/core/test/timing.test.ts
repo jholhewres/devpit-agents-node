@@ -62,8 +62,30 @@ test("each part of the time and of the tokens is told, and of two starts the new
   ]);
 });
 
+test("the compaction is told apart, with why", () => {
+  let at = 0;
+  const timing = new Timing(() => at);
+  timing.placed();
+  timing.compacting(40.4, "tools");
+  at = 50;
+  timing.spawning();
+  expect(timing.measured()).toEqual({
+    queueMs: 0,
+    prepareMs: 50,
+    compactMs: 40,
+    compacted: "tools",
+    totalMs: 50,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    modelCalls: 0,
+  });
+});
+
 test("what never had a place is not measured", () => {
   const told: string[] = [];
+  expect(new Timing().measured()).toBeUndefined();
   new Timing().tell({ ...silentLogger, info: (m) => told.push(m) }, {});
   expect(told).toEqual([]);
 });
@@ -126,7 +148,7 @@ beforeEach(async () => {
 });
 afterEach(() => stop());
 
-test("a turn writes its numbers to the log, and nothing of what was said or where", async () => {
+test("a turn tells its numbers to the cloud and the log, and nothing of what was said or where", async () => {
   cloud.send({
     v: 1,
     type: "turn.start",
@@ -135,7 +157,20 @@ test("a turn writes its numbers to the log, and nothing of what was said or wher
     input: { source: "operator", text: "private question" },
     mcp: { servers: [], loadCliServers: false },
   });
-  expect((await cloud.waitFor("turn.done")).status).toBe("ok");
+  const done = await cloud.waitFor("turn.done");
+  expect(done.status).toBe("ok");
+  expect(done.measured).toEqual({
+    queueMs: expect.any(Number),
+    prepareMs: expect.any(Number),
+    openMs: expect.any(Number),
+    firstTextMs: expect.any(Number),
+    totalMs: expect.any(Number),
+    cacheReadTokens: 900,
+    cacheWriteTokens: 40,
+    modelCalls: 1,
+    contextFirst: 943,
+    contextLast: 943,
+  });
   const lines = logged.filter((line) => line.includes(" measured "));
   expect(lines).toHaveLength(1);
   expect(lines[0]).toMatch(

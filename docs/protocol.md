@@ -642,6 +642,11 @@ Since 1.2:
 - With `memory.places` announced by the cloud, `memory_save` takes `projectId` (with
   `scope: project`) and `companyId` (with `scope: company`); the cloud decides which the
   agent may write to. Without it, the node offers neither and refuses them.
+- `turn.done` carries `measured` for a turn that had its place on the computer: the
+  milliseconds it waited there, was prepared, had its conversation compacted (with
+  why: `tools` or `long`), opened the CLI, took to its first words and took in all; the
+  tokens read from and written to the cache, the calls to the model, and the context of the
+  first and the last. Numbers alone; a part that did not happen is left out.
 - `turn.done` carries `startId`, the envelope `id` of the `turn.start` it ends, so a
   turn started again under its `turnId` is not ended by what ended the start before.
 

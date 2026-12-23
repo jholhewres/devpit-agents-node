@@ -50,13 +50,50 @@ const told = (value: unknown): string =>
   );
 const form = (description: string | undefined, schema: unknown) => told([description, schema]);
 
+const fields = (value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/**
+ * Whether what was right for the schema `before` still is for `now`: fields it may leave out
+ * and values it may take can be new, and words may differ. In doubt it is not.
+ */
+export function stillTakes(before: unknown, now: unknown): boolean {
+  const [a, b] = [fields(before), fields(now)];
+  if (!a || !b) return told(before) === told(now);
+  const { description: _a, properties: hadFields, required: had, enum: hadValues, ...restA } = a;
+  const { description: _b, properties: hasFields, required: has, enum: hasValues, ...restB } = b;
+  const inside = (one: Record<string, unknown>) => {
+    const { items, ...rest } = one;
+    return [items, told(rest)] as const;
+  };
+  const [itemsA, plainA] = inside(restA);
+  const [itemsB, plainB] = inside(restB);
+  const [old, given] = [fields(hadFields) ?? {}, fields(hasFields) ?? {}];
+  return (
+    plainA === plainB &&
+    stillTakesAll(itemsA, itemsB) &&
+    (hasValues === undefined ||
+      (hadValues !== undefined &&
+        list(hadValues).every((value) => list(hasValues).some((v) => told(v) === told(value))))) &&
+    list(has).every((name) => list(had).includes(name)) &&
+    Object.entries(old).every(([name, schema]) => name in given && stillTakes(schema, given[name]))
+  );
+}
+const stillTakesAll = (a: unknown, b: unknown) =>
+  a === undefined || b === undefined ? a === b : stillTakes(a, b);
+
+type KeptTool = { form: string; schema: unknown };
+
 /**
  * The devpit tools Claude Code holds a conversation to, by name: it keeps each
  * as it was when first sent, until the conversation is compacted, and writes
  * what it sends in the transcript (2.1.353; not documented). None when it
  * wrote nothing down, or was compacted since.
  */
-async function toolsKept(transcript: string): Promise<Map<string, string>> {
+async function toolsKept(transcript: string): Promise<Map<string, KeptTool>> {
   const prefix = `mcp__${DEVPIT_MCP_NAME}__`;
   for await (const line of linesFromEnd(transcript)) {
     const boundary = line.includes('"compact_boundary"');
@@ -75,14 +112,17 @@ async function toolsKept(transcript: string): Promise<Map<string, string>> {
     });
     if (tools.length)
       return new Map(
-        tools.map((t) => [t.name.slice(prefix.length), form(t.description, t.input_schema)]),
+        tools.map((t) => [
+          t.name.slice(prefix.length),
+          { form: form(t.description, t.input_schema), schema: t.input_schema },
+        ]),
       );
   }
   return new Map();
 }
 
-/** The tokens the conversation's last call held; none when it was compacted since. */
-async function held(transcript: string): Promise<number> {
+/** The tokens the conversation's last call held; `compacted` when it was compacted since. */
+async function held(transcript: string): Promise<number | "compacted"> {
   for await (const line of linesFromEnd(transcript)) {
     const boundary = line.includes('"compact_boundary"');
     if (!boundary && !line.includes('"input_tokens"')) continue;
@@ -93,7 +133,7 @@ async function held(transcript: string): Promise<number> {
       continue;
     }
     const { type, subtype } = (entry ?? {}) as Record<string, unknown>;
-    if (type === "system" && subtype === "compact_boundary") return 0;
+    if (type === "system" && subtype === "compact_boundary") return "compacted";
     const usage = spent.safeParse(entry).data?.message.usage;
     // A call that failed is written down with none.
     const tokens =
@@ -104,6 +144,10 @@ async function held(transcript: string): Promise<number> {
   }
   return 0;
 }
+
+/** Whether a conversation was compacted and had no call since: what it was told may be gone. */
+export const justCompacted = async (transcript: string): Promise<boolean> =>
+  (await held(transcript).catch(() => 0)) === "compacted";
 
 /**
  * Has a conversation that goes on use the devpit tools as they are now. After
@@ -126,11 +170,22 @@ export class ToolRefresh {
     this.log = logger ?? silentLogger;
   }
 
-  /** Whether the conversation was compacted. It goes on as it is when that fails. */
+  /**
+   * Whether the conversation was compacted. It goes on as it is when that fails. `tried` is
+   * told why, and how long it took, whenever it was tried.
+   */
   async renew(input: {
+    tried?: (why: "tools" | "long", ms: number) => void;
     conversation: string;
     transcript: string;
     offered: OfferedTool[];
+    /**
+     * Somebody waits: a change that leaves the old calls right is not taken now, but once
+     * nobody does or the conversation is compacted for its length.
+     */
+    waited?: boolean;
+    /** Whether it was stopped on purpose, which is no failure to compact. */
+    stopped?: () => boolean;
     /** The most tokens it may go on with; any number when there is none. */
     limit?: number | undefined;
     bin: string;
@@ -141,10 +196,11 @@ export class ToolRefresh {
     spawn: (cmd: string[]) => Promise<Bun.Subprocess<"pipe", "pipe", "pipe">>;
   }): Promise<boolean> {
     const { conversation, offered } = input;
-    const kept = await toolsKept(input.transcript).catch(() => new Map<string, string>());
+    const kept = await toolsKept(input.transcript).catch(() => new Map<string, KeptTool>());
     const changed = offered.filter(({ name, description, inputSchema }) => {
       const before = kept.get(name);
-      return before !== undefined && before !== form(description, inputSchema);
+      if (before === undefined || before.form === form(description, inputSchema)) return false;
+      return !input.waited || !stillTakes(before.schema, inputSchema);
     });
     if (!changed.length) return this.shorten(input);
     const now = new Bun.CryptoHasher("sha256").update(told(offered)).digest("hex");
@@ -153,7 +209,8 @@ export class ToolRefresh {
       conversation,
       tools: changed.map((t) => t.name).join(" "),
     });
-    if (!(await this.compact(input))) {
+    if (!(await this.timed("tools", input))) {
+      if (input.stopped?.()) return false;
       this.log.warn("a conversation could not be compacted: it goes on with the tools it had", {
         conversation,
       });
@@ -176,17 +233,25 @@ export class ToolRefresh {
     if (limit === undefined) return false;
     if (Date.now() - (this.failed.get(conversation) ?? 0) < TRY_AGAIN_MS) return false;
     const tokens = await held(transcript).catch(() => 0);
-    if (tokens <= limit) return false;
+    if (tokens === "compacted" || tokens <= limit) return false;
     this.log.info("a conversation is long: compacting it", { conversation, tokens, limit });
-    if (await this.compact(input)) {
+    if (await this.timed("long", input)) {
       this.failed.delete(conversation);
       return true;
     }
+    if (input.stopped?.()) return false;
     this.failed.set(conversation, Date.now());
     this.log.warn("a long conversation could not be compacted: it goes on as it is", {
       conversation,
     });
     return false;
+  }
+
+  private async timed(why: "tools" | "long", input: Parameters<ToolRefresh["renew"]>[0]) {
+    const from = performance.now();
+    const compacted = await this.compact(input);
+    input.tried?.(why, performance.now() - from);
+    return compacted;
   }
 
   private async read(): Promise<Record<string, string>> {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -51,6 +51,7 @@ let logged: string[];
 let marker: Marker | undefined;
 let hiddenServers: string[] | undefined;
 let minuteMs: number | undefined;
+let restsMs: number | undefined;
 let keptMs: number | undefined;
 let refusing = false;
 let profile: { profile: string; configDir: string } | undefined;
@@ -114,6 +115,7 @@ beforeEach(async () => {
   keptMs = undefined;
   refusing = false;
   profile = undefined;
+  restsMs = undefined;
   ran = new RanTurns(paths.ranTurns);
   turns = new Turns({
     node,
@@ -150,6 +152,10 @@ beforeEach(async () => {
       return keptMs;
     },
     networkMs: 20,
+    longAtRest: 1000,
+    get restsMs() {
+      return restsMs;
+    },
     get minuteMs() {
       return minuteMs;
     },
@@ -1099,6 +1105,68 @@ exec sleep 30`,
     cloud.send(start({ turnId: "turn4" }));
     await cloud.waitFor("turn.done", (d) => d.turnId === "turn4");
     expect((await calls())[before + 3]).toStartWith("-p /compact --resume prev-sess");
+  });
+
+  /** The conversation the fake CLI says it is in, holding `tokens`. */
+  async function goesOn(tokens: number) {
+    configDir = join(home.home, "config-a");
+    const file = join(configDir, "projects", "p", "cli-sess-1.jsonl");
+    await mkdir(dirname(file), { recursive: true });
+    const usage = { input_tokens: tokens };
+    await writeFile(file, `${JSON.stringify({ type: "assistant", message: { usage } })}\n`);
+    return file;
+  }
+  const claudeCalls = async () =>
+    (await Bun.file(join(home.home, "claude.calls")).text()).trim().split("\n");
+
+  test("a long conversation is compacted once its agent rests, and its next turn is told its memory again", async () => {
+    const file = await goesOn(1001);
+    restsMs = 20;
+    cloud.send(start({ agent: { ...start().agent, cliSessionId: undefined } }));
+    await cloud.waitFor("turn.done");
+    await until(() => readFileSync(join(home.home, "claude.calls"), "utf8").includes("/compact"));
+    expect((await claudeCalls())[1]).toStartWith("-p /compact --resume cli-sess-1");
+    restsMs = undefined;
+    await appendFile(file, `${JSON.stringify({ type: "system", subtype: "compact_boundary" })}\n`);
+    cloud.send({
+      ...start({ turnId: "turn2", agent: { ...start().agent, cliSessionId: "cli-sess-1" } }),
+      memory: { fresh: "only what is new", whole: "all that is known" },
+    });
+    const done = await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
+    // It waited for no compaction.
+    expect(done.measured?.compactMs).toBeUndefined();
+    expect(await claudeCalls()).toHaveLength(3);
+    expect(await Bun.file(join(home.home, "claude.stdin")).text()).toContain("all that is known");
+  });
+
+  test("an agent at rest with a short conversation is left alone, and a turn ends the rest", async () => {
+    await goesOn(1000);
+    restsMs = 20;
+    cloud.send(start({ agent: { ...start().agent, cliSessionId: undefined } }));
+    await cloud.waitFor("turn.done");
+    await Bun.sleep(300);
+    expect(await claudeCalls()).toHaveLength(1);
+    await goesOn(5000);
+    restsMs = 400;
+    const agent = { ...start().agent, cliSessionId: "cli-sess-1" };
+    cloud.send(start({ turnId: "turn2", agent }));
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
+    restsMs = 60_000;
+    cloud.send(start({ turnId: "turn3", agent }));
+    await cloud.waitFor("turn.done", (d) => d.turnId === "turn3");
+    await Bun.sleep(600);
+    expect((await claudeCalls()).filter((call) => call.includes("/compact"))).toEqual([]);
+  });
+
+  test("the Assistant's own reports load none of the CLI's servers", async () => {
+    // Loading them is refused here, so a turn that asks for them fails.
+    const mcp = { servers: [], loadCliServers: true };
+    cloud.send({ ...start({ source: "report" }), mcp });
+    expect((await cloud.waitFor("turn.done")).status).toBe("ok");
+    expect((await claudeCalls())[0]).toContain("--strict-mcp-config");
+    cloud.send({ ...start({ turnId: "turn2" }), mcp });
+    const asked = await cloud.waitFor("turn.done", (d) => d.turnId === "turn2");
+    expect(asked.error?.code).toBe("mcp_not_allowed");
   });
 
   test("a turn cancelled while its conversation is compacted ends, and its CLI with it", async () => {
