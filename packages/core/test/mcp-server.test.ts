@@ -182,8 +182,9 @@ describe("devpit MCP", () => {
       const token = mcp.grant({ category, accountId: "acc1" });
       const list = await rpc(token, "tools/list", {}, {}, category === "session" ? "unix" : "tcp");
       const names = list.body.result.tools.map((t: { name: string }) => t.name);
-      // One is in the catalog for the cloud, and not offered by the node yet; the other is a read-only session's.
-      const apart = ["chat_search", "read_folders"];
+      // In the catalog for the cloud, and not offered by the node yet; a read-only session's; and
+      // that of a program this computer does not have.
+      const apart = ["chat_search", "read_folders", "devflow_status"];
       expect(names).toEqual(toolsFor(category).filter((name) => !apart.includes(name)));
       for (const tool of list.body.result.tools) expect(tool.inputSchema.type).toBe("object");
     });

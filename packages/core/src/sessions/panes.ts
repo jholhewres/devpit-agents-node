@@ -14,7 +14,40 @@ export type Snapshot = {
   lines: string[];
   /** Where its cursor is: the column, and how many rows above the screen's last one. */
   cursor: { column: number; up: number; hidden: boolean };
+  /** What sets an empty terminal's modes as its program set this one's (`restoring`). */
+  modes?: string;
 };
+
+export type Size = { cols: number; rows: number };
+
+/** What a pane's program asked of its terminal. */
+export type Modes = {
+  alternate: boolean;
+  cursorKeys: boolean;
+  keypad: boolean;
+  /** Undefined where the terminal does not tell. */
+  paste: boolean | undefined;
+  mouse: "none" | "click" | "drag" | "any";
+  mouseSgr: boolean;
+};
+
+const MOUSE = { none: 0, click: 1000, drag: 1002, any: 1003 };
+
+/**
+ * The escapes that give another terminal these modes. A paste is marked when nobody
+ * knows: every CLI the node opens asks for it, and unmarked each line would be sent.
+ */
+export function restoring({ alternate, cursorKeys, keypad, paste, mouse, mouseSgr }: Modes) {
+  const modes = [
+    alternate && 1049,
+    cursorKeys && 1,
+    keypad && 66,
+    paste !== false && 2004,
+    MOUSE[mouse],
+    mouseSgr && 1006,
+  ];
+  return modes.map((mode) => (mode ? `\x1b[?${mode}h` : "")).join("");
+}
 
 /** A session's program and what it starts with. */
 export type Launch = {
@@ -73,5 +106,6 @@ export interface Panes {
   /** Appends what it writes from now on to `file`, and answers it as it was until then. */
   pipeToFile(name: string, file: string, history?: number): Promise<Snapshot>;
   unpipe(name: string): Promise<void>;
-  resize(name: string, cols: number, rows: number): Promise<void>;
+  /** Gives it a size, and answers the size it then has; undefined without an answer. */
+  resize(name: string, cols: number, rows: number): Promise<Size | undefined>;
 }

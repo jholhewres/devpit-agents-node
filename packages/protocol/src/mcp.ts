@@ -583,6 +583,14 @@ export const TOOLS = {
     local: true,
     data: false,
   }),
+  devflow_status: tool({
+    description:
+      "What devflow itself says of a folder on this computer: whether it is set up and on, its attack, the command that comes next and the consent that waits for the operator. Read it before telling anyone how to set up, switch on or use devflow, and pass on its commands as written.",
+    args: z.object({ folder: absolutePath }),
+    categories: ["assistant", "technical"],
+    local: true,
+    data: true,
+  }),
   session_start: tool({
     description:
       "Open a session in an allowed folder: a task with a brief, or purpose learn for a project or company.",

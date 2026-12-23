@@ -95,6 +95,9 @@ const AT_HAND: Record<ToolCategory, readonly ToolName[]> = {
 export const atHand = (category: ToolCategory, names: ToolName[]): ToolName[] =>
   names.filter((name) => AT_HAND[category].includes(name));
 
+/** Tools of something the operator may have installed (ADR-0010): offered only where it is. */
+const OPTIONAL: ReadonlySet<ToolName> = new Set<ToolName>(["devflow_status"]);
+
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
 export function processTools(
   category: ToolCategory,
@@ -103,7 +106,8 @@ export function processTools(
 ): ToolName[] {
   // Only a node that runs another CLI than Claude Code offers it, and none does yet.
   const names = toolsFor(category).filter(
-    (name) => name !== "chat_search" && (onlyReads || name !== "read_folders"),
+    (name) =>
+      name !== "chat_search" && !OPTIONAL.has(name) && (onlyReads || name !== "read_folders"),
   );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
@@ -257,6 +261,8 @@ export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
   private local = new Map<string, LocalTool>();
+  /** Whether what an optional tool speaks for is on this computer now. */
+  private installed = new Map<ToolName, () => boolean>();
   private guards = new Map<ToolName, ToolGuard>();
   private schemas = new Map<ToolName, unknown>();
   private refusalLogged = new Map<string, number>();
@@ -335,9 +341,19 @@ export class McpServer {
     );
   }
 
+  private toolsOf(
+    identity: Pick<ProcessIdentity, "category" | "checkOnly" | "onlyReads">,
+  ): ToolName[] {
+    const optional = toolsFor(identity.category).filter((name) => this.installed.get(name)?.());
+    return [
+      ...processTools(identity.category, identity.checkOnly, identity.onlyReads),
+      ...optional,
+    ];
+  }
+
   /** The devpit tools a process is offered, as it is told of them. */
   offered(identity: Pick<ProcessIdentity, "category" | "checkOnly" | "onlyReads">) {
-    return processTools(identity.category, identity.checkOnly, identity.onlyReads).map((name) => ({
+    return this.toolsOf(identity).map((name) => ({
       name: name as string,
       description: TOOLS[name].description as string,
       inputSchema: this.inputSchema(name),
@@ -392,6 +408,12 @@ export class McpServer {
     if (!TOOLS[name].local)
       throw new Error(`${name} is forwarded to the cloud, not answered locally`);
     this.local.set(name, handler);
+  }
+
+  /** Answers an optional tool, offered only while `installed` says so. */
+  registerOptional(name: ToolName, handler: LocalTool, installed: () => boolean): void {
+    this.register(name, handler);
+    this.installed.set(name, installed);
   }
 
   /** Issues a token for a process; a known token can be given to restore a live session's grant. */
@@ -716,9 +738,7 @@ export class McpServer {
         });
       case "tools/call": {
         const requested = typeof params.name === "string" ? params.name : "";
-        const name = processTools(identity.category, identity.checkOnly, identity.onlyReads).find(
-          (tool) => tool === requested,
-        );
+        const name = this.toolsOf(identity).find((tool) => tool === requested);
         if (!name) {
           this.refused("tool outside the process's category", {
             tool: requested.slice(0, 64),
