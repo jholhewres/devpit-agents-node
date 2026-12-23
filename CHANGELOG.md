@@ -4,8 +4,8 @@
 
 - How long each part of a turn took, and how much context it read, is told to the web app:
   the wait for this computer, the compaction, the CLI's start and its first words.
-- A long conversation is compacted while its agent rests, from 80,000 tokens, so your next
-  message does not wait for it. A turn that comes in stops the compaction.
+- A long conversation is compacted while its agent rests, from 80,000 tokens, or 60,000 for
+  the Assistant, so your next message does not wait for it. A turn that comes in stops the compaction.
 - After an update, a conversation is compacted before a turn only when a tool changed in a
   way that would make its calls wrong. A smaller change waits until the agent rests.
 - The Assistant loads your CLI's own MCP servers only to answer your messages, not for the

@@ -340,10 +340,12 @@ const NETWORK_BACK_MS = 5 * 60_000;
 
 /**
  * An agent that did nothing for this long has a conversation of more than so many tokens
- * compacted, with nobody waiting for it: the next turn starts at once and reads less.
+ * compacted, with nobody waiting for it: the next turn starts at once and reads less. The
+ * Assistant coordinates, and keeps less at hand than who does the work.
  */
 const RESTS_MS = 60_000;
 const LONG_AT_REST = 80_000;
+const LONG_AT_REST_ASSISTANT = 60_000;
 
 /** Stands for the compaction before a turn, among the calls its CLI waits on. */
 const COMPACTING = "compacting";
@@ -1117,7 +1119,9 @@ export class Turns {
                 ...{ conversation, transcript, bin, sources, model: agent.model },
                 stopped,
                 offered: this.options.mcp.offered(identity),
-                limit: this.options.longAtRest ?? LONG_AT_REST,
+                limit:
+                  this.options.longAtRest ??
+                  (agent.type === "assistant" ? LONG_AT_REST_ASSISTANT : LONG_AT_REST),
                 spawn: (cmd) => place.spawn(cmd, { cwd: dir, env }),
               });
             });
