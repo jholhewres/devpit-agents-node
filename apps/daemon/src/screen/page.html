@@ -288,7 +288,7 @@ const TEXTS = {
     openToOthers: (name, at) => name + " was found at " + at + ", but other accounts of this computer can change it there, so it is not used. Install it again for your own account only.",
     notIsolated: "On Windows, commands run with your own account and nothing isolates them from the rest of the computer. The node still checks the folders and the commands.",
     foldersNow: ["Folders", (n, own) => (own ? "Your common folders" : n ? "Only " + many(n, "folder", "folders") : "None, so no session can open")],
-    typingNow: ["Typing from the web", "On", "Off"],
+    typingNow: ["Typing from the web", "On", "Off: from the web you can only look at the terminals.", "Turn on"],
     sessionsNow: ["Now", (n) => (n ? many(n, "session open", "sessions open") : "No session open")],
     waitingNow: "Waiting to start",
     starting: "starting", busy: "working", idle: "idle", waiting: "waiting for you",
@@ -393,7 +393,7 @@ const TEXTS = {
     openToOthers: (name, at) => name + " foi encontrado em " + at + ", mas outras contas deste computador podem alterá-lo ali, então ele não é usado. Instale de novo só para a sua conta.",
     notIsolated: "No Windows, os comandos rodam com a sua própria conta e nada os isola do resto do computador. O nó continua conferindo as pastas e os comandos.",
     foldersNow: ["Pastas", (n, own) => (own ? "Suas pastas comuns" : n ? "Só " + many(n, "pasta", "pastas") : "Nenhuma, então nenhuma sessão abre")],
-    typingNow: ["Digitação pela web", "Ligada", "Desligada"],
+    typingNow: ["Digitação pela web", "Ligada", "Desligada: pela web, dá só para ver os terminais.", "Ligar"],
     sessionsNow: ["Agora", (n) => (n ? many(n, "sessão aberta", "sessões abertas") : "Nenhuma sessão aberta")],
     waitingNow: "Esperando a vez",
     starting: "iniciando", busy: "trabalhando", idle: "sem tarefa", waiting: "esperando você",
@@ -625,6 +625,12 @@ function computerCards(s) {
   const fact = (title, value, target, tone) => h("div", { class: "row" },
     h("div", { class: "words" }, h("p", { class: "title" }, title), h("p", { class: "value", "data-tone": tone }, value)),
     target && h("button", { type: "button", id: "change-" + target, class: "btn ghost", "aria-label": T.change + ": " + title, onclick: () => go("settings", target) }, T.change));
+  // Off, one press here turns it on: the consent is this computer's to give.
+  const typing = settings["terminal-input"]
+    ? fact(T.typingNow[0], T.typingNow[1], "terminal-input")
+    : h("div", { class: "row" },
+      h("div", { class: "words" }, h("p", { class: "title" }, T.typingNow[0]), h("p", { class: "value" }, T.typingNow[2])),
+      h("button", { type: "button", id: "typing-on", class: "btn", "aria-label": T.typingNow[3] + ": " + T.typingNow[0], onclick: () => save("terminal-input", "allow") }, T.typingNow[3]));
   const counts = (of) => Object.entries(of).filter(([, n]) => n).map(([what, n]) => n + " " + T[what]).join(", ");
   const number = (n, digits) => n.toLocaleString(look.lang, { maximumFractionDigits: digits });
   const { runtime } = s;
@@ -642,7 +648,7 @@ function computerCards(s) {
     h("section", { class: "card" }, h("h2", {}, T.allows), h("div", { class: "rows" },
       fact(T.foldersNow[0], T.foldersNow[1](settings.folders.length, settings["folders.automatic"]), "folders.automatic", settings["folders.automatic"] || settings.folders.length ? undefined : "warn"),
       fact(T.permissions, level ? level[0] : "", "permissions.default"),
-      fact(T.typingNow[0], T.typingNow[settings["terminal-input"] ? 1 : 2], "terminal-input"),
+      typing,
       s.running && fact(T.sessionsNow[0], T.sessionsNow[1](s.sessions || 0) + (states ? ": " + states : "")),
       queue && fact(T.waitingNow, queue)),
       s.isolated === false && h("p", { class: "hint" }, T.notIsolated)),
