@@ -150,6 +150,7 @@ export type HookEvent =
   | "Notification"
   | "UserPromptSubmit"
   | "PreToolUse"
+  | "NextCall"
   | "PermissionRequest";
 export const HOOK_EVENTS: readonly HookEvent[] = [
   "SessionStart",
@@ -158,6 +159,7 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
   "Notification",
   "UserPromptSubmit",
   "PreToolUse",
+  "NextCall",
   "PermissionRequest",
 ];
 export type HookHandler = (

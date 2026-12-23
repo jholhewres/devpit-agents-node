@@ -170,6 +170,10 @@ const MISSED_DIR = "missed";
 const TEAM_LOGIN = "team";
 /** The folders its guard reads without asking, in its own folder. */
 const FOLDERS = "folders.json";
+/** In a session's folder while something waits to be told before its next tool call. */
+const NOW = "now";
+/** Calls that come this soon after one was held back were made with it, before anything was read. */
+const SAME_CALLS_MS = 1500;
 /** How long a starting node waits for the sessions it closes; the rest go on behind it. */
 const RESTORE_MS = 10_000;
 /** How often a screen that matters is read; the sweep of all sessions comes every fifth time. */
@@ -262,6 +266,8 @@ type Message = {
   fold?: string | undefined;
   /** It could not be kept on disk, and the cloud was told so. */
   refused?: boolean;
+  /** Told before the next tool call of a running turn, and confirmed only then. */
+  now?: boolean | undefined;
 };
 const savedMessage = z.object({
   id: z.string().optional(),
@@ -270,6 +276,7 @@ const savedMessage = z.object({
   fold: z.string().max(100).optional(),
   /** Typed as soon as the CLI can take it, not at its next prompt. */
   first: z.boolean().optional(),
+  now: z.boolean().optional(),
 });
 /** One that went into the input and that the node did not send: somebody's to send, or to clear. */
 const leftMessage = z.object({
@@ -462,6 +469,8 @@ type Live = {
   entered?: boolean;
   /** The last one the cloud was told is taken. */
   newest?: string | undefined;
+  /** When a tool call of its was last held back for something it was told. */
+  toldAt?: number;
   transcript?: string;
   ending: boolean;
   stopRequested: boolean;
@@ -636,6 +645,10 @@ const halfTyped = (what: string) =>
 const TYPED_OVER = halfTyped("Somebody typed");
 const DRAFT =
   "There is text in the session's input, so the next message waits. Send or clear it in its terminal.";
+const TOLD_NOW =
+  "This call did not run: the text below was written to you while you worked. Read it first. It holds over your brief and over what you were doing. If it changes this work, change it now; if it is about something else, finish what you are doing and then see to it. Make this call again only if it still fits.";
+const CALL_HELD =
+  "This call did not run: you were just told something, in the answer to the call made with this one. Read that first, and make this call again only if it still fits.";
 const NOT_SENT =
   "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
 const NOT_KEPT =
@@ -756,6 +769,7 @@ export class Sessions {
     node.on("session.stop", (m) => this.stop(m.sessionId, m.reason));
     node.on("session.send", (m) => this.send(m));
     node.announce("session.send.once");
+    node.announce("session.send.now");
     node.on("session.answer", (m) => {
       this.answer(m).catch((error: Error) => {
         this.log.error("permission answer failed", { error: error.message });
@@ -864,12 +878,13 @@ export class Sessions {
    * what it holds to type is the node's to deliver. Answers whether it is on disk.
    */
   private save(s: Live): Promise<boolean> {
-    const kept = ({ id, text, begun, fold }: Message, first: boolean) => ({
+    const kept = ({ id, text, begun, fold, now }: Message, first: boolean) => ({
       ...(id ? { id } : {}),
       text,
       ...(begun ? { begun } : {}),
       ...(begun && fold ? { fold } : {}),
       ...(first ? { first } : {}),
+      ...(now ? { now } : {}),
     });
     const messages = [
       ...[...s.going, ...s.untyped].map((m) => kept(m, true)),
@@ -1447,7 +1462,7 @@ export class Sessions {
     // While tmux holds the text, none of it reached the CLI.
     const typed = begun.length > 0 && !(pane && (await this.options.tmux.unpasted(pane)));
     const toType = messages.filter((m) => !(typed && m.begun));
-    const bare = ({ id, text }: Message): Message => ({ id, text });
+    const bare = ({ id, text, now }: Message): Message => ({ id, text, ...(now ? { now } : {}) });
     // Where one may still be in the input, no other is typed before the next prompt.
     const now = (m: { first?: boolean | undefined }) => m.first === true && !typed;
     const held = {
@@ -1846,6 +1861,16 @@ export class Sessions {
           },
         ],
       });
+      // What the operator or the agent writes to a turn at work holds back its next call. The
+      // node is asked only while something waits: a program at each call would slow every turn.
+      const waits = shellQuote(join(dir, NOW));
+      const told = {
+        matcher: "*",
+        hooks: [
+          { type: "command", command: `test ! -e ${waits} || { ${hook} NextCall; }`, timeout: 10 },
+        ],
+      };
+      Object.assign(hooks, { PreToolUse: [told] });
       // Below `auto` the operator's own allow rules, or the folder's, would run unasked
       // what the level asks about: the guard holds the level, ahead of every rule.
       if (GUARDED.includes(level))
@@ -1862,6 +1887,7 @@ export class Sessions {
                 },
               ],
             },
+            told,
           ],
         });
       const chosen = (await this.options.sources?.get()) ?? "user";
@@ -2200,7 +2226,10 @@ export class Sessions {
       if (again) s.untyped.unshift(message);
       else s.untyped.push(message);
     };
-    const done = () => this.typedIn(s, message);
+    const done = () => {
+      this.typedIn(s, message);
+      if (message.now) this.confirm(s, message.id);
+    };
     let pasted = false;
     s.going.push(message);
     s.unsent = true;
@@ -2471,6 +2500,42 @@ export class Sessions {
   }
 
   /** Its text went into the pane: it is never typed again. */
+  /** Says that the session has a message; again at each connection, while it is the newest. */
+  private confirm(s: Live, id: string | undefined): void {
+    if (!id) return;
+    s.newest = id;
+    this.report(s, id);
+  }
+
+  /** Keeps the file that has the session's hook ask the node before each tool call. */
+  private async markNow(s: Live): Promise<void> {
+    const path = join(this.options.sessionsDir, s.start.sessionId, NOW);
+    const recent = Date.now() - (s.toldAt ?? 0) < SAME_CALLS_MS;
+    if (recent || s.queue.some((m) => m.now)) await writePrivateFile(path, "").catch(() => {});
+    else await rm(path, { force: true }).catch(() => {});
+  }
+
+  /** Why the session's next tool call does not run: what it was written while it worked. */
+  private async beforeCall(s: Live): Promise<string | undefined> {
+    const waiting = s.queue.filter((m) => m.now);
+    if (!waiting.length) {
+      if (Date.now() - (s.toldAt ?? 0) < SAME_CALLS_MS) return CALL_HELD;
+      await this.markNow(s);
+      return;
+    }
+    s.toldAt = Date.now();
+    s.queue = s.queue.filter((m) => !m.now);
+    for (const message of waiting) this.typedIn(s, message);
+    await this.save(s);
+    for (const { id } of waiting) this.confirm(s, id);
+    this.clock.after(SAME_CALLS_MS, () => this.markNow(s));
+    this.log.info("a tool call was held back for a message", {
+      sessionId: s.start.sessionId,
+      messages: waiting.length,
+    });
+    return [TOLD_NOW, ...waiting.map((m) => m.text)].join("\n\n");
+  }
+
   private typedIn(s: Live, message: Message): void {
     s.going = s.going.filter((m) => m !== message);
     if (message.id) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
@@ -2569,6 +2634,8 @@ export class Sessions {
     if (s && id && !s.ending && (await this.stillLeft(s, id))) return;
     if (s && id && holds()) {
       await s.saving;
+      // Not told yet: its word comes when it is.
+      if (s.queue.some((m) => m.id === id && m.now)) return;
       // Once more only its word; its session's end refuses one not typed.
       if (holds() && !(s.ending && pending().some((m) => m.id === id && !m.begun)))
         this.report(s, id);
@@ -2604,6 +2671,7 @@ export class Sessions {
       );
       return;
     } else {
+      if (message.now && s.state === "busy") taken.now = true;
       s.queue.push(taken);
       this.save(s);
     }
@@ -2621,6 +2689,11 @@ export class Sessions {
     // Without an id nothing can be said of it: it stays held while this node lives.
     if (!id || s.ending || taken.refused) return;
     if (!kept) return this.refuseUnkept(s, taken);
+    if (taken.now) {
+      // Told already, or its turn ended meanwhile and it was typed: that said so.
+      if (s.queue.includes(taken)) await this.markNow(s);
+      return;
+    }
     s.newest = id;
     this.report(s, id);
   }
@@ -2636,6 +2709,8 @@ export class Sessions {
       s.hooked = true;
       if (!s.briefed) this.save(s);
     }
+    // A subagent's calls go on: what was written is for the session itself.
+    if (event === "NextCall") return body.subagent ? undefined : this.beforeCall(s);
     const notice =
       event === "SessionStart" || event === "UserPromptSubmit"
         ? this.ignoredOf(s).catch(() => undefined)

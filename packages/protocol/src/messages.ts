@@ -658,6 +658,11 @@ export const sessionSend = message("session.send", {
   from: sender.optional(),
   /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
   keepOpen: z.boolean().optional(),
+  /**
+   * Since 1.2, to a node that announces `session.send.now`: a session at work is
+   * told it before its next tool call, which does not run.
+   */
+  now: z.boolean().optional(),
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */

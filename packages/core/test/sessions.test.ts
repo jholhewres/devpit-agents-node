@@ -2400,7 +2400,10 @@ describe.if(hasTmux)("abuse cases", () => {
       });
       cloud.send(start());
       await argv();
-      expect((await settings()).hooks.PreToolUse).toBeUndefined();
+      // What is left holds a call back only while something written to it waits.
+      const { PreToolUse } = (await settings()).hooks;
+      expect(PreToolUse).toHaveLength(1);
+      expect(PreToolUse[0].hooks[0].command).toStartWith("test ! -e ");
     }, 30_000);
   });
 
