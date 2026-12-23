@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.31
 
 - A session's terminal on the web opens at the size it is shown at, follows a change of
   size without waiting behind what is typed, and is drawn again after it.
