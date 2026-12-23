@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- A session's terminal on the web opens at the size it is shown at, follows a change of
+  size without waiting behind what is typed, and is drawn again after it.
+- Opened again, the terminal takes pastes and arrow keys as its program asked, and can show
+  up to 5,000 lines of its past.
+- Sessions start with a terminal of 256 colours and more, instead of 8.
+- The node's page turns typing from the web on with one press.
+- The log says how many bytes typed from the web were refused, never which.
+
 ## 0.3.30
 
 - A NanoBot with a mission can read with exact tools of the MCP servers you added to your

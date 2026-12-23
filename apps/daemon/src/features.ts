@@ -75,6 +75,7 @@ import {
   PEOPLE_APART,
   PEOPLE_PARALLEL,
   SPECIALISTS,
+  TERMINAL_HISTORY,
   TURN_KEEP,
 } from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
@@ -596,6 +597,7 @@ export async function features(
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
+  node.announce(TERMINAL_HISTORY);
   const terminals = new Terminals({
     node,
     tmux,

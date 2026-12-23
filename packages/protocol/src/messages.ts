@@ -864,11 +864,18 @@ export const sessionEnded = message("session.ended", {
 
 const base64 = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/);
 
+/** Since 1.2, in `hello.capabilities`: an open may ask for more of the pane's past. */
+export const TERMINAL_HISTORY = "terminal.history";
+/** The most lines of it one open gets. */
+export const MAX_TERMINAL_HISTORY = 5000;
+
 export const terminalOpen = message("terminal.open", {
   streamId: entityId,
   sessionId: entityId,
   cols: z.number().int().min(10).max(500).optional(),
   rows: z.number().int().min(5).max(300).optional(),
+  /** Since 1.2: lines of scrollback before the screen in the first chunk (200 without it). */
+  history: z.number().int().min(0).max(MAX_TERMINAL_HISTORY).optional(),
 });
 /** Cloud → node: the operator's keystrokes, raw bytes as base64. */
 export const terminalInput = message("terminal.input", {

@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import xterm, { type IBufferCell, type IBufferLine } from "@xterm/headless";
 import { Job } from "../windows/kernel.ts";
 import { runnable } from "../windows/programs.ts";
-import type { Pane, Snapshot } from "./panes.ts";
+import { type Pane, restoring, type Snapshot } from "./panes.ts";
 
 /** What the node writes on a host's stdin: the session's program, and how the node reaches it. */
 export type Hosted = {
@@ -25,6 +25,8 @@ const MAX_ASKED = 16 * 1024 * 1024;
 /** What a program wrote last may come after its end. */
 const LAST_WORDS_MS = 200;
 
+/** xterm's names for what a program is told of the mouse. */
+const MOUSE = { none: "none", x10: "click", vt200: "click", drag: "drag", any: "any" } as const;
 const ESC = "\u001b";
 /** The keys the node presses, by tmux's names. */
 const KEYS: Record<string, string> = {
@@ -198,6 +200,15 @@ export async function hostSession(hosted: Hosted): Promise<void> {
             up: Math.max(0, screen.rows - 1 - active.cursorY),
             hidden: hidden,
           },
+          modes: restoring({
+            alternate: active.type === "alternate",
+            cursorKeys: screen.modes.applicationCursorKeysMode,
+            keypad: screen.modes.applicationKeypadMode,
+            // The pseudo-terminal of an older Windows keeps it to itself.
+            paste: screen.modes.bracketedPasteMode || undefined,
+            mouse: MOUSE[screen.modes.mouseTrackingMode],
+            mouseSgr: screen.modes.mouseTrackingMode !== "none",
+          }),
         };
       });
     },
@@ -206,6 +217,7 @@ export async function hostSession(hosted: Hosted): Promise<void> {
       const [w, h] = [Number(cols), Number(height)];
       if (status === undefined) program?.terminal?.resize(w, h);
       screen.resize(w, h);
+      return { cols: screen.cols, rows: screen.rows };
     },
     end: () => {
       // Answered first. On Windows what is left in the job goes with this process.
