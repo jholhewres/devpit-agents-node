@@ -3,7 +3,13 @@
 ## Unreleased
 
 - A NanoBot's mission can name a tool that has `__` in its own name, as the tools of an MCP
-  gateway do. It was refused as invalid. Which tools a mission may use did not change.
+  gateway do. It was refused as invalid.
+- A NanoBot's mission can use a tool of your own Claude Code's MCP servers whose name does not
+  say whether it changes anything, such as `board_list`, once you approve that exact name on
+  the web. This computer must allow those servers, as before, and checks each run's approval
+  itself. A tool named as one that writes stays refused, approved or not. This needs a version
+  of devpit Agents that asks for the approval.
+- The end of a mission's run says which tools it called and how often, never with what.
 
 ## 0.3.31
 

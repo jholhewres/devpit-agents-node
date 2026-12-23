@@ -348,3 +348,22 @@ the cloud the server's name, its whole text and its options, and takes the answe
 - The node acts on the form the hook told, matched by server, text and field. It
   presses one key at a time, reads the screen after each, and presses Enter only
   with the right button selected. When it cannot read that, it does not answer.
+
+## Amendment (2026-12-23): tools a mission uses by their exact names
+A NanoBot's mission may read with the operator's own MCP servers, and those run with the
+operator's login. The node took only tools named as reads. A name such as `board_list` says
+neither that it reads nor that it writes, so nobody could let a mission use it. Now the
+operator can, by its exact name, with a click on the web that the cloud signs.
+
+- **Two consents.** The signed click, and the computer's own `devpit-node mcp cli-servers
+  allow`. Neither is enough alone. The click also holds for the runs of a schedule.
+- **One approval, one attempt.** The cloud signs a new one each time it hands the run out. It
+  names the run, the NanoBot, the agent, the computer, the CLI profile and the tools, and has
+  the digest of the order. The node compares each, computes the digest itself, and uses the
+  approval up on disk. It has to arrive within five minutes, not to run within them.
+- **What no approval opens.** A name that says it writes, does a second thing or reaches the
+  open web; a whole server; a pattern; the connectors of a Claude account; the servers
+  `devpit`, `run` and `composio*`; a tool the CLI did not bring.
+- **What it does not hold against.** Whoever has the cloud's key, as for every approval here.
+  A tool that writes behind a name that does not say so: the name is all the node knows. And
+  a server whose address changed since the click: a fingerprint of it is left for later.

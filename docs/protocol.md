@@ -266,7 +266,8 @@ its own, announced by a node where it works.
   the same way.
 - `calls` in `nanobot.done` counts each tool's calls that were made, never what
   went in or out: `web_search` and `web_open` for the web, an MCP
-  server's tool by its own name.
+  server's tool by its own name. A mission's say the `server` too, and count as failed a
+  call that got no answer.
 
 **A run as its agent** (`nanobots.agent`). An order with `agent` runs as that
 agent: its `prompt` after the CLI's own system prompt, then the job; its MCP
@@ -298,8 +299,37 @@ settings, an empty folder. It does not take its agent's turn.
   `devpit-node mcp cli-servers allow` (`mcp_not_allowed`). The server must be a remote
   one over https that the operator added (`no_tools` otherwise). The run is given its
   address alone, the CLI holds its login, and no other server or setting of the
-  operator's comes with it. Only tools named as reads (`namedAsRead`) are taken;
-  any other is `mission_invalid`, and the CLI refuses what the mission does not name.
+  operator's comes with it. `missionToolClass(name)` says what may be done with each of
+  these tools, on both sides: `read` goes, `ask` needs the operator's approval (below),
+  `never` is refused, approved or not. What may not go is `mission_invalid`, and the CLI
+  refuses what the mission does not name.
+- **Tools the operator approved by name** (`nanobots.approved_tools`). For a mission with
+  tools that are `ask`, `agent.missionTools` brings `{grant, keyId, signature}`, beside
+  `mission` and never in it. The grant (`missionToolsGrant`) is signed as an approval of a
+  connection is, over the UTF-8 bytes of `canonicalJson(grant)`, with a key the node trusts:
+  - `kind` `nanobot.mission_tools`; `id`, the grant's own; `approvalId`, what the operator
+    approved; `runId`, `nanobotId`, `agentId`, `nodeId`; `cliProfile`, `default` when the
+    order names none, and an order with more than one profile is refused; `issuedAt` and
+    `expiresAt`, at most five minutes apart.
+  - `tools`: exactly the mission's tools that are `ask`, no more and no fewer.
+    `missionToolsBy(tools, configured).ask` gives them, where `configured` are the names of
+    the order's `mcp.servers` for that computer.
+  - `orderDigest`: the SHA-256, in hex, of the UTF-8 bytes of `missionOrderText(order)`, for
+    the order exactly as it is sent. Anything the sender still changes after it, such as
+    `cliProfiles` or a connection's token, makes the node refuse it. So does a field that
+    node does not know.
+  - The node uses it up on arrival, on disk, before the run waits for its place. **Each time
+    the order is handed out it has a new grant**, also after `limit` or a lost connection.
+    While the run goes on, or once it ended well, the order sent again is the same work and
+    its new grant is not used. One that ended with an error is tried again under a new grant,
+    and told the same end under the same one.
+  - `approval_invalid`: the approval is not good here, for this order, now or any more.
+    `mission_invalid`: a tool is `never`, or `ask` with no approval. `mcp_not_allowed`: the
+    computer does not allow the CLI's own servers. It is checked again when the run starts.
+  - An unreadable grant makes the whole order unreadable, which is not answered.
+  - The approval is of names. The node cannot tell what a tool does, with which arguments,
+    nor that the server at that name is the one the operator had in mind: it checks no
+    fingerprint of the server's address.
 - **A tool's name in a mission** is `mcp__SERVER__TOOL`. The server's name goes up to the
   first `__`; the tool's own may have more, as one behind a gateway does
   (`mcp__gate__mail__read`), and the last part is what says that it reads. A node before

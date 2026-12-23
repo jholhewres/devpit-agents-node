@@ -2295,3 +2295,20 @@ ADRs in `docs/adr/`. Newest last.
     `SHA256SUMS`, and one on a Mac would be refused a release without its program.
   - The early checksums have another name, and the whole ones are written once. Writing a
     signed file again would refuse whoever downloads it at that moment.
+- **2026-12-23 — A mission's tools, approved by exact name.** Decided with the operator
+  (ADR-0003, amendment of the same day).
+  - The cloud and the node each had a rule for what is named as a read, and they differed
+    behind a gateway: `release__list_items` passed one and not the other. Both now ask
+    `missionToolClass`. A `read` is what passed both, so no mission lost or won a tool, but
+    for a server someone named `claude_ai_...` themselves: that is how Claude's connectors look.
+  - Missions have more words that write than sessions, in Portuguese too. A session asks its
+    person at each call and a mission runs with nobody there. The sessions' list is the same.
+  - `never` is by the tool's own name, after the last `__`. What is before it names a service,
+    so a verb there is only `ask`. A second action and the open web count anywhere.
+  - A noun that is also a verb, with no read before it, is `never`: `issue_read` cannot be
+    told from what files an issue by a rule this small.
+  - The approval is used on arrival, not when the run starts, so it can be short.
+  - An order whose run failed is told that end again for 75 minutes. A new grant tells a new
+    attempt from the same order sent twice, so only then does it run again.
+  - A mission's `calls` name the server beside the tool: a whole name is longer than `tool`
+    may be, and a cloud from before would refuse the message.
