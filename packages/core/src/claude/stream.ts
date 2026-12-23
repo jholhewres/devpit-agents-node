@@ -38,6 +38,8 @@ export type StreamResult = {
   errorCode?: "cli_not_isolated" | "cli_extra_mcp" | "cli_no_devpit_mcp";
   /** The CLI found no conversation with the id it was asked to resume. */
   conversationMissing?: boolean;
+  /** Tools it called that nothing let it run. */
+  denied?: string[];
   /** The CLI had no login to answer with. */
   noLogin?: boolean;
   /** Its API could not be reached at all: the network, not an answer. */
@@ -271,6 +273,9 @@ export function parseStreamLine(line: string): StreamItem[] {
       isError &&
       num(value.num_turns) === 0 &&
       errors.some((e) => e.startsWith(CONVERSATION_MISSING));
+    const denied = Array.isArray(value.permission_denials)
+      ? value.permission_denials.flatMap((one) => str(obj(one)?.tool_name)?.slice(0, 200) ?? [])
+      : [];
     const noLogin =
       isError && (value.api_error === NO_LOGIN.error || result?.startsWith(NO_LOGIN.text) === true);
     items.push({
@@ -302,6 +307,7 @@ export function parseStreamLine(line: string): StreamItem[] {
           : {}),
         ...(missing ? { conversationMissing: true } : {}),
         ...(noLogin ? { noLogin } : {}),
+        ...(denied.length ? { denied } : {}),
         ...(isError && UNREACHABLE.test(result ?? "") ? { unreachable: true } : {}),
       },
     });

@@ -35,6 +35,7 @@ import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
 import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
+import type { McpReads } from "./mcp/reads.ts";
 import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
 import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
 import { OutsideMarks } from "./memory/outside.ts";
@@ -47,6 +48,7 @@ import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { DENIED_TOOLS } from "./sessions/guard.ts";
+import { mayReadUnasked, unaskedTools } from "./sessions/mcp-reads.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
@@ -144,6 +146,8 @@ export type TurnsOptions = {
   runDir: string;
   /** The operator's MCP allowances: stdio commands and http origins. */
   commands?: McpCommands;
+  /** The lookups of other servers the operator lets run unasked; without it, none. */
+  mcpReads?: Pick<McpReads, "path" | "noteAsked">;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
   cliServers?: Pick<CliServers, "known">;
   /** The profiles the cloud may name for a turn; without it, a turn that names one is refused. */
@@ -292,6 +296,8 @@ export function claudeTurnArgs(input: {
   configPath: string;
   strict: boolean;
   allowedServers: string[];
+  /** Tools of other servers that only read, which the operator lets run unasked. */
+  reads?: string[];
   promptPath: string;
   /** Leaves some of the CLI's own MCP servers out. */
   settingsPath?: string;
@@ -322,7 +328,7 @@ export function claudeTurnArgs(input: {
     "--permission-mode",
     "dontAsk",
     "--allowedTools",
-    input.allowedServers.map((s) => `mcp__${s}`).join(","),
+    [...input.allowedServers.map((s) => `mcp__${s}`), ...(input.reads ?? [])].join(","),
     "--append-system-prompt-file",
     input.promptPath,
   ];
@@ -839,6 +845,11 @@ export class Turns {
       const { configPath, settingsPath } = prepared;
       const strict = prepared.strict;
       const { servers, expected } = prepared;
+      // Nobody is there to ask in a turn: the Assistant reads elsewhere what they allowed before.
+      const reads =
+        agent.type === "assistant" && message.input.source !== "nanobot" && this.options.mcpReads
+          ? unaskedTools(this.options.mcpReads.path).filter((tool) => mayReadUnasked(tool, [tool]))
+          : [];
       const sources = (await this.options.sources?.get()) ?? "user";
       // The CLI conversation ids this turn's runs reported, whatever their end.
       const seen: string[] = [];
@@ -856,6 +867,7 @@ export class Turns {
           strict,
           sources,
           allowedServers: servers,
+          reads,
           promptPath,
           ...(settingsPath ? { settingsPath } : {}),
           ...(agent.model ? { model: agent.model } : {}),
@@ -927,6 +939,10 @@ export class Turns {
             } else if (item.kind === "result") {
               // A turn the node stopped stays stopped, whatever the CLI reports after.
               if (!stopped) result = item.result;
+              // Offered on this computer's page, for the operator to let it from then on.
+              if (agent.type === "assistant")
+                for (const tool of new Set(item.result.denied))
+                  this.options.mcpReads?.noteAsked(tool);
             } else if (item.kind === "setup") {
               // The node's rule rests on these flags: a CLI that ignored them is stopped.
               const builtIn = item.tools?.filter((t) => t !== FINDER && !t.startsWith("mcp__")) ?? [

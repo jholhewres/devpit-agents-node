@@ -11,6 +11,7 @@ import {
   isStatusCheck,
   type Marker,
   McpCommands,
+  McpReads,
   McpServer,
   nodePaths,
   type ProcessIdentity,
@@ -119,6 +120,7 @@ beforeEach(async () => {
     mcp,
     secrets: new SecretStore(paths.secrets),
     commands: new McpCommands(paths.mcpCommands),
+    mcpReads: new McpReads(paths.mcpReads),
     agentsDir: paths.agents,
     conversationsDir: paths.conversations,
     runDir: join(paths.run, "agents"),
@@ -631,6 +633,26 @@ exec sleep 30`,
     expect(sources(claudeTurnArgs(base))).toBe("user");
     expect(sources(claudeTurnArgs({ ...base, sources: "user" }))).toBe("user");
     expect(sources(claudeTurnArgs({ ...base, sources: "all" }))).toBe("user,project,local");
+  });
+
+  test("the Assistant's turn runs the lookups the operator listed, and no tool that changes something", async () => {
+    const reads = nodePaths(join(home.home, "node")).mcpReads;
+    const listed = ["mcp__board__task_get", "mcp__board__task_move"];
+    await Bun.write(reads, JSON.stringify({ tools: listed }));
+    const argv = async (message: ReturnType<typeof start>) => {
+      const before = cloud.messages("turn.done").length;
+      cloud.send(message);
+      await until(() => cloud.messages("turn.done").length > before);
+      const args = (await Bun.file(join(home.home, "claude.argv")).text()).split("\n");
+      return args[args.indexOf("--allowedTools") + 1];
+    };
+    const { agent, ...rest } = start();
+    expect(await argv({ ...rest, agent: { ...agent, type: "assistant" } })).toBe(
+      "mcp__devpit,mcp__board__task_get",
+    );
+    expect(await argv({ ...rest, turnId: "t-tech", agent: { ...agent, type: "technical" } })).toBe(
+      "mcp__devpit",
+    );
   });
 
   test("a turn that loads the CLI's own servers does without those switched off", async () => {
