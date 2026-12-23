@@ -88,7 +88,7 @@ test("a pane answers the size it has once it is given one", async () => {
 });
 
 test("a stream opens with the modes its program set, so pastes and arrows go as it asked", async () => {
-  await run("printf '\\033[?1h\\033[?1002h\\033[?1006hready'; sleep 60");
+  await run("printf '\\033[?1h\\033[?1002h\\033[?1006h\\033[?2004hready'; sleep 60");
   await shows("ready");
   await open({ cols: 80, rows: 24 });
   const first = output();
