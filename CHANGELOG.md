@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- How long each part of a turn took, and how much context it read, is told to the web app:
+  the wait for this computer, the compaction, the CLI's start and its first words.
+
 ## 0.3.30
 
 - A NanoBot with a mission can read with exact tools of the MCP servers you added to your

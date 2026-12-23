@@ -126,8 +126,12 @@ export class ToolRefresh {
     this.log = logger ?? silentLogger;
   }
 
-  /** Whether the conversation was compacted. It goes on as it is when that fails. */
+  /**
+   * Whether the conversation was compacted. It goes on as it is when that fails. `tried` is
+   * told why, and how long it took, whenever it was tried.
+   */
   async renew(input: {
+    tried?: (why: "tools" | "long", ms: number) => void;
     conversation: string;
     transcript: string;
     offered: OfferedTool[];
@@ -153,7 +157,7 @@ export class ToolRefresh {
       conversation,
       tools: changed.map((t) => t.name).join(" "),
     });
-    if (!(await this.compact(input))) {
+    if (!(await this.timed("tools", input))) {
       this.log.warn("a conversation could not be compacted: it goes on with the tools it had", {
         conversation,
       });
@@ -178,7 +182,7 @@ export class ToolRefresh {
     const tokens = await held(transcript).catch(() => 0);
     if (tokens <= limit) return false;
     this.log.info("a conversation is long: compacting it", { conversation, tokens, limit });
-    if (await this.compact(input)) {
+    if (await this.timed("long", input)) {
       this.failed.delete(conversation);
       return true;
     }
@@ -187,6 +191,13 @@ export class ToolRefresh {
       conversation,
     });
     return false;
+  }
+
+  private async timed(why: "tools" | "long", input: Parameters<ToolRefresh["renew"]>[0]) {
+    const from = performance.now();
+    const compacted = await this.compact(input);
+    input.tried?.(why, performance.now() - from);
+    return compacted;
   }
 
   private async read(): Promise<Record<string, string>> {

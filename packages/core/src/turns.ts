@@ -347,6 +347,7 @@ type Told = [
     restarted?: TurnRestart;
     cliProfile?: string;
     startId?: string;
+    measured?: TurnDone["measured"];
   },
 ];
 
@@ -465,6 +466,7 @@ export class Turns {
       ...(extra.cliProfile ? { cliProfile: extra.cliProfile } : {}),
       ...(extra.restarted ? { restarted: extra.restarted } : {}),
       ...(extra.usage ? { usage: extra.usage } : {}),
+      ...(extra.measured ? { measured: extra.measured } : {}),
       ...(extra.startId ? { startId: extra.startId } : {}),
       ...(extra.error
         ? { error: { code: extra.error.code, message: oneLine(extra.error.message) } }
@@ -1004,6 +1006,7 @@ export class Turns {
             conversation: resume,
             transcript: file,
             offered: this.options.mcp.offered(identity),
+            tried: (why, ms) => timing.compacting(ms, why),
             limit: message.input.source === "operator" ? LONG_FOR_OPERATOR : LONG,
             bin,
             sources,
@@ -1116,6 +1119,8 @@ export class Turns {
       tooLong?.cancel();
       quietFor?.cancel();
       timing.tell(this.log, { turnId, of: agent.type });
+      const { inputTokens: _in, outputTokens: _out, ...measured } = timing.measured() ?? {};
+      const spent = "totalMs" in measured ? { measured } : {};
       // Neither its CLI nor a program that one started runs on, nor is its agent
       // free before they ended (two CLIs would resume one session).
       await work.close();
@@ -1134,11 +1139,12 @@ export class Turns {
           usage,
           restarted,
           cliProfile,
+          ...spent,
           ...by,
         });
       } else if (!lost && finish) {
         const [status, since, extra] = finish;
-        this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...by }));
+        this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...spent, ...by }));
       }
     }
   }

@@ -483,6 +483,30 @@ export const turnEventMessage = message("turn.event", {
   event: turnEvent,
 });
 
+const count = z.number().int().min(0);
+
+/**
+ * Where a turn's time and context went on its computer. `queueMs` waited for a place,
+ * `prepareMs` got it ready (`compactMs` of it compacting its conversation, for `compacted`),
+ * `openMs` started the CLI and `firstTextMs` is from there to its first words. A part that
+ * did not happen is left out.
+ */
+export const turnMeasured = z.object({
+  queueMs: count.optional(),
+  prepareMs: count.optional(),
+  compactMs: count.optional(),
+  compacted: z.enum(["tools", "long"]).optional(),
+  openMs: count.optional(),
+  firstTextMs: count.optional(),
+  totalMs: count,
+  cacheReadTokens: count,
+  cacheWriteTokens: count,
+  modelCalls: count,
+  /** What the model was given at its first call and at its last. */
+  contextFirst: count.optional(),
+  contextLast: count.optional(),
+});
+
 export const errorInfo = z.object({
   code: z.string().regex(/^[a-z_]{1,64}$/),
   message: label(2000),
@@ -518,6 +542,8 @@ export const turnDone = message("turn.done", {
    * turn started again under its turnId ends apart from the start before it.
    */
   startId: messageId.optional(),
+  /** Since 1.2, of a turn that had its place on the computer. Numbers alone. */
+  measured: turnMeasured.optional(),
 });
 
 /* -------------------------------------------------------------- tool calls */
@@ -1002,6 +1028,7 @@ export type McpProfile = z.infer<typeof mcpProfile>;
 export type TurnStart = z.infer<typeof turnStart>;
 export type TurnEvent = z.infer<typeof turnEvent>;
 export type TurnDone = z.infer<typeof turnDone>;
+export type TurnMeasured = z.infer<typeof turnMeasured>;
 export type ToolCall = z.infer<typeof toolCall>;
 export type ToolResult = z.infer<typeof toolResult>;
 export type SessionStart = z.infer<typeof sessionStart>;
