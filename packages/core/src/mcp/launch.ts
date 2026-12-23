@@ -208,7 +208,8 @@ export async function prepareMcp(input: {
       const settings = { ...withoutServers(names, servers), env: WITH_HOOKS };
       await writePrivateFile(
         settingsPath,
-        JSON.stringify({ ...settings, ...(hooks && { hooks }) }),
+        // The operator's own settings may switch hooks off, and this one is what holds a write.
+        JSON.stringify({ ...settings, ...(hooks && { disableAllHooks: false, hooks }) }),
       );
     };
     const files = [configPath, promptPath, settingsPath].filter((path) => path !== undefined);

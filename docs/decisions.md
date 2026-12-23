@@ -2323,12 +2323,16 @@ ADRs in `docs/adr/`. Newest last.
     operator's, or their click, never for a person of a team, and never without
     `mcp cli-servers allow`. Without it nothing changes: the CLI's rules decide.
   - With it, a hook has the node decide on each call. A read goes: its server's mark
-    and its name have to agree, and in doubt it writes. A write goes at `full` with
+    and its name have to agree, and in doubt it writes. A server that marks none of its
+    tools has only their names, and then `query`, `fetch`, `read` and `view` write: what
+    they take is a statement or an address. A write goes at `full` with
     free writes, under a ceiling of `full`; any other waits for a signed approval
     of the kind `cli`, bound to the agent, task, profile, server, tool and
     arguments, and good once.
   - The hook's no comes before the operator's allow rules, and any failure of the
     hook is a no: Claude Code takes a hook that fails or is late as no answer, and
-    a rule would then let the write go.
+    a rule would then let the write go. The turn's settings also say `disableAllHooks:
+    false`, for the operator's may switch hooks off. Their `deny` rules still win over
+    the hook's yes (checked with 2.1.357: the tool is not even offered).
   - In a session `connectorWrites: ask` asks at every level. Checked with the real
     CLI: a hook's `ask` shows the prompt under `bypassPermissions` and `auto` too.

@@ -204,8 +204,9 @@ export function asksConnector(stdin: string, given: string[]): object | undefine
       .filter((prefix) => tool.startsWith(prefix))
       .map((prefix) => tool.slice(prefix.length));
     if (own.some((rest) => !rest.startsWith("_") && !rest.includes("__"))) return undefined;
-    // The last part: a server's name may hold `__`, a tool's is not known to.
-    if (readsOnly(tool.slice(tool.lastIndexOf("__") + 2))) return undefined;
+    // With one more `__` it is not known where the server's name ends: in doubt it asks.
+    const [, name = "", ...more] = tool.slice("mcp__".length).split("__");
+    if (!more.length && readsOnly(name)) return undefined;
   }
   return decided("ask", "devpit Agents: this agent asks before it writes with a connector.");
 }

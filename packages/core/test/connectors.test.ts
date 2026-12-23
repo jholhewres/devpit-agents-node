@@ -444,7 +444,14 @@ describe("what only reads", () => {
     const says = (readOnly: boolean, destructive = false) => ({ readOnly, destructive });
     for (const tool of ["getJiraIssue", "chat_message_search", "teams_list_channel_messages"])
       expect(readsOnly(tool, says(true), true)).toBe(true);
-    for (const tool of ["executeRead", "outlook_send_mail", "find_and_run", "delete_all"])
+    // A server's word alone, with a name that does not say it reads, is not enough.
+    for (const tool of [
+      "executeRead",
+      "outlook_send_mail",
+      "find_and_run",
+      "delete_all",
+      "wire_funds",
+    ])
       expect(readsOnly(tool, says(true), true)).toBe(false);
     expect(readsOnly("getIssue", says(true, true), true)).toBe(false);
     // Its server marks others and not this one.
@@ -453,6 +460,16 @@ describe("what only reads", () => {
     expect(readsOnly("get_pull_request", says(false), false)).toBe(true);
     expect(readsOnly("list_commits")).toBe(true);
     for (const tool of ["chat_message_search", "report", "sync_get", "", "get issue"])
+      expect(readsOnly(tool)).toBe(false);
+    // Attack: a statement or an address in the arguments, behind a name that only sounds like it.
+    for (const tool of [
+      "query",
+      "read_query",
+      "query_database",
+      "fetch",
+      "get_url",
+      "find_unpublish",
+    ])
       expect(readsOnly(tool)).toBe(false);
   });
 
@@ -465,6 +482,8 @@ describe("what only reads", () => {
     expect(ask("mcp__devpit__report")).toBeUndefined();
     // Another server named as a given one is not it.
     expect(ask("mcp__devpit__x__send")).toBeDefined();
+    expect(ask("mcp__db__query")).toBeDefined();
+    expect(ask("mcp__gw__repo_delete__list")).toBeDefined();
     expect(ask("Bash")).toBeUndefined();
     expect(asksConnector("not json", [])).toBeDefined();
   });

@@ -17,7 +17,7 @@ const CHANGES = new Set(
   press propose provision publish purchase purge push put react reassign reboot refund register reject release remove rename
   reopen replace reply reset resolve restart restore resume retry revoke rollback rotate run save scale schedule sell send
   set share sign spawn start stop store submit subscribe swap switch sync tap terminate toggle
-  transfer transition trigger truncate type unarchive unlink unlock unpin unsubscribe update upgrade upload
+  transfer transition trigger truncate type unarchive unlink unlock unpin unpublish unsubscribe update upgrade upload
   upsert wipe withdraw write`.split(/\s+/),
 );
 
@@ -28,6 +28,13 @@ const THINGS = new Set(
   ),
 );
 const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
+
+/** What a name alone says plainly: `query`, `fetch`, `read` and `view` take a text or an address that may do more. */
+const PLAIN = /^(?:count|describe|find|get|list|lookup|search|show)$/;
+/** The open web, where what was read could leave. */
+const WEB = /^(?:url|urls|uri|web|webpage|website|webhook|browser|http|https)$/;
+/** What else a server that says a tool only reads may call it by. */
+const TELLS = /^(?:discover|info|status|whoami)$/;
 
 const wordsOf = (tool: string) =>
   tool
@@ -54,9 +61,9 @@ export type ToolHint = { readOnly: boolean; destructive: boolean };
 
 /**
  * Whether a tool of the CLI's own servers only reads, by its name without the server's and
- * by what its server says of it. Both have to agree; `marks` is whether that server marks
- * any of its tools at all, for one that does and says nothing of this one does not call it a
- * read. In doubt it writes.
+ * by what its server says of it. Both have to agree: its word lets no name through that does
+ * not say so too. One that marks none of its tools (`marks`) has only the names, and then only
+ * the plain ones count. In doubt it writes.
  */
 export function readsOnly(tool: string, says?: ToolHint, marks = false): boolean {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(tool) || says?.destructive) return false;
@@ -64,9 +71,11 @@ export function readsOnly(tool: string, says?: ToolHint, marks = false): boolean
   if (words.some((word) => word === "and" || word === "or" || word === "then")) return false;
   const read = says?.readOnly === true;
   // `chat_message_search` looks too, but only its server's word tells that from a name alone.
-  const looks = read ? words.some((word) => LOOKS.test(word)) : LOOKS.test(words[0] ?? "");
+  const looks = read
+    ? words.some((word) => LOOKS.test(word) || TELLS.test(word))
+    : PLAIN.test(words[0] ?? "") && !words.some((word) => WEB.test(word));
   if (words.some((word) => CHANGES.has(word) && !(looks && THINGS.has(word)))) return false;
-  return read || (looks && !marks);
+  return looks && (read || !marks);
 }
 
 /** Whether a person let this very tool run unasked: the whole name, and one that changes nothing. */
