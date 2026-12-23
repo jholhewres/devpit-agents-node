@@ -89,7 +89,11 @@ function startedWith(init: Record<string, unknown>): Pick<InitEvent, "mcp"> {
     (t): t is string => typeof t === "string" && t.startsWith("mcp__") && t.length <= 256,
   );
   let room = MAX_TOOLS;
-  const mcp = init.mcp_servers.flatMap((each) => {
+  // The ones that work first: what does not fit is what the turn has no use for.
+  const order = [...init.mcp_servers].sort(
+    (a, b) => Number(obj(b)?.status === "connected") - Number(obj(a)?.status === "connected"),
+  );
+  const mcp = order.flatMap((each) => {
     const name = cliServerName.safeParse(obj(each)?.name).data;
     const status = STATUS[str(obj(each)?.status) ?? ""];
     if (!name || !status) return [];

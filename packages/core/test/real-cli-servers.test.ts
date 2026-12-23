@@ -77,15 +77,14 @@ test.if(enabled)(
       `user ${of("user")}, plugin ${of("plugin")}, account ${of("account")}, hidden ${found?.hidden?.length}`,
     );
     expect(servers.length).toBeGreaterThan(0);
-    const { settings, strict, expected } = await ownServers({
+    const { settings, strict } = await ownServers({
       off: servers.map((s) => s.name),
       given: [],
-      unasked: ["devpit"],
       own,
       logger: silentLogger,
       of: {},
     });
-    expect({ strict, expected }).toEqual({ strict: false, expected: [] });
+    expect(strict).toBe(false);
     const file = async (name: string, value: object) => {
       await writePrivateFile(join(root, name), JSON.stringify(value));
       return join(root, name);

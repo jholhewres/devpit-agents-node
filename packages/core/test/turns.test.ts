@@ -138,7 +138,11 @@ beforeEach(async () => {
       },
     },
     cliServers: {
-      known: async () => hiddenServers && { listed: ["my server"], hidden: hiddenServers },
+      known: async () => undefined,
+      last: () => ({
+        servers: [{ name: "my server", transport: "stdio", scope: "user" }],
+        ...(hiddenServers ? { hidden: hiddenServers } : {}),
+      }),
     },
     cloudMemory: {
       marking: (m) => {
@@ -152,6 +156,7 @@ beforeEach(async () => {
       return keptMs;
     },
     networkMs: 20,
+    serversMs: 200,
     longAtRest: 1000,
     get restsMs() {
       return restsMs;
@@ -689,16 +694,6 @@ exec sleep 30`,
     const done = await cloud.waitFor("turn.done");
     expect(done).toMatchObject({ status: "error", error: { code: "cli_extra_mcp" } });
     expect(done.error?.message).toContain("does without");
-  });
-
-  test("abuse case: not knowing what a server switched off hides, a turn loads none of the CLI's own", async () => {
-    await new McpCommands(nodePaths(join(home.home, "node")).mcpCommands).setCliServers(true);
-    hiddenServers = undefined;
-    const mcp = { servers: [], loadCliServers: true, cliServersOff: ["my server"] };
-    cloud.send({ ...start(), mcp });
-    expect((await cloud.waitFor("turn.done")).status).toBe("ok");
-    const argv = (await Bun.file(join(home.home, "claude.argv")).text()).split("\n");
-    expect(argv).toContain("--strict-mcp-config");
   });
 
   test("the command line has --strict-mcp-config and the generated --mcp-config", async () => {

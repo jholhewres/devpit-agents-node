@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { writePrivateFile } from "../files.ts";
 import type { Barred } from "./guard.ts";
+import { readsOnly } from "./mcp-reads.ts";
 
 /** The fields of a tool call's input the node classifies a permission request by. */
 const REQUEST_FIELDS = ["command", "file_path", "notebook_path", "path", "pattern"];
@@ -129,14 +131,84 @@ export async function postHook(
     await keepMissed(env.DEVPIT_MISSED_DIR ?? env.DEVPIT_SESSION_DIR, event, body);
 }
 
-/** The answer that keeps a tool call from running, and tells the session why. */
-export const heldBack = (reason: string) => ({
+const decided = (
+  permissionDecision: "allow" | "ask" | "deny",
+  permissionDecisionReason: string,
+) => ({
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
-    permissionDecision: "deny",
-    permissionDecisionReason: reason,
+    permissionDecision,
+    permissionDecisionReason,
   },
 });
+
+/** The answer that keeps a tool call from running, and tells the session why. */
+export const heldBack = (reason: string) => decided("deny", reason);
+
+/** Longer than the node waits for the cloud, and well inside what the CLI gives its hook. */
+const CONNECTOR_MS = 30_000;
+
+/**
+ * What `devpit-node hook Connector <config>` answers in a turn before a tool of the CLI's own
+ * servers runs: the node's word, reached with what the turn's own MCP config has. Anything
+ * short of a clear yes is a no: a late or broken hook would leave it to the CLI's rules.
+ */
+export async function askConnector(config: string, stdin: string): Promise<object> {
+  try {
+    const { devpit } = (
+      JSON.parse(readFileSync(config, "utf8")) as {
+        mcpServers: { devpit: { url: string; headers: Record<string, string> } };
+      }
+    ).mcpServers;
+    const call = JSON.parse(stdin) as {
+      tool_name?: unknown;
+      tool_input?: unknown;
+      mcp_server?: { name?: unknown };
+    };
+    const server = call.mcp_server?.name;
+    const response = await fetch(new URL("/connector", devpit.url), {
+      method: "POST",
+      headers: { ...devpit.headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        tool: call.tool_name,
+        ...(typeof server === "string" ? { server } : {}),
+        args: call.tool_input ?? {},
+      }),
+      signal: AbortSignal.timeout(CONNECTOR_MS),
+    });
+    const { allow, reason } = (await response.json()) as { allow?: unknown; reason?: unknown };
+    if (response.ok && typeof reason === "string")
+      return decided(allow === true ? "allow" : "deny", reason);
+  } catch {
+    // Said below.
+  }
+  return decided("deny", "devpit Agents could not check this call, so it did not run.");
+}
+
+/**
+ * What `devpit-node hook ConnectorWrite <given>...` answers in a session whose agent asks
+ * before it writes with the CLI's own servers, at any level: it asks unless the tool's name
+ * says plainly that it reads. Nothing for the servers the node gives the session.
+ */
+export function asksConnector(stdin: string, given: string[]): object | undefined {
+  let tool: unknown;
+  try {
+    tool = (JSON.parse(stdin) as { tool_name?: unknown }).tool_name;
+  } catch {
+    // Asked below.
+  }
+  if (typeof tool === "string") {
+    if (!tool.startsWith("mcp__")) return undefined;
+    const own = given
+      .map((name) => `mcp__${name}__`)
+      .filter((prefix) => tool.startsWith(prefix))
+      .map((prefix) => tool.slice(prefix.length));
+    if (own.some((rest) => !rest.startsWith("_") && !rest.includes("__"))) return undefined;
+    // The last part: a server's name may hold `__`, a tool's is not known to.
+    if (readsOnly(tool.slice(tool.lastIndexOf("__") + 2))) return undefined;
+  }
+  return decided("ask", "devpit Agents: this agent asks before it writes with a connector.");
+}
 
 /** Tells the node's log what the session's guard held back. The call waits for it a moment at most. */
 export async function postBarred(

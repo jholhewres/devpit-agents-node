@@ -49,6 +49,26 @@ export function refusedRead(name: string): "name" | "changes" | undefined {
     : undefined;
 }
 
+/** What a server says of one of its tools. What it does not say reads as `false`. */
+export type ToolHint = { readOnly: boolean; destructive: boolean };
+
+/**
+ * Whether a tool of the CLI's own servers only reads, by its name without the server's and
+ * by what its server says of it. Both have to agree; `marks` is whether that server marks
+ * any of its tools at all, for one that does and says nothing of this one does not call it a
+ * read. In doubt it writes.
+ */
+export function readsOnly(tool: string, says?: ToolHint, marks = false): boolean {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(tool) || says?.destructive) return false;
+  const words = wordsOf(tool).filter(Boolean);
+  if (words.some((word) => word === "and" || word === "or" || word === "then")) return false;
+  const read = says?.readOnly === true;
+  // `chat_message_search` looks too, but only its server's word tells that from a name alone.
+  const looks = read ? words.some((word) => LOOKS.test(word)) : LOOKS.test(words[0] ?? "");
+  if (words.some((word) => CHANGES.has(word) && !(looks && THINGS.has(word)))) return false;
+  return read || (looks && !marks);
+}
+
 /** Whether a person let this very tool run unasked: the whole name, and one that changes nothing. */
 export const mayReadUnasked = (tool: string, allowed: readonly string[] = []): boolean =>
   allowed.includes(tool) && refusedRead(tool) === undefined;

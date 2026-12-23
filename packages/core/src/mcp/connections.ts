@@ -569,7 +569,7 @@ export class ConnectionRelay {
           record("refused", { why: "no approval" });
           return said(permit.message);
         }
-        connection = permit.grant.connection;
+        if (permit.grant.kind === "connection") connection = permit.grant.connection;
         // It may have been stopped while it waited.
         if (this.lines.get(token)?.get(name) !== line) {
           record("refused", { why: "stopped while it waited" });

@@ -67,3 +67,11 @@ each connections server itself, next to the devpit Agents MCP and reached the
 same way, and forwards. That keeps the cloud's token out of the files and
 command lines a process can read, and lets the node hold writes to a signed
 approval (ADR-0003) in turns and sessions alike, with no hook to go around.
+
+## Amendment (2026-12-23): the CLI's own servers in the operator's turns
+With the node's consent (`devpit-node mcp cli-servers allow`), a turn that the
+operator's request is behind may read with the servers of its own CLI profile
+unasked, and writes as the agent's level and its choice for connectors say: by
+itself at `full` with free writes, with the operator's click on that very call
+otherwise. The cloud says which turns those are, and the node checks each call
+(`docs/decisions.md`). A turn that began anywhere else keeps the rules above.

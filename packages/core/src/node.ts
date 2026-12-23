@@ -1,7 +1,10 @@
 import {
+  CLI_CONNECTORS,
+  CLI_SERVERS_BEFORE,
   type CloudToNode,
   type ErrorInfo,
   type Limits,
+  MAX_CLI_SERVERS,
   MAX_HELD_TURNS,
   type McpState,
   type NodeSettings,
@@ -44,8 +47,8 @@ export type NodeOptions = {
   backoff?: { baseMs: number; maxMs: number };
 };
 
-/** As many as the wire takes. */
-const MAX_CLI_SERVERS = 64;
+/** The MCP servers the operator's CLI has, as the web is told. */
+type CliServersReport = Pick<McpState, "cli" | "allowed" | "servers" | "problem">;
 
 /** The running node: one connection, its settings, its allow-list and the features. */
 export class DevpitNode {
@@ -69,7 +72,7 @@ export class DevpitNode {
   private written: { sessions: number; turns: number; states: string } | undefined;
   private states: (() => NodeRuntime["sessionsByState"]) | undefined;
   private disconnectListeners: (() => void)[] = [];
-  private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
+  private cliServers: CliServersReport | undefined;
   private refusedListeners: ((reason: RefusedReason) => void)[] = [];
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
   private features = new Map<string, () => boolean>();
@@ -338,15 +341,25 @@ export class DevpitNode {
   }
 
   /** Tells the web which MCP servers the operator's own CLI has; a change only. */
-  noteCliServers(report: Pick<McpState, "cli" | "allowed" | "servers">): void {
-    const next = { ...report, servers: report.servers.slice(0, MAX_CLI_SERVERS) };
-    if (Bun.deepEquals(next, this.cliServers)) return;
-    this.cliServers = next;
+  noteCliServers(report: CliServersReport): void {
+    if (Bun.deepEquals(report, this.cliServers)) return;
+    this.cliServers = report;
     if (this.connection.online) this.sendCliServers();
   }
 
   private sendCliServers(): void {
-    if (this.cliServers) this.send({ v: PROTOCOL_MAJOR, type: "mcp.state", ...this.cliServers });
+    if (!this.cliServers) return;
+    const { problem, servers, ...rest } = this.cliServers;
+    const whole = this.cloudCan(CLI_CONNECTORS);
+    // A cloud from before takes no more, and would read an empty list as none.
+    if (!whole && problem && !servers.length) return;
+    this.send({
+      v: PROTOCOL_MAJOR,
+      type: "mcp.state",
+      ...rest,
+      servers: servers.slice(0, whole ? MAX_CLI_SERVERS : CLI_SERVERS_BEFORE),
+      ...(whole && problem ? { problem } : {}),
+    });
   }
 
   /** So the web shows a terminal read-only before anything typed is refused. */

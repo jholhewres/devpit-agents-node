@@ -72,6 +72,7 @@ import {
 } from "@devpit/node-core";
 import {
   AGENTS_PLACEMENT,
+  CLI_CONNECTORS,
   MEMORY_CLOUD,
   MEMORY_SUMMARIZE,
   NANOBOTS_CLI_READS,
@@ -298,9 +299,14 @@ function reportCliServers(
   clock: Clock,
 ): () => void {
   const look = async () => {
-    const servers = (await own.look())?.servers;
-    if (servers)
-      node.noteCliServers({ cli: "claude", allowed: await commands.cliServersAllowed(), servers });
+    const found = await own.look();
+    if (found)
+      node.noteCliServers({
+        cli: "claude",
+        allowed: await commands.cliServersAllowed(),
+        servers: found.servers,
+        ...(found.failed ? { problem: "list_failed" } : {}),
+      });
   };
   const again = () => void look().catch(() => {});
   const commandsFile = basename(ctx.paths.mcpCommands);
@@ -518,6 +524,11 @@ export async function features(
     secrets,
     commands,
     cliServers,
+    connectors: {
+      hookCommand: pinnedCommand("hook"),
+      permissions: new PermissionPolicy(ctx.paths.permissions),
+      permit: (call) => approvals.permit(call),
+    },
     mcpReads: new McpReads(ctx.paths.mcpReads),
     profiles,
     agentsDir: ctx.paths.agents,
@@ -645,6 +656,7 @@ export async function features(
   const update: { waiting?: string } = {};
   const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
   node.announce("cli_servers");
+  node.announce(CLI_CONNECTORS);
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
