@@ -834,6 +834,11 @@ export const sessionState = message("session.state", {
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
   interrupted: sessionInterrupted.optional(),
   /**
+   * Since 1.2, with `idle`: how many tasks and timers of its own the CLI still runs, one of
+   * which starts its next turn. Absent when there is none.
+   */
+  background: z.number().int().positive().optional(),
+  /**
    * Since 1.2: when the conversation was last compacted, by the CLI itself, the
    * operator or the node. What it was told before may be gone from it.
    */

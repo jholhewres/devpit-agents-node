@@ -903,6 +903,7 @@ export class Sessions {
         : {}),
       ...(s.login ? { cliProfile: s.login.profile } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
+      ...(s.state === "idle" && s.background ? { background: s.background } : {}),
       ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
       ...(s.ask

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A session that ended its turn while work of its own still runs in the background says so to
+  devpit Agents, which no longer takes it for a session with nothing left to do.
+
 ## 0.3.30
 
 - A NanoBot with a mission can read with exact tools of the MCP servers you added to your

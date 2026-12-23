@@ -585,6 +585,9 @@ describe.if(hasTmux)("a session in use is never closed for being idle or done", 
       5000,
     );
     await until(() => lastState() === "idle", 5000);
+    // The cloud is told so, and does not take it for one with nothing left to do.
+    expect(states().at(-1)?.background).toBe(1);
+    expect(states().findLast((m) => m.state === "busy")?.background).toBeUndefined();
     await staysOpen("idle");
   }, 30_000);
 
