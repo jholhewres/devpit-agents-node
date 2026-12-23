@@ -14,6 +14,8 @@ import {
   type SessionAnswer,
   type SessionAsk,
   type SessionEnded,
+  type SessionForm,
+  type SessionFormAnswer,
   type SessionSend,
   type SessionStart,
   type SessionState,
@@ -108,6 +110,7 @@ import {
   worksBehind,
 } from "./close.ts";
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
+import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, GUARDED, guard, READ_FOLDERS, type Seal, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
@@ -477,6 +480,14 @@ type Live = {
     /** It did not close at an answer before: that key may still be on its way to it. */
     unclosed?: boolean;
   };
+  /** Forms the CLI reported and nobody answered yet, the newest last. */
+  forms?: FormRequest[] | undefined;
+  /** The one of them on its screen; answered from the web by its id. */
+  form?: { id: string; request: FormRequest } | undefined;
+  /** Reads in a row that did not find it. */
+  formMissed?: number;
+  /** The node is pressing its keys. */
+  filling?: boolean;
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
   /** When the open dialog was last seen on screen. */
@@ -744,6 +755,16 @@ export class Sessions {
         );
       });
     });
+    node.on("session.form", (m) => {
+      this.answerForm(m).catch((error: Error) => {
+        this.log.error("form answer failed", { error: error.message });
+        node.sendError(
+          { code: "form_closed", message: "The node could not answer that form." },
+          m.id,
+          m.sessionId,
+        );
+      });
+    });
     node.count("sessions", () => this.supervisor.count("session"));
     node.countStates(() => this.byState());
     mcp.onHook((identity, event, body) => this.hook(identity, event, body));
@@ -919,7 +940,29 @@ export class Sessions {
             },
           }
         : {}),
+      ...(s.form ? { form: this.tellForm(s, s.form) } : {}),
     });
+  }
+
+  /** A form as the cloud is told it. What hides a secret is read in full at the terminal alone. */
+  private tellForm(s: Live, { id, request }: NonNullable<Live["form"]>): SessionForm {
+    const told = (value: string) => tellQuestion(value, this.maskOf(s));
+    const { server, message, field, options } = request;
+    const description = field?.description && told(field.description).slice(0, 4000);
+    return {
+      id,
+      server,
+      message: told(message).slice(0, 8000),
+      ...(field
+        ? {
+            field: {
+              title: told(field.title).slice(0, 200),
+              ...(description ? { description } : {}),
+            },
+          }
+        : {}),
+      options,
+    };
   }
 
   /** Where and with what a session may start now, or why it may not. */
@@ -1818,6 +1861,13 @@ export class Sessions {
             hooks: [{ type: "command", command: `${hook} PermissionRequest`, timeout: 10 }],
           },
         ],
+        // Only told: the hook answers nothing, and the form shows in the terminal.
+        Elicitation: [
+          {
+            matcher: "*",
+            hooks: [{ type: "command", command: `${hook} Elicitation`, timeout: 10 }],
+          },
+        ],
       });
       // Below `auto` the operator's own allow rules, or the folder's, would run unasked
       // what the level asks about: the guard holds the level, ahead of every rule.
@@ -2677,6 +2727,7 @@ export class Sessions {
         s.takenBack = undefined;
         s.background = 0;
         s.ask = undefined;
+        s.form = s.forms = undefined;
         s.foldersAsked = undefined;
         s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy", "prompt_submitted");
@@ -2709,6 +2760,12 @@ export class Sessions {
         }
         return;
       }
+      case "Elicitation": {
+        const form = formOf(body);
+        if (form) s.forms = [...(s.forms ?? []), form].slice(-8);
+        this.attend(s, 10_000);
+        return;
+      }
       case "Notification": {
         const text =
           typeof body.message === "string" ? body.message : "The session is waiting for input.";
@@ -2717,7 +2774,10 @@ export class Sessions {
         const known = s.state === "waiting" ? s.question : undefined;
         await this.readAsk(s, true);
         // The prompt on screen, or what is already told, says more than that one waits.
-        const told = s.ask?.parsed.question ?? (NOTICE.test(text) ? known : undefined);
+        const told =
+          s.ask?.parsed.question ??
+          s.form?.request.message ??
+          (NOTICE.test(text) ? known : undefined);
         this.state(s, "waiting", "cli_notice", told ?? text);
         return;
       }
@@ -2776,6 +2836,7 @@ export class Sessions {
   private async turnOver(s: Live, background: number, why: string): Promise<void> {
     s.background = background;
     s.ask = undefined;
+    s.form = s.forms = undefined;
     s.requests.clear();
     const prompted = s.promptedAt;
     const still = await this.settleLeft(s);
@@ -2911,6 +2972,7 @@ export class Sessions {
       this.attend(s, WAITING_MS);
       return;
     }
+    if (!s.ask) this.readForm(s, screen, quiet);
     const recent =
       parsed !== undefined &&
       s.answered !== undefined &&
@@ -2961,6 +3023,49 @@ export class Sessions {
     if (!back) this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
     if (!quiet) this.state(s, "waiting", "prompt_read", parsed.question);
+  }
+
+  /**
+   * Reads the form on a session's screen into `form`: only one the CLI reported, and none
+   * when two that wait look the same there. One gone clears it.
+   */
+  private readForm(s: Live, screen: string[], quiet: boolean): void {
+    if (s.filling || (s.form && outOfView(screen))) return;
+    const shown = parseForm(screen);
+    if (shown && s.form && showsForm(shown, s.form.request)) {
+      s.formMissed = 0;
+      this.attend(s, WAITING_MS);
+      return;
+    }
+    const fits = shown ? (s.forms ?? []).filter((form) => showsForm(shown, form)) : [];
+    if (!shown && s.form) {
+      s.formMissed = (s.formMissed ?? 0) + 1;
+      if (s.formMissed < 2) {
+        this.attend(s, 5000);
+        return;
+      }
+    }
+    const [request] = fits;
+    const before = s.form;
+    if (before) this.formOver(s, before.request);
+    s.formMissed = 0;
+    s.form =
+      request && request !== before?.request
+        ? {
+            id: `form-${randomBytes(9).toString("base64url")}`,
+            request: fits.length > 1 ? { ...request, options: [] } : request,
+          }
+        : undefined;
+    if (s.form) this.attend(s, WAITING_MS);
+    if (quiet) return;
+    if (s.form) this.state(s, "waiting", "form_read", s.form.request.message);
+    // Answered at the terminal: the CLI has moved on.
+    else if (before) this.state(s, s.state === "waiting" ? "busy" : s.state, "form_gone");
+  }
+
+  private formOver(s: Live, request: FormRequest): void {
+    s.form = undefined;
+    s.forms = s.forms?.filter((form) => form !== request);
   }
 
   /**
@@ -3159,6 +3264,86 @@ export class Sessions {
     // The next one may be read already, or the turn over.
     if (!s.ask && s.state === "waiting") this.state(s, "busy", "prompt_answered");
     if (option.grants) this.follow(s, CLI_MODE[option.grants], "answer");
+  }
+
+  /** Answers the form a session waits on, as the operator alone may. */
+  async answerForm(m: SessionFormAnswer): Promise<void> {
+    const who = { sessionId: m.sessionId, formId: m.formId, choice: m.choice, by: m.by.kind };
+    const refuse = (code: string, message: string) => {
+      this.log.info("form answer refused", { ...who, code });
+      this.options.node.sendError({ code, message }, m.id, m.sessionId);
+    };
+    if (m.by.kind !== "operator")
+      return refuse("not_operator", "Only the operator answers a form in a session.");
+    const s = this.live.get(m.sessionId);
+    const form = s?.form;
+    if (!s || s.ending || s.filling || form?.id !== m.formId)
+      return refuse("form_closed", "That form is no longer open.");
+    if (!form.request.options.includes(m.choice))
+      return refuse("choice_not_offered", "That form is answered in the session's terminal.");
+    s.filling = true;
+    const filled = this.fill(s, form.request, m.choice);
+    s.typing = filled.then(
+      () => undefined,
+      () => undefined,
+    );
+    const end = await filled.catch((error: Error) => {
+      this.log.warn("could not answer a form", { ...who, error: error.message });
+      return "unsure" as const;
+    });
+    s.filling = false;
+    if (s.form !== form || s.ending) return;
+    if (end === "taken") {
+      this.formOver(s, form.request);
+      this.log.info("form answered", who);
+      if (!s.ask && s.state === "waiting") this.state(s, "busy", "form_answered");
+      this.attend(s, 10_000);
+      return;
+    }
+    // A key may still be on its way to it: from here on only the terminal answers it.
+    if (end === "unsure") form.request.options = [];
+    // As it stands now, under a new id: this answer never counts twice.
+    form.id = `form-${randomBytes(9).toString("base64url")}`;
+    this.state(s, "waiting", "form_read", form.request.message);
+    await this.readAsk(s).catch(() => {});
+    refuse(
+      end === "unsure" ? "form_unsure" : "form_unread",
+      end === "unsure"
+        ? "The node cannot say whether the form took this answer. If it is still open, answer it in the session's terminal."
+        : "The form did not show what the node expected, so it was not answered.",
+    );
+  }
+
+  /**
+   * Presses a form's keys one at a time, each only once the screen shows what the one before
+   * did: Enter goes out with the right button selected on that same form, or not at all.
+   */
+  private async fill(
+    s: Live,
+    form: FormRequest,
+    choice: SessionFormAnswer["choice"],
+  ): Promise<"taken" | "left" | "unsure"> {
+    await s.typing.catch(() => {});
+    const until = Date.now() + ANSWER_MS;
+    const read = async () => parseForm(await this.options.tmux.screen(s.name));
+    let shown = await read();
+    while (Date.now() < until) {
+      const key = shown && showsForm(shown, form) ? formKey(shown, form, choice) : undefined;
+      if (!shown || !key) return "left";
+      const before = JSON.stringify(shown);
+      await this.press(s, key);
+      const wait = Date.now() + CLOSE_MS;
+      // One read may fall in the middle of a drawing: Enter counts once two of them say so.
+      let changed = 0;
+      while (changed < (key === "Enter" ? 2 : 1) && Date.now() < wait) {
+        await Bun.sleep(60);
+        shown = await read();
+        changed = JSON.stringify(shown) === before ? 0 : changed + 1;
+      }
+      if (!changed) return "unsure";
+      if (key === "Enter") return "taken";
+    }
+    return "left";
   }
 
   /**
@@ -3496,6 +3681,7 @@ export class Sessions {
     if (s.state !== "idle" || !s.ready || !s.briefed)
       return s.state === "idle" ? "starting" : s.state;
     if (s.ask) return "permission prompt";
+    if (s.form) return "a form is open";
     if (s.background) return "background work";
     s.typedAt = Math.max(s.typedAt ?? 0, await this.options.tmux.lastInput(s.name));
     if (Date.now() - s.typedAt < quietMs) return "the operator typed";

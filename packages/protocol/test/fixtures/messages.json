@@ -216,6 +216,19 @@
         "name": "Ana"
       }
     },
+    "session.form": {
+      "v": 1,
+      "type": "session.form",
+      "id": "sf1",
+      "sessionId": "sess1",
+      "formId": "form1",
+      "choice": "accept",
+      "by": {
+        "kind": "operator",
+        "id": "u1",
+        "name": "Ana"
+      }
+    },
     "approval.grant": {
       "v": 1,
       "type": "approval.grant",

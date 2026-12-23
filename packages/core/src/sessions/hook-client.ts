@@ -50,6 +50,32 @@ function requestOf(data: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** Past this, a form's text is told in part: it is then answered at the terminal. */
+const FORM_TEXT_MAX = 7500;
+
+/** The form an MCP server asks for: its text, and its field when that is one yes or no. */
+function formOf(data: Record<string, unknown>): Record<string, unknown> {
+  if (typeof data.mcp_server_name !== "string" || typeof data.message !== "string") return {};
+  const schema = data.requested_schema as { properties?: unknown } | undefined;
+  const fields = Object.entries(
+    schema?.properties && typeof schema.properties === "object" ? schema.properties : {},
+  );
+  const [name, field] = (fields[0] ?? []) as [string?, Record<string, unknown>?];
+  const title = typeof field?.title === "string" ? field.title : name;
+  const description = typeof field?.description === "string" ? field.description : "";
+  const yesOrNo = fields.length === 1 && field?.type === "boolean" && title;
+  return {
+    server: data.mcp_server_name.slice(0, 200),
+    message: data.message.slice(0, FORM_TEXT_MAX),
+    // A page to open, or a schema that says nothing, is no form without fields.
+    fields: data.mode === "form" && schema?.properties ? fields.length : -1,
+    ...(yesOrNo && title.length <= 200
+      ? { field: { title, description: description.slice(0, 3500) } }
+      : {}),
+    ...(data.message.length > FORM_TEXT_MAX || description.length > 3500 ? { cut: true } : {}),
+  };
+}
+
 /**
  * What `devpit-node hook <event>` does inside a session: forwards the hook's
  * input (only the fields the node uses) to the node with the session token.
@@ -81,6 +107,7 @@ export async function postHook(
       body.failed = failureOf(data);
     }
     if (event === "PermissionRequest") Object.assign(body, requestOf(data));
+    if (event === "Elicitation") body = formOf(data);
     // Idle at its prompt, it may still wait on work of its own that will wake it.
     if (event === "Stop") {
       const pending = [data.background_tasks, data.session_crons]
@@ -97,7 +124,7 @@ export async function postHook(
     return typeof notice === "string" ? notice : undefined;
   }
   // A missed request is stale by the time a node reads it: its prompt reads as `other`.
-  if (event !== "PermissionRequest")
+  if (event !== "PermissionRequest" && event !== "Elicitation")
     await keepMissed(env.DEVPIT_MISSED_DIR ?? env.DEVPIT_SESSION_DIR, event, body);
 }
 

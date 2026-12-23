@@ -406,6 +406,23 @@ describe("boundaries", () => {
     expect(typed.ok && "text" in typed.message).toBe(false);
   });
 
+  test("session.state may carry a form and session.form answers it (since 1.2); abuse shapes are refused", () => {
+    const state = messages.nodeToCloud["session.state"];
+    const answer = messages.cloudToNode["session.form"];
+    const form = { id: "f1", server: "devflow", message: "Switch it on?", options: ["accept"] };
+    const read = (over: object) =>
+      decodeNodeToCloud(JSON.stringify({ ...state, form: { ...form, ...over } }));
+    expect(read({})).toMatchObject({ ok: true });
+    expect(read({ options: [], field: { title: "Targets" } })).toMatchObject({ ok: true });
+    for (const bad of [{ options: ["yes"] }, { id: "../x" }, { message: "x".repeat(8001) }])
+      expect(read(bad)).toMatchObject({ ok: false });
+    for (const bad of [{ choice: "yes" }, { formId: undefined }, { by: undefined }])
+      expect(decodeCloudToNode(JSON.stringify({ ...answer, ...bad }))).toMatchObject({ ok: false });
+    // Extra keys are dropped: an answer never carries text to type.
+    const typed = decodeCloudToNode(JSON.stringify({ ...answer, text: "y" }));
+    expect(typed.ok && "text" in typed.message).toBe(false);
+  });
+
   test("an agent may answer for the operator on a basis, and the node reports what a prompt allows (since 1.2)", () => {
     const answer = messages.cloudToNode["session.answer"];
     const state = messages.nodeToCloud["session.state"];

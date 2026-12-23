@@ -32,6 +32,9 @@ import { join } from "node:path";
  * its first prompt; FAKE_RECORD=1 writes each prompt in its transcript.
  * `please-question` ends its turn with the text of $FAKE_QUESTION on screen, a menu whose Enter
  * chooses ($FAKE_CLAUDE_LOG.chose); so does a paste with `please-over`, before it is in the input.
+ * `please-form` shows each form of $FAKE_FORMS (a JSON list of `message`, `fields` and
+ * `tell`, false for no hook) as Claude Code draws an MCP server's; what was answered goes to
+ * $FAKE_CLAUDE_LOG.forms. FAKE_DEAF_ENTER=1 has them ignore Enter.
  * FAKE_NO_HOOKS=1 runs no hook, whatever it is given.
  * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
@@ -239,6 +242,42 @@ async function permission() {
   console.log("CHOSE<<" + chose + ">>");
   return options[chose - 1];
 }
+/** An MCP server's form: its fields, then Accept and Decline side by side. */
+async function form({ message, fields = {}, tell = true, drawn = message }) {
+  if (tell) await hook("Elicitation", { mcp_server_name: "devflow", mode: "form", message, requested_schema: { type: "object", properties: fields } });
+  const [name, field] = Object.entries(fields)[0] ?? [];
+  let at = field ? "field" : "decline";
+  let value = field?.default;
+  const mark = (on) => (on ? "\\u276f " : "  ");
+  const render = () => process.stdout.write("\\x1b[2J\\x1b[H" + [
+    "\\u2500".repeat(40), "  MCP server \\u201cdevflow\\u201d requests your input", "", ...drawn.split("\\n").map((l) => "  " + l), "",
+    ...(field ? ["  " + mark(at === "field") + (field.title ?? name) + ":  " + (typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "not set"), "      " + (field.description ?? "")] : []),
+    "", "  " + mark(at === "accept") + "Accept  " + mark(at === "decline") + "Decline", "",
+    "  \\u2191/\\u2193 to navigate" + (at === "field" ? " \\u00b7 backspace to unset \\u00b7 space to toggle" : "") + " \\u00b7 esc to cancel",
+  ].join("\\r\\n"));
+  dialog = true;
+  process.stdin.setRawMode(true);
+  render();
+  const answer = await new Promise((resolve) => {
+    const on = (data) => {
+      const key = String(data);
+      if (key.endsWith("B")) at = "accept";
+      else if (key.endsWith("A") && field) at = "field";
+      else if (key.endsWith("C") || key.endsWith("D")) at = at === "accept" ? "decline" : "accept";
+      else if (key === " " && at === "field") value = !value;
+      else if (key === "\\r" && at !== "field" && process.env.FAKE_DEAF_ENTER !== "1") {
+        process.stdin.off("data", on);
+        return resolve({ action: at, ...(at === "accept" && field ? { value } : {}) });
+      }
+      render();
+    };
+    process.stdin.on("data", on);
+  });
+  require("node:fs").appendFileSync(process.env.FAKE_CLAUDE_LOG + ".forms", JSON.stringify(answer) + "\\n");
+  process.stdin.setRawMode(false);
+  dialog = false;
+  process.stdout.write("\\x1b[2J\\x1b[H");
+}
 /** Any other menu: what it says is $FAKE_QUESTION, Enter chooses and Esc leaves it. */
 async function question() {
   dialog = true;
@@ -313,6 +352,11 @@ async function handle(text) {
     while (!dialog) await Bun.sleep(20);
     await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] });
     await asked;
+    await hook("Stop");
+    return;
+  }
+  if (text.includes("please-form")) {
+    for (const one of JSON.parse(process.env.FAKE_FORMS)) await form(one);
     await hook("Stop");
     return;
   }

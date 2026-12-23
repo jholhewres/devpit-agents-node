@@ -11,6 +11,9 @@
 - Where you have devflow installed, the Assistant and your technical agents can read what it
   says of a project, with its own commands, before they tell you what to do with it.
 - The log says how many bytes typed from the web were refused, never which.
+- When a tool in a session asks you to confirm something, such as devflow before it is
+  switched on, you can answer from the web. Only you can: no agent answers for you.
+- A message sent to a session waits while such a form is open, instead of answering it.
 
 ## 0.3.30
 
