@@ -14,6 +14,14 @@
 - When a tool in a session asks you to confirm something, such as devflow before it is
   switched on, you can answer from the web. Only you can: no agent answers for you.
 - A message sent to a session waits while such a form is open, instead of answering it.
+- A session that ended its turn while work of its own still runs in the background says so to
+  devpit Agents, which no longer takes it for a session with nothing left to do.
+- The Assistant can read in your other MCP servers, such as a task board, with the lookups you let
+  run unasked. One it was refused shows on this computer's page, for you to allow.
+- What you or its agent writes to a session at work reaches it before its next tool call, which
+  does not run, and no longer waits for the turn to end.
+- A session's `brief` tool also gives what you or its agent wrote to it later, with the date,
+  so a session that lost its thread goes by the latest word and not by the first one.
 
 ## 0.3.30
 

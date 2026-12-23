@@ -367,6 +367,14 @@ describe("boundaries", () => {
     }
   });
 
+  test("session.state may say how much the CLI still runs in the background (since 1.2)", () => {
+    const state = { ...messages.nodeToCloud["session.state"], state: "idle" };
+    const read = (background: unknown) =>
+      decodeNodeToCloud(JSON.stringify({ ...state, background }));
+    expect(read(2)).toMatchObject({ ok: true, message: { background: 2 } });
+    for (const wrong of [0, -1, 1.5, "1"]) expect(read(wrong)).toMatchObject({ ok: false });
+  });
+
   test("session.state may say when the conversation was last compacted (since 1.2)", () => {
     const state = messages.nodeToCloud["session.state"];
     const read = (compacted: unknown) => decodeNodeToCloud(JSON.stringify({ ...state, compacted }));

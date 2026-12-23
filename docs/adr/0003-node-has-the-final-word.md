@@ -304,6 +304,9 @@ changes it. A tool whose name says that it changes something is never taken, nor
 server that the folder, its plugins or its agents, or the cloud, may have brought. The risk: the node goes by the name and the
 operator's word, and what is asked of such a server leaves the computer.
 
+The Assistant's turns run the same listed tools, and no other of those servers: a turn has nobody
+to ask. One it was refused is offered on the computer's page as those of a session are.
+
 **Calls made at once.** Claude Code reports them all before the first prompt, so "only the
 newest report counts" left their prompts with no call to show. A prompt is now told with
 the one waiting report it shows whole, when it could be no other's; the operator alone

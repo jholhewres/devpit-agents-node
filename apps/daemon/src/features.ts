@@ -518,6 +518,7 @@ export async function features(
     secrets,
     commands,
     cliServers,
+    mcpReads: new McpReads(ctx.paths.mcpReads),
     profiles,
     agentsDir: ctx.paths.agents,
     conversationsDir: ctx.paths.conversations,

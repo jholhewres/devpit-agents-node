@@ -658,6 +658,11 @@ export const sessionSend = message("session.send", {
   from: sender.optional(),
   /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
   keepOpen: z.boolean().optional(),
+  /**
+   * Since 1.2, to a node that announces `session.send.now`: a session at work is
+   * told it before its next tool call, which does not run.
+   */
+  now: z.boolean().optional(),
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */
@@ -864,6 +869,11 @@ export const sessionState = message("session.state", {
   cliProfile: cliProfileName.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
   interrupted: sessionInterrupted.optional(),
+  /**
+   * Since 1.2, with `idle`: how many tasks and timers of its own the CLI still runs, one of
+   * which starts its next turn. Absent when there is none.
+   */
+  background: z.number().int().positive().optional(),
   /**
    * Since 1.2: when the conversation was last compacted, by the CLI itself, the
    * operator or the node. What it was told before may be gone from it.

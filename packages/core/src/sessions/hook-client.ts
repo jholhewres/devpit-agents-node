@@ -106,6 +106,7 @@ export async function postHook(
       if (data.agent_id !== undefined) return;
       body.failed = failureOf(data);
     }
+    if (event === "NextCall" && data.agent_id !== undefined) body.subagent = true;
     if (event === "PermissionRequest") Object.assign(body, requestOf(data));
     if (event === "Elicitation") body = formOf(data);
     // Idle at its prompt, it may still wait on work of its own that will wake it.
@@ -124,9 +125,18 @@ export async function postHook(
     return typeof notice === "string" ? notice : undefined;
   }
   // A missed request is stale by the time a node reads it: its prompt reads as `other`.
-  if (event !== "PermissionRequest" && event !== "Elicitation")
+  if (event !== "PermissionRequest" && event !== "NextCall" && event !== "Elicitation")
     await keepMissed(env.DEVPIT_MISSED_DIR ?? env.DEVPIT_SESSION_DIR, event, body);
 }
+
+/** The answer that keeps a tool call from running, and tells the session why. */
+export const heldBack = (reason: string) => ({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason: reason,
+  },
+});
 
 /** Tells the node's log what the session's guard held back. The call waits for it a moment at most. */
 export async function postBarred(
