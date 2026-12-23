@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A NanoBot's mission can name a tool that has `__` in its own name, as the tools of an MCP
+  gateway do. It was refused as invalid. Which tools a mission may use did not change.
+
 ## 0.3.31
 
 - A session's terminal on the web opens at the size it is shown at, follows a change of

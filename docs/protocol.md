@@ -300,6 +300,10 @@ settings, an empty folder. It does not take its agent's turn.
   address alone, the CLI holds its login, and no other server or setting of the
   operator's comes with it. Only tools named as reads (`namedAsRead`) are taken;
   any other is `mission_invalid`, and the CLI refuses what the mission does not name.
+- **A tool's name in a mission** is `mcp__SERVER__TOOL`. The server's name goes up to the
+  first `__`; the tool's own may have more, as one behind a gateway does
+  (`mcp__gate__mail__read`), and the last part is what says that it reads. A node before
+  0.3.32 cannot read an order with such a name, and does not answer it.
 - `no_agent_runs`: this node does not run them; it then does not announce
   `nanobots.agent`.
 

@@ -531,6 +531,41 @@ describe("a NanoBot mission", () => {
     ]);
   });
 
+  test("a tool with `__` in its own name is of the server before it, and only if that has it", async () => {
+    const list = "mcp__gateway__taskboards__board_list";
+    const board = agent({
+      mission: { ...mission, tools: [list] },
+      mcp: {
+        servers: [
+          { ...notesServer(), name: "gateway" },
+          { ...notesServer(), name: "taskboards" },
+        ],
+        loadCliServers: false,
+      },
+    });
+    await steps([
+      { start: { tools: [list, "mcp__gateway__taskboards__board_move"] } },
+      { call: "taskboards__board_list", server: "gateway" },
+      { answer: RESULT },
+    ]);
+    expect(await run({ agent: board })).toMatchObject({ status: "ok", outcome: RESULT });
+    expect(noted).toEqual(["taskboards__board_list"]);
+    const argv = (await read("argv")).split("\n");
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe(`mcp__devpit,${list}`);
+    expect(Object.keys(JSON.parse(await read("mcp.json")).mcpServers)).toEqual([
+      "devpit",
+      "gateway",
+    ]);
+    // Well formed, but the server does not offer it.
+    await steps([
+      { start: { tools: ["mcp__gateway__taskboards__board_get"] } },
+      { answer: RESULT },
+    ]);
+    expect(await run({ runId: "unseen", agent: board })).toMatchObject({
+      error: { code: "no_tools" },
+    });
+  });
+
   test("an empty tool selection inherits no profile privileges", async () => {
     await steps([{ answer: RESULT }]);
     expect(await run({ agent: { ...withNotes(), mission } })).toMatchObject({ status: "ok" });
@@ -590,6 +625,18 @@ describe("a NanoBot mission", () => {
       expect(tracker).toEqual({ type: "http", url: `http://127.0.0.1:${notes.port}/mcp` });
     });
 
+    test("behind a gateway too, it reads with what is named as a read", async () => {
+      await commands.setCliServers(true);
+      const list = "mcp__tracker__issues__list_recent";
+      await steps([
+        { start: { tools: [list] } },
+        { call: "issues__list_recent", server: "tracker" },
+        { answer: RESULT },
+      ]);
+      expect(await run({ agent: tracked([list]) })).toMatchObject({ status: "ok" });
+      expect(noted).toEqual(["issues__list_recent"]);
+    });
+
     test("abuse case: no write, no server switched off or unknown, and only with the computer's leave", async () => {
       expect(await run({ agent: tracked() })).toMatchObject({ error: { code: "mcp_not_allowed" } });
       await commands.setCliServers(true);
@@ -598,6 +645,10 @@ describe("a NanoBot mission", () => {
         [tracked(["mcp__tracker__executeRead"]), "mission_invalid"],
         [tracked(["mcp__tracker__getOrCreateIssue"]), "mission_invalid"],
         [tracked(["mcp__tracker__fetchUrl"]), "mission_invalid"],
+        [tracked(["mcp__tracker__issues__create"]), "mission_invalid"],
+        [tracked(["mcp__tracker__search__index_rebuild"]), "mission_invalid"],
+        [tracked(["mcp__tracker__delete__get_issue"]), "mission_invalid"],
+        [tracked(["mcp__gone__issues__list_recent"]), "no_tools"],
         [tracked([get], { cliServersOff: ["tracker"] }), "no_tools"],
         [tracked([get], { loadCliServers: false }), "no_tools"],
         [tracked(["mcp__gone__getIssue"]), "no_tools"],

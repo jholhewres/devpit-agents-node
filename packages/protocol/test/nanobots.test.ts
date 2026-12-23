@@ -4,10 +4,12 @@ import {
   decodeNodeToCloud,
   isToolName,
   mayCall,
+  missionTool,
   NANOBOT_ITEMS_BYTES,
   NANOBOT_LIMITS,
   NANOBOT_PARTIAL_CHARS,
   NANOBOT_TOOLS,
+  namedAsRead,
   TOOLS,
   toolsFor,
 } from "@devpit/protocol";
@@ -181,6 +183,65 @@ describe("NanoBots (since 1.2)", () => {
       });
     expect(order("project")).toMatchObject({ ok: true });
     expect(order("another")).toMatchObject({ ok: false });
+  });
+
+  test("a mission's tool may have `__` in its own name, as one behind a gateway has", () => {
+    const tool = "mcp__gateway__taskboards__board_list";
+    const mission = { skill: "Read", restrictions: "Read only", memory: false, files: [] };
+    const asked = (name: string) =>
+      NANOBOT_TOOLS.nanobot_propose.args.safeParse({
+        name: "Board",
+        instruction: "Tell me what moved",
+        agentIds: ["owner"],
+        mission: { ...mission, tools: [name] },
+      }).success;
+    expect(asked(tool)).toBe(true);
+    expect(cloud({ agent: { ...agent, mission: { ...mission, tools: [tool] } } })).toMatchObject({
+      ok: true,
+      message: { agent: { mission: { tools: [tool] } } },
+    });
+    expect(missionTool.safeParse(`mcp__gate__mail__${"x".repeat(122)}`).success).toBe(true);
+    for (const wrong of [
+      "",
+      "mcp__",
+      "mcp__gate",
+      "mcp__gate__",
+      "mcp____mail__read",
+      "mcp__gate__mail__",
+      "mcp__gate____read",
+      "mcp__gate__mail____read",
+      "mcp__gate__*",
+      "mcp__gate__mail__*",
+      "mcp__gate__mail__read all",
+      "mcp__gate__mail__read.all",
+      "mcp__gate__mail__read,Bash",
+      "gate__mail__read",
+      `mcp__${"x".repeat(65)}__mail__read`,
+      `mcp__gate__mail__${"x".repeat(123)}`,
+      // The servers a mission never names, whatever comes after them.
+      "mcp__devpit__mail__read",
+      "mcp__run__mail__read",
+      "mcp__composio__mail__read",
+      "mcp__composio_x__mail__read",
+    ])
+      expect([wrong, asked(wrong)]).toEqual([wrong, false]);
+  });
+
+  test("behind a gateway a tool is named as a read by its own name, not by what is before it", () => {
+    for (const name of ["getIssue", "list_boards", "tracker__getIssue", "a__b__list_boards"])
+      expect([name, namedAsRead(`mcp__gate__${name}`)]).toEqual([name, true]);
+    for (const name of [
+      "createIssue",
+      "tracker__createIssue",
+      "search__index_rebuild",
+      "get__delete",
+      "tracker__get_or_create",
+      "web__search",
+      // Named by its thing first: nothing in it says that it only reads.
+      "taskboards__board_list",
+      "board_list",
+    ])
+      expect([name, namedAsRead(`mcp__gate__${name}`)]).toEqual([name, false]);
   });
 
   test("an agent's run carries its agent, its MCP and only the chosen connections", () => {

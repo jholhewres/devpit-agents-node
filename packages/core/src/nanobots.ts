@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEVPIT_MCP_NAME,
+  missionToolParts,
   NANOBOT_LIMITS,
   NANOBOT_PARTIAL_CHARS,
   type NanobotAgent,
@@ -438,7 +439,7 @@ export class Nanobots {
     let own: string[] = [];
     if (mission) {
       // Filter before prepareMcp: unselected servers must not start or resolve secrets.
-      const selected = new Set(mission.tools.map((name) => name.split("__")[1]));
+      const selected = new Set(mission.tools.map((name) => missionToolParts(name)?.server));
       profile.servers = profile.servers.filter(
         (s) => selected.has(s.name) && (!s.nodeId || s.nodeId === deps.nodeId),
       );
@@ -607,7 +608,8 @@ export class Nanobots {
     // Their tools may write with the operator's own login: only what is named as a read goes.
     const writes = mission?.tools.filter(
       (tool) =>
-        own.includes(tool.split("__")[1] ?? "") && (!namedAsRead(tool) || refusedRead(tool)),
+        own.includes(missionToolParts(tool)?.server ?? "") &&
+        (!namedAsRead(tool) || refusedRead(tool)),
     );
     return writes?.length
       ? fails("mission_invalid", `Not tools that only read: ${writes.join(", ")}.`)
