@@ -245,6 +245,24 @@ const REFUSAL_LOG_MS = 10_000;
 /** Where a process reaches one of its connections servers. */
 const CONNECTION_PATH = /^\/connections\/([A-Za-z0-9_-]{1,64})$/;
 
+/** Where a turn's hook asks whether a tool of the CLI's own servers may be called. */
+const CONNECTOR_PATH = "/connector";
+
+/** A call of a tool of the CLI's own servers, before it runs. */
+export type ConnectorCall = {
+  /** Its whole name, `mcp__SERVER__TOOL`. */
+  tool: string;
+  /** The server as the CLI names it, when it says. */
+  server?: string;
+  args: Record<string, unknown>;
+};
+const connectorCall = z.object({
+  tool: z.string().min(1).max(512),
+  server: z.string().min(1).max(256).optional(),
+  args: z.record(z.string(), z.unknown()),
+});
+export type ConnectorAnswer = { allow: boolean; reason: string };
+
 /** Under it the tools of NanoBots' runs are, which know their callers by tokens of their own. */
 const RUN_PATH = "/run/";
 
@@ -273,6 +291,9 @@ export class McpServer {
   private inFlight = new Map<string, number>();
   private hookHandler: HookHandler | undefined;
   private runHandler: ((req: Request, path: string) => Promise<Response>) | undefined;
+  private connectorHandler:
+    | ((identity: ProcessIdentity, call: ConnectorCall) => Promise<ConnectorAnswer>)
+    | undefined;
   private observers: CallObserver[] = [];
   private cloudMemory: CloudMemoryBridge | undefined;
   private readonly log: Logger;
@@ -395,6 +416,29 @@ export class McpServer {
 
   onHook(handler: HookHandler): void {
     this.hookHandler = handler;
+  }
+
+  /** Who decides on the calls of the CLI's own servers' tools; without it none runs. */
+  onConnector(
+    handler: (identity: ProcessIdentity, call: ConnectorCall) => Promise<ConnectorAnswer>,
+  ): void {
+    this.connectorHandler = handler;
+  }
+
+  private async connector(req: Request): Promise<Response> {
+    const identity = this.bearer(req);
+    if (req.method !== "POST" || !identity?.turnId) {
+      this.refused("not the token of a turn");
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
+    const call = connectorCall.safeParse(await req.json().catch(() => undefined));
+    // The turn may have ended while its body came.
+    if (!call.success || !this.bearer(req) || !this.connectorHandler)
+      return Response.json({ error: "no such call" }, { status: 400 });
+    const { server, ...rest } = call.data;
+    return Response.json(
+      await this.connectorHandler(identity, { ...rest, ...(server ? { server } : {}) }),
+    );
   }
 
   /** Answers what NanoBots' runs ask over loopback TCP; `handler` checks who asks. */
@@ -545,6 +589,7 @@ export class McpServer {
       if (answer.status === 401) this.refused("not the token of a NanoBot's run");
       return answer;
     }
+    if (url.pathname === CONNECTOR_PATH && via === "tcp") return this.connector(req);
     const connection = CONNECTION_PATH.exec(url.pathname)?.[1];
     if (url.pathname !== "/mcp" && !connection) return new Response("not found", { status: 404 });
     if (req.method !== "POST") {

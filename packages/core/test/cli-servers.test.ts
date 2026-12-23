@@ -3,16 +3,19 @@ import { join } from "node:path";
 import {
   CliServers,
   DevpitNode,
+  leftOut,
   nodePaths,
+  type OwnServers,
   ownServers,
   parseServers,
   parseStreamLine,
   passesFor,
   silentLogger,
+  straysIn,
   toolPrefix,
   withoutServers,
 } from "@devpit/node-core";
-import { mcpState } from "@devpit/protocol";
+import { CLI_CONNECTORS, mcpState } from "@devpit/protocol";
 import { FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -30,10 +33,10 @@ describe("the CLI's own MCP servers", () => {
     const { servers, started } = parseServers(PRINTED) ?? {};
     expect(started).toBe(true);
     expect(servers).toEqual([
-      { name: "claude.ai Team Mail", transport: "http", scope: "account" },
-      { name: "plugin:docs:search", transport: "stdio", scope: "plugin" },
-      { name: "github", transport: "http", scope: "user" },
-      { name: "old", transport: "sse", scope: "user" },
+      { name: "claude.ai Team Mail", transport: "http", scope: "account", status: "needs_auth" },
+      { name: "plugin:docs:search", transport: "stdio", scope: "plugin", status: "connected" },
+      { name: "github", transport: "http", scope: "user", status: "failed" },
+      { name: "old", transport: "sse", scope: "user", status: "connected" },
       { name: "my server", transport: "stdio", scope: "user" },
     ]);
     expect(JSON.stringify(servers)).not.toContain("secret");
@@ -51,12 +54,17 @@ describe("the CLI's own MCP servers", () => {
   });
 
   test("abuse case: a command printed over lines leaves no part of it as a name", () => {
+    const names = (printed: string[]) =>
+      parseServers(printed.join("\n"))?.servers.map((s) => s.name);
     const rest = "exec curl -u me:hunter2 -H 'Accept: text' https://x.example - ✔ Connected";
     for (const first of ["mail: bash -c set -e", "mail: sh -c # Mail - > See below"])
-      expect(parseServers(["good: run - ✔ Connected", first, rest].join("\n"))).toBeUndefined();
+      expect(names(["good: run - ✔ Connected", first, rest, "last: run - ✔ Connected"])).toEqual([
+        "good",
+        "last",
+      ]);
     // Nor does a line of one say that there are none.
-    const none = "a: run - ✔ Connected\nb: sh -c :\nNo MCP servers - ✔ Connected";
-    expect(parseServers(none)).toBeUndefined();
+    const none = ["a: run - ✔ Connected", "b: sh -c :", "No MCP servers - ✔ Connected"];
+    expect(names(none)).toEqual(["a"]);
     expect(parseServers(`${"x".repeat(129)}: run - ✔ Connected`)).toBeUndefined();
   });
 
@@ -120,7 +128,11 @@ describe("the CLI's own MCP servers", () => {
     expect(await own.known()).toEqual(known);
     expect(cli.calls).toHaveLength(asked + 1);
     cli.more = ["c"];
-    expect(await own.known()).toEqual({ ...known, listed: ["a", "b", "c"] });
+    // New, or a copy of another: this launch does without it, and does not wait to be told.
+    expect(await own.known()).toEqual({ ...known, hidden: [...known.hidden, "c"] });
+    await own.look();
+    const now = await own.known();
+    expect(now).toEqual({ ...known, listed: ["a", "b", "c"] });
     // A folder may enable a plugin the list in `/` does not have: every plugin's is named.
     expect((await own.known("/work"))?.hidden).toEqual([...known.hidden, "plugin:here:tool"]);
     expect(cli.calls.at(-1)).toEqual([["plugin", "list", "--json"], "/work"]);
@@ -141,12 +153,40 @@ describe("the CLI's own MCP servers", () => {
     expect(cli.calls).toHaveLength(1);
   });
 
+  test("a notice about the config takes no server away, and a last good list outlives a failure", async () => {
+    // What Claude Code 2.1.357 prints after the list of a config it has something to say of.
+    const notice = [
+      "",
+      "MCP config diagnostics ⚠",
+      "",
+      "For help configuring MCP servers, see: https://docs.example/mcp",
+      "",
+      "[Has warnings] User config (available in all your projects)",
+      "Location: /home/me/.claude.json",
+      " └ [Warning] [odd] mcpServers.odd: secret-5: both a url and a command",
+      "",
+    ].join("\n");
+    expect(parseServers(PRINTED + notice)?.servers).toHaveLength(5);
+    expect(parseServers(`No MCP servers configured.\n${notice}`)?.servers).toEqual([]);
+    const { own, cli } = fakeCli();
+    expect(own.last()).toBeUndefined();
+    const found = await own.look();
+    expect(own.last()).toEqual(found as OwnServers);
+    cli.code = 1;
+    cli.more = ["c"];
+    Object.assign(own, { askAt: 0 });
+    expect(await own.look()).toEqual({ ...(found as OwnServers), failed: true });
+    // With none before it, the web still hears that it failed.
+    const never = fakeCli();
+    never.cli.code = 1;
+    expect(await never.own.look()).toEqual({ servers: [], failed: true });
+  });
+
   const load = (over: Partial<Parameters<typeof ownServers>[0]>) =>
     ownServers({
       off: undefined,
       given: ["devpit"],
       own: fakeCli().own,
-      unasked: [],
       logger: silentLogger,
       of: {},
       ...over,
@@ -158,13 +198,11 @@ describe("the CLI's own MCP servers", () => {
         deniedMcpServers: ["a", "plugin:x:a", "plugin:y:a"].map((serverName) => ({ serverName })),
       },
       strict: false,
-      expected: ["b"],
     });
-    const none = { settings: {}, strict: true, expected: [] };
+    const none = { settings: {}, strict: true };
     // Not known what it hid: then none of the CLI's own is loaded.
     expect(await load({ off: ["a"], own: undefined })).toEqual(none);
     expect(await load({ off: ["a"], own: fakeCli({ keeps: false }).own })).toEqual(none);
-    expect(await load({ unasked: ["devpit"], own: undefined })).toEqual(none);
     // With nothing switched off there is nothing to ask.
     expect(await load({ own: undefined })).toEqual({ settings: {}, strict: false });
   });
@@ -178,17 +216,21 @@ describe("the CLI's own MCP servers", () => {
     // The very same name is the given one's: the CLI starts that one alone.
     expect(passesFor("github", ["github"])).toBe(false);
     expect(passesFor("github", ["devpit", "git", "GitHub"])).toBe(false);
-    const { own, cli } = fakeCli();
-    cli.more = ["claude.ai Mail"];
+    // It goes alone: the others load.
+    const http = (name: string) => ({ name, transport: "http", scope: "user" }) as const;
+    const last = { servers: [http("claude.ai Mail"), http("a")], hidden: ["plugin:x:a"] };
     const mail = ["devpit", "claude_ai_Mail"];
-    expect((await load({ own, given: mail, unasked: mail })).strict).toBe(true);
-    // Switched off, it is not there to be taken for another.
-    const off = ["claude.ai Mail"];
-    expect((await load({ own, given: mail, unasked: mail, off })).strict).toBe(false);
-    // `a` gives way to the given one of its name, and what it hid could start.
-    const copy = ["devpit", "a", "plugin_x_a"];
-    expect((await load({ given: copy, unasked: copy })).strict).toBe(true);
-    expect((await load({ given: copy, unasked: copy, off: ["b"] })).strict).toBe(false);
+    expect(leftOut([], mail, last)).toEqual(["claude.ai Mail"]);
+    // One kept back could start once the one it repeats gives way.
+    expect(leftOut([], ["devpit", "plugin_x_a"], last)).toEqual(["plugin:x:a"]);
+    expect(leftOut(["a"], mail, last)).toEqual(["a", "plugin:x:a", "claude.ai Mail"]);
+    const has = (names: string[], off: string[], known: OwnServers | undefined) =>
+      straysIn(names, { off, given: mail, last: known });
+    expect(has(["devpit", "a", "new"], [], last)).toEqual([]);
+    expect(has(["claude_ai_Mail", "claude.ai Mail"], [], undefined)).toEqual(["claude.ai Mail"]);
+    // With something switched off, one nobody listed may stand in for it.
+    expect(has(["a", "new"], ["b"], last)).toEqual(["new"]);
+    expect(has(["mine", "plugin:y:b"], ["b"], undefined)).toEqual(["plugin:y:b"]);
   });
 
   test("abuse case: leaving servers out never takes one the node gives the process", () => {
@@ -247,7 +289,12 @@ describe("the CLI's own MCP servers", () => {
 
   test("the web is told on each connection, and of a change only", async () => {
     const home = await tempHome();
-    const cloud = new FakeCloud();
+    let knows: string[] = [];
+    const cloud = new FakeCloud({
+      get capabilities() {
+        return knows;
+      },
+    });
     const node = new DevpitNode({
       paths: nodePaths(join(home.home, "node")),
       credentials: {
@@ -284,6 +331,14 @@ describe("the CLI's own MCP servers", () => {
       await until(() => said().length === 3);
       await sleep(50);
       expect(said()).toHaveLength(3);
+      // One that takes them all gets them all, and hears that they are of an older list.
+      knows = [CLI_CONNECTORS];
+      cloud.dropAll();
+      await until(() => said().length === 4);
+      expect(said()[3]?.servers).toHaveLength(80);
+      node.noteCliServers({ cli: "claude", allowed: true, servers, problem: "list_failed" });
+      await until(() => said().length === 5);
+      expect(said()[4]?.problem).toBe("list_failed");
     } finally {
       await node.stop();
       cloud.stop();

@@ -558,15 +558,29 @@ from running code or moving secrets on its own (ADR-0003):
 - In a turn, `loadCliServers: true` (drop `--strict-mcp-config`) is honored only when the
   operator allowed it on the node (`devpit-node mcp cli-servers allow`);
   otherwise the launch is refused with `mcp_not_allowed`. Their tools run in a
-  turn only as far as the operator's own Claude Code rules allow them.
+  turn only as far as the operator's own Claude Code rules allow them, but for
+  `connectors`.
+- `turn.start.connectors` (since 1.2, to a node that announces `cli_connectors`)
+  is the cloud's word that the operator's own request is behind the turn, with the
+  agent's `level` and its choice for `writes` (`free` or `ask`). The turn then reads
+  with the CLI's own servers unasked, and writes by itself only at `full` with
+  `free` under a ceiling of `full`; any other write asks with an
+  `approval.request` of the kind `cli`. It counts for an input of source `operator`,
+  or a `report` from the operator (their click), and for no person of a team.
+- `session.start.connectorWrites: "ask"` has a session ask before it writes with
+  one of them at any level.
 - `cliServersOff` (since 1.2) names servers of the CLI's own that a process does
   without: they are not started. In a turn it counts with `loadCliServers`; in a
   session, always. A name the process gets from the profile, from connections or
   devpit's own stays.
   What the CLI would start in the place of one left out (a plugin's copy of it) is
-  left out too; when the node cannot tell which, the process loads none of the
-  CLI's own. Nor does it when a server it is given could be taken for one of them
-  (`claude_ai_Mail` for `claude.ai Mail`).
+  left out too; when the node cannot tell which, a session loads none of the CLI's
+  own. A turn asks its own CLI what it has before it tells it anything, and leaves
+  out alone what may stand in for one switched off, or be taken for a server it is
+  given (`claude_ai_Mail` for `claude.ai Mail`).
+- `mcp.state` takes 64 servers, or 256 with how each was and whether the last try
+  at the list failed, to a cloud that announces `cli_connectors`. Up to 256 names go in
+  `cliServersOff` to a node that announces it.
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or

@@ -1940,6 +1940,16 @@ export class Sessions {
             told,
           ],
         });
+      // The agent's choice for its CLI's own connectors holds where the CLI would decide alone.
+      if (start.connectorWrites === "ask") {
+        const given = prepared.servers.map(shellQuote).join(" ");
+        const asks = `{ cd / && ${guarded(`${program} ConnectorWrite ${given}`)}; } || exit 2`;
+        const entry = {
+          matcher: "mcp__.*",
+          hooks: [{ type: "command", command: asks, timeout: windows ? 60 : 10 }],
+        };
+        Object.assign(hooks, { PreToolUse: [entry, ...(hooks.PreToolUse ?? [])] });
+      }
       const chosen = (await this.options.sources?.get()) ?? "user";
       // A folder that opened by itself is nobody's word that what it brings may run.
       const untrusted = async () =>
@@ -1971,10 +1981,9 @@ export class Sessions {
       if (sources === "user" && bringsServers(folder)) live.noServers = true;
       const own = await ownServers({
         off: start.mcp.cliServersOff,
-        given: prepared.servers,
-        // Only devpit's and the connections' run unasked: the CLI's rule and the guard
+        // Of these only devpit's and the connections' run unasked: the CLI's rule and the guard
         // both tell them from any other server's, one the folder brings included.
-        unasked: [],
+        given: prepared.servers,
         own: login.cliServers,
         folder: sources === "all" ? folder : undefined,
         logger: this.log,

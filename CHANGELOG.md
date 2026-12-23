@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.32
+
+- When you ask an agent for something, it can read with the MCP servers of its own Claude Code
+  profile, such as an issue tracker or a team chat, without your letting each tool run first.
+  This computer still has to allow them (`devpit-node mcp cli-servers allow`).
+- What creates, sends, changes or deletes with one of them waits for your click in the chat, good
+  for that one call. An agent at full access may do it by itself, if you leave its connectors
+  free to write.
+- One server that is misconfigured, slow or has no login no longer takes the others with it. The
+  agent is told which are out and why.
+- An agent's answer no longer waits while Claude Code lists all its servers.
+- devpit Agents shows up to 256 of your servers instead of 64, and how each one is.
+
 ## 0.3.31
 
 - A session's terminal on the web opens at the size it is shown at, follows a change of

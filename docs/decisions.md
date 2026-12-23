@@ -1158,6 +1158,7 @@ ADRs in `docs/adr/`. Newest last.
   - A turn that loads the CLI's servers does not pre-approve their tools: the
     operator's own allow rules decide, and without one the call is denied. The
     web's switch loads a server; it does not let an agent act with it unasked.
+    Changed on 2026-12-23 for the operator's own requests, below.
   - The names go to the cloud, also while turns may not load them, so the web can
     offer the choice. "What stays where" says so.
 - **NanoBots on the node (card #11).**
@@ -2295,3 +2296,43 @@ ADRs in `docs/adr/`. Newest last.
     `SHA256SUMS`, and one on a Mac would be refused a release without its program.
   - The early checksums have another name, and the whole ones are written once. Writing a
     signed file again would refuse whoever downloads it at that moment.
+- 2026-12-23 · The CLI's own connectors in the operator's turns. This replaces two
+  rules of 2026-12-12: "one line it does not understand and the whole list is
+  dropped", and "a turn loads none of them" when one passes for a given server.
+  - Found in use: a profile with 66 servers has a warning printed after its list,
+    so the whole list was dropped, and listing took 77 s of the 60 allowed. Every
+    turn then loaded none, and said nothing of why.
+  - The list: what Claude Code says of its own config is skipped. Another line that
+    is not understood is left out with the next one that ends as a server's does,
+    which is where a command printed over lines ends. The last good list is kept
+    when a try fails, and no turn waits for one.
+  - What a turn has is asked of its own CLI instead (`mcp_status` on its input,
+    checked with Claude Code 2.1.357): it answers before any message and with no
+    call to the model. Only names, how each is and the tools' `readOnly` and
+    `destructive` marks are kept: the answer also holds addresses and headers. A
+    server that passes for a given one, was switched off, or may stand in for one
+    that was, is denied alone and the CLI starts again, having been told nothing.
+    After three starts it runs with none. The check on what it says it started
+    with stays, as the net below.
+  - A server still connecting holds the message back 4 s at most. Claude Code itself,
+    given any server by `--mcp-config`, held the first message until the slowest one
+    of the profile gave up: over a minute, measured. `CLAUDE_CODE_MCP_STARTUP_WAIT_MS`
+    caps that, from 2.1.274 on.
+  - `turn.start.connectors` is the cloud's word that the operator's request is
+    behind the turn. The node counts it only for a turn whose input is the
+    operator's, or their click, never for a person of a team, and never without
+    `mcp cli-servers allow`. Without it nothing changes: the CLI's rules decide.
+  - With it, a hook has the node decide on each call. A read goes: its server's mark
+    and its name have to agree, and in doubt it writes. A server that marks none of its
+    tools has only their names, and then `query`, `fetch`, `read` and `view` write: what
+    they take is a statement or an address. A write goes at `full` with
+    free writes, under a ceiling of `full`; any other waits for a signed approval
+    of the kind `cli`, bound to the agent, task, profile, server, tool and
+    arguments, and good once.
+  - The hook's no comes before the operator's allow rules, and any failure of the
+    hook is a no: Claude Code takes a hook that fails or is late as no answer, and
+    a rule would then let the write go. The turn's settings also say `disableAllHooks:
+    false`, for the operator's may switch hooks off. Their `deny` rules still win over
+    the hook's yes (checked with 2.1.357: the tool is not even offered).
+  - In a session `connectorWrites: ask` asks at every level. Checked with the real
+    CLI: a hook's `ask` shows the prompt under `bypassPermissions` and `auto` too.

@@ -1,5 +1,13 @@
 #!/usr/bin/env bun
-import { guardCall, heldBack, postBarred, postHook, runMcpProxy } from "@devpit/node-core/helpers";
+import {
+  askConnector,
+  asksConnector,
+  guardCall,
+  heldBack,
+  postBarred,
+  postHook,
+  runMcpProxy,
+} from "@devpit/node-core/helpers";
 
 const stdin = () => new Response(Bun.stdin.stream()).text().catch(() => "");
 
@@ -16,6 +24,12 @@ async function main(args: string[]): Promise<number> {
       const call = guardCall(rest[0] ?? "", rest[1] ?? "", await stdin(), rest.slice(2));
       if (call) process.stdout.write(`${JSON.stringify(call.answer)}\n`);
       if (call?.barred) await postBarred(process.env, call.barred);
+    } else if (event === "Connector" || event === "ConnectorWrite") {
+      const answer =
+        event === "Connector"
+          ? await askConnector(rest[0] ?? "", await stdin())
+          : asksConnector(await stdin(), rest);
+      if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
     } else {
       // Called by a session's Claude Code hooks; never fails the CLI.
       const notice = await postHook(process.env, event ?? "", await stdin());

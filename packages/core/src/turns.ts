@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import {
+  type ConnectorUse,
   cliToken,
   type ErrorInfo,
   INPUT_IMAGES,
@@ -15,20 +16,23 @@ import {
   type TurnStart,
   type WorkPriority,
 } from "@devpit/protocol";
+import type { Approvals } from "./approvals.ts";
 import { tryCanonical } from "./canonical.ts";
 import type { NamedFiles } from "./chat-files.ts";
+import { Connectors, connectorsSaid } from "./claude/connectors.ts";
 import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
 import { loginRefused } from "./claude/login-refused.ts";
 import { withoutMentions } from "./claude/mentions.ts";
 import { claudeMissing } from "./claude/missing.ts";
 import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
-import { type CliServers, passesFor } from "./claude/servers.ts";
+import { type CliServers, leftOut, straysIn, toolPrefix } from "./claude/servers.ts";
 import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
 import { justCompacted, type ToolRefresh } from "./claude/tool-refresh.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import { type Alarm, Clock } from "./clock.ts";
-import { gitBash, windowsEnv } from "./git-bash.ts";
+import { shellQuote } from "./exec.ts";
+import { gitBash, guarded, windowsEnv } from "./git-bash.ts";
 import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -36,7 +40,7 @@ import { McpConfigError } from "./mcp/config.ts";
 import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import type { McpReads } from "./mcp/reads.ts";
-import type { McpServer, ProcessIdentity } from "./mcp/server.ts";
+import type { ConnectorAnswer, ConnectorCall, McpServer, ProcessIdentity } from "./mcp/server.ts";
 import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
 import { OutsideMarks } from "./memory/outside.ts";
 import type { DevpitNode } from "./node.ts";
@@ -48,7 +52,8 @@ import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import { DENIED_TOOLS } from "./sessions/guard.ts";
-import { mayReadUnasked, unaskedTools } from "./sessions/mcp-reads.ts";
+import { mayReadUnasked, readsOnly, unaskedTools } from "./sessions/mcp-reads.ts";
+import type { PermissionPolicy } from "./sessions/permissions.ts";
 import { type SourceChoice, settingSources } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
@@ -66,6 +71,21 @@ const KEPT_ENDS_MS = TURN_KEPT_SEC * 1000 + 5 * 60_000;
 const BACK_MS = 1_000;
 /** How much of the CLI's stderr is kept for the log. */
 const STDERR_TAIL = 4096;
+
+/** How long a turn's CLI has to say which MCP servers it has, before it is told anything: it answers late on a busy computer. */
+const SERVERS_MS = 30_000;
+/** And how much longer the slow ones have to connect: later, they come while it works. */
+const SETTLE_MS = 4_000;
+/**
+ * Given a server by `--mcp-config`, as devpit's always is, Claude Code holds the first message
+ * until every other one connected or gave up, over a minute with a broken one (measured with
+ * 2.1.357). This caps that wait; a CLI that does not know it waits as before.
+ */
+const NO_WAIT = { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "5000" };
+/** How long one asked to end by the end of its input has. */
+const ENDS_MS = 3_000;
+/** How often a CLI starts again to do without a server, before it starts with none of its own. */
+const MAX_STARTS = 3;
 
 /** Why a turn sent again is not run again, by how it ended here: the operator reads it. */
 const ENDED: Record<Ending | "unknown", string> = {
@@ -148,14 +168,25 @@ export type TurnsOptions = {
   commands?: McpCommands;
   /** The lookups of other servers the operator lets run unasked; without it, none. */
   mcpReads?: Pick<McpReads, "path" | "noteAsked">;
-  /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "known">;
+  /** What the CLI has of its own, as last listed; a turn never waits for a list. */
+  cliServers?: Pick<CliServers, "known" | "last">;
+  /**
+   * Lets a turn of the operator's use the CLI's own servers (`turn.start.connectors`): the
+   * program its hook runs, the node's ceiling and who asks for a click. Without it none does.
+   */
+  connectors?: {
+    hookCommand: string[];
+    permissions: Pick<PermissionPolicy, "get">;
+    permit: Approvals["permit"];
+  };
   /** The profiles the cloud may name for a turn; without it, a turn that names one is refused. */
   profiles?: Pick<ClaudeProfiles, "choose">;
   /** Keeps the people of a team apart; without it, a turn for one is refused. */
   people?: People;
   /** Has a conversation that goes on use the devpit tools as they are now. */
   toolRefresh?: ToolRefresh;
+  /** How long the CLI has to say which MCP servers it has (tests). */
+  serversMs?: number;
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
@@ -227,6 +258,8 @@ type Running = {
   /** When its CLI last wrote anything, and its tool calls with no result yet. */
   heardAt: number;
   openTools: Set<string>;
+  /** How it uses the CLI's own servers, when the operator's request is behind it. */
+  connectors?: { use: ConnectorUse; now?: Connectors; cliProfile?: string };
   /** Its connection dropped and the cloud waits for it no more: nothing more is sent. */
   lost?: boolean;
   /**
@@ -272,6 +305,31 @@ export function withoutContent(servers: string[]): (event: TurnEvent) => TurnEve
     }
     if (event.kind === "tool_result" && calls.has(event.toolUseId)) return { ...event, text: "" };
     return event;
+  };
+}
+
+/**
+ * How a turn may use the CLI's own servers: the cloud's word, held to what the turn's input
+ * says it is. Only the operator's request, or their click on a question about it, counts.
+ */
+export function connectorsOf(message: TurnStart): ConnectorUse | undefined {
+  const { source, from } = message.input;
+  const asked = source === "operator" || (source === "report" && from?.kind === "operator");
+  return asked && !message.personId && message.mcp.loadCliServers ? message.connectors : undefined;
+}
+
+/** The hook that has the node decide on each tool of a server the turn was not given. */
+function connectorHooks(program: string[], configPath: string, given: string[]) {
+  const names = given.map((name) => toolPrefix(name)).join("|");
+  const command = guarded([...program, "Connector", configPath].map(shellQuote).join(" "));
+  return {
+    PreToolUse: [
+      {
+        matcher: `^(?!${names})mcp__.*`,
+        // Any way it fails but this one would let the call go by the CLI's own rules.
+        hooks: [{ type: "command", command: `{ cd / && ${command}; } || exit 2`, timeout: 60 }],
+      },
+    ],
   };
 }
 
@@ -420,6 +478,7 @@ export class Turns {
       new Supervisor({ limit: () => options.node.settings.limits.maxTurns, logger: this.log });
     // No agent's id has a dot.
     this.outside = new OutsideMarks(join(options.conversationsDir, "outside.list.json"));
+    options.mcp.onConnector((identity, call) => this.mayCall(identity, call));
     options.node.on("turn.start", (m) => {
       const run = this.start(m).finally(() => this.starts.delete(run));
       this.starts.set(run, m.personId);
@@ -439,6 +498,60 @@ export class Turns {
     options.node.onDisconnect(() => this.disconnected());
     options.node.onWelcome(() => this.welcomed());
     options.cloudMemory?.marking(async (identity) => this.marksOf(identity));
+  }
+
+  /** Whether a turn may call this tool of the CLI's own servers now; what its agent reads when not. */
+  private async mayCall(identity: ProcessIdentity, call: ConnectorCall): Promise<ConnectorAnswer> {
+    const { agentId, taskId, turnId } = identity;
+    const running = turnId ? this.running.get(turnId) : undefined;
+    const { connectors } = running ?? {};
+    const { now, use, cliProfile } = connectors ?? {};
+    const own = this.options.connectors;
+    const no = (reason: string): ConnectorAnswer => ({ allow: false, reason });
+    if (!running || !agentId || !turnId || !now || !use || !own)
+      return no("This turn may not use that server.");
+    let found = now.of(call.tool, call.server);
+    // One that connected since, or whose tools came late.
+    if (!found?.server.tools.has(found.tool)) {
+      await now.ask(3000);
+      found = now.of(call.tool, call.server);
+    }
+    if (!found) return no(`${call.tool} did not run: the node could not tell whose tool it is.`);
+    const { server, tool } = found;
+    const hints = [...server.tools.values()];
+    const marks = hints.some((hint) => hint.readOnly || hint.destructive);
+    const reads = readsOnly(tool, server.tools.get(tool), marks);
+    const ended = () => running.cancelled || running.lost || this.running.get(turnId) !== running;
+    const said = (allow: boolean, reason: string): ConnectorAnswer => {
+      this.log.info("connector call", {
+        turnId,
+        agentId,
+        server: server.name,
+        tool,
+        reads,
+        allow,
+      });
+      return { allow, reason };
+    };
+    if (ended()) return said(false, `${tool} did not run: this turn has ended.`);
+    if (reads) return said(true, "It only reads.");
+    if (identity.checkOnly) return said(false, `${tool} did not run: a status check only reads.`);
+    const { ceiling } = await own.permissions.get();
+    if (use.level === "full" && use.writes === "free" && ceiling === "full")
+      return said(true, "The agent's level lets it write.");
+    const permit = await own.permit({
+      agentId,
+      turnId,
+      ...(taskId ? { taskId } : {}),
+      server: server.name,
+      tool,
+      args: call.args,
+      own: cliProfile ? { cliProfile } : {},
+    });
+    if (!permit.ok) return said(false, permit.message);
+    return ended()
+      ? said(false, `${tool} did not run: this turn has ended.`)
+      : said(true, "The operator approved this call.");
   }
 
   /** Those that run; what waits to is the supervisor's to count. */
@@ -714,6 +827,8 @@ export class Turns {
         );
       const login = person ? person.login : await loginFor(agent.cliProfiles, this.options);
       cliProfile = login.profile;
+      const use = this.options.connectors && connectorsOf(message);
+      if (use) running.connectors = { use, ...(cliProfile ? { cliProfile } : {}) };
       const dir = join(person ? person.place.agents : this.options.agentsDir, agent.id);
       const filesDir = person
         ? join(this.options.runDir, basename(person.dir), agent.id)
@@ -748,24 +863,23 @@ export class Turns {
         // The Assistant's reports and results need none of the CLI's own servers, which are for
         // what the operator asks of it.
         profile:
-          agent.type === "assistant" && message.input.source !== "operator"
+          agent.type === "assistant" && message.input.source !== "operator" && !use
             ? { ...message.mcp, loadCliServers: false }
             : message.mcp,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
         dir: filesDir,
         root: person ? dirname(filesDir) : this.options.runDir,
-        systemPrompt: turnSystemPrompt(message),
+        systemPrompt: turnSystemPrompt({ ...message, connectors: use }),
         logger: this.log,
         apart: person !== undefined,
         ...(message.connections ? { connections: message.connections } : {}),
         ...(this.options.commands ? { commands: this.options.commands } : {}),
-        ...(login.cliServers ? { cliServers: login.cliServers } : {}),
       });
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
-      const env = turnEnv(login.env);
+      const env = { ...turnEnv(login.env), ...(prepared.own ? NO_WAIT : {}) };
       const { configDir } = login;
       const conversations = new Conversations(
         // Beside a person's folders, where their processes do not see it, and gone with them.
@@ -829,6 +943,8 @@ export class Turns {
        * was just compacted.
        */
       let renewed = false;
+      /** How its CLI's own servers are, when it may use them. */
+      let ready = "";
       const userOf = (resumeId: string | undefined) => {
         const told = block
           ? renewed || (!resumeId && agent.cliSessionId)
@@ -850,6 +966,7 @@ export class Turns {
                       ? profileBlock(message.projectProfile)
                       : "",
                     told ? markData(told, "devpit:memory") : "",
+                    ready ? markData(ready, "devpit:connectors") : "",
                   ]
                     .filter(Boolean)
                     .join("\n\n"),
@@ -871,9 +988,16 @@ export class Turns {
         delta = "";
       };
       const promptPath = prepared.promptPath;
-      const { configPath, settingsPath } = prepared;
-      const strict = prepared.strict;
-      const { servers, expected } = prepared;
+      const { configPath, own, servers } = prepared;
+      const off = message.mcp.cliServersOff ?? [];
+      const last = own && login.cliServers?.last?.();
+      const program = this.options.connectors?.hookCommand;
+      const hooks = own && use && program && connectorHooks(program, configPath, servers);
+      // Known before the CLI starts; `straysIn` finds the rest once it says what it has.
+      const without = new Set(own ? leftOut(off, servers, last) : []);
+      await own?.leaveOut([...without], hooks);
+      /** Without the CLI's own servers: none was asked for, or they could not be told apart. */
+      let strict = !own;
       // Nobody is there to ask in a turn: the Assistant reads elsewhere what they allowed before.
       const reads =
         agent.type === "assistant" && message.input.source !== "nanobot" && this.options.mcpReads
@@ -888,8 +1012,8 @@ export class Turns {
             error: error.message,
           }),
         );
-      /** One run of the CLI: resuming `resumeId` when given. */
-      const attempt = async (resumeId: string | undefined) => {
+      /** One start of the CLI: resuming `resumeId` when given. `strays` came up, so it was told nothing. */
+      const startOnce = async (resumeId: string | undefined) => {
         const cmd = claudeTurnArgs({
           bin,
           configPath,
@@ -898,7 +1022,7 @@ export class Turns {
           allowedServers: servers,
           reads,
           promptPath,
-          ...(settingsPath ? { settingsPath } : {}),
+          ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
           ...(agent.model ? { model: agent.model } : {}),
           ...(resumeId ? { resume: resumeId } : {}),
         });
@@ -920,13 +1044,45 @@ export class Turns {
         const proc = await spawn(cmd, env);
         running.heardAt = Date.now();
         running.openTools.clear();
-        // Stopped while it started: nothing had its processes to end yet.
-        if (halted()) this.end(running);
-        else {
-          given = true;
-          proc.stdin.write(`${JSON.stringify(userOf(resumeId))}\n`);
-        }
-        await proc.stdin.end();
+        const write = (line: string) => {
+          proc.stdin.write(line);
+          void proc.stdin.flush();
+        };
+        const asked = own && !strict ? new Connectors(write) : undefined;
+        let strays: string[] = [];
+        const open = async () => {
+          // It answers before it is told anything, so what it must do without never saw the turn.
+          if (
+            asked &&
+            !halted() &&
+            (await asked.settle(this.options.serversMs ?? SERVERS_MS, use ? SETTLE_MS : 0)) &&
+            !halted()
+          ) {
+            const names = asked.servers.map((s) => s.name);
+            strays = straysIn(names, { off, given: servers, last });
+            if (strays.length) {
+              await proc.stdin.end();
+              const ends = setTimeout(() => proc.kill(), ENDS_MS);
+              void proc.exited.then(() => clearTimeout(ends));
+              return;
+            }
+            if (use) ready = connectorsSaid(asked.servers, servers, [...without]);
+          }
+          // Stopped while it started: nothing had its processes to end yet.
+          if (halted()) this.end(running);
+          else {
+            if (asked && running.connectors) running.connectors.now = asked;
+            given = true;
+            proc.stdin.write(`${JSON.stringify(userOf(resumeId))}\n`);
+          }
+          // Left open, it can be asked again about a server that comes late.
+          if (halted() || !asked || !use) await proc.stdin.end();
+          else void proc.stdin.flush();
+        };
+        const opened = open().catch((error: Error) =>
+          this.log.warn("could not write to the CLI", { turnId, error: error.message }),
+        );
+        if (!asked) await opened;
         let result: StreamResult | undefined;
         // Whether the run streamed anything: one that did was found, whatever it claims after.
         let streamed = false;
@@ -939,6 +1095,7 @@ export class Turns {
         proc.exited.then(() => setTimeout(() => drained.abort(), 500));
         for await (const line of lines(proc.stdout, drained.signal)) {
           running.heardAt = Date.now();
+          if (asked?.hear(line)) continue;
           for (const item of parseStreamLine(line)) {
             timing.hear(item);
             if (item.kind === "event") streamed = true;
@@ -968,6 +1125,7 @@ export class Turns {
             } else if (item.kind === "result") {
               // A turn the node stopped stays stopped, whatever the CLI reports after.
               if (!stopped) result = item.result;
+              if (asked) await proc.stdin.end();
               // Offered on this computer's page, for the operator to let it from then on.
               if (agent.type === "assistant")
                 for (const tool of new Set(item.result.denied))
@@ -992,13 +1150,10 @@ export class Turns {
                 this.stop(running);
               }
             } else if (item.kind === "mcp") {
-              const foreign = item.servers
-                .map((s) => s.name)
-                .filter(
-                  (name) =>
-                    !servers.includes(name) &&
-                    ((expected && !expected.includes(name)) || passesFor(name, servers)),
-                );
+              const names = item.servers.map((s) => s.name);
+              const foreign = strict
+                ? names.filter((name) => !servers.includes(name))
+                : straysIn(names, { off, given: servers, last });
               if (foreign.length) {
                 this.log.error("the CLI started an MCP server it was to do without", {
                   turnId,
@@ -1030,12 +1185,29 @@ export class Turns {
           }
         }
         flushDelta();
+        asked?.close();
+        await opened;
         const code = await proc.exited;
         const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
         // Every id the cloud may store from this run, except one the CLI could not find.
         if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
         if (running.outside) await markOutside(...seen);
-        return { code, tail, result, stopped, streamed, used };
+        return { code, tail, result, stopped, streamed, used, strays };
+      };
+      /** One run of the CLI, started again while it brings a server it must do without. */
+      const attempt = async (resumeId: string | undefined) => {
+        for (let starts = 1; ; starts++) {
+          const run = await startOnce(resumeId);
+          if (!run.strays.length) return run;
+          for (const name of run.strays) without.add(name);
+          this.log.warn("the CLI has MCP servers this turn does without: starting it again", {
+            turnId,
+            servers: run.strays.length,
+          });
+          strict = starts >= MAX_STARTS;
+          if (strict) ready = "None in this turn: they could not be told apart from others.";
+          await own?.leaveOut([...without], hooks);
+        }
       };
       const file =
         resume &&

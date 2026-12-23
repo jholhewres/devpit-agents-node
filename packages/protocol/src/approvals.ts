@@ -1,10 +1,18 @@
 import { z } from "zod";
-import { entityId, instant, jsonValue, label, message } from "./envelope.ts";
+import {
+  cliServerName,
+  cliToken,
+  entityId,
+  instant,
+  jsonValue,
+  label,
+  message,
+} from "./envelope.ts";
 
 /**
  * Since 1.2: approvals the cloud signs from the operator's click (ADR-0003).
- * The one kind so far is a call that writes to an outside service through a
- * connection (Gmail, GitHub...).
+ * They let through a call that writes to an outside service: of a `connection`
+ * (Gmail, GitHub...), or of a server the CLI has of its own (`cli`).
  */
 
 /** An outside service, by its slug (`gmail`), and one of its tools (`GMAIL_SEND_EMAIL`). */
@@ -39,27 +47,40 @@ export function canonicalJson(value: unknown): string {
  * With `argsDigest` it covers that exact call, without it any call of the tool.
  * Unknown keys are refused, so what is checked is exactly what was signed.
  */
-export const approvalGrant = z
+const granted = z
   .object({
     id: entityId,
     nodeId: entityId,
     agentId: entityId,
     taskId: entityId.optional(),
-    /** One given to a session is that session's alone. */
-    sessionId: entityId.optional(),
-    kind: z.literal("connection"),
-    connection: connectionSlug,
     tool: connectionTool,
-    /** The connections server the call goes to; without it, `composio`. */
-    server: z.string().min(1).max(64).optional(),
-    argsDigest: argsDigest.optional(),
     /** A click of the operator's, on the card or when they pre-approved the tool: never text. */
     basis: z.object({ kind: z.literal("click"), ref: entityId, by: entityId }).strict(),
     issuedAt: instant,
     expiresAt: instant,
-    uses: z.number().int().min(1).max(5),
   })
-  .strict()
+  .strict();
+export const approvalGrant = z
+  .discriminatedUnion("kind", [
+    granted.extend({
+      kind: z.literal("connection"),
+      connection: connectionSlug,
+      /** One given to a session is that session's alone. */
+      sessionId: entityId.optional(),
+      /** The connections server the call goes to; without it, `composio`. */
+      server: z.string().min(1).max(64).optional(),
+      argsDigest: argsDigest.optional(),
+      uses: z.number().int().min(1).max(5),
+    }),
+    /** One call of a server the CLI has of its own, under the one profile it was asked with. */
+    granted.extend({
+      kind: z.literal("cli"),
+      server: cliServerName,
+      cliProfile: cliToken.optional(),
+      argsDigest,
+      uses: z.literal(1),
+    }),
+  ])
   .refine(
     (g) => {
       const span = Date.parse(g.expiresAt) - Date.parse(g.issuedAt);
@@ -110,13 +131,23 @@ export const approvalRequest = message("approval.request", {
   turnId: entityId.optional(),
   sessionId: entityId.optional(),
   taskId: entityId.optional(),
-  action: z.object({
-    kind: z.literal("connection"),
-    /** The connections server the call went to (`composio`). */
-    server: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
-    tool: connectionTool,
-    argsDigest,
-  }),
+  action: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("connection"),
+      /** The connections server the call went to (`composio`). */
+      server: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+      tool: connectionTool,
+      argsDigest,
+    }),
+    /** Only to a cloud that announces `cli_connectors`, and only of a turn. */
+    z.object({
+      kind: z.literal("cli"),
+      server: cliServerName,
+      cliProfile: cliToken.optional(),
+      tool: connectionTool,
+      argsDigest,
+    }),
+  ]),
   args: jsonValue
     .refine((v) => typeof v === "object" && v !== null && !Array.isArray(v), {
       message: "an object",
@@ -126,9 +157,13 @@ export const approvalRequest = message("approval.request", {
       { message: "too large" },
     ),
   at: instant,
-}).refine((m) => (m.turnId === undefined) !== (m.sessionId === undefined), {
-  message: "a turn's call or a session's",
-});
+})
+  .refine((m) => (m.turnId === undefined) !== (m.sessionId === undefined), {
+    message: "a turn's call or a session's",
+  })
+  .refine((m) => m.action.kind !== "cli" || m.turnId !== undefined, {
+    message: "a call of the CLI's own servers is a turn's",
+  });
 
 export type ApprovalGrant = z.infer<typeof approvalGrant>;
 export type ApprovalKey = z.infer<typeof approvalKey>;

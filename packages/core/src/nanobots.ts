@@ -492,7 +492,6 @@ export class Nanobots {
         logger: this.log,
         ...(agent.connections?.length ? { connections: agent.connections } : {}),
         ...(deps.commands ? { commands: deps.commands } : {}),
-        ...(login.cliServers ? { cliServers: login.cliServers } : {}),
       });
     } catch (error) {
       if (error instanceof McpConfigError || error instanceof ProfileUnavailable)

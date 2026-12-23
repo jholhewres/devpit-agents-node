@@ -20,7 +20,13 @@ import {
   Turns,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import type { ApprovalKey, ConnectionServer, SessionStart, TurnStart } from "@devpit/protocol";
+import type {
+  ApprovalGrant,
+  ApprovalKey,
+  ConnectionServer,
+  SessionStart,
+  TurnStart,
+} from "@devpit/protocol";
 import { writePrivateFile } from "../src/files.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
 import { fakeClaude } from "./fake-claude.ts";
@@ -491,7 +497,7 @@ describe("the approvals a node takes", () => {
     const bad = [
       { ...good, signature: "A".repeat(86) },
       { ...good, grant: { ...good.grant, tool: "GITHUB_STARS" } },
-      { ...good, grant: { ...good.grant, uses: 5 } },
+      { ...good, grant: { ...good.grant, uses: 5 } as ApprovalGrant },
       other.grant(),
       { ...other.grant(), keyId: "k-1" },
       signer.grant({ nodeId: "n2" }),

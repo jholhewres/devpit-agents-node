@@ -262,7 +262,29 @@ export const cliServer = z.object({
   transport: z.enum(["stdio", "http", "sse"]),
   /** Where the CLI has it from: the operator's settings, a plugin or their CLI account. */
   scope: z.enum(["user", "plugin", "account"]),
+  /** Since 1.2, to a cloud that announces `cli_connectors`: how it was when last listed. */
+  status: z.enum(["connected", "failed", "needs_auth"]).optional(),
 });
+
+/**
+ * Announced by a node that takes `turn.start.connectors` and `session.start.connectorWrites`,
+ * and by a cloud that takes approvals of the kind `cli` and lists of more than
+ * `CLI_SERVERS_BEFORE` servers (since 1.2).
+ */
+export const CLI_CONNECTORS = "cli_connectors";
+/** The most servers of a CLI's own the other side takes when it does not announce `CLI_CONNECTORS`. */
+export const CLI_SERVERS_BEFORE = 64;
+export const MAX_CLI_SERVERS = 256;
+
+/** Whether an agent writes through its CLI's own connectors by itself, or asks for a click each time. */
+export const connectorWrites = z.enum(["free", "ask"]);
+
+/**
+ * What a turn born of the operator's request may do with the CLI's own servers: it reads
+ * with them, and writes by itself only at `full` with `free`; else each write waits for a click.
+ */
+export const connectorUse = z.object({ level: permissionLevel, writes: connectorWrites });
+export type ConnectorUse = z.infer<typeof connectorUse>;
 
 /** Node → cloud: the MCP servers one of its CLIs has of its own (since 1.2), in place of the last. */
 export const mcpState = message("mcp.state", {
@@ -271,7 +293,9 @@ export const mcpState = message("mcp.state", {
   cliProfile: cliToken.optional(),
   /** Whether the operator lets agents' turns load them on this computer. */
   allowed: z.boolean(),
-  servers: z.array(cliServer).max(64),
+  servers: z.array(cliServer).max(MAX_CLI_SERVERS),
+  /** Since 1.2, to a cloud that announces `cli_connectors`: the last try at the list failed, so this one is older. */
+  problem: z.enum(["list_failed"]).optional(),
 });
 
 export const mcpProfile = z.object({
@@ -292,7 +316,7 @@ export const mcpProfile = z.object({
    * does without. They are not started. A session loads the CLI's own whatever
    * `loadCliServers` says, so these hold there too.
    */
-  cliServersOff: z.array(cliServerName).max(64).optional(),
+  cliServersOff: z.array(cliServerName).max(MAX_CLI_SERVERS).optional(),
 });
 
 /* -------------------------------------------------------------------- turns */
@@ -405,6 +429,12 @@ export const turnStart = message("turn.start", {
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  /**
+   * Since 1.2, to a node that announces `cli_connectors`: the cloud's word that the operator's
+   * own request is behind this turn. Without it the CLI's own rules alone say what runs. It
+   * counts only with `mcp.loadCliServers`, and never for a person of a team.
+   */
+  connectors: connectorUse.optional(),
   connections: connections.optional(),
   workspace: workspaceRef.optional(),
   /**
@@ -618,6 +648,11 @@ export const sessionStart = message("session.start", {
   connections: connections.optional(),
   /** Since 1.2: the agent's level; without it, the node's default. Above the node's ceiling it is refused. */
   permission: permissionLevel.optional(),
+  /**
+   * Since 1.2, to a node that announces `cli_connectors`: `ask` has the session ask before a
+   * tool of the CLI's own servers that writes, whatever its level.
+   */
+  connectorWrites: connectorWrites.optional(),
   /** Since 1.2: the agent's scope (a learn session's is its target's folder); a folder outside it is refused. */
   scope: agentScope.optional(),
   workspace: workspaceRef.optional(),

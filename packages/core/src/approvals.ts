@@ -8,6 +8,7 @@ import {
   approvalGrant,
   approvalGrantMessage,
   approvalKey,
+  CLI_CONNECTORS,
   CONNECTIONS_NAME,
   canonicalJson,
   entityId,
@@ -119,6 +120,12 @@ export function signedBy(publicKey: string, what: { kind: string }, signature: s
   }
 }
 
+/** What a grant lets through, for the log. */
+const whatOf = (grant: ApprovalGrant) => ({
+  ...(grant.kind === "cli" ? { cliServer: grant.server } : { connection: grant.connection }),
+  tool: grant.tool,
+});
+
 /** The digest a grant names a call's arguments by. */
 export function digestOf(args: Record<string, unknown>): string {
   return new Bun.CryptoHasher("sha256").update(canonicalJson(args)).digest("hex");
@@ -133,6 +140,8 @@ export type WantedCall = {
   server: string;
   tool: string;
   args: Record<string, unknown>;
+  /** The server is the CLI's own, under this profile, and no connection. */
+  own?: { cliProfile?: string };
 };
 export type Permit = { ok: true; grant: ApprovalGrant } | { ok: false; message: string };
 
@@ -359,8 +368,7 @@ export class Approvals {
       this.log.info("approval received", {
         grantId: grant.id,
         agentId: grant.agentId,
-        connection: grant.connection,
-        tool: grant.tool,
+        ...whatOf(grant),
         basis: grant.basis.ref,
         by: grant.basis.by,
         expiresAt: grant.expiresAt,
@@ -379,10 +387,15 @@ export class Approvals {
         keys.some((k) => k.publicKey === key) &&
         grant.nodeId === this.options.nodeId &&
         grant.agentId === call.agentId &&
-        (grant.server ?? CONNECTIONS_NAME) === call.server &&
+        (grant.kind === "cli"
+          ? call.own !== undefined &&
+            grant.server === call.server &&
+            grant.cliProfile === call.own.cliProfile
+          : !call.own &&
+            (grant.server ?? CONNECTIONS_NAME) === call.server &&
+            (grant.sessionId ?? call.sessionId) === call.sessionId) &&
         grant.tool === call.tool &&
         (grant.argsDigest ?? digest) === digest &&
-        (grant.sessionId ?? call.sessionId) === call.sessionId &&
         (grant.taskId ?? call.taskId) === call.taskId,
     );
     // The one for these arguments before one for any.
@@ -400,8 +413,7 @@ export class Approvals {
       agentId: call.agentId,
       ...(call.sessionId ? { sessionId: call.sessionId } : {}),
       ...(call.turnId ? { turnId: call.turnId } : {}),
-      connection: grant.connection,
-      tool: grant.tool,
+      ...whatOf(grant),
       basis: grant.basis.ref,
       by: grant.basis.by,
     });
@@ -438,7 +450,7 @@ export class Approvals {
   /** Whether this call may go out now; when not, what its agent reads instead of a result. */
   async permit(call: WantedCall): Promise<Permit> {
     const digest = digestOf(call.args);
-    const key = `${call.server}:${call.tool}:${digest}`;
+    const key = `${call.own ? "cli:" : ""}${call.server}:${call.tool}:${digest}`;
     const no = (message: string): Permit => ({ ok: false, message });
     const held = await this.next(() => this.claim(call, digest));
     if (held) {
@@ -454,6 +466,8 @@ export class Approvals {
       `${call.tool} needs the operator's approval and devpit Agents did not answer, so it did not run. Try again in a moment.`,
     );
     if (!node.connection.online) return unsure;
+    if (call.own && !node.cloudCan(CLI_CONNECTORS))
+      return no(`${call.tool} did not run: devpit Agents cannot ask the operator about it yet.`);
     const requestId = `rq-${randomBytes(12).toString("hex")}`;
     if (!this.ask(call, key, requestId)) {
       this.log.warn("too many writes wait for approval", {
@@ -479,7 +493,7 @@ export class Approvals {
           ...(call.sessionId ? { sessionId: call.sessionId } : { turnId: call.turnId }),
           ...(call.taskId ? { taskId: call.taskId } : {}),
           action: {
-            kind: "connection",
+            ...(call.own ? { kind: "cli" as const, ...call.own } : { kind: "connection" as const }),
             server: call.server,
             tool: call.tool,
             argsDigest: digest,

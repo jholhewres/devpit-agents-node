@@ -10,7 +10,7 @@ import { CliServers } from "./servers.ts";
 
 type Env = Record<string, string | undefined>;
 
-type LoginServers = Pick<CliServers, "known"> & Partial<Pick<CliServers, "addresses">>;
+type LoginServers = Pick<CliServers, "known"> & Partial<Pick<CliServers, "addresses" | "last">>;
 
 /** The Claude Code login a process runs with. */
 export type ClaudeLogin = {
