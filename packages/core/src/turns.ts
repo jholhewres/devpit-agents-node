@@ -639,7 +639,12 @@ export class Turns {
       ...(this.options.node.cloudCan("queue")
         ? {
             onWait: (waiting) => {
-              this.log.info("turn waits to start", { turnId, priority, ...waiting });
+              this.log.info("turn waits to start", {
+                turnId,
+                priority,
+                ...this.supervisor.refusalFields(ask),
+                ...waiting,
+              });
               sendEvent({ kind: "queued", ...waiting });
             },
           }

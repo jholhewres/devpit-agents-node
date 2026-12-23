@@ -10,6 +10,7 @@
   way that would make its calls wrong. A smaller change waits until the agent rests.
 - The Assistant loads your CLI's own MCP servers only to answer your messages, not for the
   reports and results it reads on its own.
+- The log says how busy the computer is, and how much it takes, when a turn waits to start.
 
 ## 0.3.30
 
