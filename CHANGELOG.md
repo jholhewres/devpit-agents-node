@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0
+## 0.5.0
 
 - In testing: agents, the Assistant and NanoBots can run on Codex, with your own OpenAI API key.
   It needs Codex 0.177 or newer on this computer, and the key kept here:
@@ -13,6 +13,9 @@
   Linux 6.12 or newer, as it only runs closed in by the system: it sees nothing of your computer.
 - When an agent changes to another CLI, its new conversation starts with the
   latest of the one before, and can search the rest.
+
+## 0.4.0
+
 - A read-only session asks for no permission any more. What it may not do is refused with the
   reason, and its agent reads how many calls were. It opens the other folders that you listed on
   this computer or named in the agent's scope, and no others. Of the services connected to its
