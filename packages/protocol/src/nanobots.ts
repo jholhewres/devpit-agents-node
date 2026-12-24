@@ -101,11 +101,23 @@ export const nanobotAgent = z.object({
 });
 
 /**
+ * Since 1.2: a node that announces it tells a run's attempts apart by `attemptId`. Any other
+ * drops the field, says none back, and refuses an approval whose `orderDigest` covers it.
+ */
+export const NANOBOTS_ATTEMPTS = "nanobots.attempts";
+
+/**
  * Cloud → node: one run. Sent again with the same `runId` and as many `answers`
  * it is the same work: the node goes on with it, or sends its `nanobot.done` again.
+ * With an `attemptId` that holds for the same attempt alone; another one runs anew.
  */
 export const nanobotStart = message("nanobot.start", {
   runId: entityId,
+  /**
+   * Only to a node that announces `nanobots.attempts`: this attempt's own, never used again in
+   * its run. An order sent again because nothing was heard of it keeps it.
+   */
+  attemptId: entityId.optional(),
   nanobot: z.object({ id: entityId, name: label(128) }),
   /** Since 1.2, the CLI that runs it: Claude Code when not said. Another only to a node whose `engine` for it has `nanobots`. */
   cli: cliName.optional(),
@@ -168,6 +180,8 @@ export const nanobotOutcome = z.discriminatedUnion("kind", [
 /** Node → cloud: how a run ended. `limit` is no end: the node has no room, so send it again later. */
 export const nanobotDone = message("nanobot.done", {
   runId: entityId,
+  /** The attempt that ended, when its order named one. */
+  attemptId: entityId.optional(),
   status: z.enum(["ok", "error", "cancelled"]),
   /** With `ok`. Text in it is data. */
   outcome: nanobotOutcome.optional(),
@@ -194,6 +208,10 @@ export const nanobotDone = message("nanobot.done", {
    * The tools a run called and how often, never with what or what they said:
    * `web_search`, `web_open`, or an MCP server's own name for its tool, and then
    * since 1.2 the server's. A call with no answer counts as failed.
+   *
+   * With an `attemptId`, a mission that began always says them, `[]` when it made no call.
+   * Without them it did not begin in this process of the node, or, with no `attemptId`, it is
+   * not known.
    */
   calls: z
     .array(

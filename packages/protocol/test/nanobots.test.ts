@@ -117,6 +117,21 @@ describe("NanoBots (since 1.2)", () => {
     expect(JSON.stringify(told)).not.toContain("private");
   });
 
+  test("an attempt's id goes in the order and comes back at its end, and neither needs it", () => {
+    const { attemptId: _, ...order } = start;
+    const { attemptId: __, ...ended } = done;
+    expect(cloud({})).toMatchObject({ ok: true, message: { attemptId: "attempt1" } });
+    expect(node({})).toMatchObject({ ok: true, message: { attemptId: "attempt1" } });
+    expect(decodeCloudToNode(JSON.stringify(order))).toMatchObject({ ok: true });
+    expect(decodeNodeToCloud(JSON.stringify(ended))).toMatchObject({ ok: true });
+    // A mission that called nothing says so.
+    expect(node({ calls: [] })).toMatchObject({ ok: true, message: { calls: [] } });
+    for (const attemptId of ["", 1, "a b", "x".repeat(129)]) {
+      expect(cloud({ attemptId })).toMatchObject({ ok: false });
+      expect(node({ attemptId })).toMatchObject({ ok: false });
+    }
+  });
+
   test("no session has the agents' tools, and they take nothing they do not name", () => {
     for (const [name, tool] of Object.entries(NANOBOT_TOOLS)) {
       expect(isToolName(name)).toBe(true);
@@ -320,6 +335,7 @@ describe("NanoBots (since 1.2)", () => {
       { model: "opus" },
       { limits: { calls: 1 } },
       { fields: [] },
+      { attemptId: "attempt2" },
       { nanobot: { id: "bot2", name: "Invoices" } },
       { agent: { ...order.agent, mission: { ...mission, skill: "Another" } } },
       { agent: { ...order.agent, mcp: { servers: [], loadCliServers: true } } },
