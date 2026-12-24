@@ -361,9 +361,18 @@ operator can, by its exact name, with a click on the web that the cloud signs.
   names the run, the NanoBot, the agent, the computer, the CLI profile and the tools, and has
   the digest of the order. The node compares each, computes the digest itself, and uses the
   approval up on disk. It has to arrive within five minutes, not to run within them.
+- **An attempt runs once.** The order may name its attempt, which the digest covers. The node
+  runs another attempt only once nothing of the one before runs, and says at the end which
+  one it was and every call it began. Sent again with the approval it had, an attempt does not
+  run twice, also after the node started again: that approval is used up on disk.
 - **What no approval opens.** A name that says it writes, does a second thing or reaches the
-  open web; a whole server; a pattern; the connectors of a Claude account; the servers
-  `devpit`, `run` and `composio*`; a tool the CLI did not bring.
+  open web, which is looked at before whether it is named as a read. A name that begins as a
+  read and goes on with what may be a write is no read, but an approval opens it. Also never:
+  a whole server; a pattern; the connectors of a Claude account; the servers `devpit`, `run`
+  and `composio*`; a tool the CLI did not bring.
+- **How long it is good.** Five minutes by the cloud's clock. The node takes one from up to
+  five minutes ahead of its own, for clocks that differ, so on a computer whose clock is that
+  much behind it can be taken for about ten. Known and left so: it is still good only once.
 - **What it does not hold against.** Whoever has the cloud's key, as for every approval here.
   A tool that writes behind a name that does not say so: the name is all the node knows. And
   a server whose address changed since the click: a fingerprint of it is left for later.

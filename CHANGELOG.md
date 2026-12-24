@@ -10,6 +10,11 @@
   itself. A tool named as one that writes stays refused, approved or not. This needs a version
   of devpit Agents that asks for the approval.
 - The end of a mission's run says which tools it called and how often, never with what.
+- A mission no longer uses a tool named as one that opens addresses or searches the web, such
+  as `fetch_uri`, without anyone asked. One whose name reads and then does something else,
+  such as `search_reindex`, needs your approval, and `list_open_issues` can now have it.
+- A NanoBot's run that is tried again really runs again, never beside the try before it, and
+  its end says which try it was. This needs a version of devpit Agents that tells them apart.
 
 ## 0.3.31
 
