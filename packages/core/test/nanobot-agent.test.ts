@@ -47,6 +47,8 @@ let services: FakeConnections;
 let notes: ReturnType<typeof Bun.serve>;
 /** What the agent's own MCP server was called with. */
 let noted: string[];
+/** What a call of the agent's own server waits for, when it is not to be answered yet. */
+let held: PromiseWithResolvers<void> | undefined;
 let node: DevpitNode;
 let mcp: McpServer;
 let nanobots: Nanobots;
@@ -110,6 +112,7 @@ beforeEach(async () => {
   logged = [];
   asked = [];
   noted = [];
+  held = undefined;
   services = new FakeConnections();
   // The agent's own MCP server, over http on this computer.
   notes = Bun.serve({
@@ -122,6 +125,7 @@ beforeEach(async () => {
       if (rpc.method === "tools/list")
         return say({ tools: [{ name: "notes_find", inputSchema: { type: "object" } }] });
       noted.push(String(rpc.params?.name));
+      await held?.promise;
       return say({ content: [{ type: "text", text: "Tietê: 4.1 m, mark 3.5 m" }], isError: false });
     },
   });
@@ -214,6 +218,7 @@ beforeEach(async () => {
   await until(() => node.connection.online);
 });
 afterEach(async () => {
+  held?.resolve();
   await nanobots.stopAll();
   await node.stop();
   mcp.stop();
@@ -870,6 +875,59 @@ describe("a NanoBot mission", () => {
       expect(second).toMatchObject({ status: "ok", outcome: RESULT });
       expect(await run(approved(plain([list])))).toEqual(second);
       expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("the same attempt under a new approval is told its end; another attempt runs", async () => {
+      await steps([{ start: { tools: [] } }, { answer: RESULT }]);
+      const attempt = (attemptId: string) => approved(plain([list], { attemptId }));
+      const first = await run(attempt("a1"));
+      expect(first).toMatchObject({ attemptId: "a1", error: { code: "no_tools" }, calls: [] });
+      await works();
+      expect(await run(attempt("a1"))).toEqual(first);
+      expect(noted).toEqual([]);
+      const second = await run(attempt("a2"));
+      expect(second).toMatchObject({ attemptId: "a2", status: "ok" });
+      expect(second.calls).toEqual([
+        { tool: "taskboards__board_list", server: "tracker", ok: 1, failed: 0 },
+      ]);
+      // Each its own end, so that nobody counts the calls of one twice or gives them to another.
+      expect(await run(attempt("a1"))).toEqual(first);
+      expect(await run(attempt("a2"))).toEqual(second);
+      expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("a call that began and was not answered is told, when it is stopped or replaced", async () => {
+      const calls = [{ tool: "taskboards__board_list", server: "tracker", ok: 0, failed: 1 }];
+      held = Promise.withResolvers();
+      await works();
+      const ends = () => cloud.messages("nanobot.done");
+      cloud.send(approved(plain([list], { attemptId: "a1" })));
+      await until(() => noted.length > 0, 10_000);
+      cloud.send(approved(plain([list], { attemptId: "a2" })));
+      await until(() => ends().length > 0, 10_000);
+      expect(ends()[0]).toMatchObject({ attemptId: "a1", status: "cancelled", calls });
+      await until(() => noted.length > 1, 10_000);
+      cloud.send({ v: 1, type: "nanobot.cancel", runId: "run1" });
+      await until(() => ends().length > 1, 10_000);
+      expect(ends()[1]).toMatchObject({ attemptId: "a2", status: "cancelled", calls });
+    });
+
+    test("one refused before it began says no calls, so nobody takes it for one that made none", async () => {
+      const request = approved(plain([list], { attemptId: "a1" }));
+      await works();
+      expect(await run(request)).toMatchObject({ status: "ok" });
+      // The node forgot how it ended, and its approval is used up: it does not run twice.
+      await restart();
+      const again = await run(request);
+      expect(again).toMatchObject({ attemptId: "a1", error: { code: "approval_invalid" } });
+      expect(again).not.toHaveProperty("calls");
+      expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("abuse case: an attempt changed after the approval was signed opens nothing", async () => {
+      const request = { ...approved(plain([list], { attemptId: "a1" })), attemptId: "a2" };
+      expect(await run(request)).toMatchObject({ error: { code: "approval_invalid" } });
+      expect(await started()).toBe(false);
     });
 
     test("one that waits for its place past its approval's time still runs", async () => {

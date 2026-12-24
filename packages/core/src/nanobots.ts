@@ -111,6 +111,8 @@ type Run = {
   key: string;
   order: NanobotStart;
   timing: Timing;
+  /** Settles once nothing of it runs or waits any more. */
+  over: PromiseWithResolvers<void>;
   /** Its place among what the node runs; none while it waits for one. */
   work?: Work;
   /** Why it was stopped, when it was. */
@@ -133,11 +135,19 @@ type Run = {
   called?: Map<string, NonNullable<NanobotDone["calls"]>[number]>;
 };
 
-/** The same order sent again is the same work; with one more answer it goes further. */
-const keyOf = (order: NanobotStart) =>
-  order.operation
+/**
+ * The same order sent again is the same work; with one more answer it goes further. One that
+ * names its attempt is that attempt, whatever else of it changed on the way.
+ */
+const keyOf = (order: NanobotStart) => {
+  if (order.attemptId) return `${order.runId} ${order.answers.length} attempt ${order.attemptId}`;
+  return order.operation
     ? `${order.runId} operation ${digestOf(order.operation)}`
     : `${order.runId} ${order.answers.length}`;
+};
+
+/** A mission of a named attempt says what it called, also when that is nothing. */
+const tellsCalls = (order: NanobotStart) => Boolean(order.attemptId && order.agent?.mission);
 
 /** The addresses an order gives its run: in its instruction, its items and its answers. */
 function givenBy(order: NanobotStart): Given {
@@ -211,8 +221,13 @@ export class Nanobots {
     const key = keyOf(order);
     const before = this.ended.get(key);
     const grantId = order.agent?.missionTools?.grant.id;
-    // One that failed is tried again under a new approval; one that went well never is.
-    const again = !!grantId && before?.grantId !== grantId && before?.message.status === "error";
+    // With no attempt named, a new approval says that one that failed is tried again; one that
+    // went well never is.
+    const again =
+      !order.attemptId &&
+      !!grantId &&
+      before?.grantId !== grantId &&
+      before?.message.status === "error";
     if (before && !again) {
       this.options.node.send(before.message);
       return;
@@ -243,8 +258,12 @@ export class Nanobots {
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
-    const run: Run = { key, order, timing: new Timing() };
+    const run: Run = { key, order, timing: new Timing(), over: Promise.withResolvers() };
     if (order.agent || (!web && order.limits?.tokens)) run.spent = new Map();
+    // Those that came before it, and no later one, so that no two wait for each other.
+    const others = [...this.runs.values()].filter(
+      (other) => other.order.runId === order.runId && (order.attemptId || other.order.attemptId),
+    );
     this.runs.set(key, run);
     if (agent?.mission) {
       // On arrival: an approval does not run out while its run waits for a place.
@@ -253,8 +272,19 @@ export class Nanobots {
         return fails("node_error", "The node could not run the NanoBot.");
       });
       if (refused || run.stopped) {
-        this.runs.delete(key);
+        this.over(run);
         if (!this.closed) this.done(order, asked, refused ?? { status: "cancelled" });
+        return;
+      }
+    }
+    const none: Pick<Ended, "calls"> = tellsCalls(order) ? { calls: [] } : {};
+    if (others.length) {
+      // Another attempt takes the place of the one before it, once nothing of that one runs.
+      for (const other of others) this.stop(other, "cancelled");
+      await Promise.all(others.map((other) => other.over.promise));
+      if (run.stopped || this.closed) {
+        this.over(run);
+        if (!this.closed) this.done(order, asked, { status: "cancelled", ...none });
         return;
       }
     }
@@ -270,19 +300,25 @@ export class Nanobots {
     if (work && !run.stopped) {
       run.work = work;
       run.timing.placed();
-      return this.run(run, work);
+      return this.run(run, work).finally(() => this.over(run));
     }
     await work?.close();
-    this.runs.delete(key);
+    this.over(run);
     const refused = this.options.supervisor.diskFull
       ? fails(DISK_FULL.code, DISK_FULL.message)
       : full;
-    if (!this.closed) this.done(order, asked, run.stopped ? { status: "cancelled" } : refused);
+    if (!this.closed)
+      this.done(order, asked, { ...(run.stopped ? { status: "cancelled" } : refused), ...none });
+  }
+
+  private over(run: Run): void {
+    if (this.runs.get(run.key) === run) this.runs.delete(run.key);
+    run.over.resolve();
   }
 
   private async run(run: Run, work: Work): Promise<void> {
     const started = Date.now();
-    const { order, key } = run;
+    const { order } = run;
     this.log.info("nanobot started", { runId: order.runId, nanobotId: order.nanobot.id });
     const web = order.tools?.web;
     const limits = { ...NANOBOT_LIMITS, ...order.limits };
@@ -355,7 +391,8 @@ export class Nanobots {
     } else if ((bounded || run.spent) && (run.stopped === "timeout" || run.stopped === "tokens")) {
       ended = { ...ended, reached: [run.stopped === "timeout" ? "seconds" : "tokens"] };
     }
-    if (run.called) ended = { ...ended, calls: [...run.called.values()] };
+    if (run.called || tellsCalls(order))
+      ended = { ...ended, calls: [...(run.called?.values() ?? [])] };
     if ((run.missionCalls ?? 0) >= limits.calls)
       ended = { ...ended, reached: [...(ended.reached ?? []), "calls"] };
     // What a run as its agent had written, when it did not finish: plain text, its end.
@@ -366,7 +403,7 @@ export class Nanobots {
     // Neither its CLI nor anything that one started runs on.
     await work.close();
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
-    this.runs.delete(key);
+    this.over(run);
     // The node is closing: the cloud hands the run out again, here or elsewhere.
     if (run.stopped === "cancelled" && ended.status === "ok")
       ended = { status: "cancelled", usage: ended.usage, calls: ended.calls };
@@ -877,12 +914,13 @@ export class Nanobots {
   }
 
   private done(order: NanobotStart, started: number, ended: Ended): void {
-    const { runId } = order;
+    const { runId, attemptId } = order;
     const { usage, error, outcome, status, reached, calls, partial } = ended;
     const message: NanobotDone = {
       v: PROTOCOL_MAJOR,
       type: "nanobot.done",
       runId,
+      ...(attemptId ? { attemptId } : {}),
       status,
       ...(outcome ? { outcome } : {}),
       ...(error ? { error } : {}),
@@ -901,12 +939,13 @@ export class Nanobots {
       ...(calls ? { calls: calls.reduce((n, { ok, failed }) => n + ok + failed, 0) } : {}),
       ...(error ? { error: error.code } : {}),
     });
-    // With no room, or not wanted any more, the same order later is new work.
+    // With no room, or not wanted any more, the same order later is new work; an attempt that
+    // was cancelled is over.
     if (
       error?.code !== "limit" &&
       error?.code !== DISK_FULL.code &&
       error?.code !== "operation_invalid" &&
-      status !== "cancelled"
+      (status !== "cancelled" || attemptId)
     )
       this.keep(keyOf(order), message, order.agent?.missionTools?.grant.id);
     this.options.node.send(message);

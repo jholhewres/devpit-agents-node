@@ -75,6 +75,7 @@ import {
   MEMORY_CLOUD,
   MEMORY_SUMMARIZE,
   NANOBOTS_APPROVED_TOOLS,
+  NANOBOTS_ATTEMPTS,
   NANOBOTS_CLI_READS,
   PEOPLE_APART,
   PEOPLE_PARALLEL,
@@ -490,6 +491,7 @@ export async function features(
     logger,
   });
   node.announce("nanobots.operation");
+  node.announce(NANOBOTS_ATTEMPTS);
   node.announce("nanobots.agent", () => nanobots.runsAgents);
   node.announce("nanobots.mission", () => nanobots.runsAgents);
   node.announce(NANOBOTS_CLI_READS, () => nanobots.runsAgents);

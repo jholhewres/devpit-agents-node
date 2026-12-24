@@ -28,6 +28,7 @@ let logged: string[];
 let env: Record<string, string>;
 let timeoutMs: number | undefined;
 let maxTurns: number;
+let maxRuns: number;
 let runDir: string;
 
 const FIELDS = [
@@ -77,6 +78,7 @@ beforeEach(async () => {
   logged = [];
   timeoutMs = undefined;
   maxTurns = 2;
+  maxRuns = 1;
   const bin = await fakeClaude(home.home);
   cloud = new FakeCloud();
   const paths = nodePaths(join(home.home, "node"));
@@ -99,7 +101,7 @@ beforeEach(async () => {
   });
   const logger = streamLogger((text) => logged.push(text), "debug");
   supervisor = new Supervisor({
-    limit: (kind) => (kind === "turn" ? maxTurns : 1),
+    limit: (kind) => (kind === "turn" ? maxTurns : maxRuns),
     logger,
     graceMs: 500,
   });
@@ -344,6 +346,80 @@ describe("a NanoBot's run", () => {
     cloud.send(order());
     expect((await done()).outcome).toEqual(RESULT as NanobotDone["outcome"]);
     expect(await runs()).toBe(1);
+  });
+
+  test("the same attempt sent again is told its own end, and another one runs", async () => {
+    const failed = line("no", { is_error: true, subtype: "error_during_execution" });
+    await answers(failed, line(RESULT));
+    cloud.send(order({ attemptId: "a1" }));
+    const first = await done();
+    expect(first).toMatchObject({ attemptId: "a1", status: "error", error: { code: "cli_error" } });
+    cloud.send(order({ attemptId: "a1" }));
+    expect(await done(2)).toEqual(first);
+    expect(await runs()).toBe(1);
+    cloud.send(order({ attemptId: "a2" }));
+    expect(await done(3)).toMatchObject({ attemptId: "a2", status: "ok", outcome: RESULT });
+    expect(await runs()).toBe(2);
+    // The end of the first is still its own.
+    cloud.send(order({ attemptId: "a1" }));
+    expect(await done(4)).toEqual(first);
+    expect(await runs()).toBe(2);
+  });
+
+  test("a cloud that names no attempt is told what it was before, and nothing it does not know", async () => {
+    await answers(line("no", { is_error: true, subtype: "error_during_execution" }), line(RESULT));
+    cloud.send(order());
+    const first = await done();
+    expect(first).toMatchObject({ status: "error" });
+    expect(first).not.toHaveProperty("attemptId");
+    expect(first).not.toHaveProperty("calls");
+    cloud.send(order());
+    expect(await done(2)).toEqual(first);
+    expect(await runs()).toBe(1);
+  });
+
+  test("another attempt stops the one that runs, and starts once that one's processes are gone", async () => {
+    // Never two at once because of the attempts, not because the node has one place.
+    maxRuns = 2;
+    await answers("", line(RESULT));
+    cloud.send(order({ attemptId: "a1" }));
+    while (!(await exists("ready"))) await sleep(20);
+    const first = Number(await read("child"));
+    cloud.send(order({ attemptId: "a2" }));
+    expect(await done()).toMatchObject({ attemptId: "a1", status: "cancelled" });
+    expect(processes().has(first)).toBe(false);
+    expect(await done(2)).toMatchObject({ attemptId: "a2", status: "ok", outcome: RESULT });
+    // One that was replaced does not come back.
+    cloud.send(order({ attemptId: "a1" }));
+    expect(await done(3)).toMatchObject({ attemptId: "a1", status: "cancelled" });
+    expect(await runs()).toBe(2);
+  });
+
+  test("of several attempts sent at once the last one runs, and each is told its end", async () => {
+    const busy = (await take("extraction", "other")) as Work;
+    for (const attemptId of ["a1", "a2", "a3"]) cloud.send(order({ attemptId }));
+    await done(2);
+    await busy.close();
+    const last = await done(3);
+    expect(last).toMatchObject({ attemptId: "a3", status: "ok" });
+    const ends = (cloud.messages("nanobot.done") as NanobotDone[]).slice(0, 2);
+    expect(ends.map((one) => [one.attemptId, one.status]).sort()).toEqual([
+      ["a1", "cancelled"],
+      ["a2", "cancelled"],
+    ]);
+    expect(await runs()).toBe(1);
+  });
+
+  test("an attempt there was no room for is no end: it is taken once there is", async () => {
+    const busy = (await take("extraction", "other")) as Work;
+    for (let i = 0; i < 20; i++) cloud.send(order({ runId: `run-${i}` }));
+    cloud.send(order({ runId: "late", attemptId: "a1" }));
+    expect(await done()).toMatchObject({ attemptId: "a1", error: { code: "limit" } });
+    for (let i = 0; i < 20; i++) cloud.send({ v: 1, type: "nanobot.cancel", runId: `run-${i}` });
+    await done(21);
+    await busy.close();
+    cloud.send(order({ runId: "late", attemptId: "a1" }));
+    expect(await done(22)).toMatchObject({ attemptId: "a1", status: "ok" });
   });
 
   test("agents' turns go first: a NanoBot waits while they take all their places, and they never wait for it", async () => {
