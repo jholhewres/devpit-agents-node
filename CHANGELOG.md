@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - A read-only session asks for no permission any more. What it may not do is refused with the
   reason, and its agent reads how many calls were. It opens the other folders that you listed on
