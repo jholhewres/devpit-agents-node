@@ -412,7 +412,11 @@ export class Specialists {
     };
   }
 
-  private async start(order: SpecialistStart): Promise<void> {
+  private start(order: SpecialistStart): Promise<void> {
+    return this.options.supervisor.answering(() => this.take(order));
+  }
+
+  private async take(order: SpecialistStart): Promise<void> {
     const { runId } = order;
     if (this.runs.has(runId) || this.closed) return;
     // Known before anything is waited for: a cancel may be right behind.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0
+
+- In testing: agents, the Assistant and NanoBots can run on Codex, with your own OpenAI API key.
+  It needs Codex 0.177 or newer on this computer, and the key kept here:
+  `devpit-node secrets set CODEX_API_KEY`. A ChatGPT login is not used. What
+  OpenAI charges for it goes to that key. Codex gets the same devpit tools and
+  nothing else of your computer; it does not search the web, and sessions in the
+  terminal stay on Claude Code.
+- In testing: agents' turns can run on OpenCode, with a model and a key of yours for its provider:
+  `devpit-node secrets set OPENCODE_OPENROUTER_KEY`, for example. It needs OpenCode 2.6 and
+  Linux 6.12 or newer, as it only runs closed in by the system: it sees nothing of your computer.
+- When an agent changes to another CLI, its new conversation starts with the
+  latest of the one before, and can search the rest.
+
 ## 0.4.0
 
 - A read-only session asks for no permission any more. What it may not do is refused with the

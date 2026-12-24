@@ -359,6 +359,30 @@ describe("abuse cases: secrets sent to http MCP servers", () => {
     expect(await configsIn(home.home)).toEqual([]);
   });
 
+  test("Codex's key goes to no server, and an address with a secret to no CLI that would show it", async () => {
+    await secrets.set("CODEX_API_KEY", "sk-x", ["https://api.example.com"]);
+    await secrets.set("PATHY", "x", ["https://api.example.com"]);
+    const attempt = (url: string, headers: Record<string, string>, secretAddresses?: boolean) =>
+      prepareMcp({
+        mcp,
+        identity,
+        secrets,
+        commands,
+        nodeId: "n1",
+        dir: home.home,
+        profile: profile([{ name: "web", transport: "http", url, headers }]),
+        ...(secretAddresses === undefined ? {} : { secretAddresses }),
+      });
+    const key = { Authorization: "Bearer ${secret:CODEX_API_KEY}" };
+    const refused = { code: "secret_not_allowed" };
+    await expect(attempt("https://api.example.com/mcp", key)).rejects.toMatchObject(refused);
+    const address = "https://api.example.com/mcp?key=${secret:PATHY}";
+    await expect(attempt(address, {}, false)).rejects.toMatchObject(refused);
+    await (await attempt(address, {})).dispose();
+    const header = { Authorization: "Bearer ${secret:PATHY}" };
+    await (await attempt("https://api.example.com/mcp", header, false)).dispose();
+  });
+
   test("a secret in the URL's host is refused: its origin cannot be known before resolving it", async () => {
     const attempt = prepareMcp({
       mcp,

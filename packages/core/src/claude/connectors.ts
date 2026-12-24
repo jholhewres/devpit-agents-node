@@ -56,7 +56,7 @@ export class Connectors {
   private closed = false;
   private readonly waiting = new Map<string, (answered: boolean) => void>();
 
-  constructor(private readonly write: (line: string) => void) {}
+  constructor(private readonly write: (message: object) => void) {}
 
   /** Takes a line of the CLI's output when it is an answer to `ask`. */
   hear(line: string): boolean {
@@ -86,7 +86,7 @@ export class Connectors {
         this.waiting.set(id, resolve);
         timer = setTimeout(() => resolve(false), ms);
         const request = { subtype: "mcp_status" };
-        this.write(`${JSON.stringify({ type: "control_request", request_id: id, request })}\n`);
+        this.write({ type: "control_request", request_id: id, request });
       });
     } catch {
       return false;

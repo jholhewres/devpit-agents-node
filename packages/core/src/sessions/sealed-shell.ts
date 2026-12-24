@@ -13,6 +13,7 @@ import { tryCanonical, within } from "../canonical.ts";
 import { SEAL_END } from "./guard.ts";
 import { closedIn, newLooking, readableIn, rootsOf } from "./readable.ts";
 import { become, type Opening, RIGHTS, seal, sealHolds } from "./seal.ts";
+import { SYSTEM, systemOpenings } from "./system.ts";
 
 /** What the node writes for a session that only reads, beside its other files. */
 export type SealPolicy = {
@@ -27,20 +28,6 @@ export type SealPolicy = {
   /** What only a shell that is closed in is told. */
   nonce: string;
 };
-
-/** The system's programs and what they need to start. */
-const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/opt", "/nix/store"];
-const SYSTEM_FILES = [
-  ..."ld.so.cache ld.so.conf ld.so.conf.d passwd group nsswitch.conf localtime timezone".split(" "),
-  ..."locale.conf locale.alias alternatives mime.types magic os-release inputrc".split(" "),
-  // Node reads OpenSSL's settings as it starts, and stops when it may not; no key is in them.
-  ..."ssl/openssl.cnf pki/tls/openssl.cnf".split(" "),
-].map((name) => `/etc/${name}`);
-const FACTS = ["cpuinfo", "meminfo", "stat", "version", "loadavg", "uptime", "filesystems"].map(
-  (name) => `/proc/${name}`,
-);
-const DEVICES = ["/dev/null", "/dev/zero", "/dev/full"];
-const RANDOM = ["/dev/random", "/dev/urandom"];
 
 /** The variables a command keeps: any other may hold a token, as the node's own do. */
 const RETURN_TO = "__CLAUDE_CC_RETURN_TO";
@@ -135,16 +122,8 @@ export function sealedShell(policyPath: string, args: string[]): never {
   const whole = named.whole && rest.whole;
   mkdirSync(own, { recursive: true, mode: 0o700 });
   const told = leftIn(line, cli);
-  const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-  const isFile = (path: string) => !lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
   seal([
-    ...SYSTEM.filter(there).map((path) => ({ path, rights: RIGHTS.tree })),
-    ...SYSTEM_FILES.filter(there).map((path) => ({
-      path,
-      rights: isFile(path) ? RIGHTS.read : RIGHTS.tree,
-    })),
-    ...[...FACTS, ...RANDOM].map((path) => ({ path, rights: RIGHTS.read })),
-    ...DEVICES.map((path) => ({ path, rights: RIGHTS.file })),
+    ...systemOpenings(),
     ...allowed.map((path) => ({ path, rights: RIGHTS.names, real: true })),
     ...open.map((path) => ({ path, rights: RIGHTS.read, real: true })),
     { path: cli, rights: RIGHTS.tree },

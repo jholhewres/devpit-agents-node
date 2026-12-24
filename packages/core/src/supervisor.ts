@@ -5,6 +5,7 @@ import { readJson, writePrivateFile } from "./files.ts";
 import { type LogFields, type Logger, silentLogger } from "./logger.ts";
 import {
   bootId,
+  descendants,
   endProcesses,
   groupOf,
   matching,
@@ -155,6 +156,8 @@ export class Work {
 export class Supervisor {
   private readonly works = new Set<Work>();
   private readonly changed: (() => void)[] = [];
+  /** How much the cloud still waits to hear the end of. */
+  private owed = 0;
   private readonly log: Logger;
   private readonly boot = bootId();
   private readonly clock: Clock;
@@ -193,6 +196,32 @@ export class Supervisor {
   /** Calls back each time work is taken or is over. */
   onChange(listener: () => void): void {
     this.changed.push(listener);
+  }
+
+  /**
+   * Runs `work`, which ends by telling the cloud how it went. That is after its place was
+   * given back, so until then nothing is quiet.
+   */
+  async answering<T>(work: () => Promise<T>): Promise<T> {
+    this.owed++;
+    try {
+      return await work();
+    } finally {
+      this.owed--;
+      for (const listener of this.changed) listener();
+    }
+  }
+
+  /**
+   * Calls `then` at each change after which nothing runs, waits or has its end to tell.
+   * What comes back asks for it now, if that holds.
+   */
+  whenQuiet(then: () => void): () => void {
+    const look = () => {
+      if (this.resting && !this.owed) then();
+    };
+    this.onChange(look);
+    return look;
   }
 
   /** How many wait to start, by priority. */
@@ -338,9 +367,13 @@ export class Supervisor {
   }
 
   async endGroup(root: Root, what: string): Promise<void> {
-    const left = await endProcesses(groupOf(root), this.options.graceMs ?? 5000, (all) =>
-      groupOf(root, all),
-    );
+    const group = groupOf(root);
+    // One that left the group is known only by its parent, which may end first.
+    const kin = descendants(group, processes());
+    const left = await endProcesses(group, this.options.graceMs ?? 5000, (all) => [
+      ...groupOf(root, all),
+      ...kin.filter((p) => all.get(p.pid)?.started === p.started),
+    ]);
     if (left.length)
       this.log.warn("processes the node ended still run", {
         what,

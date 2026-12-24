@@ -34,6 +34,8 @@ import {
   turnDone,
   turnEventMessage,
   turnStart,
+  turnWithdraw,
+  turnWithdrawn,
 } from "./messages.ts";
 import { nanobotCancel, nanobotDone, nanobotStart } from "./nanobots.ts";
 import { memoryReview, memoryReviewed } from "./reviews.ts";
@@ -58,6 +60,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   ping,
   turnStart,
   turnCancel,
+  turnWithdraw,
   toolResult,
   sessionStart,
   sessionStop,
@@ -96,6 +99,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   mcpState,
   turnEventMessage,
   turnDone,
+  turnWithdrawn,
   toolCall,
   sessionState,
   sessionScreen,

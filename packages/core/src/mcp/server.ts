@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   AGENTS_PLACEMENT,
   type AgentScope,
+  CHAT_SEARCH,
   type CloudMemoryTool,
   type ConnectionServer,
   cloudMemoryArgs,
@@ -118,11 +119,12 @@ export function processTools(
   category: ToolCategory,
   checkOnly = false,
   onlyReads = false,
+  /** Whether the cloud answers `chat_search`. */
+  searchesChat = false,
 ): ToolName[] {
-  // Only a node that runs another CLI than Claude Code offers it, and none does yet.
   const names = toolsFor(category).filter(
     (name) =>
-      name !== "chat_search" &&
+      (searchesChat || name !== "chat_search") &&
       !OPTIONAL.has(name) &&
       !STANDING.has(name) &&
       (onlyReads || name !== "read_folders"),
@@ -300,6 +302,8 @@ export function tokenDigest(token: string): string {
 export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
+  /** The tokens whose process asked for its tools. */
+  private readonly asked = new Set<string>();
   private local = new Map<string, LocalTool>();
   /** Whether what an optional tool speaks for is on this computer now. */
   private installed = new Map<ToolName, () => boolean>();
@@ -388,7 +392,12 @@ export class McpServer {
   ): ToolName[] {
     const optional = toolsFor(identity.category).filter((name) => this.installed.get(name)?.());
     return [
-      ...processTools(identity.category, identity.checkOnly, identity.onlyReads),
+      ...processTools(
+        identity.category,
+        identity.checkOnly,
+        identity.onlyReads,
+        this.options.cloudCan?.(CHAT_SEARCH),
+      ),
       ...optional,
       ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
         ? toolsFor(identity.category).filter((name) => STANDING.has(name))
@@ -491,7 +500,11 @@ export class McpServer {
     return value;
   }
 
+  /** Whether the process holding `token` asked what tools it has: it reached the devpit MCP. */
+  listed = (token: string): boolean => this.asked.has(token);
+
   revoke(token: string): void {
+    this.asked.delete(token);
     this.grants.delete(token);
     this.options.connections?.close(token);
   }
@@ -800,6 +813,7 @@ export class McpServer {
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
+        this.asked.add(token);
         return rpcResult(id, {
           tools: this.offered(identity).map((tool) =>
             AT_HAND[identity.category].includes(tool.name as ToolName)

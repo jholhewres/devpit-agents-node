@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import {
+  CHAT_SEARCH,
   type ConnectorUse,
   cliToken,
   type ErrorInfo,
@@ -11,9 +12,12 @@ import {
   PROTOCOL_MAJOR,
   TURN_KEEP,
   TURN_KEPT_SEC,
+  TURN_WITHDRAW,
   type TurnDone,
   type TurnEvent,
   type TurnStart,
+  type TurnWithdraw,
+  type TurnWithdrawn,
   type WorkPriority,
 } from "@devpit/protocol";
 import type { Approvals } from "./approvals.ts";
@@ -26,9 +30,19 @@ import { type CliServers, leftOut, straysIn } from "./claude/servers.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { Conversations } from "./conversations.ts";
-import { CliMissing, type Engine, ProfileUnavailable, type StreamResult } from "./engine.ts";
+
+import {
+  CliLoginMissing,
+  CliMissing,
+  type Engine,
+  ModelMissing,
+  ModelUnknown,
+  ProfileUnavailable,
+  type StreamResult,
+} from "./engine.ts";
 import { shellQuote } from "./exec.ts";
 import { gitBash, guarded } from "./git-bash.ts";
+
 import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -143,7 +157,7 @@ export type TurnsOptions = {
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
-  /** The CLIs turns may run with; Claude Code alone, made of the options above, when not given. */
+  /** The CLIs turns may run with besides Claude Code, which is made of the options above. */
   engines?: Engine[];
   /** Which of the CLI's own settings turns load; without it, only the operator's (`user`). */
   sources?: { get(): Promise<SourceChoice> };
@@ -205,6 +219,8 @@ type Running = {
   /** Its devpit MCP token, revoked the moment the turn is cancelled or lost. */
   token?: string;
   cancelled: boolean;
+  /** The cloud took it back before it started: each answer it is owed once the turn is gone. */
+  withdrawn?: (() => void)[];
   /** Taken out of the queue for what the operator asked of the same agent. */
   passed?: boolean;
   timedOut: boolean;
@@ -335,7 +351,7 @@ export class Turns {
   constructor(private readonly options: TurnsOptions) {
     this.log = options.logger ?? silentLogger;
     this.ran = options.ran ?? new RanTurns();
-    this.engines = options.engines ?? [
+    this.engines = [
       new ClaudeEngine({
         bin: options.claudeBin,
         env: () => options.env,
@@ -343,6 +359,7 @@ export class Turns {
         cliServers: options.cliServers,
         toolRefresh: options.toolRefresh,
       }),
+      ...(options.engines ?? []),
     ];
     this.clock = options.clock ?? new Clock();
     this.supervisor =
@@ -362,6 +379,8 @@ export class Turns {
       if (!this.images.keep(m))
         this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
     });
+    options.node.on("turn.withdraw", (m) => this.withdraw(m));
+    options.node.announce(TURN_WITHDRAW);
     options.node.count("turns", () => this.supervisor.count("turn"));
     options.node.holdTurns(() => [
       ...this.kept.unsure(this.unsureSince),
@@ -496,7 +515,11 @@ export class Turns {
     return instead;
   }
 
-  async start(message: TurnStart): Promise<void> {
+  start(message: TurnStart): Promise<void> {
+    return this.supervisor.answering(() => this.take(message));
+  }
+
+  private async take(message: TurnStart): Promise<void> {
     let started = Date.now();
     const { turnId, agent } = message;
     // Its end names this start, apart from an earlier start of the same turn.
@@ -568,6 +591,16 @@ export class Turns {
         error: {
           code: "cli_unsupported",
           message: `${agent.cli} is not supported on this node yet.`,
+        },
+      });
+      return;
+    }
+    // The barrier between people holds Claude Code's folders and login, and no other CLI's.
+    if (message.personId && engine.id !== "claude") {
+      this.done(turnId, "error", started, {
+        error: {
+          code: "cli_unsupported",
+          message: `${engine.name} does not run for a team's people on this node yet.`,
         },
       });
       return;
@@ -648,11 +681,16 @@ export class Turns {
     const work = await this.supervisor.place(ask);
     started = Date.now();
     // It may have waited: what it needs is looked for now.
-    if (!work || !engine.installed()) {
-      const { lost, cancelled, passed } = running;
+    if (!work || running.withdrawn || !engine.installed()) {
       await work?.close();
+      // Read only now: any of them may have come while that closed.
+      const { lost, cancelled, passed, withdrawn } = running;
       this.running.delete(turnId);
       if (lost) return;
+      if (withdrawn) {
+        for (const tell of withdrawn) tell();
+        return;
+      }
       if (cancelled) {
         this.done(turnId, "cancelled", started, by);
         return;
@@ -738,11 +776,18 @@ export class Turns {
           agent.type === "assistant" && message.input.source !== "operator" && !use
             ? { ...message.mcp, loadCliServers: false }
             : message.mcp,
+        secretAddresses: engine.capabilities.secretAddresses,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
         dir: filesDir,
         root: person ? dirname(filesDir) : this.options.runDir,
-        systemPrompt: turnSystemPrompt({ ...message, connectors: use }),
+        systemPrompt: turnSystemPrompt(
+          { ...message, connectors: use },
+          {
+            finds: engine.capabilities.turnTools.length > 0,
+            searchesChat: this.options.node.cloudCan(CHAT_SEARCH),
+          },
+        ),
         logger: this.log,
         apart: person !== undefined,
         ...(message.connections ? { connections: message.connections } : {}),
@@ -774,6 +819,13 @@ export class Turns {
             },
           );
           restarted = { reason: "config_dir_changed", previous: resume };
+          resume = undefined;
+        } else if (madeUnder === undefined && engine.capabilities.resumesAnywhere) {
+          this.log.warn("the CLI conversation is not known as this agent's: starting a new one", {
+            turnId,
+            agentId: agent.id,
+          });
+          restarted = { reason: "not_found", previous: resume };
           resume = undefined;
         }
       }
@@ -816,6 +868,8 @@ export class Turns {
       let renewed = false;
       /** How its CLI's own servers are, when it may use them. */
       let ready = "";
+      // What was said on another CLI: never to a conversation that was to go on, even when it is gone.
+      const carried = agent.cliSessionId ? undefined : message.carried;
       const userOf = (resumeId: string | undefined) => {
         const told = block
           ? renewed || (!resumeId && agent.cliSessionId)
@@ -830,6 +884,7 @@ export class Turns {
             : "",
           told ? markData(told, "devpit:memory") : "",
           ready ? markData(ready, "devpit:connectors") : "",
+          carried && !resumeId ? markData(carried.text, "devpit:earlier") : "",
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -877,7 +932,7 @@ export class Turns {
             ? true
             : resumeId
               ? await engine.readOutside(configDir, resumeId, person !== undefined)
-              : false;
+              : carried !== undefined && carried.outside !== false;
         // The file may lag behind what its process did.
         if (resumeId && running.outside === false)
           running.outside = await this.outside.of(resumeId);
@@ -897,6 +952,7 @@ export class Turns {
             servers,
             reads,
             ownServers: own !== undefined,
+            home: dir,
             ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
             ...(agent.model ? { model: agent.model } : {}),
             ...(resumeId ? { resume: resumeId } : {}),
@@ -1193,6 +1249,9 @@ export class Turns {
     } catch (error) {
       const known =
         error instanceof CliMissing ||
+        error instanceof CliLoginMissing ||
+        error instanceof ModelUnknown ||
+        error instanceof ModelMissing ||
         error instanceof McpConfigError ||
         error instanceof NotRecorded ||
         error instanceof PeopleError ||
@@ -1297,7 +1356,7 @@ export class Turns {
       // Two CLIs resuming one CLI session at once would interleave its history.
       if (!same && !(agent.cliSessionId && other.resume === agent.cliSessionId)) continue;
       // Cancelled before it had a CLI, it only has its end left to say.
-      if (!other.work && (other.cancelled || other.lost)) continue;
+      if (!other.work && (other.cancelled || other.lost || other.withdrawn)) continue;
       const passes = priority === "operator" && other.priority !== "operator";
       if (!passes || !this.supervisor.leave("turn", turnId))
         return same ? "This agent is already in a turn." : "This CLI session is already in a turn.";
@@ -1325,6 +1384,27 @@ export class Turns {
     running.cancelled = true;
     this.supervisor.leave("turn", turnId);
     this.stop(running);
+  }
+
+  /** Takes back a turn that waits to start; one that has its place is left as it is. */
+  private withdraw({ turnId, id }: TurnWithdraw): void {
+    const tell = (status: TurnWithdrawn["status"]) =>
+      this.send({
+        v: PROTOCOL_MAJOR,
+        type: "turn.withdrawn",
+        ...(id ? { re: id } : {}),
+        turnId,
+        status,
+      });
+    const running = this.running.get(turnId);
+    if (!running || running.lost) tell("unknown");
+    // One cancelled before ends as cancelled.
+    else if (running.work || running.cancelled) tell("started");
+    else {
+      if (!running.withdrawn) this.log.info("a turn that waited is taken back", { turnId });
+      running.withdrawn = [...(running.withdrawn ?? []), () => void tell("withdrawn")];
+      this.supervisor.leave("turn", turnId);
+    }
   }
 
   /**

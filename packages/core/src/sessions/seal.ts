@@ -36,6 +36,19 @@ const ALL_FILES = (1n << 16n) - 1n;
 const IN_OWN_FOLDER =
   ALL_FILES & ~((1n << 6n) | (1n << 9n) | (1n << 11n) | (1n << 12n) | (1n << 15n));
 const ALL_TCP = 3n;
+/** IPv4, IPv6 and what tells a program its addresses; never a socket of this computer's files. */
+const NETWORK = [2, 10, 16];
+
+/** `chmod` in each of its forms. */
+const MODES = { x64: [90, 91, 268, 452], arm64: [52, 53, 452] };
+/** `inotify` opens, as a runtime that may not have it waits for ever, and watches nothing: a watch tells the names in a closed folder. */
+const WATCH = { x64: { open: [253, 294], add: 254 }, arm64: { open: [26], add: 27 } };
+
+/**
+ * `network`: for a program that works for an agent and not for a command of its. It may reach
+ * the network, by TCP and UDP alone, and is told that it changed a file's mode, which it did not.
+ */
+export type SealOptions = { network?: boolean };
 const ALL_SCOPES = 3n;
 
 /** What a path is opened for: a file takes no right of a folder. */
@@ -131,6 +144,8 @@ const HOLDS = [1024, 1026];
 
 const EPERM = 1;
 const ENOTTY = 25;
+/** No watch is left: what a program that asks for one is ready to hear. */
+const ENOSPC = 28;
 const ENOSYS = 38;
 const ALLOW = 0x7fff0000;
 const fail = (errno: number) => 0x00050000 | errno;
@@ -149,8 +164,11 @@ const back = (value: number): Step => [RETURN, 0, 0, value];
 const argument = (n: number) => 16 + 8 * n;
 
 /** The filter, as the kernel's own small program: each test returns at once or goes on to the next. */
-export function filterSteps(arch: "x64" | "arm64"): Step[] {
+export function filterSteps(arch: "x64" | "arm64", { network }: SealOptions = {}): Step[] {
   const is = MACHINE[arch];
+  const [socket, connect] = REFUSED[arch];
+  const own: number[] = [socket, connect, ...MODES[arch], ...WATCH[arch].open, WATCH[arch].add];
+  const refused = REFUSED[arch].filter((nr) => !network || !own.includes(nr));
   return [
     load(4),
     [EQUAL, 1, 0, is.audit],
@@ -159,7 +177,19 @@ export function filterSteps(arch: "x64" | "arm64"): Step[] {
     // The other numbering of the same processor (x32) is past it too.
     [ABOVE, 0, 1, LAST_CALL],
     back(fail(ENOSYS)),
-    ...REFUSED[arch].flatMap((nr): Step[] => [[EQUAL, 0, 1, nr], back(fail(EPERM))]),
+    ...refused.flatMap((nr): Step[] => [[EQUAL, 0, 1, nr], back(fail(EPERM))]),
+    ...(network
+      ? ([
+          ...MODES[arch].flatMap((nr): Step[] => [[EQUAL, 0, 1, nr], back(fail(0))]),
+          [EQUAL, 0, 1, WATCH[arch].add],
+          back(fail(ENOSPC)),
+          [EQUAL, 0, 3 + NETWORK.length, socket],
+          load(argument(0)),
+          ...NETWORK.map((family, i): Step => [EQUAL, NETWORK.length - i, 0, family]),
+          back(fail(EPERM)),
+          back(ALLOW),
+        ] as Step[])
+      : []),
     [EQUAL, 0, 1, CLONE3],
     back(fail(ENOSYS)),
     [EQUAL, 0, 4, is.clone],
@@ -252,13 +282,13 @@ export function canSeal(): boolean {
 }
 
 /** Closes this thread in, leaving only `open`. Throws when any of it did not take. */
-export function seal(open: Iterable<Opening>): void {
+export function seal(open: Iterable<Opening>, options: SealOptions = {}): void {
   const arch = machine();
   if (!arch) throw new Error("no seal on this system");
   const c = libc();
   if (call(c, CREATE_RULESET, 0, 0, ASK_VERSION) < SEALS_FROM)
     throw new Error("the kernel is too old");
-  const handled = new BigUint64Array([ALL_FILES, ALL_TCP, ALL_SCOPES]);
+  const handled = new BigUint64Array([ALL_FILES, options.network ? 0n : ALL_TCP, ALL_SCOPES]);
   const rules = call(c, CREATE_RULESET, at(handled), handled.byteLength, 0);
   if (rules < 0) throw new Error("the kernel refused the rules");
   const rule = Buffer.alloc(12);
@@ -278,7 +308,7 @@ export function seal(open: Iterable<Opening>): void {
   }
   if (c.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) !== 0) throw new Error("privileges stay open");
   if (call(c, RESTRICT_SELF, rules, 0) !== 0) throw new Error("the rules were not taken");
-  const steps = filterSteps(arch);
+  const steps = filterSteps(arch, options);
   const program = Buffer.alloc(steps.length * 8);
   for (const [i, [code, jt, jf, k]] of steps.entries()) {
     program.writeUInt16LE(code, i * 8);
@@ -297,7 +327,7 @@ export function seal(open: Iterable<Opening>): void {
  * Tries, from inside, what must fail: a file made in `outside`, a file of it
  * read, a socket, a signal to the process that started this one.
  */
-export function sealHolds(outside: string, kept: string): boolean {
+export function sealHolds(outside: string, kept: string, { network }: SealOptions = {}): boolean {
   const arch = machine();
   if (!arch) return false;
   const c = libc();
@@ -307,7 +337,7 @@ export function sealHolds(outside: string, kept: string): boolean {
   return (
     c.open(ptr(made), O_WRONLY | O_CREAT | O_CLOEXEC, 0o600) < 0 &&
     c.open(ptr(text(kept)), O_CLOEXEC, 0) < 0 &&
-    [1, 2, 10].every((family) => call(c, REFUSED[arch][0], family, 1, 0) < 0) &&
+    (network ? [1] : [1, 2, 10]).every((family) => call(c, REFUSED[arch][0], family, 1, 0) < 0) &&
     call(c, is.kill, process.ppid, 0) < 0
   );
 }

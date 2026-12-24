@@ -56,6 +56,16 @@ async function main(args: string[]): Promise<number> {
       return 126;
     }
   }
+  if (command === "closed-cli") {
+    // A CLI that works for an agent, other than those the node knows whole. Closed in or not at all.
+    const { closedCli } = await import("@devpit/node-core/closed");
+    try {
+      closedCli(event ?? "", rest);
+    } catch (error) {
+      process.stderr.write(`devpit Agents: it did not start: ${(error as Error).message}\n`);
+      return 126;
+    }
+  }
   // Behind the barrier between a team's people: what becomes their CLI, and what tries to cross it.
   if (command === "people-enter" || command === "people-probe") {
     const { becomeScoped, tryAttempts } = await import("@devpit/node-core/people");

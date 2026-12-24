@@ -18,7 +18,12 @@ export type StreamResult = {
   tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number };
   errorMessage?: string;
   /** Why the node stopped the CLI, when it did: the cloud says it in the operator's language. */
-  errorCode?: "cli_not_isolated" | "cli_extra_mcp" | "cli_no_devpit_mcp";
+  errorCode?:
+    | "cli_not_isolated"
+    | "cli_extra_mcp"
+    | "cli_no_devpit_mcp"
+    | "cli_login"
+    | "model_unknown";
   /** The CLI found no conversation with the id it was asked to resume. */
   conversationMissing?: boolean;
   /** Tools it called that nothing let it run. */
@@ -61,6 +66,12 @@ export type Capabilities = {
   ownServers: boolean;
   /** The tools of its own that a turn may start with: any other ends it. */
   turnTools: readonly string[];
+  /** Searches the web, asking the node before each search. */
+  webSearch: boolean;
+  /** Takes a conversation from any folder: the node must know it as the agent's own. */
+  resumesAnywhere: boolean;
+  /** Keeps a server's address from the model and the disk, so that it may hold a secret. */
+  secretAddresses: boolean;
   /** Tells the tokens each answer took. */
   reportsUsage: boolean;
 };
@@ -78,6 +89,31 @@ export type EngineLogin = {
 
 export class ProfileUnavailable extends Error {
   readonly code = "cli_profile_unavailable";
+}
+
+/** The person gave this computer no key for the CLI. */
+export class CliLoginMissing extends Error {
+  readonly code = "cli_login";
+  constructor(
+    message = "Codex needs an OpenAI API key of yours on this computer. To keep one, run: devpit-node secrets set CODEX_API_KEY",
+  ) {
+    super(message);
+  }
+}
+
+export class ModelUnknown extends Error {
+  readonly code = "model_unknown";
+  constructor(model: string) {
+    super(`The CLI on this computer does not know the model ${model}. Update it or pick another.`);
+  }
+}
+
+/** It runs with no model of its own choosing: the person pays for the one they pick. */
+export class ModelMissing extends Error {
+  readonly code = "no_model";
+  constructor(cli: string) {
+    super(`Pick a model for ${cli}, as PROVIDER/MODEL: for example openrouter/some-model.`);
+  }
 }
 
 /** The CLI is not there, or is no longer. */
@@ -102,14 +138,16 @@ export type EngineLaunch =
       sources: SourceChoice;
       model?: string;
       resume?: string;
+      /** The agent's own folder on this computer, for a CLI that keeps its files apart by agent. */
+      home?: string;
     })
   /** A model with a job and, at most, the tools named, on the node's own login: nothing of it is kept. */
-  | (Files & { kind: "bare"; model: string; tools?: string[] })
+  | (Files & { kind: "bare"; model?: string; tools?: string[] })
   /** A NanoBot's run as its agent: nothing of it is kept. */
   | (Files & {
       kind: "agent_run";
       env: Env;
-      model: string;
+      model?: string;
       servers: string[];
       exactTools?: string[];
       builtIn: string[];

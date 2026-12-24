@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { readJson, writePrivateFile } from "./files.ts";
 
+/** The person's own API key for Codex: no MCP server may be given it. */
+export const CODEX_KEY = "CODEX_API_KEY";
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const entry = z.object({
   value: z.string().max(16_384),

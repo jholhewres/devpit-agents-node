@@ -114,6 +114,8 @@ export async function prepareMcp(input: {
   mcp: McpServer;
   identity: ProcessIdentity;
   profile: McpProfile;
+  /** False for a CLI that tells the model the address of a server: none may hold a secret. */
+  secretAddresses?: boolean;
   secrets: SecretStore;
   nodeId: string;
   dir: string;
@@ -188,6 +190,7 @@ export async function prepareMcp(input: {
         (input.connections ?? []).map(({ name }) => [name, connection(name)]),
       ),
       profile: input.profile,
+      secretAddresses: input.secretAddresses ?? true,
       secrets: input.secrets,
       nodeId: input.nodeId,
       ...(input.commands ? { commands: input.commands } : {}),

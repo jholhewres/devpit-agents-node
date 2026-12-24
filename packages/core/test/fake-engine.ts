@@ -18,6 +18,9 @@ export class FakeEngine implements Engine {
     folderLimit: "sandbox",
     ownServers: false,
     turnTools: [],
+    webSearch: false,
+    resumesAnywhere: false,
+    secretAddresses: true,
     reportsUsage: true,
   } as const;
   act: Act = "answer";

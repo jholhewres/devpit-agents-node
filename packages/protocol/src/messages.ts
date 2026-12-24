@@ -14,6 +14,7 @@ import {
   label,
   message,
   messageId,
+  modelName,
   permissionLevel,
   typedText,
   webUrl,
@@ -29,7 +30,7 @@ const text = (max: number) => z.string().max(max);
 const name = (max: number) => label(max).pipe(z.string().min(1));
 /* ----------------------------------------------------------------- settings */
 
-export const cliName = z.enum(["claude", "codex"]);
+export const cliName = z.enum(["claude", "codex", "opencode"]);
 
 export const cliInfo = z.object({
   name: cliName,
@@ -413,7 +414,7 @@ export const turnStart = message("turn.start", {
     /** The agent's role prompt, appended to the CLI's system prompt. */
     prompt: text(32_000),
     cli: cliName.default("claude"),
-    model: cliToken.optional(),
+    model: modelName.optional(),
     /** The CLI conversation to resume. */
     cliSessionId: cliToken.optional(),
     cliProfiles: cliProfiles.optional(),
@@ -471,11 +472,28 @@ export const turnCancel = message("turn.cancel", { turnId: entityId });
  */
 export const personLeft = message("person.left", { personId });
 
+/**
+ * Since 1.2, only to a node that announces `TURN_WITHDRAW`: takes back a turn that still
+ * waits to start, and leaves one that started as it is. Answered by `turn.withdrawn`.
+ */
+export const turnWithdraw = message("turn.withdraw", { turnId: entityId });
+export const TURN_WITHDRAW = "turn.withdraw";
+
+/**
+ * Node → cloud. `withdrawn`: it waited and is gone, with no `turn.done`, and its id may be
+ * started again. `started`: too late, and its `turn.done` says how it ends. `unknown`: the
+ * node has it no more, or never had it.
+ */
+export const turnWithdrawn = message("turn.withdrawn", {
+  turnId: entityId,
+  status: z.enum(["withdrawn", "started", "unknown"]),
+});
+
 export const turnEvent = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("init"),
     cliSessionId: cliToken,
-    model: cliToken.optional(),
+    model: modelName.optional(),
     /** Since 1.2: the MCP servers the CLI started with and the tools each offers so far. */
     mcp: z
       .array(
@@ -1143,6 +1161,8 @@ export type CliServer = z.infer<typeof cliServer>;
 export type McpState = z.infer<typeof mcpState>;
 export type TurnCancel = z.infer<typeof turnCancel>;
 export type PersonLeft = z.infer<typeof personLeft>;
+export type TurnWithdraw = z.infer<typeof turnWithdraw>;
+export type TurnWithdrawn = z.infer<typeof turnWithdrawn>;
 export type SessionStop = z.infer<typeof sessionStop>;
 export type SessionState = z.infer<typeof sessionState>;
 export type SessionEnded = z.infer<typeof sessionEnded>;

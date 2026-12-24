@@ -27,4 +27,10 @@ describe("engines (since 1.2)", () => {
     expect(ok({ ...run, cli: "codex" })).toBe(true);
     expect(ok({ ...run, cli: "other" })).toBe(false);
   });
+
+  test("a turn on OpenCode names its model with its provider", () => {
+    const on = (model: string) => ({ ...turn, agent: { ...turn.agent, cli: "opencode", model } });
+    expect(ok(on("openrouter/some/model:free"))).toBe(true);
+    expect(ok(on("--flag/m"))).toBe(false);
+  });
 });

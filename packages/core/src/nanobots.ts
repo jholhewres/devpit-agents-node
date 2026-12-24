@@ -20,10 +20,12 @@ import type { CliServers } from "./claude/servers.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
 import type { Clock } from "./clock.ts";
 import {
+  CliLoginMissing,
   CliMissing,
   type Engine,
   type EngineLaunch,
   type EngineLogin,
+  ModelUnknown,
   ProfileUnavailable,
   type StreamResult,
 } from "./engine.ts";
@@ -79,8 +81,8 @@ export type NanobotsOptions = {
   /** Where each run keeps its files while it runs: the node's alone. */
   runDir: string;
   claudeBin: () => string | undefined;
-  /** What runs them; Claude Code at `claudeBin` when not given. */
-  engine?: Engine;
+  /** The CLIs they may run with besides Claude Code at `claudeBin`. */
+  engines?: Engine[];
   /** The tools an order may bring; without it, such an order is refused. */
   tools?: RunTools;
   /** Without it, a run as its agent is refused (`no_agent_runs`). */
@@ -106,6 +108,7 @@ type Stopped = "timeout" | "tokens" | "not_isolated" | "no_web" | "no_tools" | "
 type Run = {
   key: string;
   order: NanobotStart;
+  engine: Engine;
   timing: Timing;
   /** Its place among what the node runs; none while it waits for one. */
   work?: Work;
@@ -154,21 +157,22 @@ export class Nanobots {
   private readonly runs = new Map<string, Run>();
   private readonly ended = new Map<string, { at: number; message: NanobotDone }>();
   private readonly log: Logger;
-  private readonly engine: Engine;
+  private readonly engines: Engine[];
   private closed = false;
   /** The CLI here showed that it has no web search the node can hold to a limit. */
   private searchless = false;
 
   constructor(private readonly options: NanobotsOptions) {
     this.log = options.logger ?? silentLogger;
-    this.engine =
-      options.engine ??
+    this.engines = [
       new ClaudeEngine({
         bin: options.claudeBin,
         env: () => options.env,
         profiles: options.agents?.profiles,
         cliServers: options.agents?.cliServers,
-      });
+      }),
+      ...(options.engines ?? []),
+    ];
     options.node.on("nanobot.start", (order) => this.start(order));
     options.node.on("nanobot.cancel", (m) => this.cancel(m.runId));
   }
@@ -183,7 +187,11 @@ export class Nanobots {
     return !this.searchless && this.options.node.detection.searchesWeb === true;
   }
 
-  private async start(order: NanobotStart): Promise<void> {
+  private start(order: NanobotStart): Promise<void> {
+    return this.options.supervisor.answering(() => this.take(order));
+  }
+
+  private async take(order: NanobotStart): Promise<void> {
     const asked = Date.now();
     if (order.operation) {
       const { grant } = order.operation;
@@ -222,18 +230,25 @@ export class Nanobots {
       if (refused) return this.done(order, asked, refused);
     }
     const { cli = "claude" } = order;
-    if (cli !== "claude")
+    const engine = this.engines.find(({ id }) => id === cli);
+    if (!engine)
       return this.done(
         order,
         asked,
         fails("cli_unsupported", `${cli} is not supported on this node yet.`),
       );
-    if (!order.model && !order.operation)
+    if (!order.model && cli === "claude" && !order.operation)
       return this.done(order, asked, fails("no_model", "The order names no model."));
+    if (web && !engine.capabilities.webSearch)
+      return this.done(
+        order,
+        asked,
+        fails("no_web", `${engine.name} cannot search the web on this node.`),
+      );
     const full: Ended = fails("limit", "As many NanoBots wait on this node as may.");
     if ([...this.runs.values()].filter((run) => !run.work).length >= MAX_WAITING)
       return this.done(order, asked, full);
-    const run: Run = { key, order, timing: new Timing() };
+    const run: Run = { key, order, engine, timing: new Timing() };
     if (order.agent || (!web && order.limits?.tokens)) run.spent = new Map();
     this.runs.set(key, run);
     const work = await this.options.supervisor.place({
@@ -309,7 +324,12 @@ export class Nanobots {
           : await this.reason(run, work, dir);
       }
     } catch (error) {
-      if (error instanceof RunRefused || error instanceof CliMissing)
+      if (
+        error instanceof ModelUnknown ||
+        error instanceof RunRefused ||
+        error instanceof CliMissing ||
+        error instanceof CliLoginMissing
+      )
         ended = fails(error.code, error.message);
       else if (order.operation) ended = fails("operation_failed", "The operation failed.");
       else {
@@ -354,7 +374,7 @@ export class Nanobots {
   /** Asks for the outcome, and once more when it could not be used. */
   private async reason(run: Run, work: Work, dir: string): Promise<Ended> {
     const { order } = run;
-    if (!this.engine.installed()) return fails("cli_missing", this.engine.missing());
+    if (!run.engine.installed()) return fails("cli_missing", run.engine.missing());
     const { tools } = run;
     if (tools) {
       if (!this.options.tools)
@@ -377,7 +397,7 @@ export class Nanobots {
     await writePrivateFile(promptPath, nanobotPrompt(order, told));
     const launch: EngineLaunch = {
       kind: "bare",
-      model: order.model ?? "",
+      ...(order.model ? { model: order.model } : {}),
       configPath,
       promptPath,
       ...(tools ? { tools: tools.names, settingsPath } : {}),
@@ -416,7 +436,7 @@ export class Nanobots {
       const result = await this.ask(run, work, launch, folder, text, judge, shapeOf(tools));
       if (result?.usage) usage = plus(usage, result.usage);
       // What the CLI says of it may quote what it was given.
-      if (!run.stopped && !result?.ok) return { ...(await this.unanswered(result)), usage };
+      if (!run.stopped && !result?.ok) return { ...(await this.unanswered(run, result)), usage };
       if (tools) break;
     }
     if (run.stopped) return { ...stoppedAs(run.stopped), usage };
@@ -438,7 +458,7 @@ export class Nanobots {
     const { order } = run;
     const deps = this.options.agents;
     if (!deps) return fails("no_agent_runs", AGENT_RUNS_OFF);
-    if (!this.engine.installed()) return fails("cli_missing", this.engine.missing());
+    if (!run.engine.installed()) return fails("cli_missing", run.engine.missing());
     const { mission } = agent;
     const profile = { ...agent.mcp, loadCliServers: false };
     let files = "";
@@ -475,7 +495,7 @@ export class Nanobots {
     let login: EngineLogin;
     let remote = new Map<string, string>();
     try {
-      login = await this.engine.login(agent.cliProfiles);
+      login = await run.engine.login(agent.cliProfiles);
       if (own.length) {
         remote = (await login.cliServers?.addresses?.(own)) ?? remote;
         if (run.stopped) return stoppedAs(run.stopped);
@@ -492,6 +512,7 @@ export class Nanobots {
         },
         // The CLI's own servers are never loaded as such: a mission's are given one by one below.
         profile,
+        secretAddresses: run.engine.capabilities.secretAddresses,
         secrets: deps.secrets,
         nodeId: deps.nodeId,
         dir,
@@ -502,7 +523,11 @@ export class Nanobots {
         ...(deps.commands ? { commands: deps.commands } : {}),
       });
     } catch (error) {
-      if (error instanceof McpConfigError || error instanceof ProfileUnavailable)
+      if (
+        error instanceof McpConfigError ||
+        error instanceof ProfileUnavailable ||
+        error instanceof CliLoginMissing
+      )
         return fails(error.code, error.message);
       throw error;
     }
@@ -534,7 +559,7 @@ export class Nanobots {
       const launch: EngineLaunch = {
         kind: "agent_run",
         env: login.env,
-        model: order.model ?? "",
+        ...(order.model ? { model: order.model } : {}),
         configPath,
         promptPath,
         servers: whole,
@@ -584,7 +609,7 @@ export class Nanobots {
       const result = await this.ask(run, work, launch, folder, input, judge, shape);
       if (result?.usage) usage = result.usage;
       if (run.stopped) return { ...stoppedAs(run.stopped), usage };
-      if (!result?.ok) return { ...(await this.unanswered(result, login.env)), usage };
+      if (!result?.ok) return { ...(await this.unanswered(run, result, login.env)), usage };
       if (outcome) return { status: "ok", outcome, usage };
       return {
         ...fails("bad_outcome", `The NanoBot's answer could not be used: ${wrong}.`),
@@ -624,11 +649,12 @@ export class Nanobots {
 
   /** Why the CLI gave no answer. What it says of it may quote what it was given, so it is not told. */
   private async unanswered(
+    { engine }: Run,
     result: StreamResult | undefined,
     env?: Record<string, string | undefined>,
   ): Promise<Ended> {
-    if (!result?.noLogin) return fails("cli_error", `${this.engine.name} could not answer.`);
-    const { code, message } = await this.engine.refused(env);
+    if (!result?.noLogin) return fails("cli_error", `${engine.name} could not answer.`);
+    const { code, message } = await engine.refused(env);
     return fails(code, message);
   }
 
@@ -647,7 +673,7 @@ export class Nanobots {
   ): Promise<StreamResult | undefined> {
     if (run.stopped) return;
     run.timing.spawning();
-    const proc = await this.engine.open(launch, (cmd, env) => work.spawn(cmd, { cwd, env }));
+    const proc = await run.engine.open(launch, (cmd, env) => work.spawn(cmd, { cwd, env }));
     // Stopped while it started: nothing had its processes to end yet.
     if (run.stopped) await work.stop();
     else proc.say(text);

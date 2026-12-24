@@ -80,7 +80,7 @@ export function claudeTurnArgs(input: {
  */
 export function nanobotArgs(input: {
   bin: string;
-  model: string;
+  model?: string;
   mcpPath: string;
   promptPath: string;
   /** The tools the CLI may use, by its names, and the node's settings for it. */
@@ -112,8 +112,7 @@ export function nanobotArgs(input: {
     "--no-session-persistence",
     "--system-prompt-file",
     input.promptPath,
-    "--model",
-    input.model,
+    ...(input.model ? ["--model", input.model] : []),
   ];
 }
 
@@ -124,7 +123,7 @@ export function nanobotArgs(input: {
  */
 export function agentRunArgs(input: {
   bin: string;
-  model: string;
+  model?: string;
   configPath: string;
   promptPath: string;
   /** Servers it may use in full. Never include a mission's profile servers here. */
@@ -162,7 +161,6 @@ export function agentRunArgs(input: {
     "--no-session-persistence",
     "--append-system-prompt-file",
     input.promptPath,
-    "--model",
-    input.model,
+    ...(input.model ? ["--model", input.model] : []),
   ];
 }

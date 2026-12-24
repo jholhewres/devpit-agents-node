@@ -1,3 +1,6 @@
+export * from "./acp/detect.ts";
+export * from "./acp/engine.ts";
+export * from "./acp/manifest.ts";
 export * from "./allowlist.ts";
 export * from "./alone.ts";
 export * from "./approvals.ts";
@@ -15,8 +18,14 @@ export * from "./claude/servers.ts";
 export * from "./claude/stream.ts";
 export * from "./claude/tool-refresh.ts";
 export * from "./claude/trust.ts";
+
 export * from "./cleanup.ts";
+
+export * from "./cli-output.ts";
+
 export * from "./clock.ts";
+export * from "./codex/config.ts";
+export * from "./codex/engine.ts";
 export * from "./config.ts";
 export * from "./connection.ts";
 export * from "./conversations.ts";

@@ -34,6 +34,7 @@ import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
+import { renewsWhenQuiet } from "./renewed.ts";
 
 const assistant: ProcessIdentity = {
   category: "assistant",
@@ -375,6 +376,7 @@ describe("a conversation summed up for the cloud", () => {
   let node: DevpitNode;
   let summaries: Summaries;
   let options: ConstructorParameters<typeof Summaries>[0];
+  let supervisor: Supervisor;
   let answers: string;
 
   beforeEach(async () => {
@@ -400,9 +402,10 @@ describe("a conversation summed up for the cloud", () => {
       backoff: { baseMs: 20, maxMs: 50 },
     });
     answers = join(home.home, "answers");
+    supervisor = new Supervisor({ limit: () => 1, graceMs: 500 });
     options = {
       node,
-      supervisor: new Supervisor({ limit: () => 1, graceMs: 500 }),
+      supervisor,
       clock: new Clock(),
       runDir: join(paths.run, "summaries"),
       claudeBin: () => bin,
@@ -489,6 +492,13 @@ describe("a conversation summed up for the cloud", () => {
     cloud.send(order);
     await until(() => cloud.messages("memory.summarized").length === 2, 5000);
     expect(await Bun.file(join(home.home, "claude.runs")).text()).toBe("1\n");
+  });
+
+  test("its end is told before the node connects again", async () => {
+    await writeFile(answers, `${result("We deploy from main.")}\n`);
+    const before = renewsWhenQuiet({ node, cloud, supervisor }, "memory.summarized");
+    cloud.send(order);
+    await before();
   });
 
   test("stopped, the one that runs ends and the one that waits never starts", async () => {

@@ -2,6 +2,8 @@ import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
+  type AcpCli,
+  AcpEngine,
   Approvals,
   AssistantAnswers,
   Ceilings,
@@ -12,6 +14,8 @@ import {
   Clock,
   ClosedSessions,
   CloudMemory,
+  CODEX_KEY,
+  CodexEngine,
   ConnectionRelay,
   childEnv,
   cloudEndpoint,
@@ -26,6 +30,7 @@ import {
   forwardThrough,
   freeNow,
   inScope,
+  keepsCodexKey,
   type Logger,
   McpCommands,
   McpReads,
@@ -35,6 +40,7 @@ import {
   NanobotOperations,
   Nanobots,
   namedClaude,
+  OPENCODE,
   OutsideFoldersConsent,
   onlyOurs,
   outsideScope,
@@ -74,6 +80,8 @@ import {
 import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
+  ENGINE_CODEX,
+  ENGINE_OPENCODE,
   MEMORY_CLOUD,
   MEMORY_REVIEW,
   MEMORY_SUMMARIZE,
@@ -94,6 +102,7 @@ import { warnExposed } from "./exposed.ts";
 import { pinnedCommand } from "./install.ts";
 import { IDLE, type Instance, type Problem } from "./instance.ts";
 import { newestOnly } from "./newest.ts";
+import { openCodeOf } from "./opencode.ts";
 import { peopleOf } from "./people.ts";
 import { VERSION } from "./version.ts";
 
@@ -238,12 +247,17 @@ async function reportLocal(
   operations: NanobotOperations,
   profiles: ClaudeProfiles,
   update: { waiting?: string },
+  openCode: AcpCli,
+  sayEngines: () => void,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   const input = new TerminalInputConsent(ctx.paths.terminal);
   const ceilings = new Ceilings(ctx.paths.ceilings, undefined, logger);
   const choices = async () => {
+    node.noteLogin("codex", await keepsCodexKey(ctx.paths));
+    await openCode.look();
+    sayEngines();
     node.noteCeiling(await ceilings.get());
     const assistantLevel = await answers.level();
     node.note({
@@ -429,6 +443,33 @@ export async function features(
         looking = false;
       });
   });
+  const codex = new CodexEngine({
+    bin: () => node.detection.clis.find((c) => c.name === "codex" && c.engine)?.path,
+    home: ctx.paths.codex,
+    key: () => secrets.get(CODEX_KEY),
+    env: () => ctx.env,
+    version: VERSION,
+    logger,
+  });
+  const openCode = openCodeOf(ctx);
+  await openCode.look();
+  const acp = new AcpEngine(OPENCODE, {
+    bin: openCode.bin,
+    closeIn: pinnedCommand("closed-cli"),
+    secret: (name) => secrets.get(name),
+    listed: mcp.listed,
+    env: () => ctx.env,
+    version: VERSION,
+    logger,
+  });
+  node.announce(ENGINE_OPENCODE, () => acp.installed());
+  // Only to who gave it a key: not yet tried with OpenAI itself, nobody is offered it unasked.
+  node.announce(
+    ENGINE_CODEX,
+    () =>
+      codex.installed() &&
+      node.detection.clis.some((c) => c.name === "codex" && c.loggedIn === true),
+  );
   const sources = new SettingSources(ctx.paths.sources);
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
@@ -477,6 +518,7 @@ export async function features(
   const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
+    engines: [codex],
     supervisor,
     clock,
     runDir: nanobotsDir,
@@ -526,6 +568,7 @@ export async function features(
   const turns = new Turns({
     node,
     people,
+    engines: [codex, acp],
     toolRefresh,
     ran,
     mcp,
@@ -662,7 +705,21 @@ export async function features(
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
   const update: { waiting?: string } = {};
-  const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
+  const stopReporting = await reportLocal(
+    node,
+    ctx,
+    clock,
+    logger,
+    operations,
+    profiles,
+    update,
+    openCode,
+    // A key that was kept or removed counts at once, or as soon as nothing runs.
+    supervisor.whenQuiet(() => {
+      node.sayAgain(ENGINE_CODEX);
+      node.sayAgain(ENGINE_OPENCODE);
+    }),
+  );
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
   node.announce(WORKTREES);

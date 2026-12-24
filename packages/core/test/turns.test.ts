@@ -18,6 +18,7 @@ import {
   ProfileUnavailable,
   RanTurns,
   SecretStore,
+  type Supervisor,
   streamLogger,
   Turns,
   turnInput,
@@ -263,6 +264,118 @@ describe("a full node", () => {
     await queued("again");
     const calls = await Bun.file(join(home.home, "claude.calls")).text();
     expect(calls.trim().split("\n")).toHaveLength(1);
+  });
+
+  test("one cancelled while it waits may be started again by the same id, as when its CLI changes", async () => {
+    await full();
+    const next = start({ turnId: "next", agent: agent("a2") });
+    const ended = (status: string) =>
+      cloud.waitFor("turn.done", (m) => m.turnId === "next" && m.status === status);
+    cloud.send(next);
+    await queued("next");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "next" });
+    await ended("cancelled");
+    cloud.send(next);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+    await ended("ok");
+  });
+
+  const withdraw = async (turnId: string) => {
+    const id = crypto.randomUUID();
+    cloud.send({ v: 1, type: "turn.withdraw", id, turnId });
+    return (await cloud.waitFor("turn.withdrawn", (m) => m.re === id)).status;
+  };
+
+  test("one that waits is taken back without an end, and starts again by the same id", async () => {
+    expect(cloud.messages("hello")[0]?.capabilities).toContain("turn.withdraw");
+    await full();
+    const next = start({ turnId: "next", agent: agent("a2") });
+    cloud.send(next);
+    await queued("next");
+    expect(await withdraw("next")).toBe("withdrawn");
+    expect(cloud.messages("turn.done")).toEqual([]);
+    cloud.send(next);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "next")).toMatchObject({
+      status: "ok",
+    });
+    const calls = await Bun.file(join(home.home, "claude.calls")).text();
+    expect(calls.trim().split("\n")).toHaveLength(2);
+  });
+
+  test("one taken back as its place is given never runs: the answer holds", async () => {
+    await full();
+    const { supervisor } = turns as unknown as { supervisor: Supervisor };
+    const place = supervisor.place.bind(supervisor);
+    const given = spyOn(supervisor, "place").mockImplementation(async (ask) => {
+      const work = await place(ask);
+      if (ask.id !== "next" || !work) return work;
+      const { withdraw } = turns as unknown as { withdraw(m: object): void };
+      withdraw.call(turns, { turnId: "next" });
+      const close = work.close.bind(work);
+      // Asked once more while its place is let go of: answered too.
+      work.close = async () => {
+        await close();
+        withdraw.call(turns, { turnId: "next", id: "late" });
+      };
+      return work;
+    });
+    cloud.send(start({ turnId: "next", agent: agent("a2") }));
+    await queued("next");
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+    await until(() => cloud.messages("turn.withdrawn").length === 2);
+    given.mockRestore();
+    expect(cloud.messages("turn.withdrawn").map(({ re, status }) => [re, status])).toEqual([
+      [undefined, "withdrawn"],
+      ["late", "withdrawn"],
+    ]);
+    await cloud.waitFor("turn.done", (m) => m.turnId === "long");
+    expect(turns.count).toBe(0);
+    expect(cloud.messages("turn.done").map((m) => m.turnId)).toEqual(["long"]);
+    const calls = await Bun.file(join(home.home, "claude.calls")).text();
+    expect(calls.trim().split("\n")).toHaveLength(1);
+  });
+
+  test("each request to take one back is answered; after a drop none is, and it runs once", async () => {
+    await full();
+    const inner = turns as unknown as { withdraw(m: object): void; lose(): void };
+    const next = start({ turnId: "next", agent: agent("a2") });
+    cloud.send(next);
+    await queued("next");
+    inner.withdraw({ turnId: "next", id: "w1" });
+    inner.withdraw({ turnId: "next", id: "w2" });
+    await until(() => cloud.messages("turn.withdrawn").length === 2);
+    const answers = cloud.messages("turn.withdrawn").map(({ re, status }) => [re, status]);
+    expect(answers).toEqual([
+      ["w1", "withdrawn"],
+      ["w2", "withdrawn"],
+    ]);
+    cloud.send(next);
+    await until(
+      () => cloud.messages("turn.event").filter((m) => m.event.kind === "queued").length === 2,
+    );
+    // The connection drops between the request and its answer.
+    inner.withdraw({ turnId: "next", id: "w3" });
+    inner.lose();
+    await until(() => turns.count === 0);
+    cloud.send(next);
+    expect(await cloud.waitFor("turn.done", (m) => m.turnId === "next")).toMatchObject({
+      status: "ok",
+    });
+    expect(cloud.messages("turn.withdrawn")).toHaveLength(2);
+    const calls = await Bun.file(join(home.home, "claude.calls")).text();
+    expect(calls.trim().split("\n")).toHaveLength(2);
+  });
+
+  test("one that started is not taken back nor touched, and one not here is unknown", async () => {
+    await full();
+    expect(await withdraw("long")).toBe("started");
+    expect(turns.count).toBe(1);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "long");
+    expect(done.status).toBe("cancelled");
+    expect(await withdraw("long")).toBe("unknown");
+    expect(await withdraw("never")).toBe("unknown");
   });
 
   test("abuse case: an agent's turn that waits does not keep the operator from that agent", async () => {
@@ -1698,5 +1811,43 @@ describe("a turn whose connection drops, with a cloud that waits for it", () => 
     expect(refused.error?.code).toBe("busy");
     await back();
     expect(named()).toEqual(["turn1"]);
+  }, 20_000);
+
+  test("dropped between a request to take one back and its answer, it is sent again and runs once", async () => {
+    node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 1 };
+    mode = "sleep";
+    cloud.send(start());
+    await cloud.waitFor("turn.event", (m) => m.event.kind === "text_delta");
+    const { supervisor } = turns as unknown as { supervisor: Supervisor };
+    const place = supervisor.place.bind(supervisor);
+    const gate = Promise.withResolvers<void>();
+    const held = spyOn(supervisor, "place").mockImplementation(async (ask) => {
+      const work = await place(ask);
+      await gate.promise;
+      return work;
+    });
+    const agent = { id: "a2", type: "assistant", name: "Two", prompt: "", cli: "claude" } as const;
+    const next = start({ turnId: "next", agent });
+    const waits = () =>
+      cloud.messages("turn.event").filter((m) => m.turnId === "next" && m.event.kind === "queued");
+    cloud.send(next);
+    await until(() => waits().length === 1);
+    cloud.send({ v: 1, type: "turn.withdraw", id: "w1", turnId: "next" });
+    await until(() => supervisor.waiting("operator") === 0);
+    await back();
+    // The one that runs goes on; the one that waited is the cloud's to send again.
+    expect(named()).toEqual(["turn1"]);
+    gate.resolve();
+    held.mockRestore();
+    await until(() => !(turns as unknown as { running: Map<string, object> }).running.has("next"));
+    expect(cloud.messages("turn.withdrawn")).toEqual([]);
+    mode = "ok";
+    cloud.send(next);
+    await until(() => waits().length === 2);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+    const done = await cloud.waitFor("turn.done", (m) => m.turnId === "next");
+    expect(done.status).toBe("ok");
+    expect(answers().map((m) => m.status)).toEqual(["cancelled"]);
+    expect(await runs()).toBe(2);
   }, 20_000);
 });

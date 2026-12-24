@@ -8,6 +8,7 @@ import {
   entityId,
   jsonValue,
   label,
+  modelName,
   permissionLevel,
   typedText,
 } from "./envelope.ts";
@@ -32,7 +33,7 @@ const MAX_PROJECTS = 50;
  * and the account's most for a limit.
  */
 const agentSettings = {
-  model: cliToken.nullable().optional(),
+  model: modelName.nullable().optional(),
   role: label(40).optional(),
   canDo: profilePart,
   cannotDo: profilePart,
@@ -211,7 +212,7 @@ const nanobotSettings = {
     .describe(
       "Allow host MCP servers for isolated runs. For missions only explicitly selected tools are allowed.",
     ),
-  model: cliToken.nullish(),
+  model: modelName.nullish(),
   /** Since 1.2. */
   cliProfile: cliProfileName
     .nullish()

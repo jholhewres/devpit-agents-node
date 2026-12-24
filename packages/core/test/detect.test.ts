@@ -64,6 +64,35 @@ describe("detection", () => {
     ]);
   });
 
+  test("Codex counts as logged in only with a key kept here, and has an engine only when new enough", async () => {
+    const env = await fakeTools();
+    const path = join(dir.home, "bin", "codex");
+    const look = async (version: string, key: boolean) => {
+      const log = join(dir.home, "asked");
+      await fakeBin(
+        join(dir.home, "bin"),
+        "codex",
+        `echo "$*" >> ${log}; echo "codex-cli ${version}"`,
+      );
+      const { clis } = await detect({ env, codexKey: async () => key });
+      // Never its own login.
+      expect(new Set((await Bun.file(log).text()).trim().split("\n"))).toEqual(
+        new Set(["--version"]),
+      );
+      return clis[1];
+    };
+    const engine = { nanobots: true, sessions: false, effort: false, cliServers: false };
+    const found = { name: "codex" as const, installed: true, path };
+    expect(await look("0.177.4", true)).toEqual({
+      ...found,
+      version: "0.177.4",
+      loggedIn: true,
+      engine,
+    });
+    expect(await look("0.177.4", false)).toMatchObject({ loggedIn: false, engine });
+    expect(await look("0.176.9", true)).toEqual({ ...found, version: "0.176.9", loggedIn: true });
+  });
+
   test("it searches the web only when its login is with Anthropic itself", async () => {
     for (const [apiProvider, searches] of [
       ["firstParty", true],

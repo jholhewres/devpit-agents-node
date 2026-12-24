@@ -23,6 +23,8 @@ export type NodePaths = {
   diagnosis: string;
   state: string;
   agents: string;
+  /** The node's own Codex folder: its settings and conversations, never a login. */
+  codex: string;
   /** Which config dir each agent's CLI conversations were made under. */
   conversations: string;
   sessions: string;
@@ -99,6 +101,7 @@ export function nodePaths(home: string): NodePaths {
     diagnosis: join(home, "diagnosis.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),
+    codex: join(home, "codex"),
     conversations: join(home, "conversations"),
     sessions: join(home, "sessions"),
     closedSessions: join(home, "closed-sessions.json"),
