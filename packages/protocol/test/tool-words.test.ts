@@ -118,6 +118,99 @@ describe("what the name of a tool of the CLI's own servers says", () => {
     expect(classes(others)).toEqual(all(others, "read"));
   });
 
+  test("abuse case: the open web run together with other words, or by a search, is never either", () => {
+    const names = [
+      "fetch",
+      "docs__fetch",
+      "fetchURLHTML",
+      "fetchHTTPURL",
+      "fetchURIHTML",
+      "fetch_urlcontent",
+      "get_pageurl",
+      "fetchurlcontent",
+      "get_webpagecontent",
+      "search_webimages",
+      "search_webcrawler",
+      "webcrawler__fetch",
+      "getwebpage",
+      "search_google",
+      "searchGoogle",
+      "google_search",
+      "search_google_images",
+      "search_online",
+      "searchonline",
+      "search_brave",
+      "search_tavily",
+    ];
+    expect(classes(names)).toEqual(all(names, "never"));
+    // The same words of something else.
+    const reads = [
+      "get_curl",
+      "get_libcurl",
+      "list_webhooks",
+      "list_webinars",
+      "get_websocket",
+      "list_online_users",
+      "find_online_users",
+      "get_google_doc",
+      "search_google_drive",
+      "search_google_files",
+      "search_docs",
+      "fetch_issue",
+      "fetchPage",
+    ];
+    expect(classes(reads)).toEqual(all(reads, "read"));
+  });
+
+  test("abuse case: a server named as the open web lends it to each of its tools", () => {
+    for (const server of [
+      "web",
+      "browser-tools",
+      "web-search",
+      "WebReader",
+      "brave-search",
+      "fetch",
+    ])
+      expect(classes(["search", "get_page", "board_list"], server)).toEqual(
+        all(["search", "get_page", "board_list"], "never"),
+      );
+    // `google` may be a drive: it is the web only with a search of nothing in particular.
+    expect(classes(["search", "search_files"], "google")).toEqual({
+      search: "never",
+      search_files: "read",
+    });
+    expect(classes(["list_webhooks", "search"], "webhooks")).toEqual({
+      list_webhooks: "read",
+      search: "read",
+    });
+    const board = ["board_list", "board_stale", "board_card_get", "board_summary"];
+    const names = board.map((name) => `taskboards__${name}`);
+    expect(classes(names, "gateway")).toEqual(all(names, "ask"));
+  });
+
+  test("a verb split in two is still that verb, and hides none beside it", () => {
+    const asks = [
+      "searchReIndex",
+      "search_re_index",
+      "getReBuild",
+      "fetch_re_build",
+      "get_re_place",
+    ];
+    expect(classes(asks)).toEqual(all(asks, "ask"));
+    const writes = [
+      "re_index",
+      "reBuild",
+      "deleteCherryPick",
+      "getAndCherryPick",
+      "getWebCherryPick",
+      "pushCherryPick",
+      "delete_cherry_pick",
+    ];
+    expect(classes(writes)).toEqual(all(writes, "never"));
+    const reads = ["get_re", "getCherryPick", "list_cherry_picks"];
+    expect(classes(reads)).toEqual(all(reads, "read"));
+  });
+
   test("a read that goes on with a second action or a write is for the operator", () => {
     const names = [
       "get_e_apagar",

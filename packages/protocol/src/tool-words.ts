@@ -88,7 +88,8 @@ export function namedAsRead(name: string): boolean {
 /** Writes that `CHANGES` does not have: more of them, and in Portuguese. */
 const MISSION_CHANGES = new Set(
   `ack acknowledge bind cherrypick decrypt demote detach discard dispatch emit encrypt enqueue escalate expire
-  flush follow fork impersonate notify overwrite override promote rebase rebuild recreate redo regenerate reindex renew resend reserve
+  flush follow fork impersonate notify overwrite override promote rebase rebuild recompute reconfigure recreate redeploy redo
+  regenerate reimport reindex reinstall renew reprocess rerun resend reserve resubmit resync
   shutdown snooze trash unassign unblock undelete undo unfollow uninstall unmark unmute unpublish unshare
   untrash vote
   abrir adicionar adiciona agendar alterar altera anexar apagar apaga aprovar arquivar assinar ativar atribuir
@@ -116,25 +117,77 @@ const LOOKS_PT =
   /^(?:buscar|consultar|contar|exibir|ler|listar|mostrar|obter|pesquisar|procurar|ver)$/;
 /** A second thing it does. */
 const SECOND = /^(?:and|or|then|e|ou)$/;
-/** The open web, where what was read could leave; also written as one word with its verb. */
-const OPEN_WEB =
-  /^(?:(?:browse|fetch|get|open|read|search)?(?:url|uri|web|webpage|website|internet)s?|https?|www|brows(?:e|er|ers|ing)|crawl(?:er|ers|ing)?|scrap(?:e|er|ers|ing)|web(?:browser|fetch|reader|scraper|search)|navegador(?:es)?)$/;
+/** What is of the open web right after `web`, as in `webpagecontent`: a `webhook` is not. */
+const WEB_THING =
+  "(?:page|site|content|image|img|photo|video|news|result|crawl|scrap|search|fetch|read|brows|text|data|doc|link|html|url|archive|article|answer|quer|surf|find|lookup|research|extract)";
+/**
+ * The open web, where what was read could leave: alone, or run together with what is beside it
+ * (`fetchurl`, `urlhtml`, `pageurl`). `curl` only ends like one.
+ */
+const OPEN_WEB = new RegExp(
+  [
+    "^(?:web|www|navegar|navegador(?:es)?)s?$",
+    `^web${WEB_THING}`,
+    "^(?:https?|url|internet|crawl|scrap(?:e|ing)|brows(?:e|ing))",
+    "^uri(?:s|html|https?|contents?|text|data|page)?$",
+    "^(?!curls?$|libcurl$).*(?:url|webpage|website)s?$",
+    `^(?:browse|crawl|fetch|find|get|list|load|lookup|open|query|read|scrape|search|visit)(?:https?|uri|url|internet|online|webs?$|web${WEB_THING})`,
+    // Services that search or open the web for whoever calls them.
+    "^(?:bing|ddg|duckduckgo|firecrawl|searxng?|serp|serpapi|tavily)$",
+    "^(?:search|browse)(?:google|bing|yahoo|brave)$|^(?:google|bing|yahoo|brave)search$",
+  ].join("|"),
+);
+/** Verbs that look for something: beside one, the names below are the web too. */
+const SEARCHES = /^(?:browse|buscar|fetch|find|lookup|pesquisar|procurar|query|research|search)$/;
+const BY_SEARCH = /^(?:brave|exa|google|kagi|online|perplexity|yahoo|yandex)$/;
+/** But for what they come before here: a service of the operator's own, or who is there now. */
+const NOT_BY_SEARCH: Record<string, RegExp> = {
+  google:
+    /^(?:ads?|analytics|calendars?|chats?|classroom|cloud|contacts?|docs?|documents?|drives?|files?|forms?|groups?|keep|mails?|meet|photos|sheets?|slides?|tasks?|workspace)$/,
+  online: /^(?:agents?|computers?|devices?|hosts?|members?|nodes?|people|players?|status|users?)$/,
+};
 
-/** The words of a mission's tool: `pageURLs` ends in one, not in `UR` and `Ls`. */
-const missionWords = (tool: string) =>
-  wordsOf(
+/** Whether these words, of a tool's name or its server's, say that it reaches the open web. */
+const reachesWeb = (words: string[]) =>
+  words.some((word, at) => {
+    const [before = "", next = ""] = [words[at - 1], words[at + 1]];
+    return BY_SEARCH.test(word)
+      ? (SEARCHES.test(before) || SEARCHES.test(next)) && !NOT_BY_SEARCH[word]?.test(next)
+      : OPEN_WEB.test(word);
+  });
+
+const changes = (word: string) => CHANGES.has(word) || MISSION_CHANGES.has(word);
+
+/**
+ * The words of a mission's tool: `pageURLs` ends in one, not in `UR` and `Ls`. A verb that was
+ * split is put together again once all the others are apart, so that it hides none beside it:
+ * `getAndCherryPick` keeps its `and`, and `searchReIndex` has its `reindex`.
+ */
+function missionWords(tool: string): string[] {
+  const whole: string[] = [];
+  const words = wordsOf(
     tool
       .replaceAll("URLs", "Urls")
       .replaceAll("URIs", "Uris")
-      .replace(/cherry[_-]?pick/gi, "cherrypick")
       // `getEApagar`: a letter by itself is a word too.
       .replace(/([a-z0-9])E(?=[A-Z][a-z])(?!Mails?(?![a-z]))/g, "$1_E_"),
   );
+  for (const word of words) {
+    const before = whole.at(-1) ?? "";
+    const joined = before + word;
+    const split = joined === "cherrypick" || (before === "re" && changes(joined));
+    if (split) whole.pop();
+    whole.push(split ? joined : word);
+  }
+  return whole;
+}
 
 /** Whether a tool named as a read says, after that, that it does something else too. */
 function readsAndMore(words: string[]): boolean {
   return words.some((word, at) => {
     if (MISSION_CHANGES.has(word)) return !MISSION_THINGS.has(word);
+    // One that was split, as `re_place`: whole, `saysChanges` had it already.
+    if (CHANGES.has(word)) return !THINGS.has(word);
     // `get_ou` has nothing after it to do, and an `e_mail` is a thing.
     const next = words[at + 1];
     return SECOND.test(word) && next !== undefined && !(word === "e" && /^mails?$/.test(next));
@@ -148,8 +201,9 @@ function readsAndMore(words: string[]): boolean {
  * - `ask`: its name does not say whether it changes anything, or begins as a read and goes on
  *   with a word that may be a write (`search_reindex`). Only with the operator's approval of
  *   that very name (`nanobot.mission_tools`).
- * - `never`: its name reaches the open web, says that it writes or does a second thing, or it is
- *   no name of a tool a mission may have. No approval is good for it.
+ * - `never`: its name or its server's says that it reaches the open web, its name says that it
+ *   writes or does a second thing, or it is no name of a tool a mission may have. No approval is
+ *   good for it.
  */
 export type MissionToolClass = "read" | "ask" | "never";
 
@@ -160,10 +214,15 @@ export function missionToolClass(name: string): MissionToolClass {
   if (!parts || /^claude_ai_/i.test(parts.server)) return "never";
   const { tool } = parts;
   const words = missionWords(tool);
-  // Before anything that could let it go: a read of the open web is no less one.
-  if (words.some((word) => OPEN_WEB.test(word))) return "never";
   // What is before its own name is a service's: a verb there says nothing of this tool.
   const own = missionWords(ownName(tool));
+  const server = missionWords(parts.server);
+  // Before anything that could let it go: a read of the open web is no less one, whether its own
+  // name says it or its server's. A `fetch` of nothing in particular takes an address.
+  if (reachesWeb(words) || reachesWeb(server) || [own, server].some((of) => `${of}` === "fetch"))
+    return "never";
+  // `google` alone may be a drive; with a `search` of nothing in particular it is the web.
+  if (own.length === 1 && reachesWeb([...server, ...own])) return "never";
   if (namedAsRead(name) && !saysChanges(tool)) return readsAndMore(own) ? "ask" : "read";
   if (words.some((word) => SECOND.test(word))) return "never";
   const looks = LOOKS.test(own[0] ?? "") || LOOKS_PT.test(own[0] ?? "");
