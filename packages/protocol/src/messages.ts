@@ -29,7 +29,7 @@ const text = (max: number) => z.string().max(max);
 const name = (max: number) => label(max).pipe(z.string().min(1));
 /* ----------------------------------------------------------------- settings */
 
-export const cliName = z.enum(["claude", "codex"]);
+export const cliName = z.enum(["claude", "codex", "opencode"]);
 
 export const cliInfo = z.object({
   name: cliName,

@@ -302,6 +302,8 @@ export function tokenDigest(token: string): string {
 export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
+  /** The tokens whose process asked for its tools. */
+  private readonly asked = new Set<string>();
   private local = new Map<string, LocalTool>();
   /** Whether what an optional tool speaks for is on this computer now. */
   private installed = new Map<ToolName, () => boolean>();
@@ -498,7 +500,11 @@ export class McpServer {
     return value;
   }
 
+  /** Whether the process holding `token` asked what tools it has: it reached the devpit MCP. */
+  listed = (token: string): boolean => this.asked.has(token);
+
   revoke(token: string): void {
+    this.asked.delete(token);
     this.grants.delete(token);
     this.options.connections?.close(token);
   }
@@ -807,6 +813,7 @@ export class McpServer {
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
+        this.asked.add(token);
         return rpcResult(id, {
           tools: this.offered(identity).map((tool) =>
             AT_HAND[identity.category].includes(tool.name as ToolName)

@@ -4,6 +4,7 @@ import {
   type McpProfile,
   type McpServer as ProfileServer,
 } from "@devpit/protocol";
+import { OPENCODE } from "../acp/manifest.ts";
 import { writePrivateFile } from "../files.ts";
 import { gitBash } from "../git-bash.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -50,8 +51,11 @@ function secretRefs(value: string): string[] {
     if (!SECRET_NAME.test(name)) {
       throw new McpConfigError("A secret reference has an invalid name.", "invalid_secret_ref");
     }
-    if (name === CODEX_KEY)
-      throw new McpConfigError(`${CODEX_KEY} is for Codex alone.`, "secret_not_allowed");
+    if (name === CODEX_KEY || OPENCODE.isKey(name))
+      throw new McpConfigError(
+        `${name} is for ${name === CODEX_KEY ? "Codex" : OPENCODE.name} alone.`,
+        "secret_not_allowed",
+      );
   }
   return names;
 }

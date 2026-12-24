@@ -2,6 +2,8 @@ import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
+  type AcpCli,
+  AcpEngine,
   Approvals,
   AssistantAnswers,
   Ceilings,
@@ -38,6 +40,7 @@ import {
   NanobotOperations,
   Nanobots,
   namedClaude,
+  OPENCODE,
   OutsideFoldersConsent,
   onlyOurs,
   outsideScope,
@@ -78,6 +81,7 @@ import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
   ENGINE_CODEX,
+  ENGINE_OPENCODE,
   MEMORY_CLOUD,
   MEMORY_REVIEW,
   MEMORY_SUMMARIZE,
@@ -98,6 +102,7 @@ import { warnExposed } from "./exposed.ts";
 import { pinnedCommand } from "./install.ts";
 import { IDLE, type Instance, type Problem } from "./instance.ts";
 import { newestOnly } from "./newest.ts";
+import { openCodeOf } from "./opencode.ts";
 import { peopleOf } from "./people.ts";
 import { VERSION } from "./version.ts";
 
@@ -242,7 +247,8 @@ async function reportLocal(
   operations: NanobotOperations,
   profiles: ClaudeProfiles,
   update: { waiting?: string },
-  sayCodex: () => void,
+  openCode: AcpCli,
+  sayEngines: () => void,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
@@ -250,7 +256,8 @@ async function reportLocal(
   const ceilings = new Ceilings(ctx.paths.ceilings, undefined, logger);
   const choices = async () => {
     node.noteLogin("codex", await keepsCodexKey(ctx.paths));
-    sayCodex();
+    await openCode.look();
+    sayEngines();
     node.noteCeiling(await ceilings.get());
     const assistantLevel = await answers.level();
     node.note({
@@ -444,6 +451,18 @@ export async function features(
     version: VERSION,
     logger,
   });
+  const openCode = openCodeOf(ctx);
+  await openCode.look();
+  const acp = new AcpEngine(OPENCODE, {
+    bin: openCode.bin,
+    closeIn: pinnedCommand("closed-cli"),
+    secret: (name) => secrets.get(name),
+    listed: mcp.listed,
+    env: () => ctx.env,
+    version: VERSION,
+    logger,
+  });
+  node.announce(ENGINE_OPENCODE, () => acp.installed());
   // Only to who gave it a key: not yet tried with OpenAI itself, nobody is offered it unasked.
   node.announce(
     ENGINE_CODEX,
@@ -549,7 +568,7 @@ export async function features(
   const turns = new Turns({
     node,
     people,
-    engines: [codex],
+    engines: [codex, acp],
     toolRefresh,
     ran,
     mcp,
@@ -694,8 +713,12 @@ export async function features(
     operations,
     profiles,
     update,
+    openCode,
     // A key that was kept or removed counts at once, or as soon as nothing runs.
-    supervisor.whenQuiet(() => node.sayAgain(ENGINE_CODEX)),
+    supervisor.whenQuiet(() => {
+      node.sayAgain(ENGINE_CODEX);
+      node.sayAgain(ENGINE_OPENCODE);
+    }),
   );
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);

@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./closed": "./src/acp/closed-in.ts",
     "./helpers": "./src/helpers.ts",
     "./host": "./src/sessions/host.ts",
     "./people": "./src/people/inside.ts",

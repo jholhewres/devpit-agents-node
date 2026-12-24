@@ -1,3 +1,6 @@
+export * from "./acp/detect.ts";
+export * from "./acp/engine.ts";
+export * from "./acp/manifest.ts";
 export * from "./allowlist.ts";
 export * from "./alone.ts";
 export * from "./approvals.ts";

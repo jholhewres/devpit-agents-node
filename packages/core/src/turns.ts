@@ -35,6 +35,7 @@ import {
   CliLoginMissing,
   CliMissing,
   type Engine,
+  ModelMissing,
   ModelUnknown,
   ProfileUnavailable,
   type StreamResult,
@@ -951,6 +952,7 @@ export class Turns {
             servers,
             reads,
             ownServers: own !== undefined,
+            home: dir,
             ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
             ...(agent.model ? { model: agent.model } : {}),
             ...(resumeId ? { resume: resumeId } : {}),
@@ -1249,6 +1251,7 @@ export class Turns {
         error instanceof CliMissing ||
         error instanceof CliLoginMissing ||
         error instanceof ModelUnknown ||
+        error instanceof ModelMissing ||
         error instanceof McpConfigError ||
         error instanceof NotRecorded ||
         error instanceof PeopleError ||

@@ -464,6 +464,22 @@ The key stays on this computer and is given only to Codex. The node runs Codex i
 folder of its own: your Codex login, settings and servers are not used, and a
 ChatGPT login does not work here. Sessions in the terminal run on Claude Code.
 
+### OpenCode (in testing)
+
+Agents' turns can run on OpenCode too, with the model of the provider you pick, written
+as `PROVIDER/MODEL` on the web. That needs OpenCode 2.6 or newer, Linux 6.12 or newer and
+a key of yours for that provider, which is charged for what they use:
+
+```
+devpit-node secrets set OPENCODE_OPENROUTER_KEY
+```
+
+The name holds the provider's, in capitals: `OPENCODE_ANTHROPIC_KEY`, `OPENCODE_OPENAI_KEY`.
+The key stays on this computer and is given only to OpenCode, which the system closes in: it
+reads and writes nothing of yours, and your own OpenCode settings and logins are not used.
+Where the system cannot do that (macOS, Windows, an older Linux), it is not offered. NanoBots,
+sessions and a team's people do not run on it. `devpit-node doctor` says what is missing.
+
 ### Claude Code profiles
 
 Agents run with the login this computer's Claude Code has. To offer others, such

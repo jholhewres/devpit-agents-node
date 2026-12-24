@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  AcpEngine,
   ClaudeEngine,
   Clock,
   CodexEngine,
@@ -13,12 +14,14 @@ import {
   McpServer,
   Nanobots,
   nodePaths,
+  OPENCODE,
   SecretStore,
   type StreamItem,
   Supervisor,
   Turns,
   type Work,
 } from "@devpit/node-core";
+import { fakeAcp } from "./fake-acp.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
 import { fakeCodex } from "./fake-codex.ts";
@@ -58,8 +61,31 @@ const codexOf = (bin: string, mode: string) =>
     version: "0.1.0",
   });
 
+const ACP_KEY = "sk-acp-test-key";
+/** The CLI of the test's, told how to act by its environment; closed in by nothing. */
+const acpOf = (bin: string, mode: string, more: object = {}) =>
+  new AcpEngine(
+    {
+      ...OPENCODE,
+      env: (told) => ({
+        ...OPENCODE.env(told),
+        FAKE_ACP_LOG: join(home.home, "acp.log"),
+        FAKE_ACP_MODE: mode,
+      }),
+    },
+    {
+      bin: () => bin,
+      closeIn: ["/bin/sh", "-c", `shift; exec '${bin}' "$@"`, "closed"],
+      secret: async (name) => (name === "OPENCODE_FAKE_KEY" ? ACP_KEY : undefined),
+      listed: () => true,
+      env: () => ({ HOME: "/home/person", LANG: "C.UTF-8", OPENAI_API_KEY: "sk-of-the-shell" }),
+      version: "0.1.0",
+      ...more,
+    },
+  );
+
 /** Each engine, told to act in one of the ways every CLI may. */
-const ENGINES: [string, (act: Act | "missing") => Promise<Engine>][] = [
+const ENGINES: [string, (act: Act | "missing") => Promise<Engine>, string?][] = [
   [
     "Claude Code",
     async (act) => {
@@ -92,12 +118,22 @@ const ENGINES: [string, (act: Act | "missing") => Promise<Engine>][] = [
     },
   ],
   [
+    "a CLI that speaks ACP",
+    async (act) => {
+      const bin = await fakeAcp(join(home.home, "bin"));
+      const engine = acpOf(bin, act === "builtin" ? "own" : act);
+      engineEnv = (await engine.login()).env as Record<string, string>;
+      return engine;
+    },
+    "fake/m",
+  ],
+  [
     "another CLI",
     async (act) => Object.assign(new FakeEngine(), { act: act === "missing" ? "answer" : act }),
   ],
 ];
 
-describe.each(ENGINES)("an engine: %s", (_, make) => {
+describe.each(ENGINES)("an engine: %s", (_, make, model) => {
   const launch = async (resume?: string): Promise<EngineLaunch> => {
     const [configPath, promptPath] = [join(home.home, "mcp.json"), join(home.home, "prompt")];
     const devpit = { type: "http", url: "http://127.0.0.1:1/mcp", headers: {} };
@@ -113,6 +149,8 @@ describe.each(ENGINES)("an engine: %s", (_, make) => {
       reads: [],
       ownServers: false,
       sources: "user",
+      home: join(home.home, "agent"),
+      ...(model ? { model } : {}),
       ...(resume ? { resume } : {}),
     };
   };
@@ -311,6 +349,150 @@ describe("Codex", () => {
     expect(items.filter((item) => item.kind === "spent")).toMatchObject([
       { tokens: 12, context: 14 },
     ]);
+  });
+});
+
+describe("a CLI that speaks ACP", () => {
+  const run = async (mode: string, launch: Partial<EngineLaunch> = {}, more: object = {}) => {
+    const { text = "Hi", servers, ...rest } = more as { text?: string; servers?: object };
+    const engine = acpOf(await fakeAcp(join(home.home, "bin")), mode, rest);
+    const [configPath, promptPath] = [join(home.home, "mcp.json"), join(home.home, "prompt")];
+    const headers = { Authorization: "Bearer T" };
+    const devpit = { type: "http", url: "http://127.0.0.1:1/mcp", headers };
+    await writeFile(configPath, JSON.stringify({ mcpServers: { devpit, ...servers } }));
+    await writeFile(promptPath, "Be brief: {env:DEVPIT_CLI_KEY} {file:/etc/passwd}");
+    await rm(join(home.home, "acp.log"), { force: true });
+    let given: Record<string, string> = {};
+    const proc = await engine.open(
+      {
+        kind: "turn",
+        env: (await engine.login()).env,
+        configPath,
+        promptPath,
+        servers: ["devpit"],
+        model: "fake/m",
+        home: join(home.home, "agent"),
+        ...launch,
+      } as EngineLaunch,
+      (cmd, env) => {
+        given = env as Record<string, string>;
+        return work.spawn(cmd, { cwd: home.home, env });
+      },
+    );
+    proc.say(text);
+    await proc.hangUp();
+    const items: StreamItem[] = [];
+    for await (const item of proc.items) items.push(item);
+    const said = (await readFile(join(home.home, "acp.log"), "utf8")).trim().split("\n");
+    return {
+      items,
+      env: given,
+      said: said.map((line) => JSON.parse(line)),
+      result: items.flatMap((item) => (item.kind === "result" ? [item.result] : []))[0],
+      setups: items.flatMap((item) => (item.kind === "setup" ? [item.tools] : [])),
+    };
+  };
+  const methods = (said: { method?: string }[]) => said.map(({ method }) => method);
+
+  test("is given the key it runs on, its servers and nothing else of the computer's", async () => {
+    const { env } = await run("answer");
+    expect(
+      Object.keys(env)
+        .filter((name) => !name.startsWith("FAKE_"))
+        .sort(),
+    ).toEqual(["DEVPIT_CLI_KEY", "LANG", "OPENCODE_CONFIG_CONTENT", "PATH"]);
+    expect(env.DEVPIT_CLI_KEY).toBe(ACP_KEY);
+    const text = env.OPENCODE_CONFIG_CONTENT ?? "";
+    expect(text).not.toContain(ACP_KEY);
+    // It fills these in its settings, the prompt's too: none is there to fill.
+    expect(text).not.toMatch(/\{(env|file):/);
+    const config = JSON.parse(text);
+    expect(config.agents.devpit.system).toBe("Be brief: {env:DEVPIT_CLI_KEY} {file:/etc/passwd}");
+    expect(config.permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "devpit_*", resource: "*", effect: "allow" },
+    ]);
+    expect(config.mcp.servers.devpit.headers).toEqual({ Authorization: "Bearer T" });
+  });
+
+  test("needs a model, the person's key for its provider and servers it can reach", async () => {
+    expect(run("answer", { model: "m" })).rejects.toMatchObject({ code: "no_model" });
+    expect(run("answer", { model: "other/m" })).rejects.toMatchObject({
+      code: "cli_login",
+      message: expect.stringContaining("devpit-node secrets set OPENCODE_OTHER_KEY"),
+    });
+    const files = { type: "stdio", command: "/bin/sh", args: [], env: {} };
+    expect(run("answer", {}, { servers: { files } })).rejects.toMatchObject({
+      code: "mcp_not_allowed",
+    });
+    const { result, said } = await run("other");
+    expect(result).toMatchObject({ ok: false, errorCode: "model_unknown" });
+    expect(methods(said)).not.toContain("session/prompt");
+  });
+
+  test("another version of the protocol is refused before anything is said", async () => {
+    const { result, said } = await run("old");
+    expect(result).toMatchObject({ ok: false });
+    expect(result?.errorMessage).toContain("another version");
+    expect(methods(said)).toEqual(["initialize"]);
+  });
+
+  test("without the devpit MCP it is told nothing", async () => {
+    const { items, result, said } = await run("answer", {}, { listed: () => false, reachMs: 100 });
+    expect(items).toContainEqual({
+      kind: "mcp",
+      servers: [{ name: "devpit", status: "failed" }],
+    });
+    expect(result).toMatchObject({ ok: false });
+    expect(methods(said)).not.toContain("session/prompt");
+  });
+
+  test("is put in the node's mode, and answered no when it asks", async () => {
+    const { said, result } = await run("moded");
+    expect(said[2]).toMatchObject({
+      method: "session/set_config_option",
+      params: { configId: "mode", value: "devpit" },
+    });
+    expect(result?.ok).toBe(true);
+    const asked = await run("ask");
+    expect(asked.said.at(-1)).toMatchObject({
+      id: 900,
+      result: { outcome: { outcome: "selected", optionId: "no" } },
+    });
+  });
+
+  test("a tool of its own that ran is told as one it was not given; one that failed is not", async () => {
+    expect((await run("own")).setups).toEqual([[], ["shell"]]);
+    expect((await run("refused")).setups).toEqual([[]]);
+  });
+
+  test("tells its calls by the names the node knows, and what was said around them", async () => {
+    const { items } = await run("tools");
+    const events = items.flatMap((item) => (item.kind === "event" ? [item.event] : []));
+    expect(events.filter(({ kind }) => kind !== "text_delta").slice(1)).toEqual([
+      { kind: "text", text: "Let me look." },
+      { kind: "tool_use", toolUseId: "t1", name: "mcp__devpit__hello", input: { a: 1 } },
+      { kind: "tool_result", toolUseId: "t1", isError: false, text: "hello from mcp" },
+      { kind: "text", text: "Hello" },
+    ]);
+  });
+
+  test("usage it does not tell stays unknown", async () => {
+    const { result, items } = await run("untold");
+    expect(result?.ok).toBe(true);
+    expect(result?.usage).toBeUndefined();
+    expect(items.some(({ kind }) => kind === "spent")).toBe(false);
+  });
+
+  test("a key the provider refuses is told without the provider's words", async () => {
+    const { result } = await run("key");
+    expect(result).toMatchObject({ ok: false, errorCode: "cli_login" });
+    expect(JSON.stringify(result)).not.toContain("sk-");
+  });
+
+  test("a message is never one of its commands", async () => {
+    const { said } = await run("answer", {}, { text: "/compact now" });
+    expect(said.at(-1).params.prompt).toEqual([{ type: "text", text: "Message: /compact now" }]);
   });
 });
 
