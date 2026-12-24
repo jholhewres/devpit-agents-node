@@ -12,6 +12,9 @@ type Env = Record<string, string | undefined>;
 /** A CLI on this computer; `why` is what keeps agents from running on it. */
 export type AcpFound = { path: string; version?: string; why?: "old" | "unsealed" | "no_key" };
 
+/** One that did not run closed in may only have been slow: it is tried again after this. */
+const AGAIN_MS = 10 * 60_000;
+
 /** Its program: on PATH, or where its own installer puts it. */
 export function acpProgram(
   { program, folders }: Pick<AcpManifest, "program" | "folders">,
@@ -26,7 +29,7 @@ export function acpProgram(
 /** Whether agents may run on a CLI here, asked of the CLI itself once for each build of it. */
 export class AcpCli {
   found: AcpFound | undefined;
-  private tried: { of: string; version?: string; closes?: boolean } | undefined;
+  private tried: { of: string; at: number; version?: string; closes?: boolean } | undefined;
 
   constructor(
     readonly manifest: AcpManifest,
@@ -55,7 +58,8 @@ export class AcpCli {
     if (!path) return undefined;
     const { mtimeMs, size } = statSync(path);
     const of = `${path} ${mtimeMs} ${size}`;
-    if (this.tried?.of !== of) this.tried = { of, ...(await this.ask(path)) };
+    if (this.tried?.of !== of || (!this.tried.closes && Date.now() - this.tried.at > AGAIN_MS))
+      this.tried = { of, at: Date.now(), ...(await this.ask(path)) };
     const { version, closes } = this.tried;
     const found = { path, ...(version ? { version } : {}) };
     if (!version || Bun.semver.order(version, manifest.min) < 0) return { ...found, why: "old" };

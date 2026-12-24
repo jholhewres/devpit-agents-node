@@ -425,6 +425,10 @@ describe("a CLI that speaks ACP", () => {
     expect(run("answer", {}, { servers: { files } })).rejects.toMatchObject({
       code: "mcp_not_allowed",
     });
+    // More than one variable holds would only fail to start, and say nothing of why.
+    const headers = { "X-Long": "x".repeat(130_000) };
+    const long = { type: "http", url: "https://example.com/mcp", headers };
+    expect(run("answer", {}, { servers: { long } })).rejects.toThrow("takes at once");
     const { result, said } = await run("other");
     expect(result).toMatchObject({ ok: false, errorCode: "model_unknown" });
     expect(methods(said)).not.toContain("session/prompt");

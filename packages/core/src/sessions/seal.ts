@@ -41,8 +41,8 @@ const NETWORK = [2, 10, 16];
 
 /** `chmod` in each of its forms. */
 const MODES = { x64: [90, 91, 268, 452], arm64: [52, 53, 452] };
-/** `inotify`: a runtime that may not watch its own folder waits for ever. */
-const WATCH = { x64: [253, 254, 294], arm64: [26, 27] };
+/** `inotify` opens, as a runtime that may not have it waits for ever, and watches nothing: a watch tells the names in a closed folder. */
+const WATCH = { x64: { open: [253, 294], add: 254 }, arm64: { open: [26], add: 27 } };
 
 /**
  * `network`: for a program that works for an agent and not for a command of its. It may reach
@@ -144,6 +144,8 @@ const HOLDS = [1024, 1026];
 
 const EPERM = 1;
 const ENOTTY = 25;
+/** No watch is left: what a program that asks for one is ready to hear. */
+const ENOSPC = 28;
 const ENOSYS = 38;
 const ALLOW = 0x7fff0000;
 const fail = (errno: number) => 0x00050000 | errno;
@@ -165,7 +167,7 @@ const argument = (n: number) => 16 + 8 * n;
 export function filterSteps(arch: "x64" | "arm64", { network }: SealOptions = {}): Step[] {
   const is = MACHINE[arch];
   const [socket, connect] = REFUSED[arch];
-  const own = [socket, connect, ...MODES[arch], ...WATCH[arch]];
+  const own: number[] = [socket, connect, ...MODES[arch], ...WATCH[arch].open, WATCH[arch].add];
   const refused = REFUSED[arch].filter((nr) => !network || !own.includes(nr));
   return [
     load(4),
@@ -179,6 +181,8 @@ export function filterSteps(arch: "x64" | "arm64", { network }: SealOptions = {}
     ...(network
       ? ([
           ...MODES[arch].flatMap((nr): Step[] => [[EQUAL, 0, 1, nr], back(fail(0))]),
+          [EQUAL, 0, 1, WATCH[arch].add],
+          back(fail(ENOSPC)),
           [EQUAL, 0, 3 + NETWORK.length, socket],
           load(argument(0)),
           ...NETWORK.map((family, i): Step => [EQUAL, NETWORK.length - i, 0, family]),

@@ -118,7 +118,7 @@ export async function lookProcesses(): Promise<ProcessTable> {
 const spared = (pid: number) => pid <= 1 || pid === process.pid;
 
 /** `first`, all they started and what those started. */
-function descendants(first: Proc[], all: ProcessTable): Proc[] {
+export function descendants(first: Proc[], all: ProcessTable): Proc[] {
   const children = new Map<number, Proc[]>();
   for (const p of all.values()) {
     const siblings = children.get(p.ppid);

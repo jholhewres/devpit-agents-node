@@ -27,6 +27,9 @@ const REACH_MS = 20_000;
 /** What of the node's own environment says nothing of the person but their language. */
 const KEPT = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ)$/;
 
+/** The most Linux takes in one variable, with its name and its end. */
+const MAX_ENV = 128 * 1024;
+
 /**
  * Any CLI that speaks the Agent Client Protocol (ADR-0016), by its manifest: closed in by
  * the kernel, in a folder of the agent's own, with one key and the servers it is given.
@@ -128,15 +131,25 @@ export class AcpEngine implements Engine {
     const env: Record<string, string> = {};
     for (const [name, value] of Object.entries(launch.env))
       if (value !== undefined) env[name] = value;
+    const settings = manifest.env({
+      prompt: await readFile(launch.promptPath, "utf8"),
+      model,
+      provider,
+      key,
+      servers: remote.servers,
+    });
+    if (
+      Object.entries(settings).some(
+        ([name, value]) => Buffer.byteLength(`${name}=${value}`) >= MAX_ENV,
+      )
+    )
+      throw new McpConfigError(
+        `What this agent is told and its MCP servers are more than ${this.name} takes at once. Shorten its instructions, or take servers off it.`,
+        "mcp_not_allowed",
+      );
     const proc = await spawn([...this.options.closeIn, policy, ...manifest.args], {
       ...env,
-      ...manifest.env({
-        prompt: await readFile(launch.promptPath, "utf8"),
-        model,
-        provider,
-        key,
-        servers: remote.servers,
-      }),
+      ...settings,
     });
     const io = ioOf(proc, { keepErrors, ...(heard ? { heard } : {}) });
     const pushed: StreamItem[] = [];

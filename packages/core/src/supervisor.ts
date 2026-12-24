@@ -5,6 +5,7 @@ import { readJson, writePrivateFile } from "./files.ts";
 import { type LogFields, type Logger, silentLogger } from "./logger.ts";
 import {
   bootId,
+  descendants,
   endProcesses,
   groupOf,
   matching,
@@ -366,9 +367,13 @@ export class Supervisor {
   }
 
   async endGroup(root: Root, what: string): Promise<void> {
-    const left = await endProcesses(groupOf(root), this.options.graceMs ?? 5000, (all) =>
-      groupOf(root, all),
-    );
+    const group = groupOf(root);
+    // One that left the group is known only by its parent, which may end first.
+    const kin = descendants(group, processes());
+    const left = await endProcesses(group, this.options.graceMs ?? 5000, (all) => [
+      ...groupOf(root, all),
+      ...kin.filter((p) => all.get(p.pid)?.started === p.started),
+    ]);
     if (left.length)
       this.log.warn("processes the node ended still run", {
         what,

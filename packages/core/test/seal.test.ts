@@ -209,6 +209,17 @@ describe.if(seals)("a command that is closed in", () => {
     }
   });
 
+  test("abuse case: a program let to the network still watches no folder", () => {
+    for (const [arch, watch] of [
+      ["x64", 254],
+      ["arm64", 27],
+    ] as const) {
+      const steps = filterSteps(arch, { network: true });
+      const at = steps.findIndex(([code, , , nr]) => code === 0x15 && nr === watch);
+      expect(steps[at + 1]).toEqual([0x06, 0, 0, 0x00050000 | 28]);
+    }
+  });
+
   test.if(Bun.which("python3", { PATH: "/usr/bin:/bin" }) !== null)(
     "abuse case: no namespace, lease, lock or watch is had, and threads still are",
     async () => {
