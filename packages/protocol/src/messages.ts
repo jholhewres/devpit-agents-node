@@ -272,6 +272,8 @@ export const cliServer = z.object({
  * `CLI_SERVERS_BEFORE` servers (since 1.2).
  */
 export const CLI_CONNECTORS = "cli_connectors";
+/** Announced by a node that takes `session.start.worktreeOf` (since 1.2). */
+export const WORKTREES = "worktrees";
 /** The most servers of a CLI's own the other side takes when it does not announce `CLI_CONNECTORS`. */
 export const CLI_SERVERS_BEFORE = 64;
 export const MAX_CLI_SERVERS = 256;
@@ -641,6 +643,11 @@ export const sessionStart = message("session.start", {
   brief: typedText(64_000).optional(),
   learn: learnTarget.optional(),
   project: projectRef.optional(),
+  /**
+   * Since 1.2, to a node that announces `worktrees`: `folder` is a git worktree of the repository
+   * in this one, the project's, whose place in the scope it takes. Refused when git does not say so.
+   */
+  worktreeOf: absolutePath.optional(),
   /** The project's learned profile, when it has one; given to the session as data. */
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),

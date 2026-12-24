@@ -81,6 +81,7 @@ import {
   SPECIALISTS,
   TERMINAL_HISTORY,
   TURN_KEEP,
+  WORKTREES,
 } from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
 import { ChoiceLog } from "./choices.ts";
@@ -657,6 +658,7 @@ export async function features(
   const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
+  node.announce(WORKTREES);
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);

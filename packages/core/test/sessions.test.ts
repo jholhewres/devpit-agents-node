@@ -455,6 +455,45 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle");
   }, 30_000);
 
+  test("a worktree beside its project's repository opens in the project's scope, and holds its project", async () => {
+    const beside = join(root, "beside");
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", work, ...args]);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    expect(git("worktree", "add", "-q", beside).exitCode).toBe(0);
+    await node.allowList.add(beside);
+    const scope = { kind: "folders" as const, folders: [work] };
+    const project = { id: "p1", name: "app", folder: work };
+    cloud.send(start({ folder: beside, scope, project, worktreeOf: work }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    // Without the word of the cloud it is a folder outside the scope, as before.
+    cloud.send(start({ id: "r2", sessionId: "s2", folder: beside, scope }));
+    const refused = await cloud.waitFor("session.state", (m) => m.sessionId === "s2");
+    expect(refused.error?.code).toBe("outside_scope");
+  }, 30_000);
+
+  test("abuse case: a folder that only says it is a worktree is refused, and so is one of a repository outside the scope", async () => {
+    const fake = join(root, "fake");
+    await mkdir(fake);
+    await mkdir(join(work, ".git", "worktrees", "fake"), { recursive: true });
+    await writeFile(join(fake, ".git"), `gitdir: ${join(work, ".git", "worktrees", "fake")}\n`);
+    await node.allowList.add(fake);
+    const refusal = async (sessionId: string, folders: string[]) => {
+      const scope = { kind: "folders" as const, folders };
+      cloud.send(start({ id: `r-${sessionId}`, sessionId, folder: fake, scope, worktreeOf: work }));
+      const said = await cloud.waitFor("session.state", (m) => m.sessionId === sessionId);
+      return said.error?.code;
+    };
+    // The repository does not name it back, even with the folder itself in the scope.
+    expect(await refusal("s1", [work])).toBe("not_a_worktree");
+    expect(await refusal("s2", [work, fake])).toBe("not_a_worktree");
+    // Named back, it is one; but its repository is not the agent's.
+    await writeFile(join(work, ".git", "worktrees", "fake", "gitdir"), `${join(fake, ".git")}\n`);
+    expect(await refusal("s3", [join(root, "elsewhere")])).toBe("outside_scope");
+    expect(await tmux.list()).toEqual([]);
+  }, 30_000);
+
   test("the brief reaches the pane verbatim through a paste buffer", async () => {
     const brief = "Line one with 'quotes' and \"double\"\n\tLine two: $HOME `id` $(whoami)";
     cloud.send(start({ brief }));

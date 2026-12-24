@@ -79,6 +79,7 @@ import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
 import { windows } from "../windows/path.ts";
+import { isWorktreeOf } from "../worktree.ts";
 import {
   bothReads,
   type OpenAsk,
@@ -693,6 +694,19 @@ function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean
   return identity.projectId !== undefined && identity.projectId === start.project?.id;
 }
 
+/**
+ * A start in a git worktree of a repository in its scope, with that folder in the scope too: it
+ * holds the same project. Any other start as it came, for `admissible` to judge.
+ */
+function inWorktree(start: SessionStart): SessionStart {
+  const { scope, worktreeOf: main } = start;
+  // A scope takes no more folders than the protocol says, as its start is kept and read again.
+  if (!main || scope?.kind !== "folders" || scope.folders.length >= 64) return start;
+  const folder = tryCanonical(start.folder);
+  if (!folder || !inScope(scope, main) || !isWorktreeOf(folder, main)) return start;
+  return { ...start, scope: { ...scope, folders: [...scope.folders, folder] } };
+}
+
 /** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
 export class Sessions {
   private live = new Map<string, Live>();
@@ -1014,6 +1028,11 @@ export class Sessions {
     if (!folder.ok) return { code: "folder_not_allowed", reason: folder.reason };
     const link = scopeWithLink(start.scope);
     if (link) return outsideScope(start.folder, link);
+    if (start.worktreeOf && !isWorktreeOf(folder.path, start.worktreeOf))
+      return {
+        code: "not_a_worktree",
+        reason: `${start.folder} is not a git worktree of ${start.worktreeOf}.`,
+      };
     if (!inScope(start.scope, folder.path)) return outsideScope(start.folder);
     if (!this.options.node.detection.tmux.installed)
       return { code: "tmux_missing", reason: "tmux is not installed on this node." };
@@ -1695,7 +1714,10 @@ export class Sessions {
     const company = learning?.company ?? start.company;
     // A project's memory only when the session's folder is inside the project's folder.
     const project =
-      named && (!named.folder || within(canonical(start.folder), canonical(named.folder)))
+      named &&
+      (!named.folder ||
+        (start.worktreeOf && canonical(start.worktreeOf) === canonical(named.folder)) ||
+        within(canonical(start.folder), canonical(named.folder)))
         ? named
         : undefined;
     return {
@@ -1714,7 +1736,8 @@ export class Sessions {
     };
   }
 
-  async start(start: SessionStart): Promise<void> {
+  async start(asks: SessionStart): Promise<void> {
+    const start = inWorktree(asks);
     if (!ID.test(start.sessionId) || !ID.test(start.agentId)) {
       return this.refuse(start, "invalid_id", "Invalid session or agent id.");
     }

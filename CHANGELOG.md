@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.33
+
+- An agent that works in a project may also open a session in a git worktree beside it, so two
+  pieces of work go on at once. Only where this computer's allowed folders open that worktree,
+  and only when git itself says it belongs to the project's repository.
+
 ## 0.3.32
 
 - When you ask an agent for something, it can read with the MCP servers of its own Claude Code
