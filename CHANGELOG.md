@@ -4,7 +4,8 @@
 
 - A read-only session asks for no permission any more. What it may not do is refused with the
   reason, and its agent reads how many calls were. It opens the other folders that you listed on
-  this computer or named in the agent's scope, and no others.
+  this computer or named in the agent's scope, and no others. Of the services connected to its
+  agent it only reads too.
 - On a computer that cannot close commands in (macOS, Windows, an old Linux), a read-only session
   now runs none, and reads with its own tools.
 - A session says where its work stands: step, what comes next and what holds it. Agents may leave

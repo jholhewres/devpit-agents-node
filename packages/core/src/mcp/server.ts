@@ -701,7 +701,9 @@ export class McpServer {
           ...(taskId ? { taskId } : {}),
           ...(sessionId ? { sessionId } : {}),
           ...(turnId ? { turnId } : {}),
-          ...(identity.category === "nanobot" || identity.checkOnly ? { onlyReads: true } : {}),
+          ...(identity.category === "nanobot" || identity.checkOnly || identity.onlyReads
+            ? { onlyReads: true }
+            : {}),
         },
         method,
         params,
