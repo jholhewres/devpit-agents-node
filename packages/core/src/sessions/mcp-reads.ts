@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 /** A tool of another MCP server, by the whole name Claude Code calls it. */
 const NAME = /^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/;
 /** What a tool that changes something is called by, whatever its server says of it. */
-const CHANGES = new Set(
+export const CHANGES = new Set(
   `accept activate add answer append apply approve archive assign attach authenticate authorize ban batch block bulk
   book buy call cancel change charge checkout clear click clone close comment commit complete
   configure connect convert copy create deactivate decline delete deploy destroy disable disconnect

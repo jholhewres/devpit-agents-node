@@ -93,3 +93,4 @@ export * from "./web/page.ts";
 export { launcherOfClaude, namedClaude, refusedClaude, windowsClaude } from "./windows/claude.ts";
 export { holdName, imageOf, windowsProcesses } from "./windows/kernel.ts";
 export * from "./windows/programs.ts";
+export * from "./worktree.ts";

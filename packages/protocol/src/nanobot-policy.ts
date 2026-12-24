@@ -12,10 +12,15 @@ const documentName = z
 export const missionTool = z
   .string()
   .max(200)
-  .regex(/^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/)
-  .refine((name) => {
-    const parts = name.split("__");
-    return parts.length === 3 && !/^(devpit|run|composio.*)$/i.test(parts[1] ?? "");
+  .regex(/^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/, {
+    error: "not a tool's exact name, mcp__SERVER__TOOL",
+  })
+  // A server's name never doubles its separators, so the rest is the tool's, `__` and all.
+  .refine((name) => name.split("__").every(Boolean), {
+    error: "not a tool's exact name, mcp__SERVER__TOOL",
+  })
+  .refine((name) => !/^(devpit|run|composio.*)$/i.test(name.split("__")[1] ?? ""), {
+    error: "of a server that no mission may use: devpit's own, or a connection's",
   });
 export const nanobotMission = z
   .object({
@@ -39,17 +44,46 @@ const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|s
 /** A second thing it does, or the open web, where what was read could leave. */
 const MORE = /^(?:and|or|then|url|urls|web|webpage|website|browser|http|https)$/;
 
-/** Whether a tool of the CLI's own servers is named as one that only reads (`mcp__SERVER__TOOL`). */
-export function namedAsRead(name: string): boolean {
-  if (!missionTool.safeParse(name).success) return false;
-  const words = (name.split("__")[2] ?? "")
+/** What a tool behind another server's name may do besides: `mcp__SERVER__create__get_id`. */
+const WRITES = new Set(
+  `accept activate add answer append apply approve archive assign attach authenticate authorize ban
+  batch block bulk book buy call cancel change charge checkout clear click clone close comment
+  commit complete configure connect convert copy create deactivate decline delete deploy destroy
+  disable disconnect dismiss drag drop duplicate edit empty enable erase eval evaluate exec
+  execute fill finish forget generate grant handoff import increment insert install invite
+  invoke issue join kill launch leave link lock login logout mark merge message migrate modify
+  mount move mutate mute navigate open patch pause pay pin place play post press propose
+  provision publish purchase purge push put react reassign reboot refund register reject release
+  remove rename reopen replace reply reset resolve restart restore resume retry revoke rollback
+  rotate run save scale schedule sell send set share sign spawn start stop store submit
+  subscribe swap switch sync tap terminate toggle transfer transition trigger truncate type
+  unarchive unlink unlock unpin unpublish unsubscribe update upgrade upload upsert wipe withdraw
+  write`.split(/\s+/),
+);
+
+const wordsOf = (name: string) =>
+  name
     .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, end, next, last) =>
       last ? `${last}_` : `${end}_${next}`,
     )
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
-  return LOOKS.test(words[0] ?? "") && !words.some((word) => MORE.test(word));
+
+/**
+ * Whether a tool of the CLI's own servers is named as one that only reads (`mcp__SERVER__TOOL`).
+ * Of a tool with `__` in its name, the last part says what it does, and none before it may write.
+ */
+export function namedAsRead(name: string): boolean {
+  if (!missionTool.safeParse(name).success) return false;
+  const parts = name.split("__").slice(2).map(wordsOf);
+  const last = parts.pop() ?? [];
+  const before = parts.flat();
+  return (
+    LOOKS.test(last[0] ?? "") &&
+    ![...before, ...last].some((word) => MORE.test(word)) &&
+    !before.some((word) => WRITES.has(word))
+  );
 }
 
 /** nanobots.operation v1: names from the node's catalog, never executable text. */

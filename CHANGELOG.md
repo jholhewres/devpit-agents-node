@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.33
+
+- An agent that works in a project may also open a session in a git worktree beside it, so two
+  pieces of work go on at once. Only where this computer's allowed folders open that worktree,
+  and only when git itself says it belongs to the project's repository.
+- A NanoBot may read with a tool that has `__` in its own name, as those of a server that stands
+  before others do, and a refused name says which rule it broke.
+- A permission prompt keeps its id while a clock on the screen beside its call runs, so that the
+  operator's click still finds it. A prompt that is drawn anew by itself is told in the log.
+
 ## 0.3.32
 
 - When you ask an agent for something, it can read with the MCP servers of its own Claude Code

@@ -79,8 +79,10 @@ import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
 import { childEnv, headlessEnv } from "../turns.ts";
 import { windows } from "../windows/path.ts";
+import { isWorktreeOf } from "../worktree.ts";
 import {
   bothReads,
+  changedShape,
   type OpenAsk,
   PermissionRequests,
   type ToolRequest,
@@ -521,6 +523,8 @@ type Live = {
   filling?: boolean;
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
+  /** When the log last told that a prompt was drawn otherwise by itself. */
+  redrawnAt?: number;
   /** When the open dialog was last seen on screen. */
   askSeenAt?: number;
   /** What its guard held back of late, by tool and rule: when it was logged, and how often since. */
@@ -691,6 +695,19 @@ const failedAt = (at: number, failed: unknown): Interrupted => ({
 /** The profile goes with project memory: only to a session the node bound to its project. */
 function boundToProject(start: SessionStart, identity: ProcessIdentity): boolean {
   return identity.projectId !== undefined && identity.projectId === start.project?.id;
+}
+
+/**
+ * A start in a git worktree of a repository in its scope, with that folder in the scope too: it
+ * holds the same project. Any other start as it came, for `admissible` to judge.
+ */
+function inWorktree(start: SessionStart): SessionStart {
+  const { scope, worktreeOf: main } = start;
+  // A scope takes no more folders than the protocol says, as its start is kept and read again.
+  if (!main || scope?.kind !== "folders" || scope.folders.length >= 64) return start;
+  const folder = tryCanonical(start.folder);
+  if (!folder || !inScope(scope, main) || !isWorktreeOf(folder, main)) return start;
+  return { ...start, scope: { ...scope, folders: [...scope.folders, folder] } };
 }
 
 /** Technical agents' tmux sessions (N3.2–N3.6): start, brief, hooks, stop, end. */
@@ -1014,6 +1031,11 @@ export class Sessions {
     if (!folder.ok) return { code: "folder_not_allowed", reason: folder.reason };
     const link = scopeWithLink(start.scope);
     if (link) return outsideScope(start.folder, link);
+    if (start.worktreeOf && !isWorktreeOf(folder.path, start.worktreeOf))
+      return {
+        code: "not_a_worktree",
+        reason: `${start.folder} is not a git worktree of ${start.worktreeOf}.`,
+      };
     if (!inScope(start.scope, folder.path)) return outsideScope(start.folder);
     if (!this.options.node.detection.tmux.installed)
       return { code: "tmux_missing", reason: "tmux is not installed on this node." };
@@ -1695,7 +1717,10 @@ export class Sessions {
     const company = learning?.company ?? start.company;
     // A project's memory only when the session's folder is inside the project's folder.
     const project =
-      named && (!named.folder || within(canonical(start.folder), canonical(named.folder)))
+      named &&
+      (!named.folder ||
+        (start.worktreeOf && canonical(start.worktreeOf) === canonical(named.folder)) ||
+        within(canonical(start.folder), canonical(named.folder)))
         ? named
         : undefined;
     return {
@@ -1714,7 +1739,8 @@ export class Sessions {
     };
   }
 
-  async start(start: SessionStart): Promise<void> {
+  async start(asks: SessionStart): Promise<void> {
+    const start = inWorktree(asks);
     if (!ID.test(start.sessionId) || !ID.test(start.agentId)) {
       return this.refuse(start, "invalid_id", "Invalid session or agent id.");
     }
@@ -3115,7 +3141,17 @@ export class Sessions {
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
-    if (s.ask) s.requests.closeBefore(s.askSeenAt ?? now);
+    if (s.ask) {
+      const like = s.ask.seen === s.requests.last && s.ask.parsed.question === parsed.question;
+      if (like && now - (s.redrawnAt ?? 0) > MINUTE_MS) {
+        s.redrawnAt = now;
+        this.log.info("a prompt was drawn otherwise with no new call, and is told as another", {
+          sessionId: s.start.sessionId,
+          changed: changedShape(parsed, s.ask.parsed),
+        });
+      }
+      s.requests.closeBefore(s.askSeenAt ?? now);
+    }
     s.askSeenAt = now;
     const { pressed } = s;
     s.pressed = undefined;

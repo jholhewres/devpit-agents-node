@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PermissionLevel } from "@devpit/protocol";
+import { namedAsRead, type PermissionLevel } from "@devpit/protocol";
 import { classifyRequest } from "../src/sessions/action.ts";
 import { guard, guardHook } from "../src/sessions/guard.ts";
+import { CHANGES } from "../src/sessions/mcp-reads.ts";
 import { secretGlob, secretName } from "../src/sessions/secret-names.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -36,6 +37,12 @@ beforeAll(async () => {
   await symlink(join(own, ".env"), join(own, "docs", "plain.txt"));
 });
 afterAll(() => home.cleanup());
+
+test("a mission's tool of a word that changes something, before its last part, is no read", () => {
+  expect(namedAsRead("mcp__hub__orders__get_one")).toBe(true);
+  for (const word of CHANGES)
+    expect([word, namedAsRead(`mcp__hub__${word}__get_one`)]).toEqual([word, false]);
+});
 
 const judge = (
   tool: string,
