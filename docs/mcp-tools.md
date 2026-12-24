@@ -51,7 +51,7 @@ A session's context gets the project and company memory of its folder.
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. See "Changing an agent". Data. |
 | `agent_archive` | Archive an agent (never delete its history). |
 | `agent_restore` | Since 1.2: bring an archived agent back as it was, within the account's limit of agents. It gets the level, the approvals given beforehand and the access it had, and no more; its schedules and NanoBots stay paused. Data. |
-| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. `card {ref, title, column, text}` is the task of another system the work is for, copied from there; the cloud hands it down word for word. |
+| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. `card {ref, title, column, text}` is the task of another system the work is for, copied from there; the cloud hands it down word for word. `mode: read` makes every session of the task read-only, and its agent cannot raise it. `again: true` hands on a request like one the agent already has a session at work on. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | A task (by default the one in hand) with its origin and reports. |
@@ -110,12 +110,14 @@ A session's context gets the project and company memory of its folder.
 | `sessions_list` | This agent's sessions and their state. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
-| `session_message` | Queue a message, read before the session's next tool call while it works (`session.send.now`), else typed at its next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`. `keepOpen` changes that from then on; left out, nothing changes. |
+| `session_message` | Queue a message, read before the session's next tool call while it works (`session.send.now`), else typed at its next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`. `keepOpen` changes that from then on; left out, nothing changes. `deliverNow: true` cuts what the session is doing and has the message typed at once. |
 | `session_stop` | Stop a session. |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | The task this agent is working on. |
 | `report_up` | Report the task's result (`done`, `blocked`, `question`) to whoever delegated it. |
-| `agent_send` | Send a message to another agent of the same operator; it arrives as peer text, not a task. |
+| `agent_send` | Send a message to another agent of the same operator; it arrives as peer text, not a task. With `answerMinutes`, an answer that does not come in that time gives the sender one turn that says so. |
+| `followup_set` | Since 1.2, with a cloud that announces `work.standing`: one turn of its own later, on an open task it has (`minutes`, `about`). It fires once and is dropped with the task. |
+| `followup_drop` | Since 1.2, with such a cloud: drop a follow-up. |
 | `nanobot_list` | Since 1.2: the NanoBots it may use, and the connections one can read, each with its reading tools. Data. |
 | `nanobot_run` | Since 1.2: run a NanoBot now, or once at `at`; its result, or its question, arrives as input when it is done. |
 | `nanobot_answer` | Since 1.2: answer the question a NanoBot's run waits on. |
@@ -140,7 +142,9 @@ reads, and the node adds no words or rules of its own.
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | The task in hand, if any. |
 | `report_up` | Report to whoever delegated it. |
-| `agent_send` | Send a message to another agent of the same operator, as peer text. |
+| `agent_send` | Send a message to another agent of the same operator, as peer text; `answerMinutes` as above. |
+| `followup_set` | Since 1.2, with a cloud that announces `work.standing`: one turn of its own later, on an open task it has (`minutes`, `about`). It fires once and is dropped with the task. |
+| `followup_drop` | Since 1.2, with such a cloud: drop a follow-up. |
 | `nanobot_list` | Since 1.2: the NanoBots it may use, and the connections one can read, each with its reading tools. Data. |
 | `nanobot_run` | Since 1.2: run a NanoBot now, or once at `at`; its result, or its question, arrives as input when it is done. |
 | `nanobot_answer` | Since 1.2: answer the question a NanoBot's run waits on. |
@@ -162,10 +166,10 @@ what it read cannot become a memory, a message or an order.
 | Tool | What it does |
 |---|---|
 | `brief` | The task, its context and how to report, with what the operator and the agent wrote to the session since, dated, the latest holding. (local) |
-| `read_folders` | Since 1.2, only in a read-only session: ask the operator to let it read other folders, all in one call. A yes holds for this session. (local) |
+| `read_folders` | Since 1.2, only in a read-only session: open other folders to read, all in one call: those listed on this computer or named in the agent's scope open at once, and no other does. Nobody is asked. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
 | `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). The answer is typed at the session's next idle prompt. |
-| `progress` | Since 1.2: a milestone for the owning agent (did X, now Y); it rides with the agent's next wake and wakes no one. `effect: true` says that it changed something real outside this computer: the cloud tells it up the chain at once. |
+| `progress` | Since 1.2: where the work stands, in place of what was said before (`text`, and `step` of `total`, `next`, `blocker`). Everyone above reads it; it wakes no one, but for a `blocker` where there was none, once. `effect: true` says that it changed something real outside this computer: the cloud tells it up the chain at once. |
 | `session_peers` | The other sessions of this task, with their state. |
 | `session_send` | Send a message to another session of this task; typed there as marked peer text at its next idle prompt. |
 | `project_profile_save` | Save the profile of this learn session's project: summary, stack, commands, structure, conventions and key paths. The project is the session's learn target, never an argument; the node forwards it only from a learn session it bound to the project it learns (the session's folder inside the project's). |

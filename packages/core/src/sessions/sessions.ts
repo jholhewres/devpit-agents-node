@@ -7,13 +7,16 @@ import {
   type AskRequest,
   type AssistantLevel,
   DEFAULT_PROFILE,
+  DELIVER_NOW,
   DEVPIT_MCP_NAME,
+  KEEP_UNTIL,
   type PermissionLevel,
   PROTOCOL_MAJOR,
   permissionLevel,
   READ_ONLY_QUIET,
   type SessionAnswer,
   type SessionAsk,
+  type SessionDeliverNow,
   type SessionEnded,
   type SessionForm,
   type SessionFormAnswer,
@@ -448,6 +451,8 @@ type Live = {
   typed?: { text: string; fold?: string | undefined } | undefined;
   /** When the web last pressed what may stop a turn: Esc, Ctrl-C, or anything at a prompt. */
   pressedAt?: number;
+  /** The last key was the node's, for the agent the session belongs to. */
+  cutByAgent?: boolean;
   /** When a prompt was last answered No from the web, and by whom. */
   refused?: { at: number; by: "operator" | "agent" };
   /** Why its last turn stopped before its end, until the next one starts. */
@@ -682,6 +687,7 @@ function stoppedBy(s: Live, at: number, local: number): Interrupted {
     return s.refused.by === "agent"
       ? { ...when, by: "agent", code: "refused" }
       : { ...when, by: "operator", via: "web", code: "refused" };
+  if (near(s.pressedAt) && s.cutByAgent) return { ...when, by: "agent", code: "key" };
   if (near(s.pressedAt)) return { ...when, by: "operator", via: "web", code: "key" };
   if (near(local)) return { ...when, by: "operator", via: "computer", code: "key" };
   return { ...when, by: "unknown", code: "unknown" };
@@ -800,6 +806,9 @@ export class Sessions {
     node.on("session.send", (m) => this.send(m));
     node.announce("session.send.once");
     node.announce("session.send.now");
+    node.on("session.deliver", (m) => this.deliverNow(m));
+    node.announce(DELIVER_NOW);
+    node.announce(KEEP_UNTIL);
     node.on("session.answer", (m) => {
       this.answer(m).catch((error: Error) => {
         this.log.error("permission answer failed", { error: error.message });
@@ -2771,9 +2780,12 @@ export class Sessions {
       s.queue.push(taken);
       this.save(s);
     }
-    const { keepOpen } = message;
-    if (keepOpen !== undefined && keepOpen !== (s.start.keepOpen ?? false)) {
-      s.start = { ...s.start, keepOpen };
+    const { keepOpen, keepOpenUntil } = message;
+    if (
+      keepOpen !== undefined &&
+      (keepOpen !== (s.start.keepOpen ?? false) || keepOpenUntil !== s.start.keepOpenUntil)
+    ) {
+      s.start = { ...s.start, keepOpen, keepOpenUntil };
       await this.record(s);
     }
     const kept = await s.kept;
@@ -2792,6 +2804,35 @@ export class Sessions {
     }
     s.newest = id;
     this.report(s, id);
+  }
+
+  /**
+   * Cuts what a session is doing, as its person's Esc would, so that what it holds is typed. A
+   * prompt that waits is never closed this way: its Esc would be a No.
+   */
+  private async deliverNow({ id, sessionId, by }: SessionDeliverNow): Promise<void> {
+    const refuse = ([code, text]: readonly [string, string]) =>
+      this.options.node.sendError({ code, message: text }, id, sessionId);
+    const s = this.live.get(sessionId);
+    if (!s || s.ending) return refuse(["unknown_session", "No such session on this node."]);
+    const why = () =>
+      s.state !== "busy" || s.ask || s.unsent
+        ? (["not_busy", "The session is not at work: nothing was cut."] as const)
+        : s.queue.length
+          ? undefined
+          : (["nothing_held", "The session holds no message: nothing was cut."] as const);
+    const before = why();
+    if (before) return refuse(before);
+    const screen = await this.options.tmux.screen(s.name);
+    // Its turn may have ended, or a prompt come up, while the node looked.
+    const now = menuOn(screen)
+      ? (["not_busy", "A menu is open in the session: nothing was cut."] as const)
+      : why();
+    if (now || this.detached || s.ending) return now && refuse(now);
+    this.log.info("a session's turn is cut for a message it holds", { sessionId, by: by.kind });
+    s.pressedAt = Date.now();
+    s.cutByAgent = by.kind === "agent";
+    await this.press(s, "Escape");
   }
 
   private async hook(
@@ -3819,7 +3860,10 @@ export class Sessions {
     if (kind === "view") return;
     s.keyAt = s.typedAt;
     // At a prompt anything may be its No.
-    if (kind === "stop" || s.ask) s.pressedAt = s.typedAt;
+    if (kind === "stop" || s.ask) {
+      s.pressedAt = s.typedAt;
+      s.cutByAgent = false;
+    }
   }
 
   /**
@@ -3861,9 +3905,13 @@ export class Sessions {
   private async closeIdle(s: Live): Promise<void> {
     const limits = s.start.limits?.idleMinutes;
     if (s.state !== "idle" || limits === null) return;
-    const minutes = s.start.keepOpen
-      ? Math.max(limits ?? IDLE_MINUTES, this.options.keptOpenMinutes ?? KEPT_OPEN_MINUTES)
-      : (limits ?? IDLE_MINUTES);
+    const until = s.start.keepOpen ? Date.parse(s.start.keepOpenUntil ?? "") : Number.NaN;
+    if (Date.now() < until) return;
+    // Past its end it is a session as any other.
+    const minutes =
+      s.start.keepOpen && Number.isNaN(until)
+        ? Math.max(limits ?? IDLE_MINUTES, this.options.keptOpenMinutes ?? KEPT_OPEN_MINUTES)
+        : (limits ?? IDLE_MINUTES);
     const limit = minutes * (this.options.minuteMs ?? MINUTE_MS);
     const now = Date.now();
     if (now - Math.max(s.since, s.typedAt ?? 0) < limit || now < (s.lookAgainAt ?? 0)) return;

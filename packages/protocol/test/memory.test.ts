@@ -6,6 +6,7 @@ import {
   isCloudMemoryTool,
   MEMORY_BLOCK_CHARS,
   memoryBlock,
+  memoryReviewed,
   memorySummarize,
   memorySummarized,
   parseWith,
@@ -188,5 +189,20 @@ describe("summaries (since 1.2)", () => {
     expect(
       parseWith(memorySummarized, { ...done, status: "ok", summary: "x".repeat(2001) }).ok,
     ).toBe(false);
+  });
+});
+
+describe("reviews (since 1.2)", () => {
+  const done = { v: 1, type: "memory.reviewed", id: "d1", reviewId: "r1", durationMs: 5 };
+  const one = { refs: ["r1"], category: "fact", content: "Deploys go from main." };
+
+  test("a proposal names what it rests on, and is of a kind that is learned", () => {
+    const answer = (proposal: object) =>
+      parseWith(memoryReviewed, { ...done, status: "ok", proposals: [proposal] }).ok;
+    expect(answer(one)).toBe(true);
+    expect(answer({ ...one, refs: [] })).toBe(false);
+    expect(answer({ ...one, refs: ["../x"] })).toBe(false);
+    expect(answer({ ...one, category: "decision" })).toBe(false);
+    expect(answer({ ...one, content: "x".repeat(2001) })).toBe(false);
   });
 });

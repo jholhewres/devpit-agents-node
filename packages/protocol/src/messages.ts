@@ -689,6 +689,11 @@ export const sessionStart = message("session.start", {
    */
   keepOpen: z.boolean().optional(),
   /**
+   * Since 1.2, to a node that announces `session.keep_until`, with `keepOpen`: until then
+   * sitting idle never closes it, and after that it is as if `keepOpen` were false.
+   */
+  keepOpenUntil: instant.optional(),
+  /**
    * Since 1.2, to a node that announces `session.read_only`: the session only
    * reads. Its edits are refused, and its commands run closed in by the system,
    * so they go unasked. It only takes access away: the level, the folders and the
@@ -732,11 +737,29 @@ export const sessionSend = message("session.send", {
   from: sender.optional(),
   /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
   keepOpen: z.boolean().optional(),
+  /** Since 1.2, as in `session.start`, read with `keepOpen`: absent, it has no end of its own. */
+  keepOpenUntil: instant.optional(),
   /**
    * Since 1.2, to a node that announces `session.send.now`: a session at work is
    * told it before its next tool call, which does not run.
    */
   now: z.boolean().optional(),
+});
+
+/** Announced by a node that takes `keepOpenUntil` (since 1.2). */
+export const KEEP_UNTIL = "session.keep_until";
+/** Announced by a node that takes `session.deliver` (since 1.2). */
+export const DELIVER_NOW = "session.deliver";
+
+/**
+ * Cloud → node (since 1.2): cuts what the session is doing, so that what it holds is typed now.
+ * With nothing held, or a prompt that waits for its answer, it does nothing: `error` says
+ * `nothing_held` or `not_busy`.
+ */
+export const sessionDeliverNow = message("session.deliver", {
+  sessionId: entityId,
+  /** Who asked: the operator, or the agent the session belongs to. */
+  by: sender,
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */
@@ -1137,6 +1160,7 @@ export type ToolCall = z.infer<typeof toolCall>;
 export type ToolResult = z.infer<typeof toolResult>;
 export type SessionStart = z.infer<typeof sessionStart>;
 export type SessionSend = z.infer<typeof sessionSend>;
+export type SessionDeliverNow = z.infer<typeof sessionDeliverNow>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
 export type SessionForm = z.infer<typeof sessionForm>;

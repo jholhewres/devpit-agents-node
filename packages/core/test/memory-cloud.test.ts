@@ -13,7 +13,9 @@ import {
   nodePaths,
   type ProcessIdentity,
   parseStreamLine,
+  proposalsIn,
   Readings,
+  Reviews,
   readsOutside,
   Summaries,
   Supervisor,
@@ -372,6 +374,7 @@ describe("a conversation summed up for the cloud", () => {
   let cloud: FakeCloud;
   let node: DevpitNode;
   let summaries: Summaries;
+  let options: ConstructorParameters<typeof Summaries>[0];
   let answers: string;
 
   beforeEach(async () => {
@@ -397,7 +400,7 @@ describe("a conversation summed up for the cloud", () => {
       backoff: { baseMs: 20, maxMs: 50 },
     });
     answers = join(home.home, "answers");
-    summaries = new Summaries({
+    options = {
       node,
       supervisor: new Supervisor({ limit: () => 1, graceMs: 500 }),
       clock: new Clock(),
@@ -409,7 +412,8 @@ describe("a conversation summed up for the cloud", () => {
         FAKE_CLAUDE_LOG: join(home.home, "claude"),
         FAKE_NANOBOT_ANSWERS: answers,
       },
-    });
+    };
+    summaries = new Summaries(options);
     await node.start();
     await until(() => node.connection.online);
   });
@@ -441,6 +445,31 @@ describe("a conversation summed up for the cloud", () => {
       result: text,
       usage: { input_tokens: 50, output_tokens: 9 },
     });
+
+  test("a review runs the same way, and answers with proposals or why there are none", async () => {
+    const reviews = new Reviews(options);
+    const ask = (reviewId: string) =>
+      cloud.send({
+        v: 1,
+        type: "memory.review",
+        reviewId,
+        model: "haiku",
+        said: [{ ref: "r1", by: "operator", text: "Deploy from main." }],
+        most: 3,
+        lang: "en",
+      });
+    const proposal = { refs: ["r1"], category: "fact", content: "Deploys go from main." };
+    await writeFile(answers, `${result(JSON.stringify([proposal]))}\n${result("Nothing.")}\n`);
+    ask("rev1");
+    expect(
+      await cloud.waitFor("memory.reviewed", (m) => m.reviewId === "rev1", 10_000),
+    ).toMatchObject({ status: "ok", proposals: [proposal] });
+    ask("rev2");
+    expect(
+      await cloud.waitFor("memory.reviewed", (m) => m.reviewId === "rev2", 10_000),
+    ).toMatchObject({ status: "error", error: { code: "unreadable" } });
+    reviews.close();
+  });
 
   test("a small model with nothing but what was said sums it up; the same order again is the same work", async () => {
     await writeFile(answers, `${result("We deploy from main, on Tuesdays.")}\n`);
@@ -552,5 +581,21 @@ describe("a session whose memory the cloud keeps", () => {
     const bare = { ...start, memory: undefined };
     expect(sessionSystemPrompt(bare, false)).not.toContain("memory holds");
     expect(briefText(bare, "Fix the cart.", false)).not.toContain("devpit:memory");
+  });
+});
+
+describe("what a small model proposes to learn", () => {
+  const one = { refs: ["r1"], category: "fact", content: "Deploys go from main." };
+
+  test("only a list is read, each proposal held to its shape and to the most asked for", () => {
+    const list = JSON.stringify([one, { ...one, category: "order" }, one, one]);
+    expect(proposalsIn(`Here:\n${list}`, 2)).toEqual([one, one] as never);
+    expect(proposalsIn("[]", 3)).toEqual([]);
+    expect(proposalsIn("Nothing to learn.", 3)).toBeUndefined();
+  });
+
+  test("one that may hold a secret is dropped whole", () => {
+    const told = { ...one, content: `The key is ghp_${"a1B2".repeat(9)}` };
+    expect(proposalsIn(JSON.stringify([told, one]), 3)).toEqual([one] as never);
   });
 });

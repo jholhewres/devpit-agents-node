@@ -37,6 +37,7 @@ export * from "./mcp/launch.ts";
 export * from "./mcp/reads.ts";
 export * from "./mcp/server.ts";
 export * from "./memory/cloud.ts";
+export * from "./memory/review.ts";
 export * from "./memory/summarize.ts";
 export * from "./meter.ts";
 export * from "./nanobot-operations.ts";
