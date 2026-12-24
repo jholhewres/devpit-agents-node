@@ -87,8 +87,8 @@ export function namedAsRead(name: string): boolean {
 
 /** Writes that `CHANGES` does not have: more of them, and in Portuguese. */
 const MISSION_CHANGES = new Set(
-  `ack acknowledge bind decrypt demote detach discard dispatch emit encrypt enqueue escalate expire flush follow
-  impersonate notify overwrite override promote rebuild recreate redo regenerate reindex renew resend reserve
+  `ack acknowledge bind cherrypick decrypt demote detach discard dispatch emit encrypt enqueue escalate expire
+  flush follow fork impersonate notify overwrite override promote rebase rebuild recreate redo regenerate reindex renew resend reserve
   shutdown snooze trash unassign unblock undelete undo unfollow uninstall unmark unmute unpublish unshare
   untrash vote
   abrir adicionar adiciona agendar alterar altera anexar apagar apaga aprovar arquivar assinar ativar atribuir
@@ -100,23 +100,55 @@ const MISSION_CHANGES = new Set(
   reabrir registrar reiniciar rejeitar remover renomear responder restaurar resetar reverter revogar rodar salvar salva
   sincronizar substituir subir transferir trocar vender vincular zerar`.split(/\s+/),
 );
-/** Verbs that, after one that reads, may as well be what is read: `get_update_log`. */
+/** Of those, the ones that are a thing after a verb that reads: `list_trash` empties none. */
+const MISSION_THINGS = new Set("cherrypick fork override rebase snooze trash vote".split(" "));
+/**
+ * Verbs that, after one that reads, may as well be what is read or its state: `get_update_log`,
+ * `list_open_issues`.
+ */
 const MAY_BE_READ = new Set(
-  "call change invite lock schedule start stop update upgrade".split(" "),
+  "call change cherrypick fork invite lock open rebase schedule start stop update upgrade".split(
+    " ",
+  ),
 );
 /** Reads in Portuguese. They only make such a word doubtful: no tool is a read for them. */
 const LOOKS_PT =
   /^(?:buscar|consultar|contar|exibir|ler|listar|mostrar|obter|pesquisar|procurar|ver)$/;
-const MISSION_MORE =
-  /^(?:e|ou|uri|uris|browse|crawl|scrape|webfetch|websearch|navegador|internet)$/;
+/** A second thing it does. */
+const SECOND = /^(?:and|or|then|e|ou)$/;
+/** The open web, where what was read could leave; also written as one word with its verb. */
+const OPEN_WEB =
+  /^(?:(?:browse|fetch|get|open|read|search)?(?:url|uri|web|webpage|website|internet)s?|https?|www|brows(?:e|er|ers|ing)|crawl(?:er|ers|ing)?|scrap(?:e|er|ers|ing)|web(?:browser|fetch|reader|scraper|search)|navegador(?:es)?)$/;
+
+/** The words of a mission's tool: `pageURLs` ends in one, not in `UR` and `Ls`. */
+const missionWords = (tool: string) =>
+  wordsOf(
+    tool
+      .replaceAll("URLs", "Urls")
+      .replaceAll("URIs", "Uris")
+      .replace(/cherry[_-]?pick/gi, "cherrypick")
+      // `getEApagar`: a letter by itself is a word too.
+      .replace(/([a-z0-9])E(?=[A-Z][a-z])(?!Mails?(?![a-z]))/g, "$1_E_"),
+  );
+
+/** Whether a tool named as a read says, after that, that it does something else too. */
+function readsAndMore(words: string[]): boolean {
+  return words.some((word, at) => {
+    if (MISSION_CHANGES.has(word)) return !MISSION_THINGS.has(word);
+    // `get_ou` has nothing after it to do, and an `e_mail` is a thing.
+    const next = words[at + 1];
+    return SECOND.test(word) && next !== undefined && !(word === "e" && /^mails?$/.test(next));
+  });
+}
 
 /**
  * What a mission may do with a tool of the CLI's own servers, which runs with the operator's own
  * login (`mcp__SERVER__TOOL`):
  * - `read`: its name says that it only reads.
- * - `ask`: its name does not say whether it changes anything. Only with the operator's approval
- *   of that very name (`nanobot.mission_tools`).
- * - `never`: its name says that it writes, does a second thing or reaches the open web, or it is
+ * - `ask`: its name does not say whether it changes anything, or begins as a read and goes on
+ *   with a word that may be a write (`search_reindex`). Only with the operator's approval of
+ *   that very name (`nanobot.mission_tools`).
+ * - `never`: its name reaches the open web, says that it writes or does a second thing, or it is
  *   no name of a tool a mission may have. No approval is good for it.
  */
 export type MissionToolClass = "read" | "ask" | "never";
@@ -127,15 +159,16 @@ export function missionToolClass(name: string): MissionToolClass {
   // The connectors of the operator's account at Claude are no servers of theirs.
   if (!parts || /^claude_ai_/i.test(parts.server)) return "never";
   const { tool } = parts;
-  if (namedAsRead(name) && !saysChanges(tool)) return "read";
-  // `pageURLs` ends in one word, not in `UR` and `Ls`.
-  const words = (of: string) => wordsOf(of.replaceAll("URLs", "Urls").replaceAll("URIs", "Uris"));
-  if (words(tool).some((word) => MORE.test(word) || MISSION_MORE.test(word))) return "never";
+  const words = missionWords(tool);
+  // Before anything that could let it go: a read of the open web is no less one.
+  if (words.some((word) => OPEN_WEB.test(word))) return "never";
   // What is before its own name is a service's: a verb there says nothing of this tool.
-  const own = words(ownName(tool));
+  const own = missionWords(ownName(tool));
+  if (namedAsRead(name) && !saysChanges(tool)) return readsAndMore(own) ? "ask" : "read";
+  if (words.some((word) => SECOND.test(word))) return "never";
   const looks = LOOKS.test(own[0] ?? "") || LOOKS_PT.test(own[0] ?? "");
   const doubtful = (word: string) => looks && (THINGS.has(word) || MAY_BE_READ.has(word));
-  return own.some((word) => MISSION_CHANGES.has(word) || (CHANGES.has(word) && !doubtful(word)))
+  return own.some((word) => (CHANGES.has(word) || MISSION_CHANGES.has(word)) && !doubtful(word))
     ? "never"
     : "ask";
 }

@@ -93,6 +93,84 @@ describe("what the name of a tool of the CLI's own servers says", () => {
     expect(classes(names)).toEqual(all(names, "never"));
   });
 
+  test("the open web is never a mission's, named as a read, in one word or behind a gateway", () => {
+    const names = [
+      "fetch_uri",
+      "fetchURI",
+      "fetchURLs",
+      "fetch_urls",
+      "listURIs",
+      "fetchurl",
+      "gate__docs__fetch_uri",
+      "search_websearch",
+      "search_internet",
+      "searchinternet",
+      "search_web2",
+      "get_webpages",
+      "get_websites",
+      "list_browsers",
+      "get_www",
+      "get_crawler",
+      "search_navegador",
+    ];
+    expect(classes(names)).toEqual(all(names, "never"));
+    const others = ["list_webhooks", "get_curl"];
+    expect(classes(others)).toEqual(all(others, "read"));
+  });
+
+  test("a read that goes on with a second action or a write is for the operator", () => {
+    const names = [
+      "get_e_apagar",
+      "getEApagar",
+      "get_ou_criar",
+      "docs__get_ou_criar",
+      "list_e_avisar",
+      "search_reindex",
+      "get_apagar",
+      "find_notify",
+      "fetch_resend",
+    ];
+    expect(classes(names)).toEqual(all(names, "ask"));
+    // The word is a thing there, or nothing comes after it to do.
+    const things = [
+      "list_trash",
+      "get_vote",
+      "get_override",
+      "get_fork",
+      "get_rebase_status",
+      "get_cherry_pick",
+      "get_e_mail",
+      "getEMail",
+      "get_ou",
+    ];
+    expect(classes(things)).toEqual(all(things, "read"));
+  });
+
+  test("a fork, a rebase and a cherry-pick write", () => {
+    const names = [
+      "fork",
+      "fork_repo",
+      "repo_fork",
+      "forkRepo",
+      "rebase",
+      "rebase_branch",
+      "cherry_pick",
+      "cherry-pick",
+      "cherryPick",
+      "cherrypick_branch",
+      "git__cherry_pick",
+    ];
+    expect(classes(names)).toEqual(all(names, "never"));
+    expect(classes(["list_forks", "ver_fork"])).toEqual({ list_forks: "read", ver_fork: "ask" });
+  });
+
+  test("open after a read is a state, and anywhere else an action", () => {
+    const states = ["list_open_issues", "get_open_tickets", "listOpenIssues", "listar_open_issues"];
+    expect(classes(states)).toEqual(all(states, "ask"));
+    const actions = ["open", "open_issue", "issue_open", "openIssue", "get_and_open", "get_e_open"];
+    expect(classes([...actions, "open_list"])).toEqual(all([...actions, "open_list"], "never"));
+  });
+
   test("abuse case: a malformed name, or a server a mission never has, is never a mission's", () => {
     for (const name of [
       "",
