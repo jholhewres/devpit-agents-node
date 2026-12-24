@@ -45,8 +45,21 @@ const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|s
 const MORE = /^(?:and|or|then|url|urls|web|webpage|website|browser|http|https)$/;
 
 /** What a tool behind another server's name may do besides: `mcp__SERVER__create__get_id`. */
-const WRITES =
-  /^(?:add|archive|cancel|create|delete|edit|execute|insert|merge|move|patch|post|publish|put|remove|rename|run|send|set|update|upload|write)$/;
+const WRITES = new Set(
+  `accept activate add answer append apply approve archive assign attach authenticate authorize ban
+  batch block bulk book buy call cancel change charge checkout clear click clone close comment
+  commit complete configure connect convert copy create deactivate decline delete deploy destroy
+  disable disconnect dismiss drag drop duplicate edit empty enable erase eval evaluate exec
+  execute fill finish forget generate grant handoff import increment insert install invite
+  invoke issue join kill launch leave link lock login logout mark merge message migrate modify
+  mount move mutate mute navigate open patch pause pay pin place play post press propose
+  provision publish purchase purge push put react reassign reboot refund register reject release
+  remove rename reopen replace reply reset resolve restart restore resume retry revoke rollback
+  rotate run save scale schedule sell send set share sign spawn start stop store submit
+  subscribe swap switch sync tap terminate toggle transfer transition trigger truncate type
+  unarchive unlink unlock unpin unpublish unsubscribe update upgrade upload upsert wipe withdraw
+  write`.split(/\s+/),
+);
 
 const wordsOf = (name: string) =>
   name
@@ -69,7 +82,7 @@ export function namedAsRead(name: string): boolean {
   return (
     LOOKS.test(last[0] ?? "") &&
     ![...before, ...last].some((word) => MORE.test(word)) &&
-    !before.some((word) => WRITES.test(word))
+    !before.some((word) => WRITES.has(word))
   );
 }
 
