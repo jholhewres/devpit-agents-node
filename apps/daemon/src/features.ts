@@ -472,6 +472,7 @@ export async function features(
     allowList: node.allowList,
     operations,
     approvals,
+    attempts: new RanTurns(ctx.paths.ranAttempts, logger),
     tools: new RunTools({
       mcp,
       version: VERSION,

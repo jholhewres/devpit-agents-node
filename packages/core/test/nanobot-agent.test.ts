@@ -16,6 +16,7 @@ import {
   nodePaths,
   PermissionPolicy,
   processes,
+  RanTurns,
   RunTools,
   readOutcome,
   SecretStore,
@@ -605,6 +606,75 @@ describe("a NanoBot mission", () => {
         error: { code: "not_isolated" },
       });
     }
+  });
+
+  describe("with a tool of its agent's own server that may write", () => {
+    const create = "mcp__notes__create_note";
+    const writes = (attemptId: string, tools = [create]) => ({
+      attemptId,
+      agent: agent({
+        mission: { ...mission, tools },
+        mcp: { servers: [notesServer()], loadCliServers: false },
+      }),
+    });
+    let path: string;
+    /** The node's side as it is after a start: only what is on disk is known. */
+    async function restart() {
+      await nanobots.stopAll();
+      nanobots = new Nanobots({ ...nanobotsOptions(), attempts: new RanTurns(path) });
+    }
+    const uses = (tool: string) =>
+      steps([
+        { start: { tools: [`mcp__notes__${tool}`] } },
+        { call: tool, server: "notes" },
+        { answer: RESULT },
+      ]);
+    beforeEach(async () => {
+      path = join(home.home, "ran-attempts.json");
+      await restart();
+    });
+
+    test("an attempt sent again to a node that started again since does not run twice", async () => {
+      await uses("create_note");
+      const calls = [{ tool: "create_note", server: "notes", ok: 1, failed: 0 }];
+      expect(await run(writes("a1"))).toMatchObject({ status: "ok", calls });
+      await restart();
+      const again = await run(writes("a1"));
+      expect(again).toMatchObject({ attemptId: "a1", error: { code: "already_ran" } });
+      expect(again).not.toHaveProperty("calls");
+      expect(noted).toEqual(["create_note"]);
+      // The record says which attempts, by a digest, and nothing of what they did.
+      expect(JSON.parse(await Bun.file(path).text())).toEqual([
+        { id: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      ]);
+      // Another attempt is the cloud's to decide, and runs.
+      expect(await run(writes("a2"))).toMatchObject({ attemptId: "a2", status: "ok" });
+      expect(noted).toEqual(["create_note", "create_note"]);
+    });
+
+    test("one whose tools only read runs again, and so does one that names no attempt", async () => {
+      await uses("find_note");
+      const reads = writes("a1", ["mcp__notes__find_note"]);
+      await run(reads);
+      await restart();
+      expect(await run(reads)).toMatchObject({ status: "ok" });
+      await uses("create_note");
+      const { attemptId: _, ...unnamed } = writes("a1");
+      expect(await run({ runId: "old", ...unnamed })).toMatchObject({ status: "ok" });
+      await restart();
+      expect(await run({ runId: "old", ...unnamed })).toMatchObject({ status: "ok" });
+    });
+
+    test("with a record that cannot be read or kept, it is not begun", async () => {
+      await uses("create_note");
+      await writeFile(path, "{");
+      expect(await run(writes("a1"))).toMatchObject({ error: { code: "not_recorded" } });
+      path = join(home.home, "gone", "is-a-file");
+      await writeFile(join(home.home, "gone"), "");
+      await restart();
+      expect(await run(writes("a2"))).toMatchObject({ error: { code: "not_recorded" } });
+      expect(noted).toEqual([]);
+    });
   });
 
   describe("with a server of the CLI's own", () => {

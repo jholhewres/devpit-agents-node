@@ -69,6 +69,7 @@ export async function endSessions(ctx: CommandContext): Promise<EndedSessions> {
   // The sessions closed before belong to that pairing too.
   await rm(ctx.paths.closedSessions, { force: true });
   await rm(ctx.paths.ranTurns, { force: true });
+  await rm(ctx.paths.ranAttempts, { force: true });
   const sessions = closed.filter(Boolean).length;
   const unsure = closed.length - sessions;
   return { sessions, unsure, ...(still.length ? { still: still.join(",") } : {}) };

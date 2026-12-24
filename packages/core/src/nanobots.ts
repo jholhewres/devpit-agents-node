@@ -4,6 +4,7 @@ import {
   DEFAULT_PROFILE,
   DEVPIT_MCP_NAME,
   missionOrderText,
+  missionToolClass,
   missionToolParts,
   missionToolsBy,
   NANOBOT_LIMITS,
@@ -48,6 +49,7 @@ import type { McpServer } from "./mcp/server.ts";
 import { missionFiles } from "./mission-files.ts";
 import type { NanobotOperations } from "./nanobot-operations.ts";
 import type { DevpitNode } from "./node.ts";
+import { RanTurns } from "./ran-turns.ts";
 import { DISK_FULL } from "./resources.ts";
 import { CLI_SEARCH, RUN_SERVER, RunRefused, type RunTools, ToolRun } from "./run-tools.ts";
 import { projectRefInScope } from "./scope.ts";
@@ -93,12 +95,22 @@ export type NanobotsOptions = {
   operations?: NanobotOperations;
   /** Uses the operator's approval of a mission's tools; without it, none is good here. */
   approvals?: Pick<Approvals, "claimMissionTools">;
+  /** The attempts that may have written, kept across starts; in memory alone without it. */
+  attempts?: RanTurns;
   env?: Record<string, string | undefined>;
   logger?: Logger;
   /** How long a run may take (tests). */
   timeoutMs?: number;
 };
 
+const ALREADY_RAN = fails(
+  "already_ran",
+  "This attempt already ran on this computer and may have changed something, so it was not run again. Check what it did.",
+);
+const NOT_RECORDED = fails(
+  "not_recorded",
+  "The mission was not run: this computer could not keep a record that it was to run, so it might have run twice. Its disk may be full, or ran-attempts.json in the node's folder damaged.",
+);
 const NO_SERVER = "A mission tool has no matching server on this node.";
 
 type Ended = Pick<
@@ -149,6 +161,21 @@ const keyOf = (order: NanobotStart) => {
 /** A mission of a named attempt says what it called, also when that is nothing. */
 const tellsCalls = (order: NanobotStart) => Boolean(order.attemptId && order.agent?.mission);
 
+/**
+ * What an attempt is kept by, when its mission may write through a server of its agent's profile:
+ * no approval that is good once keeps those from running twice.
+ */
+function writingAttempt({ runId, attemptId, agent }: NanobotStart, nodeId: string) {
+  if (!attemptId || !agent?.mission) return undefined;
+  const configured = configuredFor(agent, nodeId).map((s) => s.name);
+  const writes = agent.mission.tools.some(
+    (tool) =>
+      configured.includes(missionToolParts(tool)?.server ?? "") &&
+      missionToolClass(tool) !== "read",
+  );
+  return writes ? digestOf({ runId, attemptId }) : undefined;
+}
+
 /** The addresses an order gives its run: in its instruction, its items and its answers. */
 function givenBy(order: NanobotStart): Given {
   const given = new Given();
@@ -176,11 +203,15 @@ export class Nanobots {
   >();
   private readonly log: Logger;
   private closed = false;
+  private readonly attempts: RanTurns;
+  /** Whether the record of attempts was read whole: until then none that may write runs. */
+  private attemptsKnown = false;
   /** The CLI here showed that it has no web search the node can hold to a limit. */
   private searchless = false;
 
   constructor(private readonly options: NanobotsOptions) {
     this.log = options.logger ?? silentLogger;
+    this.attempts = options.attempts ?? new RanTurns();
     options.node.on("nanobot.start", (order) => this.start(order));
     options.node.on("nanobot.cancel", (m) => this.cancel(m.runId));
   }
@@ -267,10 +298,12 @@ export class Nanobots {
     this.runs.set(key, run);
     if (agent?.mission) {
       // On arrival: an approval does not run out while its run waits for a place.
-      const refused = await this.admit(run, agent).catch((error: Error) => {
-        this.log.error("nanobot failed", { runId: order.runId, error: error.message });
-        return fails("node_error", "The node could not run the NanoBot.");
-      });
+      const refused = await this.ranBefore(order)
+        .then((ran) => ran ?? this.admit(run, agent))
+        .catch((error: Error) => {
+          this.log.error("nanobot failed", { runId: order.runId, error: error.message });
+          return fails("node_error", "The node could not run the NanoBot.");
+        });
       if (refused || run.stopped) {
         this.over(run);
         if (!this.closed) this.done(order, asked, refused ?? { status: "cancelled" });
@@ -309,6 +342,15 @@ export class Nanobots {
       : full;
     if (!this.closed)
       this.done(order, asked, { ...(run.stopped ? { status: "cancelled" } : refused), ...none });
+  }
+
+  /** Why an attempt that may write is not begun, when it began here before this start of the node. */
+  private async ranBefore(order: NanobotStart): Promise<Ended | undefined> {
+    const attempt = writingAttempt(order, this.options.agents?.nodeId ?? "");
+    if (!attempt) return undefined;
+    this.attemptsKnown ||= await this.attempts.load();
+    if (this.attempts.get(attempt)) return ALREADY_RAN;
+    return this.attemptsKnown ? undefined : NOT_RECORDED;
   }
 
   private over(run: Run): void {
@@ -639,6 +681,12 @@ export class Nanobots {
         open: true,
       };
       const input = agentRunInput(mission, files);
+      // On disk before the CLI has its job: a node that starts again does not run it twice.
+      const attempt = writingAttempt(order, deps.nodeId);
+      if (attempt && !(await this.attempts.began(attempt))) {
+        this.attempts.forget(attempt);
+        return NOT_RECORDED;
+      }
       const result = await this.ask(run, work, cmd, folder, input, judge, shape, login.env);
       if (result?.usage) usage = result.usage;
       if (run.stopped) return { ...stoppedAs(run.stopped), usage };
@@ -968,10 +1016,9 @@ export class Nanobots {
   }
 }
 
-const fails = (code: string, message: string): Ended => ({
-  status: "error",
-  error: { code, message },
-});
+function fails(code: string, message: string): Ended {
+  return { status: "error", error: { code, message } };
+}
 
 const STOPPED: Record<Stopped, string> = {
   timeout: "The NanoBot took too long and was stopped.",
@@ -1093,7 +1140,13 @@ function tally(run: Run, name: string) {
   if (!server || !tool) return undefined;
   run.called ??= new Map();
   const call = run.called.get(name) ?? { tool, server, ok: 0, failed: 0 };
-  if (!run.called.has(name) && run.called.size >= MAX_COUNTED) return undefined;
+  if (!run.called.has(name) && run.called.size >= MAX_COUNTED) {
+    // One the mission names is never left out for those of its connections, which only read.
+    const named = run.order.agent?.mission?.tools ?? [];
+    const other = [...run.called.keys()].find((one) => !named.includes(one));
+    if (!named.includes(name) || !other) return undefined;
+    run.called.delete(other);
+  }
   call.failed++;
   run.called.set(name, call);
   return call;
