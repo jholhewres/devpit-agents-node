@@ -14,6 +14,7 @@ import {
   label,
   message,
   messageId,
+  modelName,
   permissionLevel,
   typedText,
   webUrl,
@@ -413,7 +414,7 @@ export const turnStart = message("turn.start", {
     /** The agent's role prompt, appended to the CLI's system prompt. */
     prompt: text(32_000),
     cli: cliName.default("claude"),
-    model: cliToken.optional(),
+    model: modelName.optional(),
     /** The CLI conversation to resume. */
     cliSessionId: cliToken.optional(),
     cliProfiles: cliProfiles.optional(),
@@ -492,7 +493,7 @@ export const turnEvent = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("init"),
     cliSessionId: cliToken,
-    model: cliToken.optional(),
+    model: modelName.optional(),
     /** Since 1.2: the MCP servers the CLI started with and the tools each offers so far. */
     mcp: z
       .array(
