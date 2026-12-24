@@ -506,6 +506,37 @@ const alike = (a: ParsedAsk, b: ParsedAsk) => {
   return short.cut ? flat(long).endsWith(flat(short)) : flat(short) === flat(long);
 };
 
+/** A running time, as the CLI writes it: `1m 32s`. */
+const CLOCK = /\b\d+[hms](?: \d+[ms])*\b/g;
+/** The CLI's own line while it works: `✶ Crunching… (1m 32s · ↓ 430 tokens)`. */
+const WORKING = /^[·✢✳✶✻✽*] \S.{0,80}… \((?:\d+[hms] ?)+(?: ?· .{0,80})?\)$/;
+
+/**
+ * A dialog's lines with what only counts the time left out. What the call may have written keeps
+ * its clocks, as `sleep 5s` and `sleep 9s` are two commands: all between the separators, all the
+ * lines with a command's mark and, unless `alone`, all that no separator tells from the call.
+ */
+function timeless({ body, cut, question, options }: ParsedAsk, alone: boolean): string {
+  const first = body.findIndex((l) => SEPARATOR.test(l));
+  const last = body.findLastIndex((l) => SEPARATOR.test(l));
+  const lines = body.map((line, i) => {
+    const apart = first >= 0 && (i > last || (!cut && i < first));
+    if (MARK.test(line)) return line;
+    if (apart) return line.replace(CLOCK, "0s");
+    return alone && (first < 0 || i < first) && WORKING.test(line) ? "" : line;
+  });
+  return [cut, ...lines, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n");
+}
+
+/** What changed between two drawings, by its shape alone: `aaa 00a`. For the log, which holds no text. */
+export function changedShape(now: ParsedAsk, before: ParsedAsk): string {
+  const at = now.fingerprint.split("\n");
+  const was = before.fingerprint.split("\n");
+  const line = at.findIndex((l, i) => l !== was[i]);
+  const shape = (at[line] ?? "").replace(/\p{L}/gu, "a").replace(/\d/g, "0").slice(0, 80);
+  return `${at.length - was.length} lines, ${line} of ${at.length}: ${shape}`;
+}
+
 /** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
 export function unboundReading(ask: ParsedAsk, mask: Mask = maskTold): AskReading {
   const summary = summaryOf(tellQuestion(ask.question, mask), mask);
@@ -615,6 +646,9 @@ export class PermissionRequests {
     // So can one made at once with it, that still waits.
     if (open.request && own !== "exact" && this.pending().length) return false;
     if (now.fingerprint === open.parsed.fingerprint) return true;
+    // A clock beside the call runs on, and it is the same dialog.
+    const alone = !this.lost && !this.pending().length;
+    if (!newer.length && timeless(now, alone) === timeless(open.parsed, alone)) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
     if (open.request?.tool === BASH) return own !== undefined;
     // An edit is told by what it changes, which only its drawing says, and not at every width alike.

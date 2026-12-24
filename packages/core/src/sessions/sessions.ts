@@ -82,6 +82,7 @@ import { windows } from "../windows/path.ts";
 import { isWorktreeOf } from "../worktree.ts";
 import {
   bothReads,
+  changedShape,
   type OpenAsk,
   PermissionRequests,
   type ToolRequest,
@@ -522,6 +523,8 @@ type Live = {
   filling?: boolean;
   /** Permission requests the CLI reported, and which dialog each may be. */
   requests: PermissionRequests;
+  /** When the log last told that a prompt was drawn otherwise by itself. */
+  redrawnAt?: number;
   /** When the open dialog was last seen on screen. */
   askSeenAt?: number;
   /** What its guard held back of late, by tool and rule: when it was logged, and how often since. */
@@ -3138,7 +3141,17 @@ export class Sessions {
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
-    if (s.ask) s.requests.closeBefore(s.askSeenAt ?? now);
+    if (s.ask) {
+      const like = s.ask.seen === s.requests.last && s.ask.parsed.question === parsed.question;
+      if (like && now - (s.redrawnAt ?? 0) > MINUTE_MS) {
+        s.redrawnAt = now;
+        this.log.info("a prompt was drawn otherwise with no new call, and is told as another", {
+          sessionId: s.start.sessionId,
+          changed: changedShape(parsed, s.ask.parsed),
+        });
+      }
+      s.requests.closeBefore(s.askSeenAt ?? now);
+    }
     s.askSeenAt = now;
     const { pressed } = s;
     s.pressed = undefined;

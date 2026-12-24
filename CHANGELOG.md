@@ -7,6 +7,8 @@
   and only when git itself says it belongs to the project's repository.
 - A NanoBot may read with a tool that has `__` in its own name, as those of a server that stands
   before others do, and a refused name says which rule it broke.
+- A permission prompt keeps its id while a clock on the screen beside its call runs, so that the
+  operator's click still finds it. A prompt that is drawn anew by itself is told in the log.
 
 ## 0.3.32
 
