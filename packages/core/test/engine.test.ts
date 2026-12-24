@@ -210,7 +210,9 @@ describe.each(ENGINES)("an engine: %s", (_, make, model) => {
     const proc = await open(await make("silent"));
     proc.say("Hi");
     await proc.hangUp().catch(() => {});
-    setTimeout(() => void work.stop(), 200);
+    // This one's: by then the next test may have its own.
+    const mine = work;
+    setTimeout(() => void mine.stop(), 200);
     expect(resultOf(await all(proc))).toBeUndefined();
   });
 
