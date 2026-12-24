@@ -15,6 +15,12 @@
   such as `search_reindex`, needs your approval, and `list_open_issues` can now have it.
 - A NanoBot's run that is tried again really runs again, never beside the try before it, and
   its end says which try it was. This needs a version of devpit Agents that tells them apart.
+- More names are taken for the open web, which no mission may reach: `fetchURLHTML`,
+  `search_google`, `search_online`, a tool named just `fetch`, and any tool of a server named
+  as the web. `get_and_cherry_pick` and the like are refused again, and `searchReIndex` needs
+  your approval, as `search_reindex` did.
+- A mission whose agent has an MCP server of its own that may write does not run the same try
+  twice, also after this computer or its node started again.
 
 ## 0.3.31
 

@@ -244,7 +244,11 @@ announced `nanobots` to.
     starts the new one once nothing of the old one runs. The order is checked, and a
     mission's approval used, before the old one is stopped.
   - Ends are kept in memory. A node that started again since runs the same attempt again,
-    except where its approval is already used up (below).
+    except where its approval is already used up (below), and except a mission that names a
+    tool of the agent's own servers (`mcp.servers`) that `missionToolClass` does not call a
+    `read`: it may have written, so the node keeps on disk that it began and answers
+    `already_ran`, with no `calls`. When it cannot keep or read that record, it does not run
+    the mission: `not_recorded`.
   - With no `attemptId` everything is as before it. Once a cloud names the attempts of a run,
     it names them in every order of it.
   - A node that does not announce it drops the field and sends none back; its `orderDigest`
@@ -253,12 +257,15 @@ announced `nanobots` to.
 - **Whether a mission may be tried again by itself.** Each call is counted when it begins, as
   `failed` until it is answered well, so `calls` also has those a stop cut short. With an
   `attemptId`, a mission that began always brings `calls`, `[]` when it made none.
-  - `calls` without one of the approved tools: none was called.
+  A tool that **may write** is one the operator approved, or one of the agent's own servers
+  that `missionToolClass` does not call a `read`: the operator gave the agent that server, so
+  the mission needs no approval for it.
+  - `calls` without one that may write: none was called.
   - `calls` with one, `ok` or `failed`: it may have done its work. Do not repeat it alone.
   - No `calls`: this process of the node did not begin it. If the order was sent only once,
     nothing was called. If it was sent more than once, suppose that it was.
   - No `nanobot.done` at all, or one with no `attemptId` and no `calls`: not known, so suppose
-    that an approved tool was called.
+    that one that may write was called, when the mission names any.
 - A lost connection stops no run. `nanobot.cancel` does, and answers `cancelled`.
   After 10 minutes, or its own `seconds`, a run ends with `timeout`.
 - The error `limit` is no end: as many wait as may, so send it again later. Two
@@ -327,8 +334,9 @@ settings, an empty folder. It does not take its agent's turn.
   address alone, the CLI holds its login, and no other server or setting of the
   operator's comes with it. `missionToolClass(name)` says what may be done with each of
   these tools, on both sides: `read` goes, `ask` needs the operator's approval (below),
-  `never` is refused, approved or not. The open web is looked at first (`fetch_uri` is
-  `never`). A read that goes on with a second action or a write is `ask`
+  `never` is refused, approved or not. The open web is looked at first, in the tool's name
+  (`fetch_uri`, `fetchURLHTML`, `search_google`, `search_online`) and in its server's
+  (`mcp__web__search`): `never`. So is a `fetch` of nothing in particular. A read that goes on with a second action or a write is `ask`
   (`get_e_apagar`, `search_reindex`), and so is `open` after a read (`list_open_issues`). What may not go is `mission_invalid`, and the CLI
   refuses what the mission does not name.
 - **Tools the operator approved by name** (`nanobots.approved_tools`). For a mission with

@@ -2328,3 +2328,21 @@ ADRs in `docs/adr/`. Newest last.
     known. Only with an attempt's id: a cloud from before is told what it was.
   - Ends are still kept in memory alone. The approval, used up on disk, is what keeps an
     attempt from running twice after the node starts again.
+- **2026-12-24 — More names of the open web, and missions that write with no approval.**
+  Decided with the operator.
+  - The list of words was widened, instead of letting only wholly known names be reads, which
+    would have asked for a click for most tools that only read. A list never ends: a name that
+    says nothing of the web is still taken at its word.
+  - Words run together count (`fetchURLHTML`, `fetch_urlcontent`, `search_webimages`), and so
+    do search engines, but `google`, `online` and others that are also something else only
+    beside a word that searches: `search_google` is the web, `search_google_drive` and
+    `list_online_users` are not.
+  - A server named as the web lends that to its tools. A tool named `fetch` alone takes an
+    address nearly always, so it is `never` whatever its server.
+  - A name is split into words before `cherry` and `pick`, or `re` and its verb, are joined.
+    Joined first, `getAndCherryPick` lost its `and`. The verbs beside a cherry-pick are now
+    read as anywhere else, so one that is a thing after a read (`get_cherry_pick_change`)
+    went from `never` to `ask`.
+  - A mission may write through a server of its agent's profile with no approval, so nothing
+    on disk kept the same attempt from running twice. `ran-attempts.json` does, as
+    `ran-turns.json` does for turns, with a digest of each attempt and nothing else.

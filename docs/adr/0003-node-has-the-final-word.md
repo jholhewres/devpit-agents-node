@@ -364,9 +364,11 @@ operator can, by its exact name, with a click on the web that the cloud signs.
 - **An attempt runs once.** The order may name its attempt, which the digest covers. The node
   runs another attempt only once nothing of the one before runs, and says at the end which
   one it was and every call it began. Sent again with the approval it had, an attempt does not
-  run twice, also after the node started again: that approval is used up on disk.
+  run twice, also after the node started again: that approval is used up on disk. A mission
+  with tools of its agent's own servers that are not named as reads has no such approval, so
+  the node keeps on disk which of those attempts began, and refuses them a second time.
 - **What no approval opens.** A name that says it writes, does a second thing or reaches the
-  open web, which is looked at before whether it is named as a read. A name that begins as a
+  open web, or a server's name that says so. The web is looked at before whether it is named as a read. A name that begins as a
   read and goes on with what may be a write is no read, but an approval opens it. Also never:
   a whole server; a pattern; the connectors of a Claude account; the servers `devpit`, `run`
   and `composio*`; a tool the CLI did not bring.
