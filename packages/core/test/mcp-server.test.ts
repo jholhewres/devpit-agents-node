@@ -7,7 +7,7 @@ import {
   type ProcessIdentity,
   textOutcome,
 } from "@devpit/node-core";
-import { toolCategory, toolsFor } from "@devpit/protocol";
+import { STANDING_TOOLS, toolCategory, toolsFor } from "@devpit/protocol";
 import { FakeCloud, until } from "./fake-cloud.ts";
 
 let cloud: FakeCloud;
@@ -183,8 +183,8 @@ describe("devpit MCP", () => {
       const list = await rpc(token, "tools/list", {}, {}, category === "session" ? "unix" : "tcp");
       const names = list.body.result.tools.map((t: { name: string }) => t.name);
       // In the catalog for the cloud, and not offered by the node yet; a read-only session's; and
-      // that of a program this computer does not have.
-      const apart = ["chat_search", "read_folders", "devflow_status"];
+      // those of a program this computer lacks and of a cloud that did not say it answers them.
+      const apart: string[] = ["chat_search", "read_folders", "devflow_status", ...STANDING_TOOLS];
       expect(names).toEqual(toolsFor(category).filter((name) => !apart.includes(name)));
       for (const tool of list.body.result.tools) expect(tool.inputSchema.type).toBe("object");
     });

@@ -23,6 +23,8 @@ its login. A second CLI would be an `if` in each of them.
   - the process that gives: `send(text)`, `items` (its events, as they come),
     `interrupt()`, `end()` (nothing more will be said to it) and `exited`;
   - `compact(spec, spawn)`: shortens a conversation that nobody is using.
+  - `refresh` and `readOutside`: what the node needs of a kept conversation, whose
+    format only the engine knows.
 - An engine reports what its CLI says it started with: tools, servers and
   permission mode. The **node** judges that, in one place for every engine, and
   ends what started with more than it was given (ADR-0003). An engine cannot
@@ -41,6 +43,8 @@ asks; nothing is tried to see whether it works.
 | `compact`: shortens a conversation when told to | yes |
 | `asksPermission`: asks the node before a tool runs, in a turn | no: turns have only the tools they are given |
 | `folderLimit`: what holds it to its folder in a turn | it has no tool that reads files |
+| `ownServers`: has MCP servers of its own, and says how they are | yes |
+| `turnTools`: its own tools a turn may start with; any other ends it | the one that finds MCP tools |
 | `reportsUsage`: tokens, and cost where the CLI tells it | yes |
 
 A `no` states what the node uses today, not all that the CLI could do. It turns
@@ -51,7 +55,7 @@ to `yes` with the code that uses it and its test.
   one not found, interrupted, a process that dies, garbage in the output, usage,
   and a start with a tool it was not given.
 - It runs over Claude's engine with the fake `claude`, and over a fake engine
-  with no program behind it. The fake also runs turns and NanoBots, which shows
+  that has nothing of Claude Code's. The fake also runs turns and NanoBots, which shows
   that they hold nothing of Claude's.
 
 ### The wire

@@ -17,44 +17,41 @@ import {
   type WorkPriority,
 } from "@devpit/protocol";
 import type { Approvals } from "./approvals.ts";
-import { tryCanonical } from "./canonical.ts";
 import type { NamedFiles } from "./chat-files.ts";
-import { Connectors, connectorsSaid } from "./claude/connectors.ts";
-import { Conversations, claudeConfigDir } from "./claude/conversations.ts";
-import { loginRefused } from "./claude/login-refused.ts";
-import { withoutMentions } from "./claude/mentions.ts";
-import { claudeMissing } from "./claude/missing.ts";
-import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "./claude/profiles.ts";
-import { isStatusCheck, turnInput, turnSystemPrompt } from "./claude/prompts.ts";
-import { type CliServers, leftOut, straysIn, toolPrefix } from "./claude/servers.ts";
-import { lines, parseStreamLine, type StreamResult } from "./claude/stream.ts";
-import { justCompacted, type ToolRefresh } from "./claude/tool-refresh.ts";
-import { WITH_HOOKS } from "./claude/with-hooks.ts";
+import { claudeConfigDir } from "./claude/config-dir.ts";
+import { type Connectors, connectorsSaid } from "./claude/connectors.ts";
+import { ClaudeEngine } from "./claude/engine.ts";
+import type { ClaudeProfiles } from "./claude/profiles.ts";
+import { type CliServers, leftOut, straysIn } from "./claude/servers.ts";
+import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { type Alarm, Clock } from "./clock.ts";
+import { Conversations } from "./conversations.ts";
+import { CliMissing, type Engine, ProfileUnavailable, type StreamResult } from "./engine.ts";
 import { shellQuote } from "./exec.ts";
-import { gitBash, guarded, windowsEnv } from "./git-bash.ts";
+import { gitBash, guarded } from "./git-bash.ts";
 import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
 import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
+import { toolPrefix } from "./mcp/names.ts";
 import type { McpReads } from "./mcp/reads.ts";
 import type { ConnectorAnswer, ConnectorCall, McpServer, ProcessIdentity } from "./mcp/server.ts";
-import { type CloudMemory, Readings, readsOutside } from "./memory/cloud.ts";
+import { type CloudMemory, readsOutside } from "./memory/cloud.ts";
 import { OutsideMarks } from "./memory/outside.ts";
 import type { DevpitNode } from "./node.ts";
 import { type People, PeopleError } from "./people/people.ts";
 import { profileBlock } from "./profile.ts";
+import { isStatusCheck, turnInput, turnSystemPrompt } from "./prompts.ts";
 import type { Ask } from "./queue.ts";
 import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
-import { DENIED_TOOLS } from "./sessions/guard.ts";
 import { mayReadUnasked, readsOnly, unaskedTools } from "./sessions/mcp-reads.ts";
 import type { PermissionPolicy } from "./sessions/permissions.ts";
-import { type SourceChoice, settingSources } from "./sessions/sources.ts";
+import type { SourceChoice } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
 import { TurnImages } from "./turn-images.ts";
@@ -69,19 +66,10 @@ const MAX_DELTA = 64_000;
 const KEPT_ENDS_MS = TURN_KEPT_SEC * 1000 + 5 * 60_000;
 /** How long a connection being made has to come through before turns away too long are stopped. */
 const BACK_MS = 1_000;
-/** How much of the CLI's stderr is kept for the log. */
-const STDERR_TAIL = 4096;
-
 /** How long a turn's CLI has to say which MCP servers it has, before it is told anything: it answers late on a busy computer. */
 const SERVERS_MS = 30_000;
 /** And how much longer the slow ones have to connect: later, they come while it works. */
 const SETTLE_MS = 4_000;
-/**
- * Given a server by `--mcp-config`, as devpit's always is, Claude Code holds the first message
- * until every other one connected or gave up, over a minute with a broken one (measured with
- * 2.1.357). This caps that wait; a CLI that does not know it waits as before.
- */
-const NO_WAIT = { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "5000" };
 /** How long one asked to end by the end of its input has. */
 const ENDS_MS = 3_000;
 /** How often a CLI starts again to do without a server, before it starts with none of its own. */
@@ -116,41 +104,6 @@ function oneLine(text: string): string {
     .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
     .trim()
     .slice(0, 2000);
-}
-
-/** The last bytes of a stream, read as they come, so a chatty CLI cannot fill memory. */
-async function lastBytes(stream: ReadableStream<Uint8Array>, max: number): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of stream) {
-    chunks.push(chunk);
-    size += chunk.length;
-    while (chunks.length > 1 && size - (chunks[0]?.length ?? 0) >= max)
-      size -= chunks.shift()?.length ?? 0;
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks)).slice(-max);
-}
-
-/**
- * Environment a CLI process inherits, minus what would make it think it runs
- * inside another, and with its hooks on.
- */
-export function childEnv(
-  env: Record<string, string | undefined> = process.env,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    if (key === "CLAUDECODE" || key === "CLAUDE_CODE_ENTRYPOINT") continue;
-    if (key.startsWith("DEVPIT_NODE_") || key === "DEVPIT_AGENTS_ENV") continue;
-    out[key] = value;
-  }
-  return { ...(windows ? windowsEnv(out) : out), ...WITH_HOOKS };
-}
-
-/** With built-ins off, the CLI cannot discover deferred MCP tools. Load their schemas up front. */
-export function headlessEnv(env?: Record<string, string | undefined>): Record<string, string> {
-  return { ...childEnv(env), ENABLE_TOOL_SEARCH: "false" };
 }
 
 export type TurnsOptions = {
@@ -190,6 +143,8 @@ export type TurnsOptions = {
   accountId: string;
   nodeId: string;
   claudeBin: () => string | undefined;
+  /** The CLIs turns may run with; Claude Code alone, made of the options above, when not given. */
+  engines?: Engine[];
   /** Which of the CLI's own settings turns load; without it, only the operator's (`user`). */
   sources?: { get(): Promise<SourceChoice> };
   /** The memory the cloud keeps, told what a turn's conversation read. */
@@ -270,29 +225,6 @@ type Running = {
 };
 
 /**
- * The file Claude Code keeps conversation `id` in, under `configDir`; undefined
- * when there is none, or when a link there leads out of it.
- */
-async function conversationFile(
-  configDir: string,
-  id: string,
-  apart = false,
-): Promise<string | undefined> {
-  if (!ID.test(id)) return undefined;
-  const projects = join(configDir, "projects");
-  for await (const found of new Bun.Glob(`*/${id}.jsonl`).scan({
-    cwd: projects,
-    onlyFiles: true,
-  })) {
-    const file = tryCanonical(join(projects, found));
-    // A person can write all of their folder: what a link of theirs names is not read for them.
-    const inside = join(tryCanonical(configDir) ?? "", "projects", found);
-    return apart && file !== inside ? undefined : file;
-  }
-  return undefined;
-}
-
-/**
  * Takes out of a turn's events what a connection's tools were given and gave
  * back: mail, documents and the like. Which tool was used, and how it went, stay.
  */
@@ -333,71 +265,12 @@ function connectorHooks(program: string[], configPath: string, given: string[]) 
   };
 }
 
-/** The one built-in tool of a turn: it only finds the MCP tools the turn already has. */
-const FINDER = "ToolSearch";
-
-/**
- * A turn's environment. Every tool but the few of devpit's it nearly always needs waits
- * until it looks for it: all of them in each call would fill most of what the model reads.
- */
-export function turnEnv(env?: Record<string, string | undefined>): Record<string, string> {
-  return { ...headlessEnv(env), ENABLE_TOOL_SEARCH: "true" };
-}
-
 /**
  * The tokens a conversation may hold before a turn has it compacted, which takes about
  * a minute. The operator's own message waits for it only when it is much longer.
  */
 const LONG = 150_000;
 const LONG_FOR_OPERATOR = 250_000;
-
-/** Builds the headless CLI command for a turn. Input goes on stdin, never through a shell. */
-export function claudeTurnArgs(input: {
-  bin: string;
-  configPath: string;
-  strict: boolean;
-  allowedServers: string[];
-  /** Tools of other servers that only read, which the operator lets run unasked. */
-  reads?: string[];
-  promptPath: string;
-  /** Leaves some of the CLI's own MCP servers out. */
-  settingsPath?: string;
-  /** Which of the CLI's own settings load; built-in tools stay off either way. */
-  sources?: SourceChoice;
-  model?: string;
-  resume?: string;
-}): string[] {
-  const args = [
-    input.bin,
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--include-partial-messages",
-    "--mcp-config",
-    input.configPath,
-    ...(input.strict ? ["--strict-mcp-config"] : []),
-    "--settings",
-    input.settingsPath ?? JSON.stringify({ env: WITH_HOOKS }),
-    "--setting-sources",
-    settingSources(input.sources ?? "user"),
-    // No other built-in tool: Read, Grep and the like run unasked in the working folder.
-    "--tools",
-    FINDER,
-    "--permission-mode",
-    "dontAsk",
-    "--allowedTools",
-    [...input.allowedServers.map((s) => `mcp__${s}`), ...(input.reads ?? [])].join(","),
-    "--append-system-prompt-file",
-    input.promptPath,
-  ];
-  if (DENIED_TOOLS.length) args.push("--disallowedTools", DENIED_TOOLS.join(","));
-  if (input.model) args.push("--model", input.model);
-  if (input.resume) args.push("--resume", input.resume);
-  return args;
-}
 
 /** How long a turn that did nothing waits for the network to come back. */
 const NETWORK_BACK_MS = 5 * 60_000;
@@ -433,27 +306,17 @@ type TurnRestart = NonNullable<TurnDone["restarted"]>;
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
   private running = new Map<string, Running>();
+  private readonly engines: Engine[];
   /** Each turn until all of it is over, with whom it is for. */
   private readonly starts = new Map<Promise<void>, string | undefined>();
   /** Conversations to be compacted while nobody waits for them, and how each is let go. */
   private readonly resting = new Map<string, () => Promise<void>>();
-  private readonly readings = new Readings();
 
   /** What the node knows of a turn's process for the memory: whether its conversation read from outside. */
   private marksOf(identity: ProcessIdentity): MemoryCaller | undefined {
     const running = identity.turnId ? this.running.get(identity.turnId) : undefined;
     if (!running || identity.category === "session") return undefined;
     return running.outside === false ? { outside: false } : {};
-  }
-
-  /** Whether conversation `id` read from outside, as its file tells; undefined when it cannot. */
-  private async outsideOf(
-    configDir: string,
-    id: string,
-    apart: boolean,
-  ): Promise<boolean | undefined> {
-    const file = await conversationFile(configDir, id, apart).catch(() => undefined);
-    return file ? this.readings.outside(file) : undefined;
   }
   private readonly log: Logger;
   private readonly clock: Clock;
@@ -472,6 +335,15 @@ export class Turns {
   constructor(private readonly options: TurnsOptions) {
     this.log = options.logger ?? silentLogger;
     this.ran = options.ran ?? new RanTurns();
+    this.engines = options.engines ?? [
+      new ClaudeEngine({
+        bin: options.claudeBin,
+        env: () => options.env,
+        profiles: options.profiles,
+        cliServers: options.cliServers,
+        toolRefresh: options.toolRefresh,
+      }),
+    ];
     this.clock = options.clock ?? new Clock();
     this.supervisor =
       options.supervisor ??
@@ -689,7 +561,8 @@ export class Turns {
       });
       return;
     }
-    if (agent.cli !== "claude") {
+    const engine = this.engines.find(({ id }) => id === agent.cli);
+    if (!engine) {
       this.done(turnId, "error", started, {
         ...by,
         error: {
@@ -700,9 +573,9 @@ export class Turns {
       return;
     }
     const missing = {
-      error: { code: "cli_missing", message: claudeMissing() },
+      error: { code: "cli_missing", message: engine.missing() },
     };
-    if (!this.options.claudeBin()) {
+    if (!engine.installed()) {
       this.done(turnId, "error", started, { ...missing, ...by });
       return;
     }
@@ -775,8 +648,7 @@ export class Turns {
     const work = await this.supervisor.place(ask);
     started = Date.now();
     // It may have waited: what it needs is looked for now.
-    const bin = this.options.claudeBin();
-    if (!work || !bin) {
+    if (!work || !engine.installed()) {
       const { lost, cancelled, passed } = running;
       await work?.close();
       this.running.delete(turnId);
@@ -825,7 +697,7 @@ export class Turns {
           personId,
           claudeConfigDir(this.options.env ?? process.env),
         );
-      const login = person ? person.login : await loginFor(agent.cliProfiles, this.options);
+      const login = person ? person.login : await engine.login(agent.cliProfiles);
       cliProfile = login.profile;
       const use = this.options.connectors && connectorsOf(message);
       if (use) running.connectors = { use, ...(cliProfile ? { cliProfile } : {}) };
@@ -879,8 +751,7 @@ export class Turns {
       running.token = prepared.token;
       if (running.cancelled || running.lost) this.options.mcp.revoke(prepared.token);
       if (!prepared.promptPath) throw new Error("prepareMcp wrote no prompt file");
-      const env = { ...turnEnv(login.env), ...(prepared.own ? NO_WAIT : {}) };
-      const { configDir } = login;
+      const { configDir, env } = login;
       const conversations = new Conversations(
         // Beside a person's folders, where their processes do not see it, and gone with them.
         join(person ? person.dir : this.options.conversationsDir, `${agent.id}.json`),
@@ -951,31 +822,17 @@ export class Turns {
             ? (block.whole ?? block.fresh)
             : block.fresh
           : undefined;
-        return {
-          type: "user",
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: withoutMentions(
-                  [
-                    turnInput(message.input),
-                    // Project knowledge, read like project memory: by technical turns of the project only.
-                    message.projectProfile && message.project && message.agent.type === "technical"
-                      ? profileBlock(message.projectProfile)
-                      : "",
-                    told ? markData(told, "devpit:memory") : "",
-                    ready ? markData(ready, "devpit:connectors") : "",
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n"),
-                ),
-              },
-              ...(pictures?.blocks ?? []),
-            ],
-          },
-        };
+        return [
+          turnInput(message.input),
+          // Project knowledge, read like project memory: by technical turns of the project only.
+          message.projectProfile && message.project && message.agent.type === "technical"
+            ? profileBlock(message.projectProfile)
+            : "",
+          told ? markData(told, "devpit:memory") : "",
+          ready ? markData(ready, "devpit:connectors") : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
       };
       // Text deltas arrive many per second: join them and send at most one per
       // DELTA_FLUSH_MS, so a long answer cannot flood the cloud's queue.
@@ -1014,24 +871,12 @@ export class Turns {
         );
       /** One start of the CLI: resuming `resumeId` when given. `strays` came up, so it was told nothing. */
       const startOnce = async (resumeId: string | undefined) => {
-        const cmd = claudeTurnArgs({
-          bin,
-          configPath,
-          strict,
-          sources,
-          allowedServers: servers,
-          reads,
-          promptPath,
-          ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
-          ...(agent.model ? { model: agent.model } : {}),
-          ...(resumeId ? { resume: resumeId } : {}),
-        });
         // A conversation that begins here read nothing yet; one resumed, what its file says.
         running.outside =
           message.input.source === "nanobot"
             ? true
             : resumeId
-              ? await this.outsideOf(configDir, resumeId, person !== undefined)
+              ? await engine.readOutside(configDir, resumeId, person !== undefined)
               : false;
         // The file may lag behind what its process did.
         if (resumeId && running.outside === false)
@@ -1041,14 +886,32 @@ export class Turns {
         // Before its CLI starts: one that cannot be written down starts nothing.
         if (!halted() && !(await this.ran.began(turnId)) && !halted()) throw new NotRecorded();
         timing.spawning();
-        const proc = await spawn(cmd, env);
+        const proc = await engine.open(
+          {
+            kind: "turn",
+            env,
+            configPath,
+            promptPath,
+            strict,
+            sources,
+            servers,
+            reads,
+            ownServers: own !== undefined,
+            ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
+            ...(agent.model ? { model: agent.model } : {}),
+            ...(resumeId ? { resume: resumeId } : {}),
+          },
+          spawn,
+          {
+            keepErrors: true,
+            heard: () => {
+              running.heardAt = Date.now();
+            },
+          },
+        );
         running.heardAt = Date.now();
         running.openTools.clear();
-        const write = (line: string) => {
-          proc.stdin.write(line);
-          void proc.stdin.flush();
-        };
-        const asked = own && !strict ? new Connectors(write) : undefined;
+        const asked = proc.servers;
         let strays: string[] = [];
         const open = async () => {
           // It answers before it is told anything, so what it must do without never saw the turn.
@@ -1061,7 +924,7 @@ export class Turns {
             const names = asked.servers.map((s) => s.name);
             strays = straysIn(names, { off, given: servers, last });
             if (strays.length) {
-              await proc.stdin.end();
+              await proc.hangUp();
               const ends = setTimeout(() => proc.kill(), ENDS_MS);
               void proc.exited.then(() => clearTimeout(ends));
               return;
@@ -1073,11 +936,10 @@ export class Turns {
           else {
             if (asked && running.connectors) running.connectors.now = asked;
             given = true;
-            proc.stdin.write(`${JSON.stringify(userOf(resumeId))}\n`);
+            proc.say(userOf(resumeId), pictures?.blocks);
           }
           // Left open, it can be asked again about a server that comes late.
-          if (halted() || !asked || !use) await proc.stdin.end();
-          else void proc.stdin.flush();
+          if (halted() || !asked || !use) await proc.hangUp();
         };
         const opened = open().catch((error: Error) =>
           this.log.warn("could not write to the CLI", { turnId, error: error.message }),
@@ -1089,98 +951,90 @@ export class Turns {
         // Whether it called a tool: what it did then may not be done twice.
         let used = false;
         let stopped: StreamResult | undefined;
-        const stderr = lastBytes(proc.stderr, STDERR_TAIL).catch(() => "");
-        // A child of the CLI may keep stdout open after the CLI exits: stop reading shortly after.
-        const drained = new AbortController();
-        proc.exited.then(() => setTimeout(() => drained.abort(), 500));
-        for await (const line of lines(proc.stdout, drained.signal)) {
-          running.heardAt = Date.now();
-          if (asked?.hear(line)) continue;
-          for (const item of parseStreamLine(line)) {
-            timing.hear(item);
-            if (item.kind === "event") streamed = true;
-            if (
-              item.kind === "event" &&
-              (item.event.kind === "tool_use" || item.event.kind === "text")
-            )
-              this.options.named?.note(agent.id, agent.scope, item.event);
-            if (item.kind === "event" && item.event.kind === "tool_use") {
-              used = true;
-              running.openTools.add(item.event.toolUseId);
-              if (readsOutside(item.event.name, item.event.input)) running.outside = true;
+        for await (const item of proc.items) {
+          timing.hear(item);
+          if (item.kind === "event") streamed = true;
+          if (
+            item.kind === "event" &&
+            (item.event.kind === "tool_use" || item.event.kind === "text")
+          )
+            this.options.named?.note(agent.id, agent.scope, item.event);
+          if (item.kind === "event" && item.event.kind === "tool_use") {
+            used = true;
+            running.openTools.add(item.event.toolUseId);
+            if (readsOutside(item.event.name, item.event.input)) running.outside = true;
+          }
+          if (item.kind === "event" && item.event.kind === "tool_result")
+            running.openTools.delete(item.event.toolUseId);
+          if (item.kind === "event" && item.event.kind === "text_delta") {
+            if (delta.length + item.event.text.length > MAX_DELTA) flushDelta();
+            delta += item.event.text;
+            deltaTimer ??= setTimeout(flushDelta, DELTA_FLUSH_MS);
+          } else if (item.kind === "event") {
+            flushDelta();
+            if (item.event.kind === "init") {
+              seen.push(item.event.cliSessionId);
+              if (running.outside) await markOutside(item.event.cliSessionId);
             }
-            if (item.kind === "event" && item.event.kind === "tool_result")
-              running.openTools.delete(item.event.toolUseId);
-            if (item.kind === "event" && item.event.kind === "text_delta") {
-              if (delta.length + item.event.text.length > MAX_DELTA) flushDelta();
-              delta += item.event.text;
-              deltaTimer ??= setTimeout(flushDelta, DELTA_FLUSH_MS);
-            } else if (item.kind === "event") {
-              flushDelta();
-              if (item.event.kind === "init") {
-                seen.push(item.event.cliSessionId);
-                if (running.outside) await markOutside(item.event.cliSessionId);
-              }
-              sendEvent(item.event);
-            } else if (item.kind === "result") {
-              // A turn the node stopped stays stopped, whatever the CLI reports after.
-              if (!stopped) result = item.result;
-              if (asked) await proc.stdin.end();
-              // Offered on this computer's page, for the operator to let it from then on.
-              if (agent.type === "assistant")
-                for (const tool of new Set(item.result.denied))
-                  this.options.mcpReads?.noteAsked(tool);
-            } else if (item.kind === "setup") {
-              // The node's rule rests on these flags: a CLI that ignored them is stopped.
-              const builtIn = item.tools?.filter((t) => t !== FINDER && !t.startsWith("mcp__")) ?? [
-                "(unreported)",
-              ];
-              if (builtIn.length || item.permissionMode !== "dontAsk") {
-                this.log.error("the CLI started with built-in tools or another permission mode", {
-                  turnId,
-                  tools: builtIn.slice(0, 10).join(","),
-                  permissionMode: item.permissionMode ?? "(unreported)",
-                });
-                stopped = result = {
-                  ok: false,
-                  errorCode: "cli_not_isolated",
-                  errorMessage:
-                    "The CLI started with built-in tools or another permission mode, so the node stopped it.",
-                };
-                this.stop(running);
-              }
-            } else if (item.kind === "mcp") {
-              const names = item.servers.map((s) => s.name);
-              const foreign = strict
-                ? names.filter((name) => !servers.includes(name))
-                : straysIn(names, { off, given: servers, last });
-              if (foreign.length) {
-                this.log.error("the CLI started an MCP server it was to do without", {
-                  turnId,
-                  servers: foreign.length,
-                });
-                stopped = result = {
-                  ok: false,
-                  errorCode: "cli_extra_mcp",
-                  errorMessage:
-                    "The CLI started an MCP server this agent does without, so the node stopped it. Try again.",
-                };
-                this.stop(running);
-                continue;
-              }
-              const devpit = item.servers.find((s) => s.name === "devpit");
-              if (!devpit || devpit.status === "failed") {
-                this.log.error("the CLI did not connect to the devpit MCP", {
-                  turnId,
-                  status: devpit?.status ?? "absent",
-                });
-                stopped = result = {
-                  ok: false,
-                  errorCode: "cli_no_devpit_mcp",
-                  errorMessage: "The CLI could not connect to the devpit Agents MCP.",
-                };
-                this.stop(running);
-              }
+            sendEvent(item.event);
+          } else if (item.kind === "result") {
+            // A turn the node stopped stays stopped, whatever the CLI reports after.
+            if (!stopped) result = item.result;
+            if (asked) await proc.hangUp();
+            // Offered on this computer's page, for the operator to let it from then on.
+            if (agent.type === "assistant")
+              for (const tool of new Set(item.result.denied))
+                this.options.mcpReads?.noteAsked(tool);
+          } else if (item.kind === "setup") {
+            // The node's rule rests on these flags: a CLI that ignored them is stopped.
+            const builtIn = item.tools?.filter(
+              (t) => !engine.capabilities.turnTools.includes(t) && !t.startsWith("mcp__"),
+            ) ?? ["(unreported)"];
+            if (builtIn.length || item.permissionMode !== "dontAsk") {
+              this.log.error("the CLI started with built-in tools or another permission mode", {
+                turnId,
+                tools: builtIn.slice(0, 10).join(","),
+                permissionMode: item.permissionMode ?? "(unreported)",
+              });
+              stopped = result = {
+                ok: false,
+                errorCode: "cli_not_isolated",
+                errorMessage:
+                  "The CLI started with built-in tools or another permission mode, so the node stopped it.",
+              };
+              this.stop(running);
+            }
+          } else if (item.kind === "mcp") {
+            const names = item.servers.map((s) => s.name);
+            const foreign = strict
+              ? names.filter((name) => !servers.includes(name))
+              : straysIn(names, { off, given: servers, last });
+            if (foreign.length) {
+              this.log.error("the CLI started an MCP server it was to do without", {
+                turnId,
+                servers: foreign.length,
+              });
+              stopped = result = {
+                ok: false,
+                errorCode: "cli_extra_mcp",
+                errorMessage:
+                  "The CLI started an MCP server this agent does without, so the node stopped it. Try again.",
+              };
+              this.stop(running);
+              continue;
+            }
+            const devpit = item.servers.find((s) => s.name === "devpit");
+            if (!devpit || devpit.status === "failed") {
+              this.log.error("the CLI did not connect to the devpit MCP", {
+                turnId,
+                status: devpit?.status ?? "absent",
+              });
+              stopped = result = {
+                ok: false,
+                errorCode: "cli_no_devpit_mcp",
+                errorMessage: "The CLI could not connect to the devpit Agents MCP.",
+              };
+              this.stop(running);
             }
           }
         }
@@ -1188,7 +1042,7 @@ export class Turns {
         asked?.close();
         await opened;
         const code = await proc.exited;
-        const tail = (await Promise.race([stderr, Bun.sleep(500).then(() => "")])).slice(-2000);
+        const tail = (await proc.errors()).slice(-2000);
         // Every id the cloud may store from this run, except one the CLI could not find.
         if (result?.cliSessionId && !result.conversationMissing) seen.push(result.cliSessionId);
         if (running.outside) await markOutside(...seen);
@@ -1209,34 +1063,31 @@ export class Turns {
           await own?.leaveOut([...without], hooks);
         }
       };
-      const file =
-        resume &&
-        this.options.toolRefresh &&
-        (await conversationFile(configDir, resume, person !== undefined).catch(() => undefined));
-      if (resume && file && !running.cancelled && !running.lost) {
+      if (resume && !running.cancelled && !running.lost) {
         // It says nothing for as long as it takes: the CLI is not stuck.
         running.openTools.add(COMPACTING);
-        renewed =
-          (await this.options.toolRefresh?.renew({
-            conversation: resume,
-            transcript: file,
+        renewed = await engine.refresh(
+          {
+            id: resume,
+            configDir,
+            env,
+            sources,
+            model: agent.model,
+            apart: person !== undefined,
             offered: this.options.mcp.offered(identity),
             waited: true,
             stopped: () => running.cancelled || running.lost === true || running.timedOut,
             tried: (why, ms) => timing.compacting(ms, why),
             limit: message.input.source === "operator" ? LONG_FOR_OPERATOR : LONG,
-            bin,
-            sources,
-            model: agent.model,
-            spawn: async (cmd) => {
-              const proc = await spawn(cmd, env);
-              if (running.cancelled || running.lost || running.timedOut) this.end(running);
-              return proc;
-            },
-          })) ?? false;
+          },
+          async (cmd, env) => {
+            const proc = await spawn(cmd, env);
+            if (running.cancelled || running.lost || running.timedOut) this.end(running);
+            return proc;
+          },
+        );
         running.openTools.delete(COMPACTING);
         running.heardAt = Date.now();
-        renewed ||= await justCompacted(file);
         // The cloud tells it again, from now on, what it was told before.
         if (renewed) sendEvent({ kind: "compacted", trigger: "manual" });
         if (running.cancelled || running.lost) return;
@@ -1306,23 +1157,23 @@ export class Turns {
         if (conversation && !person && !identity.checkOnly)
           atRest = () =>
             this.rest(turnId, agent.id, conversation, async (place, stopped) => {
-              const transcript = await conversationFile(configDir, conversation);
-              if (!transcript) return;
-              await this.options.toolRefresh?.renew({
-                ...{ conversation, transcript, bin, sources, model: agent.model },
-                stopped,
-                offered: this.options.mcp.offered(identity),
-                limit:
-                  this.options.longAtRest ??
-                  (agent.type === "assistant" ? LONG_AT_REST_ASSISTANT : LONG_AT_REST),
-                spawn: (cmd) => place.spawn(cmd, { cwd: dir, env }),
-              });
+              await engine.refresh(
+                {
+                  ...{ id: conversation, configDir, env, sources, model: agent.model },
+                  stopped,
+                  offered: this.options.mcp.offered(identity),
+                  limit:
+                    this.options.longAtRest ??
+                    (agent.type === "assistant" ? LONG_AT_REST_ASSISTANT : LONG_AT_REST),
+                },
+                (cmd, env) => place.spawn(cmd, { cwd: dir, env }),
+              );
             });
       } else {
         if (tail && !running.cancelled) this.log.debug("CLI stderr", { turnId, tail });
         const refused =
           result?.noLogin && !running.cancelled && !running.lost
-            ? await loginRefused(bin, env)
+            ? await engine.refused(env)
             : undefined;
         finish = [
           "error",
@@ -1341,6 +1192,7 @@ export class Turns {
       }
     } catch (error) {
       const known =
+        error instanceof CliMissing ||
         error instanceof McpConfigError ||
         error instanceof NotRecorded ||
         error instanceof PeopleError ||

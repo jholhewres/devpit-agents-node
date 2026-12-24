@@ -1,5 +1,5 @@
+import { toolPrefix } from "../mcp/names.ts";
 import type { ToolHint } from "../sessions/mcp-reads.ts";
-import { toolPrefix } from "./servers.ts";
 
 const STATUS = {
   connected: "connected",

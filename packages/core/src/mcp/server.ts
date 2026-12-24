@@ -12,10 +12,15 @@ import {
   MEMORY_PLACES,
   type MemoryCaller,
   PLACEMENT_ARGS,
+  READ_ONLY_ARGS,
+  READ_ONLY_QUIET,
+  STANDING_ARGS,
+  STANDING_TOOLS,
   TOOLS,
   type ToolCategory,
   type ToolName,
   toolsFor,
+  WORK_STANDING,
 } from "@devpit/protocol";
 import { z } from "zod";
 import { type Logger, silentLogger } from "../logger.ts";
@@ -97,6 +102,16 @@ export const atHand = (category: ToolCategory, names: ToolName[]): ToolName[] =>
 
 /** Tools of something the operator may have installed (ADR-0010): offered only where it is. */
 const OPTIONAL: ReadonlySet<ToolName> = new Set<ToolName>(["devflow_status"]);
+/** Tools only some clouds answer: offered to a process whose cloud announced them. */
+const STANDING: ReadonlySet<ToolName> = new Set<ToolName>(STANDING_TOOLS);
+/** Arguments only some clouds take, by what a cloud announces when it does. */
+const SINCE_ARGS: [string, Partial<Record<ToolName, readonly string[]>>][] = [
+  [AGENTS_PLACEMENT, PLACEMENT_ARGS],
+  [WORK_STANDING, STANDING_ARGS],
+  [READ_ONLY_QUIET, READ_ONLY_ARGS],
+];
+/** A tool as the devpit MCP offers it. */
+export type OfferedTool = { name: string; description: string; inputSchema: unknown };
 
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
 export function processTools(
@@ -107,7 +122,10 @@ export function processTools(
   // Only a node that runs another CLI than Claude Code offers it, and none does yet.
   const names = toolsFor(category).filter(
     (name) =>
-      name !== "chat_search" && !OPTIONAL.has(name) && (onlyReads || name !== "read_folders"),
+      name !== "chat_search" &&
+      !OPTIONAL.has(name) &&
+      !STANDING.has(name) &&
+      (onlyReads || name !== "read_folders"),
   );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
@@ -351,8 +369,7 @@ export class McpServer {
     const can = (capability: string) => this.options.cloudCan?.(capability) === true;
     if (name === "memory_save" && this.inCloud(name))
       return can(MEMORY_PLACES) ? [] : MEMORY_PLACE_ARGS;
-    const fields = (PLACEMENT_ARGS as Partial<Record<ToolName, readonly string[]>>)[name];
-    return fields && !can(AGENTS_PLACEMENT) ? fields : [];
+    return SINCE_ARGS.flatMap(([capability, args]) => (can(capability) ? [] : (args[name] ?? [])));
   }
 
   /** A tool's arguments as whoever answers it now takes them. */
@@ -373,6 +390,9 @@ export class McpServer {
     return [
       ...processTools(identity.category, identity.checkOnly, identity.onlyReads),
       ...optional,
+      ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
+        ? toolsFor(identity.category).filter((name) => STANDING.has(name))
+        : []),
     ];
   }
 
@@ -388,7 +408,7 @@ export class McpServer {
   /** The JSON schema of a tool's arguments, built once per server and per who answers it. */
   private inputSchema(name: ToolName): unknown {
     const key =
-      `${this.inCloud(name) ? "cloud:" : ""}${this.unplaced(name).length ? "unplaced:" : ""}${name}` as ToolName;
+      `${this.inCloud(name) ? "cloud:" : ""}${this.unplaced(name).join()}:${name}` as ToolName;
     let schema = this.schemas.get(key);
     if (!schema) {
       schema = z.toJSONSchema(this.argsOf(name), { io: "input", unrepresentable: "any" });
@@ -681,7 +701,9 @@ export class McpServer {
           ...(taskId ? { taskId } : {}),
           ...(sessionId ? { sessionId } : {}),
           ...(turnId ? { turnId } : {}),
-          ...(identity.category === "nanobot" || identity.checkOnly ? { onlyReads: true } : {}),
+          ...(identity.category === "nanobot" || identity.checkOnly || identity.onlyReads
+            ? { onlyReads: true }
+            : {}),
         },
         method,
         params,

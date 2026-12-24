@@ -274,6 +274,12 @@ export const cliServer = z.object({
 export const CLI_CONNECTORS = "cli_connectors";
 /** Announced by a node that takes `session.start.worktreeOf` (since 1.2). */
 export const WORKTREES = "worktrees";
+/**
+ * Since 1.2. From a node: a session with `readOnly` asks for no permission, what it may not do
+ * is refused; where the system cannot close its commands in, it opens and runs none. From a
+ * cloud: it takes `reads_only` and `refusals` in `session.state`.
+ */
+export const READ_ONLY_QUIET = "session.read_only.quiet";
 /** The most servers of a CLI's own the other side takes when it does not announce `CLI_CONNECTORS`. */
 export const CLI_SERVERS_BEFORE = 64;
 export const MAX_CLI_SERVERS = 256;
@@ -683,6 +689,11 @@ export const sessionStart = message("session.start", {
    */
   keepOpen: z.boolean().optional(),
   /**
+   * Since 1.2, to a node that announces `session.keep_until`, with `keepOpen`: until then
+   * sitting idle never closes it, and after that it is as if `keepOpen` were false.
+   */
+  keepOpenUntil: instant.optional(),
+  /**
    * Since 1.2, to a node that announces `session.read_only`: the session only
    * reads. Its edits are refused, and its commands run closed in by the system,
    * so they go unasked. It only takes access away: the level, the folders and the
@@ -726,11 +737,29 @@ export const sessionSend = message("session.send", {
   from: sender.optional(),
   /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
   keepOpen: z.boolean().optional(),
+  /** Since 1.2, as in `session.start`, read with `keepOpen`: absent, it has no end of its own. */
+  keepOpenUntil: instant.optional(),
   /**
    * Since 1.2, to a node that announces `session.send.now`: a session at work is
    * told it before its next tool call, which does not run.
    */
   now: z.boolean().optional(),
+});
+
+/** Announced by a node that takes `keepOpenUntil` (since 1.2). */
+export const KEEP_UNTIL = "session.keep_until";
+/** Announced by a node that takes `session.deliver` (since 1.2). */
+export const DELIVER_NOW = "session.deliver";
+
+/**
+ * Cloud → node (since 1.2): cuts what the session is doing, so that what it holds is typed now.
+ * With nothing held, or a prompt that waits for its answer, it does nothing: `error` says
+ * `nothing_held` or `not_busy`.
+ */
+export const sessionDeliverNow = message("session.deliver", {
+  sessionId: entityId,
+  /** Who asked: the operator, or the agent the session belongs to. */
+  by: sender,
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */
@@ -929,10 +958,16 @@ export const sessionState = message("session.state", {
   permission: permissionLevel.optional(),
   /**
    * Since 1.2, for one started with `readOnly`: whether the system closes its
-   * commands in (`enforced`), or each is asked about (`unavailable`). Absent until
-   * the node knows; the last one told holds.
+   * commands in (`enforced`), it runs none (`reads_only`, to a cloud that announces
+   * `session.read_only.quiet`), or `unavailable`: either, by the node's version.
+   * Absent until the node knows; the last one told holds.
    */
-  readOnly: z.enum(["enforced", "unavailable"]).optional(),
+  readOnly: z.enum(["enforced", "reads_only", "unavailable"]).optional(),
+  /** Since 1.2, of one started with `readOnly`: how many calls were refused, by the guard's rule. */
+  refusals: z
+    .array(z.object({ rule: z.string().regex(/^[a-z_]{1,40}$/), count: z.number().int().min(1) }))
+    .max(20)
+    .optional(),
   /** Since 1.2: the one of `cliProfiles` it runs with. */
   cliProfile: cliProfileName.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
@@ -1125,6 +1160,7 @@ export type ToolCall = z.infer<typeof toolCall>;
 export type ToolResult = z.infer<typeof toolResult>;
 export type SessionStart = z.infer<typeof sessionStart>;
 export type SessionSend = z.infer<typeof sessionSend>;
+export type SessionDeliverNow = z.infer<typeof sessionDeliverNow>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
 export type SessionForm = z.infer<typeof sessionForm>;

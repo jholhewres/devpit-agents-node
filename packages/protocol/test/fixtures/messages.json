@@ -176,6 +176,13 @@
       },
       "keepOpen": false
     },
+    "session.deliver": {
+      "v": 1,
+      "type": "session.deliver",
+      "id": "sdn1",
+      "sessionId": "sess1",
+      "by": { "kind": "operator" }
+    },
     "terminal.open": {
       "v": 1,
       "type": "terminal.open",
@@ -286,6 +293,19 @@
           "text": "Understood: main only."
         }
       ],
+      "lang": "pt-BR"
+    },
+    "memory.review": {
+      "v": 1,
+      "type": "memory.review",
+      "id": "mr1",
+      "reviewId": "rev_1",
+      "model": "claude-haiku-4-5",
+      "said": [
+        { "ref": "r1", "by": "operator", "text": "Deploy is always from the main branch." },
+        { "ref": "r2", "by": "tool", "text": "Bash: worked" }
+      ],
+      "most": 3,
       "lang": "pt-BR"
     },
     "specialist.install": {
@@ -717,6 +737,15 @@
         "outputTokens": 12
       },
       "durationMs": 2100
+    },
+    "memory.reviewed": {
+      "v": 1,
+      "type": "memory.reviewed",
+      "id": "mr2",
+      "reviewId": "rev_1",
+      "status": "ok",
+      "proposals": [{ "refs": ["r1"], "category": "fact", "content": "Deploys go from main." }],
+      "durationMs": 1900
     },
     "specialist.state": {
       "v": 1,

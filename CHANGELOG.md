@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+- A read-only session asks for no permission any more. What it may not do is refused with the
+  reason, and its agent reads how many calls were. It opens the other folders that you listed on
+  this computer or named in the agent's scope, and no others. Of the services connected to its
+  agent it only reads too.
+- On a computer that cannot close commands in (macOS, Windows, an old Linux), a read-only session
+  now runs none, and reads with its own tools.
+- A session says where its work stands: step, what comes next and what holds it. Agents may leave
+  a follow-up for later on a task of theirs, and say how long they wait for another's answer.
+  These need a cloud that takes them.
+- A message a session holds can be delivered at once, which cuts what it is doing.
+- A session kept open may say until when, a day at most.
+- An agent may learn from finished work with a small model on this computer, when you turn it on.
+
 ## 0.3.33
 
 - An agent that works in a project may also open a session in a git worktree beside it, so two

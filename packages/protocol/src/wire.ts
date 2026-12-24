@@ -13,6 +13,7 @@ import {
   repoQuery,
   repoState,
   sessionAnswer,
+  sessionDeliverNow,
   sessionEnded,
   sessionFormAnswer,
   sessionScreen,
@@ -35,6 +36,7 @@ import {
   turnStart,
 } from "./messages.ts";
 import { nanobotCancel, nanobotDone, nanobotStart } from "./nanobots.ts";
+import { memoryReview, memoryReviewed } from "./reviews.ts";
 import {
   specialistCancel,
   specialistCheck,
@@ -60,6 +62,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   sessionStart,
   sessionStop,
   sessionSend,
+  sessionDeliverNow,
   sessionAnswer,
   sessionFormAnswer,
   terminalOpen,
@@ -72,6 +75,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   nanobotCancel,
   repoQuery,
   memorySummarize,
+  memoryReview,
   specialistInstall,
   specialistWithdraw,
   specialistCheck,
@@ -104,6 +108,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   repoState,
   folderSeen,
   memorySummarized,
+  memoryReviewed,
   specialistState,
   specialistInstalled,
   specialistChecked,

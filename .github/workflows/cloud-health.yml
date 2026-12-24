@@ -1,0 +1,25 @@
+name: Cloud health
+
+# Asks the cloud how it is, from outside it. A run that fails is told by GitHub to the repository's owner.
+on:
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: cloud-health
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Four looks a minute apart: a deploy or a restart is no news.
+      - run: |
+          for look in 1 2 3 4; do
+            if curl -fsS --max-time 20 https://agents.devpit.app/api/health; then exit 0; fi
+            [ "$look" = 4 ] || sleep 60
+          done
+          echo "::error::agents.devpit.app does not answer, or its queue stopped"
+          exit 1

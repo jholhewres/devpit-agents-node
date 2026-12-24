@@ -559,7 +559,11 @@ export class ConnectionRelay {
       let connection: string | undefined;
       if (!unasked(known)) {
         if (caller.onlyReads) {
-          const why = caller.turnId ? "a status check only reads" : "a NanoBot only reads";
+          const why = caller.turnId
+            ? "a status check only reads"
+            : caller.sessionId
+              ? "a read-only session only reads"
+              : "a NanoBot only reads";
           record("refused", { why });
           return said(`Not done: ${why}.`);
         }

@@ -16,8 +16,10 @@ import {
   specialistPlatform,
 } from "@devpit/protocol";
 import { claudeMissing } from "../claude/missing.ts";
-import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
+import { type ClaudeProfiles, loginFor } from "../claude/profiles.ts";
 import type { Alarm, Clock } from "../clock.ts";
+import { ProfileUnavailable } from "../engine.ts";
+import { childEnv } from "../env.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { privateDir, readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
@@ -25,7 +27,6 @@ import type { DevpitNode } from "../node.ts";
 import { nameOf, rootOf } from "../processes.ts";
 import { freeNow } from "../resources.ts";
 import type { Supervisor, Work } from "../supervisor.ts";
-import { childEnv } from "../turns.ts";
 import { programOf } from "../windows/programs.ts";
 import type { SpecialistAdmission } from "./admission.ts";
 import { type AttackRun, attack, attackSettings, proveSandbox } from "./attack.ts";

@@ -383,6 +383,17 @@ describe.if(hasTmux)("a session's end", () => {
     expect((await cloud.waitFor("session.ended", undefined, 15_000)).reason).toBe("idle");
   }, 60_000);
 
+  test("kept open until a time, it closes for being idle once that is past", async () => {
+    await open({
+      limits: { idleMinutes: 5 },
+      keepOpen: true,
+      keepOpenUntil: new Date(Date.now() + 6000).toISOString(),
+    });
+    await sleep(2500);
+    expect(cloud.messages("session.ended")).toEqual([]);
+    expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("idle");
+  }, 30_000);
+
   test("kept open it still closes past the longer limit, and opens again in its conversation", async () => {
     await sessions.detach();
     sessions = newSessions(15);
@@ -627,6 +638,25 @@ describe.if(hasTmux)("a turn its person stopped, of which no hook tells", () => 
     await tmux.keys("dp-s1", "Escape");
     await until(() => lastState() === "idle", 5000);
     expect((await cloud.waitFor("session.ended", undefined, 10_000)).reason).toBe("idle");
+  }, 30_000);
+
+  test("the turn is cut for a message it holds, and for nothing else", async () => {
+    await open();
+    const cut = (id: string) =>
+      cloud.send({ v: 1, type: "session.deliver", id, sessionId: "s1", by: { kind: "agent" } });
+    const refused = (id: string) => cloud.waitFor("error", (m) => m.re === id, 5000);
+    cut("c1");
+    expect((await refused("c1")).code).toBe("not_busy");
+    await work();
+    cut("c2");
+    expect((await refused("c2")).code).toBe("nothing_held");
+    await sleep(500);
+    expect(lastState()).toBe("busy");
+    send("read this first");
+    await sleep(300);
+    cut("c3");
+    await shows("GOT<<read this first>>");
+    await until(() => lastState() === "idle", 5000);
   }, 30_000);
 
   test("a message that waited its turn goes in", async () => {

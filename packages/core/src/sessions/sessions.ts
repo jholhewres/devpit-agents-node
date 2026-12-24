@@ -7,12 +7,16 @@ import {
   type AskRequest,
   type AssistantLevel,
   DEFAULT_PROFILE,
+  DELIVER_NOW,
   DEVPIT_MCP_NAME,
+  KEEP_UNTIL,
   type PermissionLevel,
   PROTOCOL_MAJOR,
   permissionLevel,
+  READ_ONLY_QUIET,
   type SessionAnswer,
   type SessionAsk,
+  type SessionDeliverNow,
   type SessionEnded,
   type SessionForm,
   type SessionFormAnswer,
@@ -26,10 +30,11 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { canonical, tryCanonical, within } from "../allowlist.ts";
-import { claudeConfigDir, underConfigDir } from "../claude/conversations.ts";
+import { headlessEnv } from "../claude/args.ts";
+import { claudeConfigDir, underConfigDir } from "../claude/config-dir.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { claudeMissing } from "../claude/missing.ts";
-import { type ClaudeProfiles, loginFor, ProfileUnavailable } from "../claude/profiles.ts";
+import { type ClaudeProfiles, loginFor } from "../claude/profiles.ts";
 import {
   accountNotice,
   type HeldAccount,
@@ -50,6 +55,8 @@ import {
 } from "../claude/trust.ts";
 import { WITH_HOOKS } from "../claude/with-hooks.ts";
 import { type Alarm, atMost, Clock } from "../clock.ts";
+import { ProfileUnavailable } from "../engine.ts";
+import { childEnv } from "../env.ts";
 import { exec as defaultExec, type Exec, shellQuote } from "../exec.ts";
 import { readJson, removeTree, writePrivateFile } from "../files.ts";
 import { gitBash, guarded, shellEnv } from "../git-bash.ts";
@@ -77,7 +84,6 @@ import type { Ask, Waiting } from "../queue.ts";
 import { inScope, openableBy, outsideScope, scopeWithLink, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
-import { childEnv, headlessEnv } from "../turns.ts";
 import { windows } from "../windows/path.ts";
 import { isWorktreeOf } from "../worktree.ts";
 import {
@@ -121,7 +127,7 @@ import {
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
-import { DENIED_TOOLS, GUARDED, guard, READ_FOLDERS, type Seal, summary } from "./guard.ts";
+import { DENIED_TOOLS, GUARDED, guard, opened, type Seal, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import { inToolName, serversOf } from "./mcp-reads.ts";
@@ -400,7 +406,6 @@ type Live = {
   seal?: Seal | undefined;
   /** The folders its person opened to it alone, and those the CLI last reported it asks about. */
   granted?: string[] | undefined;
-  foldersAsked?: unknown[][] | undefined;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
   /** It is written down that the node answers it, for this folder or its repository. */
@@ -448,6 +453,8 @@ type Live = {
   typed?: { text: string; fold?: string | undefined } | undefined;
   /** When the web last pressed what may stop a turn: Esc, Ctrl-C, or anything at a prompt. */
   pressedAt?: number;
+  /** The last key was the node's, for the agent the session belongs to. */
+  cutByAgent?: boolean;
   /** When a prompt was last answered No from the web, and by whom. */
   refused?: { at: number; by: "operator" | "agent" };
   /** Why its last turn stopped before its end, until the next one starts. */
@@ -529,6 +536,8 @@ type Live = {
   askSeenAt?: number;
   /** What its guard held back of late, by tool and rule: when it was logged, and how often since. */
   barred?: Map<string, { at: number; more: number }>;
+  /** In a session that only reads, how many calls were refused, by rule. */
+  refusals?: Map<string, number>;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { ask: OpenAsk; at: number };
   /** The prompt Enter was last pressed on with no sign that it closed, and the last request reported by then. */
@@ -680,6 +689,7 @@ function stoppedBy(s: Live, at: number, local: number): Interrupted {
     return s.refused.by === "agent"
       ? { ...when, by: "agent", code: "refused" }
       : { ...when, by: "operator", via: "web", code: "refused" };
+  if (near(s.pressedAt) && s.cutByAgent) return { ...when, by: "agent", code: "key" };
   if (near(s.pressedAt)) return { ...when, by: "operator", via: "web", code: "key" };
   if (near(local)) return { ...when, by: "operator", via: "computer", code: "key" };
   return { ...when, by: "unknown", code: "unknown" };
@@ -798,6 +808,9 @@ export class Sessions {
     node.on("session.send", (m) => this.send(m));
     node.announce("session.send.once");
     node.announce("session.send.now");
+    node.on("session.deliver", (m) => this.deliverNow(m));
+    node.announce(DELIVER_NOW);
+    node.announce(KEEP_UNTIL);
     node.on("session.answer", (m) => {
       this.answer(m).catch((error: Error) => {
         this.log.error("permission answer failed", { error: error.message });
@@ -977,7 +990,16 @@ export class Sessions {
         : {}),
       ...(s.level ? { permission: s.level } : {}),
       ...(s.start.readOnly && s.level
-        ? { readOnly: s.seal ? ("enforced" as const) : ("unavailable" as const) }
+        ? {
+            readOnly: s.seal
+              ? ("enforced" as const)
+              : this.options.node.cloudCan(READ_ONLY_QUIET)
+                ? ("reads_only" as const)
+                : ("unavailable" as const),
+          }
+        : {}),
+      ...(s.refusals?.size && this.options.node.cloudCan(READ_ONLY_QUIET)
+        ? { refusals: [...s.refusals].map(([rule, count]) => ({ rule, count })) }
         : {}),
       ...(s.login ? { cliProfile: s.login.profile } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
@@ -1660,6 +1682,11 @@ export class Sessions {
     );
   }
 
+  /** Whether the operator opened it already, by this computer's list or by the agent's scope. */
+  private wasOpened(s: Live, folder: string): boolean {
+    return opened(folder, openableBy(s.start.scope, this.options.node.allowList));
+  }
+
   /** The folders among `asked` that a session does not read yet. */
   private closedTo(s: Live, asked: string[]): string[] {
     const open = [folderOf(s), ...this.openTo(s)];
@@ -1667,32 +1694,24 @@ export class Sessions {
   }
 
   /**
-   * Opens folders to a session that only reads, until it ends. The call runs only
-   * once its person said yes to the CLI's prompt, which named them: the CLI
-   * reported that very prompt, or nothing opens.
+   * Opens folders to a session that only reads, until it ends: those the operator listed
+   * on this computer or named in its agent's scope. Nobody is asked about another.
    */
   private async openFolders(s: Live | undefined, folders: string[]): Promise<ToolOutcome> {
     if (!s?.start.readOnly)
       return errorOutcome("Only a read-only session asks for folders.", "refused");
-    const asked = s.foldersAsked?.findIndex((one) => Bun.deepEquals(one, folders)) ?? -1;
-    if (asked >= 0) s.foldersAsked?.splice(asked, 1);
     const closed = this.closedTo(s, folders);
     if (!closed.length) return textOutcome("They are open to this session already.");
-    if (asked < 0) {
-      // A call that nobody was asked about: no report that waits is taken for another's.
-      s.foldersAsked = undefined;
-      return errorOutcome("The operator was not asked about these folders.", "refused");
-    }
-    const never = closed.filter((folder) => !this.opens(s, folder));
+    const never = closed.filter((folder) => !this.opens(s, folder) || !this.wasOpened(s, folder));
     if (never.length)
       return errorOutcome(
-        `This computer does not open: ${never.join(", ")}. Ask again without it.`,
+        `Not open to this agent: ${never.join(", ")}. Ask again without it, and say so in your report.`,
         "folder_not_allowed",
       );
     s.granted = [...(s.granted ?? []), ...closed];
     await this.record(s);
     await this.tellGuard(s);
-    this.log.info("the operator opened folders to a read-only session", {
+    this.log.info("folders opened to a read-only session", {
       sessionId: s.start.sessionId,
       folders: closed.length,
     });
@@ -1866,13 +1885,16 @@ export class Sessions {
         );
       }
       if (start.readOnly && !live.seal)
-        this.log.warn(
-          "a read-only session asks about each command: this system cannot close it in",
-          {
-            sessionId: start.sessionId,
-          },
-        );
+        this.log.warn("a read-only session runs no command: this system cannot close it in", {
+          sessionId: start.sessionId,
+        });
       if (!person) await mkdir(cliTempOf(dir), { recursive: true, mode: 0o700 });
+      if (start.readOnly) {
+        const wanted = (start.readFolders ?? []).map((path) => tryCanonical(path) ?? path);
+        live.granted = this.closedTo(live, wanted).filter(
+          (path) => this.opens(live, path) && this.wasOpened(live, path),
+        );
+      }
       await this.tellGuard(live);
       await channel.open();
       const proxy = this.options.proxyCommand;
@@ -2760,9 +2782,12 @@ export class Sessions {
       s.queue.push(taken);
       this.save(s);
     }
-    const { keepOpen } = message;
-    if (keepOpen !== undefined && keepOpen !== (s.start.keepOpen ?? false)) {
-      s.start = { ...s.start, keepOpen };
+    const { keepOpen, keepOpenUntil } = message;
+    if (
+      keepOpen !== undefined &&
+      (keepOpen !== (s.start.keepOpen ?? false) || keepOpenUntil !== s.start.keepOpenUntil)
+    ) {
+      s.start = { ...s.start, keepOpen, keepOpenUntil };
       await this.record(s);
     }
     const kept = await s.kept;
@@ -2781,6 +2806,38 @@ export class Sessions {
     }
     s.newest = id;
     this.report(s, id);
+  }
+
+  /**
+   * Cuts what a session is doing, as its person's Esc would, so that what it holds is typed. A
+   * prompt that waits is never closed this way: its Esc would be a No.
+   */
+  private async deliverNow({ id, sessionId, by }: SessionDeliverNow): Promise<void> {
+    const refuse = ([code, text]: readonly [string, string]) =>
+      this.options.node.sendError({ code, message: text }, id, sessionId);
+    const s = this.live.get(sessionId);
+    if (!s || s.ending) return refuse(["unknown_session", "No such session on this node."]);
+    const why = () =>
+      s.state !== "busy" || s.ask || s.unsent
+        ? (["not_busy", "The session is not at work: nothing was cut."] as const)
+        : s.queue.length
+          ? undefined
+          : (["nothing_held", "The session holds no message: nothing was cut."] as const);
+    // The message it is for may have come just now, and be on its way to the queue.
+    for (let tries = 0; tries < 20 && s.state === "busy" && !s.queue.length; tries++)
+      await Bun.sleep(100);
+    const before = why();
+    if (before) return refuse(before);
+    const screen = await this.options.tmux.screen(s.name);
+    // Its turn may have ended, or a prompt come up, while the node looked.
+    const now = menuOn(screen)
+      ? (["not_busy", "A menu is open in the session: nothing was cut."] as const)
+      : why();
+    if (now || this.detached || s.ending) return now && refuse(now);
+    this.log.info("a session's turn is cut for a message it holds", { sessionId, by: by.kind });
+    s.pressedAt = Date.now();
+    s.cutByAgent = by.kind === "agent";
+    await this.press(s, "Escape");
   }
 
   private async hook(
@@ -2870,18 +2927,12 @@ export class Sessions {
         s.background = 0;
         s.ask = undefined;
         s.form = s.forms = undefined;
-        s.foldersAsked = undefined;
         s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy", "prompt_submitted");
         return;
       case "PermissionRequest": {
         // An unreadable report still counts as the newest: the one before it binds nothing now.
         const request = requestOf(body);
-        if (request?.tool === READ_FOLDERS) {
-          const { folders } = request.shown?.input ?? {};
-          if (Array.isArray(folders))
-            s.foldersAsked = [...(s.foldersAsked ?? []), folders].slice(-8);
-        }
         s.requests.add(request);
         s.promptAt = Date.now();
         // Its dialog shows next, or a rule answers it and none does.
@@ -2952,6 +3003,11 @@ export class Sessions {
       return;
     if (decision !== "ask" && decision !== "deny") return;
     if (rule === "other_server") this.options.mcpReads?.noteAsked(summary(tool));
+    if (s.start.readOnly && decision === "deny") {
+      s.refusals ??= new Map();
+      if (s.refusals.has(rule) || s.refusals.size < 20)
+        s.refusals.set(rule, (s.refusals.get(rule) ?? 0) + 1);
+    }
     const now = Date.now();
     s.barred ??= new Map();
     const key = `${decision} ${rule} ${summary(tool)}`;
@@ -3809,7 +3865,10 @@ export class Sessions {
     if (kind === "view") return;
     s.keyAt = s.typedAt;
     // At a prompt anything may be its No.
-    if (kind === "stop" || s.ask) s.pressedAt = s.typedAt;
+    if (kind === "stop" || s.ask) {
+      s.pressedAt = s.typedAt;
+      s.cutByAgent = false;
+    }
   }
 
   /**
@@ -3851,9 +3910,13 @@ export class Sessions {
   private async closeIdle(s: Live): Promise<void> {
     const limits = s.start.limits?.idleMinutes;
     if (s.state !== "idle" || limits === null) return;
-    const minutes = s.start.keepOpen
-      ? Math.max(limits ?? IDLE_MINUTES, this.options.keptOpenMinutes ?? KEPT_OPEN_MINUTES)
-      : (limits ?? IDLE_MINUTES);
+    const until = s.start.keepOpen ? Date.parse(s.start.keepOpenUntil ?? "") : Number.NaN;
+    if (Date.now() < until) return;
+    // Past its end it is a session as any other.
+    const minutes =
+      s.start.keepOpen && Number.isNaN(until)
+        ? Math.max(limits ?? IDLE_MINUTES, this.options.keptOpenMinutes ?? KEPT_OPEN_MINUTES)
+        : (limits ?? IDLE_MINUTES);
     const limit = minutes * (this.options.minuteMs ?? MINUTE_MS);
     const now = Date.now();
     if (now - Math.max(s.since, s.typedAt ?? 0) < limit || now < (s.lookAgainAt ?? 0)) return;

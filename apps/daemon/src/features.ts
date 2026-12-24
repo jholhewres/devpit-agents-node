@@ -46,6 +46,7 @@ import {
   RanTurns,
   Repositories,
   Resources,
+  Reviews,
   RunTools,
   Sandboxes,
   SecretStore,
@@ -74,10 +75,12 @@ import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
   MEMORY_CLOUD,
+  MEMORY_REVIEW,
   MEMORY_SUMMARIZE,
   NANOBOTS_CLI_READS,
   PEOPLE_APART,
   PEOPLE_PARALLEL,
+  READ_ONLY_QUIET,
   SPECIALISTS,
   TERMINAL_HISTORY,
   TURN_KEEP,
@@ -457,7 +460,7 @@ export async function features(
   // An agent's conversation summed up for the cloud, by a small model as a NanoBot runs.
   const summariesDir = join(ctx.paths.run, "summaries");
   await rm(summariesDir, { recursive: true, force: true });
-  const summaries = new Summaries({
+  const small = {
     node,
     supervisor,
     clock,
@@ -465,8 +468,12 @@ export async function features(
     claudeBin,
     env: ctx.env,
     logger,
-  });
+  };
+  const summaries = new Summaries(small);
   node.announce(MEMORY_SUMMARIZE);
+  // What finished work teaches, when the operator lets an agent learn by itself.
+  const reviews = new Reviews(small);
+  node.announce(MEMORY_REVIEW);
   const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
@@ -661,6 +668,7 @@ export async function features(
   node.announce(WORKTREES);
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
+  node.announce(READ_ONLY_QUIET);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   node.announce(TERMINAL_HISTORY);
   const terminals = new Terminals({
@@ -708,6 +716,7 @@ export async function features(
   const stopRuns = (clean = false) =>
     Promise.all([
       summaries.stopAll(),
+      reviews.stopAll(),
       turns.stopAll(),
       nanobots.stopAll(),
       specialists?.stopAll({ clean }),

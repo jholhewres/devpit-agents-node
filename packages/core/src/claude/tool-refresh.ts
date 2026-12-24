@@ -2,12 +2,10 @@ import { DEVPIT_MCP_NAME } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
+import type { OfferedTool } from "../mcp/server.ts";
 import { type SourceChoice, settingSources } from "../sessions/sources.ts";
 import { linesFromEnd } from "../sessions/transcript.ts";
 import { lines } from "./stream.ts";
-
-/** A tool as the devpit MCP offers it. */
-export type OfferedTool = { name: string; description: string; inputSchema: unknown };
 
 /** The most conversations remembered; the oldest go first. */
 const KEPT = 256;
@@ -249,7 +247,7 @@ export class ToolRefresh {
 
   private async timed(why: "tools" | "long", input: Parameters<ToolRefresh["renew"]>[0]) {
     const from = performance.now();
-    const compacted = await this.compact(input);
+    const compacted = await compact(input);
     input.tried?.(why, performance.now() - from);
     return compacted;
   }
@@ -258,49 +256,57 @@ export class ToolRefresh {
     const read = stored.safeParse(await readJson(this.path).catch(() => undefined));
     return read.success ? read.data : {};
   }
+}
 
-  private async compact({
-    conversation,
+/** Has the CLI compact a conversation, which keeps its id; false when it did not. */
+export async function compact({
+  conversation,
+  bin,
+  sources,
+  settings,
+  model,
+  spawn,
+}: {
+  conversation: string;
+  bin: string;
+  sources: SourceChoice;
+  settings?: string | undefined;
+  model?: string | undefined;
+  spawn: (cmd: string[]) => Promise<Bun.Subprocess<"pipe", "pipe", "pipe">>;
+}): Promise<boolean> {
+  const proc = await spawn([
     bin,
-    sources,
-    settings,
-    model,
-    spawn,
-  }: Parameters<ToolRefresh["renew"]>[0]): Promise<boolean> {
-    const proc = await spawn([
-      bin,
-      "-p",
-      "/compact",
-      "--resume",
-      conversation,
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--mcp-config",
-      '{"mcpServers":{}}',
-      "--strict-mcp-config",
-      "--setting-sources",
-      settingSources(sources),
-      ...(settings ? ["--settings", settings] : []),
-      // It has nothing to do but tell what was said.
-      "--tools",
-      "",
-      ...(model ? ["--model", model] : []),
-    ]);
-    const late = setTimeout(() => proc.kill(), COMPACT_MS);
-    const over = new AbortController();
-    proc.exited.then(() => setTimeout(() => over.abort(), 500));
-    let compacted = false;
-    try {
-      await proc.stdin.end();
-      void new Response(proc.stderr).body?.pipeTo(new WritableStream()).catch(() => {});
-      for await (const line of lines(proc.stdout, over.signal))
-        if (/"subtype":\s*"compact_boundary"/.test(line)) compacted = true;
-      return (await proc.exited) === 0 && compacted;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(late);
-    }
+    "-p",
+    "/compact",
+    "--resume",
+    conversation,
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--mcp-config",
+    '{"mcpServers":{}}',
+    "--strict-mcp-config",
+    "--setting-sources",
+    settingSources(sources),
+    ...(settings ? ["--settings", settings] : []),
+    // It has nothing to do but tell what was said.
+    "--tools",
+    "",
+    ...(model ? ["--model", model] : []),
+  ]);
+  const late = setTimeout(() => proc.kill(), COMPACT_MS);
+  const over = new AbortController();
+  proc.exited.then(() => setTimeout(() => over.abort(), 500));
+  let compacted = false;
+  try {
+    await proc.stdin.end();
+    void new Response(proc.stderr).body?.pipeTo(new WritableStream()).catch(() => {});
+    for await (const line of lines(proc.stdout, over.signal))
+      if (/"subtype":\s*"compact_boundary"/.test(line)) compacted = true;
+    return (await proc.exited) === 0 && compacted;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(late);
   }
 }

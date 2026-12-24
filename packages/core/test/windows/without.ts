@@ -227,7 +227,7 @@ const CASES: Case[] = [
     without: "the environment a CLI gets on Windows",
     test: "git-bash.test.ts",
     fails: ["a CLI gets that Bash and no PowerShell, whatever the environment said"],
-    edits: [["turns.ts", "windows ? windowsEnv(out) : out", "out"]],
+    edits: [["env.ts", "windows ? windowsEnv(out) : out", "out"]],
   },
   {
     without: "taking a program by its full path alone",

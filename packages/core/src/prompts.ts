@@ -1,7 +1,7 @@
 import type { TurnStart } from "@devpit/protocol";
-import { markData, markRelayed } from "../mcp/data.ts";
-import { atHand, processTools } from "../mcp/server.ts";
-import { connectionsPrompt } from "./connections.ts";
+import { connectionsPrompt } from "./connections-prompt.ts";
+import { markData, markRelayed } from "./mcp/data.ts";
+import { atHand, processTools } from "./mcp/server.ts";
 
 const ROLE: Record<TurnStart["agent"]["type"], string> = {
   assistant:

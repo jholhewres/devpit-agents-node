@@ -8,8 +8,8 @@ import {
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import { canonical } from "./canonical.ts";
-import { Conversations } from "./claude/conversations.ts";
 import type { Alarm, Clock } from "./clock.ts";
+import { Conversations } from "./conversations.ts";
 import { removeTree } from "./files.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
