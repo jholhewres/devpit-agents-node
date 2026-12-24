@@ -2821,6 +2821,9 @@ export class Sessions {
         : s.queue.length
           ? undefined
           : (["nothing_held", "The session holds no message: nothing was cut."] as const);
+    // The message it is for may have come just now, and be on its way to the queue.
+    for (let tries = 0; tries < 20 && s.state === "busy" && !s.queue.length; tries++)
+      await Bun.sleep(100);
     const before = why();
     if (before) return refuse(before);
     const screen = await this.options.tmux.screen(s.name);

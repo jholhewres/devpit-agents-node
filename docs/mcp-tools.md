@@ -53,6 +53,7 @@ A session's context gets the project and company memory of its folder.
 | `agent_restore` | Since 1.2: bring an archived agent back as it was, within the account's limit of agents. It gets the level, the approvals given beforehand and the access it had, and no more; its schedules and NanoBots stay paused. Data. |
 | `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. `card {ref, title, column, text}` is the task of another system the work is for, copied from there; the cloud hands it down word for word. `mode: read` makes every session of the task read-only, and its agent cannot raise it. `again: true` hands on a request like one the agent already has a session at work on. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
+| `sessions_list` | The open sessions of the work it handed out, with where each stands in its own words. |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | A task (by default the one in hand) with its origin and reports. |
 | `nodes_list` | Paired nodes, online state, CLIs. |
@@ -107,7 +108,7 @@ A session's context gets the project and company memory of its folder.
 | `projects_list` | Projects and companies, with their folders. |
 | `folders_list` | Folders the node opens sessions in, cut down to the caller's scope; in automatic, the home, whose common folders open. (local) |
 | `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. `keepOpen: true` asks that it stay open once its work is done or it sits idle; the cloud decides, and passes it on. `readOnly: true` opens it as one that only reads, and `readFolders` names the other folders it reads (`docs/protocol.md`, Read-only sessions). |
-| `sessions_list` | This agent's sessions and their state. |
+| `sessions_list` | This agent's sessions: state, where the work stands in the session's own words, and what was written to each and not read. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
 | `session_message` | Queue a message, read before the session's next tool call while it works (`session.send.now`), else typed at its next idle prompt. Since 1.2: with `questionId`, it answers the session's `ask`. `keepOpen` changes that from then on; left out, nothing changes. `deliverNow: true` cuts what the session is doing and has the message typed at once. |

@@ -674,9 +674,10 @@ export const TOOLS = {
     data: false,
   }),
   sessions_list: tool({
-    description: "This agent's sessions and their state.",
+    description:
+      "This agent's sessions: state, where the work stands in the session's own words, and what was written to each and not read. For the Assistant, the open ones of the work it handed out.",
     args: z.object({}),
-    categories: ["technical"],
+    categories: ["assistant", "technical"],
     local: false,
     data: true,
   }),
