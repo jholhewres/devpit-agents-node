@@ -11,12 +11,13 @@ function readsOnly(sealed: boolean, missing: string[]): string {
     "This is a read-only session: it changes no file, and edits are refused.",
     sealed
       ? "Its Bash commands run without a question, closed in by the system: they read this folder and those open to the session, write only in $TMPDIR, and reach no network and no program outside the system's own folders. `Permission denied` there means the folder or the file is closed to this session, not that it is missing."
-      : "This computer cannot close its commands in, so each one that is not a plain read is asked about: prefer Read, Grep and Glob.",
+      : "This computer cannot close a command in, so Bash is refused: use Read, Grep and Glob.",
+    "Nobody is asked for permission here: what the session may not do is refused with the reason. Tests and builds that write in the folder fail. Another session may be at work in this folder, so a file may be half written.",
     missing.length
-      ? `Before anything else, call the devpit \`read_folders\` tool once with exactly these folders, which the task needs: ${JSON.stringify(missing)}.`
+      ? `The task named these folders, and they are not open to this agent: ${JSON.stringify(missing)}. Go on without them and say so in your report.`
       : "",
-    "When another folder turns out to be needed, ask for it with `read_folders`, with every other you can tell you will need, and go on when it is answered; if it is refused, go on without it. Files whose names say that they hold secrets stay closed whatever is answered: do not look for a way around.",
-    "In your report, list what the task needed and you could not read.",
+    "When another folder turns out to be needed, ask for it with `read_folders`, with every other you can tell you will need: those in the agent's scope open at once, and without any other you go on. Files whose names say that they hold secrets stay closed: do not look for a way around.",
+    "In your report, list what the task needed and was refused, and what you would change.",
   ]
     .filter(Boolean)
     .join(" ");

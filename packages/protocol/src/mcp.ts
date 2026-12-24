@@ -473,6 +473,12 @@ export const TOOLS = {
       agentId: entityId,
       request: z.string().min(1).max(32_000),
       projectId: entityId.optional(),
+      mode: z
+        .enum(["work", "read"])
+        .optional()
+        .describe(
+          "read: every session of the task only reads, takes no folder and asks for no permission. Use it when all the work is looking: a diagnosis, a review, a survey. Its agent cannot raise it. Default work.",
+        ),
       /**
        * Since 1.2: the kinds of permission prompt the Assistant may answer for this
        * task's sessions, from the operator's message; the node still holds its own limits
@@ -639,7 +645,7 @@ export const TOOLS = {
           .max(20)
           .optional()
           .describe(
-            "With readOnly: the other folders the task reads, all of them. The operator is asked once about those not open already.",
+            "With readOnly: the other folders the task reads, all of them. Those in the agent's scope open at once, and no other does.",
           ),
         card: outsideCard.optional(),
       })

@@ -78,6 +78,7 @@ import {
   NANOBOTS_CLI_READS,
   PEOPLE_APART,
   PEOPLE_PARALLEL,
+  READ_ONLY_QUIET,
   SPECIALISTS,
   TERMINAL_HISTORY,
   TURN_KEEP,
@@ -661,6 +662,7 @@ export async function features(
   node.announce(WORKTREES);
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
+  node.announce(READ_ONLY_QUIET);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   node.announce(TERMINAL_HISTORY);
   const terminals = new Terminals({

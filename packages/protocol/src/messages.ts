@@ -274,6 +274,12 @@ export const cliServer = z.object({
 export const CLI_CONNECTORS = "cli_connectors";
 /** Announced by a node that takes `session.start.worktreeOf` (since 1.2). */
 export const WORKTREES = "worktrees";
+/**
+ * Since 1.2. From a node: a session with `readOnly` asks for no permission, what it may not do
+ * is refused; where the system cannot close its commands in, it opens and runs none. From a
+ * cloud: it takes `reads_only` and `refusals` in `session.state`.
+ */
+export const READ_ONLY_QUIET = "session.read_only.quiet";
 /** The most servers of a CLI's own the other side takes when it does not announce `CLI_CONNECTORS`. */
 export const CLI_SERVERS_BEFORE = 64;
 export const MAX_CLI_SERVERS = 256;
@@ -929,10 +935,16 @@ export const sessionState = message("session.state", {
   permission: permissionLevel.optional(),
   /**
    * Since 1.2, for one started with `readOnly`: whether the system closes its
-   * commands in (`enforced`), or each is asked about (`unavailable`). Absent until
-   * the node knows; the last one told holds.
+   * commands in (`enforced`), it runs none (`reads_only`, to a cloud that announces
+   * `session.read_only.quiet`), or `unavailable`: either, by the node's version.
+   * Absent until the node knows; the last one told holds.
    */
-  readOnly: z.enum(["enforced", "unavailable"]).optional(),
+  readOnly: z.enum(["enforced", "reads_only", "unavailable"]).optional(),
+  /** Since 1.2, of one started with `readOnly`: how many calls were refused, by the guard's rule. */
+  refusals: z
+    .array(z.object({ rule: z.string().regex(/^[a-z_]{1,40}$/), count: z.number().int().min(1) }))
+    .max(20)
+    .optional(),
   /** Since 1.2: the one of `cliProfiles` it runs with. */
   cliProfile: cliProfileName.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */

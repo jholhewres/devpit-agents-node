@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A read-only session asks for no permission any more. What it may not do is refused with the
+  reason, and its agent reads how many calls were. It opens the other folders that you listed on
+  this computer or named in the agent's scope, and no others.
+- On a computer that cannot close commands in (macOS, Windows, an old Linux), a read-only session
+  now runs none, and reads with its own tools.
+
 ## 0.3.33
 
 - An agent that works in a project may also open a session in a git worktree beside it, so two

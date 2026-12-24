@@ -11,6 +11,7 @@ import {
   type PermissionLevel,
   PROTOCOL_MAJOR,
   permissionLevel,
+  READ_ONLY_QUIET,
   type SessionAnswer,
   type SessionAsk,
   type SessionEnded,
@@ -121,7 +122,7 @@ import {
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
-import { DENIED_TOOLS, GUARDED, guard, READ_FOLDERS, type Seal, summary } from "./guard.ts";
+import { DENIED_TOOLS, GUARDED, guard, opened, type Seal, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import { inToolName, serversOf } from "./mcp-reads.ts";
@@ -400,7 +401,6 @@ type Live = {
   seal?: Seal | undefined;
   /** The folders its person opened to it alone, and those the CLI last reported it asks about. */
   granted?: string[] | undefined;
-  foldersAsked?: unknown[][] | undefined;
   /** The trust menu shows, and it is the operator's to answer. */
   trustLeft?: boolean;
   /** It is written down that the node answers it, for this folder or its repository. */
@@ -529,6 +529,8 @@ type Live = {
   askSeenAt?: number;
   /** What its guard held back of late, by tool and rule: when it was logged, and how often since. */
   barred?: Map<string, { at: number; more: number }>;
+  /** In a session that only reads, how many calls were refused, by rule. */
+  refusals?: Map<string, number>;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { ask: OpenAsk; at: number };
   /** The prompt Enter was last pressed on with no sign that it closed, and the last request reported by then. */
@@ -977,7 +979,16 @@ export class Sessions {
         : {}),
       ...(s.level ? { permission: s.level } : {}),
       ...(s.start.readOnly && s.level
-        ? { readOnly: s.seal ? ("enforced" as const) : ("unavailable" as const) }
+        ? {
+            readOnly: s.seal
+              ? ("enforced" as const)
+              : this.options.node.cloudCan(READ_ONLY_QUIET)
+                ? ("reads_only" as const)
+                : ("unavailable" as const),
+          }
+        : {}),
+      ...(s.refusals?.size && this.options.node.cloudCan(READ_ONLY_QUIET)
+        ? { refusals: [...s.refusals].map(([rule, count]) => ({ rule, count })) }
         : {}),
       ...(s.login ? { cliProfile: s.login.profile } : {}),
       ...(s.state === "idle" && s.interrupted ? { interrupted: s.interrupted } : {}),
@@ -1660,6 +1671,11 @@ export class Sessions {
     );
   }
 
+  /** Whether the operator opened it already, by this computer's list or by the agent's scope. */
+  private wasOpened(s: Live, folder: string): boolean {
+    return opened(folder, openableBy(s.start.scope, this.options.node.allowList));
+  }
+
   /** The folders among `asked` that a session does not read yet. */
   private closedTo(s: Live, asked: string[]): string[] {
     const open = [folderOf(s), ...this.openTo(s)];
@@ -1667,32 +1683,24 @@ export class Sessions {
   }
 
   /**
-   * Opens folders to a session that only reads, until it ends. The call runs only
-   * once its person said yes to the CLI's prompt, which named them: the CLI
-   * reported that very prompt, or nothing opens.
+   * Opens folders to a session that only reads, until it ends: those the operator listed
+   * on this computer or named in its agent's scope. Nobody is asked about another.
    */
   private async openFolders(s: Live | undefined, folders: string[]): Promise<ToolOutcome> {
     if (!s?.start.readOnly)
       return errorOutcome("Only a read-only session asks for folders.", "refused");
-    const asked = s.foldersAsked?.findIndex((one) => Bun.deepEquals(one, folders)) ?? -1;
-    if (asked >= 0) s.foldersAsked?.splice(asked, 1);
     const closed = this.closedTo(s, folders);
     if (!closed.length) return textOutcome("They are open to this session already.");
-    if (asked < 0) {
-      // A call that nobody was asked about: no report that waits is taken for another's.
-      s.foldersAsked = undefined;
-      return errorOutcome("The operator was not asked about these folders.", "refused");
-    }
-    const never = closed.filter((folder) => !this.opens(s, folder));
+    const never = closed.filter((folder) => !this.opens(s, folder) || !this.wasOpened(s, folder));
     if (never.length)
       return errorOutcome(
-        `This computer does not open: ${never.join(", ")}. Ask again without it.`,
+        `Not open to this agent: ${never.join(", ")}. Ask again without it, and say so in your report.`,
         "folder_not_allowed",
       );
     s.granted = [...(s.granted ?? []), ...closed];
     await this.record(s);
     await this.tellGuard(s);
-    this.log.info("the operator opened folders to a read-only session", {
+    this.log.info("folders opened to a read-only session", {
       sessionId: s.start.sessionId,
       folders: closed.length,
     });
@@ -1866,13 +1874,16 @@ export class Sessions {
         );
       }
       if (start.readOnly && !live.seal)
-        this.log.warn(
-          "a read-only session asks about each command: this system cannot close it in",
-          {
-            sessionId: start.sessionId,
-          },
-        );
+        this.log.warn("a read-only session runs no command: this system cannot close it in", {
+          sessionId: start.sessionId,
+        });
       if (!person) await mkdir(cliTempOf(dir), { recursive: true, mode: 0o700 });
+      if (start.readOnly) {
+        const wanted = (start.readFolders ?? []).map((path) => tryCanonical(path) ?? path);
+        live.granted = this.closedTo(live, wanted).filter(
+          (path) => this.opens(live, path) && this.wasOpened(live, path),
+        );
+      }
       await this.tellGuard(live);
       await channel.open();
       const proxy = this.options.proxyCommand;
@@ -2870,18 +2881,12 @@ export class Sessions {
         s.background = 0;
         s.ask = undefined;
         s.form = s.forms = undefined;
-        s.foldersAsked = undefined;
         s.requests.clear();
         if (s.state !== "busy") this.state(s, "busy", "prompt_submitted");
         return;
       case "PermissionRequest": {
         // An unreadable report still counts as the newest: the one before it binds nothing now.
         const request = requestOf(body);
-        if (request?.tool === READ_FOLDERS) {
-          const { folders } = request.shown?.input ?? {};
-          if (Array.isArray(folders))
-            s.foldersAsked = [...(s.foldersAsked ?? []), folders].slice(-8);
-        }
         s.requests.add(request);
         s.promptAt = Date.now();
         // Its dialog shows next, or a rule answers it and none does.
@@ -2952,6 +2957,11 @@ export class Sessions {
       return;
     if (decision !== "ask" && decision !== "deny") return;
     if (rule === "other_server") this.options.mcpReads?.noteAsked(summary(tool));
+    if (s.start.readOnly && decision === "deny") {
+      s.refusals ??= new Map();
+      if (s.refusals.has(rule) || s.refusals.size < 20)
+        s.refusals.set(rule, (s.refusals.get(rule) ?? 0) + 1);
+    }
     const now = Date.now();
     s.barred ??= new Map();
     const key = `${decision} ${rule} ${summary(tool)}`;
