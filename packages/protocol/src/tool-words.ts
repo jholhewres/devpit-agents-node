@@ -178,6 +178,8 @@ function missionWords(tool: string): string[] {
     tool
       .replaceAll("URLs", "Urls")
       .replaceAll("URIs", "Uris")
+      // `e2e` tests join nothing.
+      .replace(/(^|[^a-z0-9])e2e(?![a-z0-9])/gi, "$1")
       // `getEApagar`: a letter by itself is a word too.
       .replace(/([a-z0-9])E(?=[A-Z][a-z])(?!Mails?(?![a-z]))/g, "$1_E_"),
   );
@@ -201,15 +203,14 @@ const mayWriteToo = (words: string[]) =>
   );
 
 /** What an `e` before it makes a thing of, and not a second action. */
-const E_THING = /^(?:mails?|commerce|signatures?|invoices?)$/;
+const E_THING = /^(?:mails?|commerce|signatures?)$/;
+const joins = (words: string[], at: number) =>
+  SECOND.test(words[at] ?? "") && !(words[at] === "e" && E_THING.test(words[at + 1] ?? ""));
 
 /** Whether it joins a second action to the first, as `get_e_apagar` does. */
 const actsTwice = (words: string[]) =>
-  words.some((word, at) => {
-    // `get_ou` has nothing after it to do, and an `e_mail` or `e_commerce` is a thing.
-    const next = words[at + 1];
-    return SECOND.test(word) && next !== undefined && !(word === "e" && E_THING.test(next));
-  });
+  // `get_ou` has nothing after it to do.
+  words.some((_, at) => at + 1 < words.length && joins(words, at));
 
 /**
  * What a mission may do with a tool of the CLI's own servers, which runs with the operator's own
@@ -241,10 +242,10 @@ export function missionToolClass(name: string): MissionToolClass {
   // `google` alone may be a drive; with a `search` of nothing in particular it is the web.
   if (own.length === 1 && reachesWeb([...server, ...own])) return "never";
   if (namedAsRead(name) && !saysChanges(tool)) {
-    if (actsTwice(words)) return "never";
+    if (tool.split("__").some((part) => actsTwice(missionWords(part)))) return "never";
     return mayWriteToo(own) ? "ask" : "read";
   }
-  if (words.some((word) => SECOND.test(word))) return "never";
+  if (words.some((_, at) => joins(words, at))) return "never";
   const looks = LOOKS.test(own[0] ?? "") || LOOKS_PT.test(own[0] ?? "");
   const doubtful = (word: string) => looks && (THINGS.has(word) || MAY_BE_READ.has(word));
   return own.some((word) => (CHANGES.has(word) || MISSION_CHANGES.has(word)) && !doubtful(word))

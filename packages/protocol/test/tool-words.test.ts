@@ -238,10 +238,15 @@ describe("what the name of a tool of the CLI's own servers says", () => {
       "get_cherry_pick",
       "get_e_mail",
       "list_e_signatures",
+      "e2e__list_runs",
+      "servico_e__list_items",
       "getEMail",
       "get_ou",
     ];
     expect(classes(things)).toEqual(all(things, "read"));
+    const unsaid = ["obter_e_mail", "board_e_mail", "e_commerce_list"];
+    expect(classes(unsaid)).toEqual(all(unsaid, "ask"));
+    expect(classes(["get_e2e_and_delete"])).toEqual(all(["get_e2e_and_delete"], "never"));
   });
 
   test("a fork, a rebase and a cherry-pick write", () => {

@@ -2346,6 +2346,8 @@ ADRs in `docs/adr/`. Newest last.
     person at each call and a mission runs with nobody there. The sessions' list is the same.
   - `never` is by the tool's own name, after the last `__`. What is before it names a service,
     so a verb there is only `ask`. A second action and the open web count anywhere.
+    An `e` before `mail`, `commerce` or `signature` is no second action. Names in odd
+    casing, such as `getEAPAGAR`, are not told apart and may pass as a read.
   - A noun that is also a verb, with no read before it, is `never`: `issue_read` cannot be
     told from what files an issue by a rule this small.
   - The approval is used on arrival, not when the run starts, so it can be short.
