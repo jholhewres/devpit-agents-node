@@ -1,0 +1,3 @@
+# As the one at the root: Bun reads only the one of the folder it starts in.
+[test]
+preload = ["./test/own-tmux.ts"]
