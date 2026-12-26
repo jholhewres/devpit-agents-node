@@ -52,9 +52,9 @@ const base64 = z
   .regex(/^[A-Za-z0-9+/]*={0,2}$/);
 
 /**
- * Cloud → node: a file `agentId` named. The node reads only a file that agent
- * named or wrote on this computer, inside its scope and the allow-list, never a
- * secret's; anything else is `not_allowed`.
+ * Cloud → node: a file `agentId` read or wrote. The node reads only a file that a
+ * session of that agent on this computer opened with its CLI's own file tools, inside
+ * its scope and the allow-list, never a secret's; anything else is `not_allowed`.
  */
 export const fileQuery = message("file.query", {
   queryId: entityId,

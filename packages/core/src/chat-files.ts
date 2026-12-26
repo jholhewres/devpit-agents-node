@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, open } from "node:fs/promises";
+import { type FileHandle, lstat, open, readlink } from "node:fs/promises";
 import { extname, isAbsolute, resolve } from "node:path";
 import {
   type AgentScope,
@@ -11,15 +11,16 @@ import {
   PROTOCOL_MAJOR,
 } from "@devpit/protocol";
 import type { FolderCheck } from "./allowlist.ts";
-import { tryCanonical } from "./canonical.ts";
+import { tryCanonical, within } from "./canonical.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
 import { inScope } from "./scope.ts";
 import { secretName } from "./sessions/secret-names.ts";
+import { isWorktreeOf } from "./worktree.ts";
 
-/** The paths each agent named that are kept, the newest. */
-const NAMED_PER_AGENT = 256;
-/** Agents whose paths are kept, the latest. */
+/** The files of each agent that are kept, the newest. */
+const PER_AGENT = 256;
+/** Agents whose files are kept, the latest. */
 const AGENTS_KEPT = 64;
 /** Questions taken a minute, of all agents. */
 const PER_MINUTE = 30;
@@ -38,49 +39,61 @@ const TYPES: Record<string, NonNullable<FileState["mediaType"]>> = {
   ".gif": "image/gif",
 };
 
-/** An absolute path in text: one a CLI wrote, quoted or not. */
-const PATHS = /(?:^|[\s"'`([<=:])(\/[^\s"'`)\]>|*?]+|[A-Za-z]:[\\/][^\s"'`)\]>|*?]+)/g;
+/** The tools of Claude Code that read or write the one file they are given. */
+export const FILE_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"] as const;
 
-type Named = { scope: AgentScope | undefined; paths: Set<string> };
+/** A session's folder that is a git worktree of a repository in its agent's scope. */
+type Worktree = { folder: string; of: string };
+type Touched = { scope: AgentScope | undefined; paths: Map<string, Worktree | undefined> };
 
 /**
- * The files agents named or wrote in their turns on this computer, the only ones
- * the cloud may ask for (`files.read`): never a path it chose itself.
+ * The files an agent's sessions read or wrote with a tool that ended well, the only ones the
+ * cloud may ask for (`files.read`): never a path from a text, a tool's result or the cloud.
+ * Kept in memory, by the node of one account.
  */
-export class NamedFiles {
-  private readonly agents = new Map<string, Named>();
+export class TouchedFiles {
+  private readonly agents = new Map<string, Touched>();
 
-  /** Notes the absolute paths in what an agent wrote or a tool it called was given. */
-  note(agentId: string, scope: AgentScope | undefined, said: unknown): void {
-    const found: string[] = [];
-    const walk = (value: unknown, depth: number) => {
-      if (typeof value === "string") {
-        for (const match of value.matchAll(PATHS)) found.push(match[1] as string);
-        if (isAbsolute(value) && !/\s/.test(value)) found.push(value);
-      } else if (value && typeof value === "object" && depth < 4)
-        for (const item of Object.values(value)) walk(item, depth + 1);
-    };
-    walk(said, 0);
-    if (!found.length) return;
-    const named = this.agents.get(agentId) ?? { scope, paths: new Set<string>() };
+  /** The scope an agent has now, which holds for what it touched before too. */
+  scoped(agentId: string, scope: AgentScope | undefined): void {
+    const paths = this.agents.get(agentId)?.paths ?? new Map<string, Worktree | undefined>();
     this.agents.delete(agentId);
-    this.agents.set(agentId, { ...named, scope });
+    this.agents.set(agentId, { scope, paths });
     if (this.agents.size > AGENTS_KEPT)
       this.agents.delete(this.agents.keys().next().value as string);
-    for (const raw of found) {
-      if (raw.length > 4096) continue;
-      const path = resolve(raw.replace(/[.,;:!]+$/, ""));
-      named.paths.delete(path);
-      named.paths.add(path);
-    }
-    while (named.paths.size > NAMED_PER_AGENT)
-      named.paths.delete(named.paths.values().next().value as string);
   }
 
-  /** The scope an agent was last seen with, when it named `path`. */
-  of(agentId: string, path: string): { scope: AgentScope | undefined } | undefined {
-    const named = this.agents.get(agentId);
-    return named?.paths.has(resolve(path)) ? { scope: named.scope } : undefined;
+  /** Notes the file a tool read or wrote; not one that is reached through a link. */
+  touch(
+    agentId: string,
+    scope: AgentScope | undefined,
+    call: { tool?: unknown; path?: unknown },
+    worktree?: Worktree,
+  ): void {
+    const { tool, path } = call;
+    if (!(FILE_TOOLS as readonly unknown[]).includes(tool)) return;
+    if (typeof path !== "string" || path.length > 4096 || !isAbsolute(path)) return;
+    const file = resolve(path);
+    if (tryCanonical(file) !== file) return;
+    if (!this.agents.has(agentId)) this.scoped(agentId, scope);
+    const { paths } = this.agents.get(agentId) as Touched;
+    paths.delete(file);
+    paths.set(file, worktree);
+    if (paths.size > PER_AGENT) paths.delete(paths.keys().next().value as string);
+  }
+
+  /** Whether an agent touched `path`, and it is still in the folders that agent has now. */
+  allows(agentId: string, path: string): boolean {
+    const agent = this.agents.get(agentId);
+    if (!agent?.paths.has(path)) return false;
+    if (inScope(agent.scope, path)) return true;
+    const worktree = agent.paths.get(path);
+    return (
+      worktree !== undefined &&
+      within(path, worktree.folder) &&
+      inScope(agent.scope, worktree.of) &&
+      isWorktreeOf(worktree.folder, worktree.of)
+    );
   }
 }
 
@@ -88,12 +101,12 @@ export type ChatFilesOptions = {
   node: Pick<DevpitNode, "announce" | "on" | "send"> & {
     allowList: { check(path: string): FolderCheck };
   };
-  named: NamedFiles;
+  touched: TouchedFiles;
   logger?: Logger;
   now?: () => number;
 };
 
-/** Answers `file.query`: a file an agent named, as text or a picture, or why not. */
+/** Answers `file.query`: a file an agent read or wrote, as text or a picture, or why not. */
 export class ChatFiles {
   private readonly log: Logger;
   private asked: number[] = [];
@@ -126,15 +139,13 @@ export class ChatFiles {
     if (this.asked.length >= PER_MINUTE) return { refused: "rate_limited" };
     this.asked.push(now);
     const path = resolve(query.path);
-    const named = this.options.named.of(query.agentId, path);
-    if (!named) return { refused: "not_allowed" };
+    if (!this.options.touched.allows(query.agentId, path)) return { refused: "not_allowed" };
     if (secretName(path)) return { refused: "sensitive" };
-    // Neither reached through a link nor out of where that agent and this computer allow.
+    // Neither reached through a link nor out of where this computer allows.
     const real = tryCanonical(path);
     if (real === undefined) return { refused: "not_found" };
     if (real !== path) return { refused: "not_allowed" };
-    if (!this.options.node.allowList.check(path).ok || !inScope(named.scope, path))
-      return { refused: "not_allowed" };
+    if (!this.options.node.allowList.check(path).ok) return { refused: "not_allowed" };
     const mediaType = TYPES[extname(path).toLowerCase()];
     if (!mediaType) return { refused: "not_supported" };
     // Opened first, then judged by what was opened: nothing swapped in meanwhile is read.
@@ -149,6 +160,8 @@ export class ChatFiles {
       // A second name of a file elsewhere, or not the file the path names now.
       if (is.nlink !== 1 || !there || there.ino !== is.ino || there.dev !== is.dev)
         return { refused: "not_allowed" };
+      // A folder on the way swapped for a link just before it was opened.
+      if ((await openedAt(file, path)) !== path) return { refused: "not_allowed" };
       const bytes = is.size;
       if (mediaType.startsWith("image/")) {
         if (Math.ceil(bytes / 3) * 4 > MAX_IMAGE_BASE64) return { refused: "too_large", bytes };
@@ -160,6 +173,12 @@ export class ChatFiles {
       await file.close();
     }
   }
+}
+
+/** Where an open file is: what the system says, or else where its path leads now. */
+async function openedAt(file: FileHandle, path: string): Promise<string | undefined> {
+  if (process.platform !== "linux") return tryCanonical(path);
+  return readlink(`/proc/self/fd/${file.fd}`).catch(() => undefined);
 }
 
 /** A file's text, cut on a whole character within the limit. */

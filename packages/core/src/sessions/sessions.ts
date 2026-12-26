@@ -30,6 +30,7 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { canonical, tryCanonical, within } from "../allowlist.ts";
+import { FILE_TOOLS, type TouchedFiles } from "../chat-files.ts";
 import { headlessEnv } from "../claude/args.ts";
 import { claudeConfigDir, underConfigDir } from "../claude/config-dir.ts";
 import { withoutMentions } from "../claude/mentions.ts";
@@ -578,6 +579,8 @@ export type SessionsOptions = {
   mcp: McpServer;
   /** The memory the cloud keeps, told what a session's conversation read. */
   cloudMemory?: Pick<CloudMemory, "marking">;
+  /** Told each file a session read or wrote, the only ones the chat may show. */
+  touched?: TouchedFiles;
   /** The terminals they run in. */
   tmux: Panes;
   secrets: SecretStore;
@@ -1767,6 +1770,7 @@ export class Sessions {
       return this.refuse(start, "exists", "A session with that id is running.");
     const asked = this.admissible(start);
     if ("code" in asked) return this.refuse(start, asked.code, asked.reason);
+    if (!asks.personId) this.options.touched?.scoped(asks.agentId, asks.scope);
 
     const dir = join(this.options.sessionsDir, start.sessionId);
     const name = `dp-${start.sessionId}`;
@@ -1969,6 +1973,18 @@ export class Sessions {
         ],
       };
       Object.assign(hooks, { PreToolUse: [told] });
+      // Which file it read or wrote, for the chat to show: told only of a call that ended well.
+      if (this.options.touched && !start.personId)
+        Object.assign(hooks, {
+          PostToolUse: [
+            {
+              matcher: FILE_TOOLS.join("|"),
+              hooks: [
+                { type: "command", command: `${hook} PostToolUse`, timeout: 10, async: true },
+              ],
+            },
+          ],
+        });
       // Below `auto` the operator's own allow rules, or the folder's, would run unasked
       // what the level asks about: the guard holds the level, ahead of every rule.
       if (GUARDED.includes(level))
@@ -2850,6 +2866,14 @@ export class Sessions {
     if (!s.hooked) {
       s.hooked = true;
       if (!s.briefed) this.save(s);
+    }
+    if (event === "PostToolUse") {
+      const { agentId, scope, folder, worktreeOf, personId } = s.start;
+      // The chat asks for a file by its agent alone: one of a person's own session is not told.
+      if (personId) return;
+      const worktree = worktreeOf ? { folder: canonical(folder), of: worktreeOf } : undefined;
+      this.options.touched?.touch(agentId, scope, body, worktree);
+      return;
     }
     // A subagent's calls go on: what was written is for the session itself.
     if (event === "NextCall") return body.subagent ? undefined : this.beforeCall(s);

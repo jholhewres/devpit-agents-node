@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { link, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { FileQuery, FileState } from "@devpit/protocol";
+import type { AgentScope, FileQuery, FileState } from "@devpit/protocol";
 import { AllowList } from "../src/allowlist.ts";
-import { ChatFiles, NamedFiles } from "../src/chat-files.ts";
+import { ChatFiles, TouchedFiles } from "../src/chat-files.ts";
 import { tempHome } from "./helpers.ts";
 
 let tmp: Awaited<ReturnType<typeof tempHome>>;
 let root: string;
 let work: string;
 let ask: (query: FileQuery) => Promise<unknown>;
-let named: NamedFiles;
+let touched: TouchedFiles;
 let now = 0;
 const said: FileState[] = [];
 
@@ -25,7 +25,7 @@ beforeEach(async () => {
   const allowList = new AllowList(join(nodeHome, "allowlist.json"), nodeHome, join(root, "user"));
   await allowList.setAutomatic(false);
   await allowList.add(work);
-  named = new NamedFiles();
+  touched = new TouchedFiles();
   said.length = 0;
   now = 0;
   new ChatFiles({
@@ -40,7 +40,7 @@ beforeEach(async () => {
         return true;
       },
     },
-    named,
+    touched,
     now: () => now,
   });
 });
@@ -53,15 +53,17 @@ const query = (path: string, agentId = "ag1"): FileQuery => ({
   agentId,
   path,
 });
+const touch = (path: string, agentId = "ag1", scope?: AgentScope, tool = "Read") =>
+  touched.touch(agentId, scope, { tool, path });
 const read = async (path: string, agentId = "ag1") => {
   await ask(query(path, agentId));
   return said.at(-1) as FileState;
 };
 
-test("a file the agent named comes as text; one it did not name, or another agent's, never", async () => {
+test("a file the agent touched comes as text; one it did not touch, or another agent's, never", async () => {
   await writeFile(join(work, "README.md"), "# App\n\nHello");
   await writeFile(join(work, "notes.md"), "kept to itself");
-  named.note("ag1", undefined, { kind: "text", text: `See ${join(work, "README.md")}.` });
+  touch(join(work, "README.md"));
   expect(await read(join(work, "README.md"))).toMatchObject({
     mediaType: "text/markdown",
     text: "# App\n\nHello",
@@ -72,26 +74,25 @@ test("a file the agent named comes as text; one it did not name, or another agen
   expect(said.every((s) => s.text === undefined || s.text === "# App\n\nHello")).toBe(true);
 });
 
-test("abuse case: a secret, a link, a file out of the allow-list or the scope is refused though named", async () => {
+test("abuse case: a secret, a link, a file out of the allow-list or the scope is refused though touched", async () => {
   await writeFile(join(work, ".env"), "TOKEN=x");
   await writeFile(join(root, "outside", "notes.md"), "private");
   await symlink(join(root, "outside", "notes.md"), join(work, "link.md"));
   const paths = [".env", "link.md"].map((name) => join(work, name));
   const outside = join(root, "outside", "notes.md");
-  named.note("ag1", undefined, { kind: "tool_use", input: { file_path: paths[0] } });
-  named.note("ag1", undefined, { kind: "text", text: `${paths[1]} and "${outside}"` });
+  for (const path of [...paths, outside]) touch(path);
   expect((await read(paths[0] as string)).refused).toBe("sensitive");
   expect((await read(paths[1] as string)).refused).toBe("not_allowed");
   expect((await read(outside)).refused).toBe("not_allowed");
   // A second name of a file elsewhere.
   await writeFile(join(root, "outside", "key.txt"), "secret");
   await link(join(root, "outside", "key.txt"), join(work, "notes.txt"));
-  named.note("ag1", undefined, join(work, "notes.txt"));
+  touch(join(work, "notes.txt"));
   expect((await read(join(work, "notes.txt"))).refused).toBe("not_allowed");
   // Inside the allow-list, but not in the agent's scope.
   await mkdir(join(work, "src"));
   await writeFile(join(work, "other.md"), "x");
-  named.note("ag3", { kind: "folders", folders: [join(work, "src")] }, `${join(work, "other.md")}`);
+  touch(join(work, "other.md"), "ag3", { kind: "folders", folders: [join(work, "src")] });
   expect((await read(join(work, "other.md"), "ag3")).refused).toBe("not_allowed");
   expect(said.some((s) => s.text !== undefined || s.data !== undefined)).toBe(false);
 });
@@ -102,11 +103,7 @@ test("a picture comes whole up to its limit; a long text is cut; other kinds are
   await writeFile(join(work, "big.png"), Buffer.alloc(800 * 1024));
   await writeFile(join(work, "long.txt"), "a".repeat(600 * 1024));
   await writeFile(join(work, "tool.sh"), "echo");
-  named.note(
-    "ag1",
-    undefined,
-    ["shot.png", "big.png", "long.txt", "tool.sh"].map((n) => join(work, n)),
-  );
+  for (const name of ["shot.png", "big.png", "long.txt", "tool.sh"]) touch(join(work, name));
   expect(await read(join(work, "shot.png"))).toMatchObject({
     mediaType: "image/png",
     data: png.toString("base64"),
@@ -121,10 +118,83 @@ test("a picture comes whole up to its limit; a long text is cut; other kinds are
 
 test("abuse case: asked too often, it answers that it is busy", async () => {
   await writeFile(join(work, "a.md"), "x");
-  named.note("ag1", undefined, join(work, "a.md"));
+  touch(join(work, "a.md"));
   for (let i = 0; i < 30; i++) await ask(query(join(work, "a.md")));
   expect(said.filter((s) => s.text === "x")).toHaveLength(30);
   expect((await read(join(work, "a.md"))).refused).toBe("rate_limited");
   now = 61_000;
   expect((await read(join(work, "a.md"))).text).toBe("x");
+});
+
+test("only a tool that reads or writes a file counts, with a path of its own", async () => {
+  const path = join(work, "a.md");
+  await writeFile(path, "x");
+  for (const tool of ["Bash", "Grep", "mcp__s__Read", "", undefined])
+    touched.touch("ag1", undefined, { tool, path });
+  for (const odd of ["a.md", `see ${path}`, [path], undefined])
+    touched.touch("ag1", undefined, { tool: "Read", path: odd });
+  expect((await read(path)).refused).toBe("not_allowed");
+  touch(path, "ag1", undefined, "Write");
+  expect((await read(path)).text).toBe("x");
+});
+
+test("abuse case: a file or its folder swapped for a link after it was read is refused", async () => {
+  const [file, inner] = [join(work, "a.md"), join(work, "docs", "b.md")];
+  await mkdir(join(work, "docs"));
+  for (const path of [file, inner]) {
+    await writeFile(path, "mine");
+    touch(path);
+    expect((await read(path)).text).toBe("mine");
+  }
+  await writeFile(join(root, "outside", "b.md"), "private");
+  await rm(file);
+  await symlink(join(root, "outside", "b.md"), file);
+  await rename(join(work, "docs"), join(work, "was"));
+  await symlink(join(root, "outside"), join(work, "docs"));
+  for (const path of [file, inner]) expect((await read(path)).refused).toBe("not_allowed");
+  expect(said.some((s) => s.text === "private")).toBe(false);
+});
+
+test.if(process.platform === "linux")(
+  "abuse case: a folder that keeps turning into a link and back gives nothing from outside",
+  async () => {
+    const [docs, was] = [join(work, "docs"), join(work, "was")];
+    await mkdir(docs);
+    await writeFile(join(docs, "b.md"), "mine");
+    await writeFile(join(root, "outside", "b.md"), "private");
+    touch(join(docs, "b.md"));
+    const swap = Bun.spawn([
+      "sh",
+      "-c",
+      'while :; do mv "$1" "$2"; ln -s "$3" "$1"; rm "$1"; mv "$2" "$1"; done',
+      "sh",
+      docs,
+      was,
+      join(root, "outside"),
+    ]);
+    try {
+      for (let i = 0; i < 3000; i++) {
+        now += 60_000;
+        await ask(query(join(docs, "b.md")));
+      }
+    } finally {
+      swap.kill();
+      await swap.exited;
+    }
+    expect(said.some((s) => s.text === "private")).toBe(false);
+  },
+  30_000,
+);
+
+test("the scope an agent has now holds for what it touched before", async () => {
+  const path = join(work, "a.md");
+  await mkdir(join(work, "src"));
+  await writeFile(path, "x");
+  touch(path);
+  expect((await read(path)).text).toBe("x");
+  touched.scoped("ag1", { kind: "folders", folders: [join(work, "src")] });
+  expect((await read(path)).refused).toBe("not_allowed");
+  // One of its sessions still at work under the scope it had widens nothing.
+  touch(path, "ag1", { kind: "folders", folders: [work] });
+  expect((await read(path)).refused).toBe("not_allowed");
 });

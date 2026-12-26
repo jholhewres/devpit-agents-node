@@ -52,6 +52,19 @@ function requestOf(data: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** The tool that ended and the file it was given, and nothing of what it read or wrote. */
+function touchedOf(input: string): { tool: string; path: string } | undefined {
+  try {
+    const { tool_name: tool, tool_input: given } = JSON.parse(input) as Record<string, unknown>;
+    const { file_path, notebook_path } = (given ?? {}) as Record<string, unknown>;
+    const path = file_path ?? notebook_path;
+    if (typeof tool === "string" && typeof path === "string") return { tool, path };
+  } catch {
+    // Nothing to tell.
+  }
+  return undefined;
+}
+
 /** Past this, a form's text is told in part: it is then answered at the terminal. */
 const FORM_TEXT_MAX = 7500;
 
@@ -92,6 +105,11 @@ export async function postHook(
   const to = nodeOf(env);
   if (!to || !/^[A-Za-z]{1,32}$/.test(event)) return;
   let body: Record<string, unknown> = {};
+  if (event === "PostToolUse") {
+    const touched = touchedOf(input);
+    if (touched) await post(to, event, touched, 5000);
+    return;
+  }
   try {
     const data = JSON.parse(input.slice(0, 1_000_000)) as Record<string, unknown>;
     for (const key of ["transcript_path", "message", "hook_event_name", "notification_type"]) {
