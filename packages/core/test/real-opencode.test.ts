@@ -11,6 +11,7 @@ import {
   Supervisor,
   type Work,
 } from "@devpit/node-core";
+import type { InputBlock } from "../src/turn-images.ts";
 import { tempHome } from "./helpers.ts";
 
 /**
@@ -164,9 +165,9 @@ describe.skipIf(!bin)("OpenCode itself", () => {
     };
     return engine.open(launch, (cmd, env) => work.spawn(cmd, { cwd: home.home, env }));
   }
-  async function run(resume?: string, of = manifest) {
+  async function run(resume?: string, of = manifest, blocks: InputBlock[] = []) {
     const proc = await open(resume, of);
-    proc.say("Hi");
+    proc.say("Hi", blocks);
     await proc.hangUp();
     const items: StreamItem[] = [];
     for await (const item of proc.items) items.push(item);
@@ -184,6 +185,26 @@ describe.skipIf(!bin)("OpenCode itself", () => {
       config.permissions = [{ action: "*", resource: "*", effect: "allow" }];
       return { ...rest, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
     },
+  });
+
+  test("a PDF reaches a model that takes it; another is told to say that it cannot read it", async () => {
+    const data = Buffer.from("%PDF-1.4\n%%EOF").toString("base64");
+    const source = { type: "base64" as const, media_type: "application/pdf" as const, data };
+    const sees: AcpManifest = {
+      ...manifest,
+      env: (told) => {
+        const { OPENCODE_CONFIG_CONTENT = "", ...rest } = manifest.env(told);
+        const config = JSON.parse(OPENCODE_CONFIG_CONTENT);
+        config.providers.fake.models.m.capabilities = { input: ["text", "pdf"], output: ["text"] };
+        return { ...rest, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
+      },
+    };
+    const pdf: InputBlock[] = [{ type: "document", title: "a.pdf", source }];
+    expect((await run(undefined, sees, pdf)).result).toMatchObject({ ok: true });
+    expect(asked[0]?.last).toContain(`data:application/pdf;base64,${data}`);
+    asked = [];
+    expect((await run(undefined, manifest, pdf)).result).toMatchObject({ ok: true });
+    expect(asked[0]?.last).toContain("does not support pdf input");
   });
 
   test("answers with the devpit tools and nothing of its own, and goes on after its process ended", async () => {

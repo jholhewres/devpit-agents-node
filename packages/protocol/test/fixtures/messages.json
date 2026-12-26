@@ -475,6 +475,14 @@
       "mediaType": "image/png",
       "data": "iVBORw0KGgo="
     },
+    "turn.file": {
+      "v": 1,
+      "type": "turn.file",
+      "turnId": "t1",
+      "fileId": "doc1",
+      "part": 0,
+      "data": "JVBERi0xLjQK"
+    },
     "folders.query": {
       "v": 1,
       "type": "folders.query",

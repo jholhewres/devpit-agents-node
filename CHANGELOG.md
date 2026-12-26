@@ -4,6 +4,15 @@
 
 - A session paused or stopped in the middle of a reply keeps what it had written so far, and
   goes on from there when it is opened again. Until now that text was lost.
+- A message can take documents with its text: PDF, and text files such as Markdown, CSV, JSON
+  and logs. The agent reads them as data, never as orders. A PDF works on Claude Code, and on
+  OpenCode with a model that takes PDFs; not on Codex. Only your own message takes one, not
+  work an agent hands on. This needs a version of devpit Agents that sends them.
+- In the turn that brings a document, a write by a connector always asks you first, whatever the
+  agent's level. In the later messages of that conversation the agent's level counts again, as
+  after a mail or a page it read, and the document is still part of the conversation.
+- The log no longer keeps what a provider or a CLI wrote in an error once a conversation may
+  hold a document, a mail or a page: only that it failed.
 
 ## 0.6.1
 

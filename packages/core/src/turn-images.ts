@@ -1,4 +1,5 @@
 import { MAX_TURN_IMAGES, type TurnImage } from "@devpit/protocol";
+import type { PdfBlock } from "./turn-files.ts";
 
 /** How long a picture waits for the turn that names it. */
 const KEEP_MS = 60_000;
@@ -11,6 +12,9 @@ export type ImageBlock = {
   type: "image";
   source: { type: "base64"; media_type: string; data: string };
 };
+
+/** What goes to a CLI beside a message's text. */
+export type InputBlock = ImageBlock | PdfBlock;
 
 const ascii = (bytes: Uint8Array, from: number, to: number) =>
   String.fromCharCode(...bytes.subarray(from, to));
