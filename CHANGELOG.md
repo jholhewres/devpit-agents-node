@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
   click while it counts.
