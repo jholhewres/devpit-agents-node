@@ -41,6 +41,8 @@ const MAX_ENTRIES = 100;
 const OPERATOR_ENTRIES = 20;
 /** In characters: a turn with the most documents and pictures takes some 14 Mi. */
 const MAX_SIZE = 32 * 1024 * 1024;
+/** Entries up to this never fill the queue by size, so none of them goes for it. */
+const SMALL = MAX_SIZE / MAX_ENTRIES;
 /** After this long one goes a class up in the order, never among the operator's. */
 const AGES_MS = 5 * 60_000;
 /**
@@ -108,13 +110,17 @@ export class StartQueue {
     }
   }
 
-  /** Holds it to its size: past it, the newest of the lowest class goes. */
+  /**
+   * Holds it to its limits: past them, the newest of the lowest class goes. For the size,
+   * only of those that are large: a few with documents do not cost the others their place.
+   */
   trim(): void {
     const over = () => {
       const others = this.entries.filter((e) => e.priority !== "operator");
       if (others.length > MAX_ENTRIES - OPERATOR_ENTRIES) return others;
+      if (this.entries.length > MAX_ENTRIES) return this.entries;
       const size = this.entries.reduce((sum, e) => sum + e.size, 0);
-      return this.entries.length > MAX_ENTRIES || size > MAX_SIZE ? this.entries : [];
+      return size > MAX_SIZE ? this.entries.filter((e) => e.size > SMALL) : [];
     };
     for (let among = over(); among.length; among = over()) {
       const last = among.reduce((a, b) => (rank(b.priority) >= rank(a.priority) ? b : a));

@@ -709,15 +709,18 @@ describe("turns", () => {
     send("turn2");
     cloud.send({ v: 1, type: "turn.withdraw", turnId: "turn2" });
     expect((await withFile("turn2", pdf, { send: false })).error?.code).toBe("file_missing");
-    send("turn3");
     const file = { fileId: "doc1", name: "a", mediaType: "application/pdf" as const };
     const files = [{ ...file, bytes: pdf.length, parts: 1 }];
-    cloud.send({
-      ...start({ turnId: "turn3" }),
-      input: { source: "peer", text: "read it", files },
-    });
-    const peer = await cloud.waitFor("turn.done", (m) => m.turnId === "turn3");
-    expect(peer.error?.code).toBe("file_unsupported");
+    const from = { kind: "agent" as const, id: "ag2" };
+    for (const [turnId, source] of [
+      ["turn3", "peer"],
+      ["turn4", "operator"],
+    ] as const) {
+      send(turnId);
+      cloud.send({ ...start({ turnId }), input: { source, text: "read it", from, files } });
+      const done = await cloud.waitFor("turn.done", (m) => m.turnId === turnId);
+      expect(done.error?.code).toBe("file_unsupported");
+    }
   });
 
   test("a PDF for a CLI that takes none is refused, never left out in silence", async () => {

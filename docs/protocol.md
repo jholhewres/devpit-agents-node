@@ -764,11 +764,13 @@ Since 1.2:
   `file_missing` when one did not come whole or is something else: text in another
   encoding too, so the cloud sends UTF-8. What a document says, and its name, reach
   the agent as data. A PDF goes to the CLIs of `PDF_CLIS`; with another, the turn ends
-  with `file_unsupported`, so the cloud says so before it is sent; so does a turn whose
-  `source` is not `operator`. Parts not yet named by a turn are given up when the turn is
-  cancelled or withdrawn and when the connection drops: the cloud sends them again with
-  their turn. In such a turn a connector's write is always asked about, and its
-  conversation counts as one that read from outside (`tool.call.memory`). On OpenCode the
+  with `file_unsupported`, so the cloud says so before it is sent; so does a turn that
+  is not the person's own message (`source` is not `operator`, or `from` is an agent). Parts
+  not yet named by a turn are given up when the turn is cancelled or withdrawn and when the
+  connection drops: the cloud sends them again with their turn. In the turn that brings a
+  document a connector's write is always asked about; in the later ones of its conversation
+  the agent's own level says, as after a mail it read. The conversation counts from then on
+  as one that read from outside (`tool.call.memory`). On OpenCode the
   model may take none: OpenCode then has it tell the person. A session never takes a document.
 - With `memory.places` announced by the cloud, `memory_save` takes `projectId` (with
   `scope: project`) and `companyId` (with `scope: company`); the cloud decides which the

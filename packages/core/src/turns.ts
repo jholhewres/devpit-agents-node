@@ -606,7 +606,9 @@ export class Turns {
       });
       return;
     }
-    if (message.input.files && message.input.source !== "operator") {
+    const { files: sent, source, from } = message.input;
+    // Work an agent hands on is `operator` too, from that agent.
+    if (sent && (source !== "operator" || (from?.kind ?? "operator") !== "operator")) {
       this.done(turnId, "error", started, {
         ...by,
         error: {

@@ -267,6 +267,18 @@ describe("what waits to start", () => {
     expect(refused.at(-1)).toBe("huge");
   });
 
+  test("a few large turns take no small one's place, whatever its class", async () => {
+    limits.turn = 1;
+    await ask("now");
+    for (let i = 0; i < 60; i++) await ask(`a${i}`, "background", { size: 2000 });
+    const size = 14 * 1024 * 1024;
+    await ask("doc-agent", "agent", { size });
+    for (const id of ["doc1", "doc2"]) await ask(id, "operator", { size });
+    expect(refused).toEqual(["doc-agent"]);
+    await ask("doc3", "operator", { size });
+    expect(refused).toEqual(["doc-agent", "doc3"]);
+  });
+
   test("what may not wait is refused; what is cancelled leaves; a session and a NanoBot wait an hour at most", async () => {
     limits = { turn: 1, session: 1, extraction: 1 };
     await ask("now");
