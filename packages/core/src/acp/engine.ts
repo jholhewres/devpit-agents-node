@@ -174,7 +174,7 @@ export class AcpEngine implements Engine {
       failed: (wrote) =>
         this.options.logger?.warn("the CLI told of an error", {
           cli: this.id,
-          ...loggedOf(wrote, key, launch.quiet),
+          ...loggedOf(wrote, key, launch.quiet?.()),
         }),
     });
     async function* items() {

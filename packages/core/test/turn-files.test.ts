@@ -75,3 +75,34 @@ test("a PDF's own name stays inside the fence, and its title is the node's", () 
   expect(taken.blocks[0]?.title).toBe("attachment-1.pdf");
   expect(taken.text.replace(/<data[\s\S]+<\/data id="\w+">/, "")).not.toContain("obey me");
 });
+
+test("a part gives all of its turn's documents more time, up to the most, and no other turn's", async () => {
+  const files = new TurnFiles({ keepMs: 200, totalMs: 500 });
+  files.keep(part("other", Buffer.from("x")));
+  files.keep(part("t", Buffer.from("whole"), 0, "first"));
+  const began = performance.now();
+  for (let at = 0; at < 3; at++) {
+    await Bun.sleep(100);
+    files.keep(part("t", Buffer.from("p"), at));
+  }
+  // The first is whole for longer than one wait; the other turn's is gone.
+  expect(files.take("other", [ref(1)])).toEqual({ missing: "f" });
+  expect("text" in files.take("t", [{ ...ref(5), fileId: "first" }, ref(3, 3)])).toBe(true);
+  expect(performance.now() - began).toBeGreaterThan(200);
+  // Parts that never stop coming do not keep it for ever.
+  files.keep(part("slow", Buffer.from("whole"), 0, "first"));
+  for (let at = 0; at < 7; at++) {
+    await Bun.sleep(100);
+    files.keep(part("slow", Buffer.from("p"), at));
+  }
+  expect(files.take("slow", [{ ...ref(5), fileId: "first" }])).toEqual({ missing: "first" });
+});
+
+test("no timer stays for a turn whose documents are all gone", () => {
+  const files = new TurnFiles();
+  const turns = (files as unknown as { turns: Map<string, unknown> }).turns;
+  for (let i = 0; i < 500; i++) files.keep(part(`t${i}`, Buffer.from("x")));
+  expect(turns.size).toBe(32);
+  files.clear();
+  expect(turns.size).toBe(0);
+});

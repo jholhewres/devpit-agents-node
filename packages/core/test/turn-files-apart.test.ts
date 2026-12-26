@@ -95,9 +95,9 @@ async function paired(accountId: string, folder: string) {
     return cloud.waitFor("turn.done", (m) => m.turnId === "t1");
   };
   /** Once what was sent before was taken in. */
-  const settled = () =>
-    until(() => (turns as unknown as { files: { held: number } }).files.held > 0);
-  return { engine, send, start, settled, close, bytes: data.length };
+  const held = () => (turns as unknown as { files: { held: number } }).files.held;
+  const settled = () => until(() => held() > 0);
+  return { engine, send, start, held, settled, close, bytes: data.length };
 }
 
 test("a document of one account never reaches another's turn, whatever ids they share", async () => {
@@ -111,11 +111,12 @@ test("a document of one account never reaches another's turn, whatever ids they 
   expect(one.engine.told.join()).toContain("only of acc1");
 });
 
-test("a computer paired again, with another account, has nothing of the one before", async () => {
+test("a computer paired again, with another account, has no waiting document of the one before", async () => {
   const before = await paired("acc1", "same");
   before.send();
   await before.settled();
   await before.close();
+  expect(before.held()).toBe(0);
   const after = await paired("acc2", "same");
   expect((await after.start(before.bytes)).error?.code).toBe("file_missing");
   expect(after.engine.told).toEqual([]);

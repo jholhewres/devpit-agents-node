@@ -99,7 +99,8 @@ export const turnImageRef = z.object({
 
 /**
  * Cloud → node, before the `turn.start` that names it: one part of a document of a
- * turn's input. The node keeps it in memory for a minute at most.
+ * turn's input. The node keeps it in memory for a minute after the last part of any
+ * document of that turn, and ten minutes at most from the turn's first part.
  */
 export const turnFile = message("turn.file", {
   turnId: entityId,

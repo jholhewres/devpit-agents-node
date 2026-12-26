@@ -2214,7 +2214,8 @@ ADRs in `docs/adr/`. Newest last.
 - **Pictures in the chat (card #145), memory places (#146), and files (#144).**
   - A turn's pictures wait in memory a minute at most, and one whose bytes are not the
     picture it says is never kept: the turn ends with `image_missing`.
-  - A turn's documents wait as its pictures do, and their bytes say what they are. Text
+  - A turn's documents wait in memory too, a minute after each part and ten in all: 8 MiB
+    take minutes on a slow network. Their bytes say what they are. Text
     goes in the message itself, fenced as data, the same for every CLI. Claude Code
     (tried with 2.1.358) and OpenCode (2.6.7) take a PDF in their input. Codex (0.177)
     has no input for one, so a turn with a PDF is refused there: turning it into text

@@ -154,7 +154,7 @@ export class CodexEngine implements Engine {
         this.options.logger?.warn("Codex ended a turn with an error", {
           type,
           status,
-          ...loggedOf(wrote, env[KEY_VAR], launch.kind === "turn" && launch.quiet),
+          ...loggedOf(wrote, env[KEY_VAR], launch.kind === "turn" && launch.quiet?.()),
         }),
       ...(resume ? { resume } : {}),
     });

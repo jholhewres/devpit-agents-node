@@ -504,7 +504,7 @@ describe("a CLI that speaks ACP", () => {
     expect(lines.join()).toContain("401 Unauthorized");
     expect(lines.join()).not.toContain("sk-acp");
     lines.length = 0;
-    await run("key", { quiet: true }, { logger });
+    await run("key", { quiet: () => true }, { logger });
     expect(lines.join()).toContain("the CLI told of an error");
     expect(lines.join()).not.toContain("Unauthorized");
   });
@@ -598,6 +598,20 @@ describe("the node with an engine that is not Claude Code", () => {
     const anew = await turn("t3", "codex", "gone");
     expect(anew).toMatchObject({ status: "ok", restarted: { reason: "not_found" } });
     expect(engine.told).toEqual(["hello t1", "hello t2", "hello t3", "hello t3"]);
+  });
+
+  test("work another agent hands on is kept out of the log, as it may quote a document", async () => {
+    await turn("t1", "codex");
+    cloud.send({
+      v: 1,
+      type: "turn.start",
+      turnId: "t2",
+      agent: { id: "a2", type: "normal", name: "B", prompt: "p", cli: "codex" },
+      input: { source: "operator", text: "hello", from: { kind: "agent", id: "a1" } },
+      mcp: { servers: [], loadCliServers: false },
+    });
+    await cloud.waitFor("turn.done", (m) => m.turnId === "t2");
+    expect(engine.launched.map((l) => l.kind === "turn" && l.quiet?.())).toEqual([false, true]);
   });
 
   test("one that starts with more than it was given is stopped by the node", async () => {

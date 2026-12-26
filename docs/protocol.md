@@ -759,8 +759,9 @@ Since 1.2:
   (decoded): PDF, or UTF-8 text (`text/plain`, `text/markdown`, `text/csv`,
   `application/json`) of up to 256 KiB each. Each comes first in up to 16 `turn.file`
   parts, of up to 700 KiB of base64, and `turn.start` names it in `input.files`: `fileId`,
-  `name`, `mediaType`, `bytes` and how many `parts`. The node keeps them in memory a
-  minute at most, goes by their bytes for what they are, and ends the turn with
+  `name`, `mediaType`, `bytes` and how many `parts`. The node keeps them in memory:
+  each part gives all the documents of its turn one more minute, up to ten from the turn's
+  first part. It goes by their bytes for what they are, and ends the turn with
   `file_missing` when one did not come whole or is something else: text in another
   encoding too, so the cloud sends UTF-8. What a document says, and its name, reach
   the agent as data. A PDF goes to the CLIs of `PDF_CLIS`; with another, the turn ends

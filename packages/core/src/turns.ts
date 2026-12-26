@@ -970,6 +970,9 @@ export class Turns {
             error: error.message,
           }),
         );
+      /** Not to be repeated in the log: what came from outside, or from an agent that may quote it. */
+      const unlogged = () =>
+        running.outside !== false || (message.input.from?.kind ?? "operator") !== "operator";
       /** One start of the CLI: resuming `resumeId` when given. `strays` came up, so it was told nothing. */
       const startOnce = async (resumeId: string | undefined) => {
         // A conversation that begins here read nothing yet; one resumed, what its file says.
@@ -999,7 +1002,7 @@ export class Turns {
             reads,
             ownServers: own !== undefined,
             home: dir,
-            ...(running.outside === false ? {} : { quiet: true }),
+            quiet: unlogged,
             ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
             ...(agent.model ? { model: agent.model } : {}),
             ...(resumeId ? { resume: resumeId } : {}),
@@ -1273,7 +1276,7 @@ export class Turns {
               );
             });
       } else {
-        if (tail && !running.cancelled && running.outside === false)
+        if (tail && !running.cancelled && !unlogged())
           this.log.debug("CLI stderr", { turnId, tail });
         const refused =
           result?.noLogin && !running.cancelled && !running.lost
