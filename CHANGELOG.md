@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - A session paused or stopped in the middle of a reply keeps what it had written so far, and
   goes on from there when it is opened again. Until now that text was lost.
@@ -14,13 +14,15 @@
 - The chat can open a file that an agent's session read or wrote on your computer: text,
   Markdown, CSV, JSON, logs and pictures. Only one its Claude Code opened itself with its file
   tools counts, never one that a text names or a shell command read. It must still be in that
-  agent's folders, a file that by its name
-  may hold a secret does not open, and what looks like one in a text is hidden. This needs a version of
-  devpit Agents that offers it.
+  agent's folders, a file that by its name may hold a secret does not open, and what looks like
+  one in a text is hidden. After the node starts again, a file opens once a session has read or
+  written it anew. On Linux and macOS, not yet on Windows. This needs a version of devpit Agents
+  that offers it.
 - What looks like a secret is told by its Portuguese name too, as in `Senha: x` or
-  `Chave de API: x`, wherever text leaves this computer; and so is a file, as `senhas.txt`.
-- The log no longer keeps what a provider or a CLI wrote in an error once a conversation may
-  hold a document, a mail or a page: only that it failed.
+  `Chave de API: x`, in every place where the node already hid one by its English name; and so
+  is a file, as `senhas.txt`. An agent's reply and a session's terminal are still sent as they are.
+- The log no longer keeps what a provider or a CLI wrote in an error once an agent's
+  conversation may hold a document, a mail or a page. A NanoBot's run on Codex still logs it.
 
 ## 0.6.1
 

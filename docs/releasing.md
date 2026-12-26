@@ -8,8 +8,9 @@ publishes the files, in two steps:
    protocol, with `SHA256SUMS-early` signed. The release `newest` then names the version.
    It is not the latest release yet.
 2. **The Mac.** GitHub may take hours to find a Mac, and nothing above waits for it.
-   When `mac` has made its programs, `whole` adds them with `SHA256SUMS`, signed, for
-   every file. The release is the latest one from then on.
+   When `mac` has made its programs and `mac-check` has passed the tests on a Mac with
+   Apple silicon, `whole` adds them with `SHA256SUMS`, signed, for every file. The release
+   is the latest one from then on.
 
 | Who looks | Where | What it takes |
 | --- | --- | --- |
@@ -21,8 +22,11 @@ publishes the files, in two steps:
 No signed file is ever written again. What `newest` says is a hint and not signed: the
 release it names is checked as any other, and one older than the latest is not taken.
 
-If `mac` finds no computer, run it again: `gh run rerun RUN --failed`. What is out stays
-out, and only the Mac's part runs.
+If `mac` or `mac-check` finds no computer, run it again: `gh run rerun RUN --failed`.
+What is out stays out, and only the Mac's part runs. If `whole` then does not find the
+programs in the cache, make them again: `gh run rerun --job ID`, with the id of `mac` from
+`gh run view RUN --json jobs`. A test that really fails there needs a new version: a run
+again tests the same code.
 
 ## The signing key
 
@@ -119,9 +123,10 @@ gh workflow run rollout.yml -f version=1.2.3 -f percent=0     # holds it back
 Each computer draws its own place and keeps it for that version, so a larger
 share includes the smaller one. Holding a release back stops the computers that
 have not taken it yet. One that has keeps it: publish a newer release to fix it.
-A rollout does not tell Linux from macOS, and a release runs its tests on Linux
-alone: open one only once main's CI is green on both Macs. Linux waits too. What is
-new on a Mac is announced (README, changelog, the release's notes) only then.
+A rollout does not tell Linux from macOS, and a release runs its tests on Linux and
+on a Mac with Apple silicon, not on Intel: open one only once main's CI is green on
+both Macs. Linux waits too. What is new on a Mac is announced (README, changelog, the
+release's notes) only then.
 
 ## A build of your own
 
