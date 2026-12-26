@@ -49,10 +49,15 @@ const KEY_END = /(?:\r?\n|\\r|\\n){1,4}[-+ ]?-----END /y;
  * The part of a name that says its value is a secret, up to the name's end:
  * `DB_PASSWORD`, `apiKey`, `x-auth-token`. Not of one that says what kind of
  * thing it is, where it is or how many there are: `TOKEN_FILE`, `tokens_per_day`.
+ * In Portuguese too: `senha`, `chave de API`; not in `desenha` or `resenha`.
  */
+const PORTUGUESE =
+  "(?:(?<!de|re)senha|segredo|credencia(?:l|is)|chaves?[-_ ]?(?:de[-_ ]?)?(?:api|acesso|secreta|privada))";
 const NAME =
-  "(?:password|passwd|passphrase|(?<![A-Za-z])(?:(?:ssh|db|pg|my|ftp|smtp|mail|user|admin|root|redis|rsync|svn)?pass(?!w|phrase|o|ed|age|ing|iv)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key)" +
-  "(?!i[sz]|s?[-_]?(?:per|type|count|limit|url|uri|file|path|name|expir|ttl|max|min|id|field|len|policy)(?![a-z]{3}))[A-Za-z0-9_]{0,32}";
+  "(?:password|passwd|passphrase|(?<![A-Za-z])(?:(?:ssh|db|pg|my|ftp|smtp|mail|user|admin|root|redis|rsync|svn)?pass(?!w|phrase|o|ed|age|ing|iv)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key|" +
+  PORTUGUESE +
+  ")" +
+  "(?!i[sz]|s?[-_]?(?:per|type|count|limit|url|uri|file|path|name|expir|ttl|max|min|id|field|len|policy|tipo|limite|arquivo|caminho|nome|tamanho|validade)(?![a-z]{3}))[A-Za-z0-9_]{0,32}";
 /** A quote, also as it is written inside another one. */
 const QUOTE = "\\\\{0,3}[\"']";
 /** Between words of one line; a line that ends in `\` goes on in the next. */
@@ -70,6 +75,11 @@ const BEFORE_VALUE = [
   // A name and its value, in a shell, a JSON, an env or a settings file.
   new RegExp(
     `${NAME}(?:${QUOTE})?(?:[ \\t]{0,20}:[ \\t]{0,20}|[ \\t]{0,20}=(?!={1,2}[ \\t])(?:\\\\\\r?\\n)?[ \\t]{0,20})`,
+    "gi",
+  ),
+  // `senha do banco: x`, `chave de API para o site: x`.
+  new RegExp(
+    `${PORTUGUESE}s?(?:[ \\t]{1,3}(?:d[aeo]s?|n[ao]s?|para|pra)(?:[ \\t]{1,3}[\\wÀ-ÿ-]{1,30}){1,2}){1,2}[ \\t]{0,20}[:=][ \\t]{0,20}`,
     "gi",
   ),
   // A flag and its value.
@@ -167,7 +177,7 @@ function* linesOfKeys(text: string): Generator<Span> {
 
 /** What stands where a secret would and is none: a plain word of settings or of a program, or a path. */
 const PLAIN =
-  /^(?:true|false|null|undefined|none|yes|no|on|off|required|string|number|boolean|unknown|any|void|never|object|new|await|async|typeof|function|(?:this|self|process\.env|import\.meta\.env)\.\w+|[a-z]+(?:\[\])+|\d{1,4}|\[hidden\]|(?:\.{1,2}|~)\/.*|\/[a-z_.-]*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
+  /^(?:true|false|null|undefined|none|yes|no|on|off|required|sim|n[ãa]o|nenhum[ao]?|vazi[ao]|opcional|obrigat[óo]ri[ao]|m[íi]nimo|m[áa]ximo|string|number|boolean|unknown|any|void|never|object|new|await|async|typeof|function|(?:this|self|process\.env|import\.meta\.env)\.\w+|[a-z]+(?:\[\])+|\d{1,4}|\[hidden\]|(?:\.{1,2}|~)\/.*|\/[a-z_.-]*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
 const plain = (word: string) => PLAIN.test(word) && !wordsOf(word).some(odd);
 
 /** The words of a text, whatever a shell or a program would read between them. */

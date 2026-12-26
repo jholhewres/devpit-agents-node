@@ -59,7 +59,9 @@ const PRIVATE = new RegExp(
     "(?:.+[._-])?cookies?\\.(?:json|txt)",
     ".*(?:recovery|backup)[_-]?codes?.*",
     ".*seed[_-]?phrases?.*",
-    "(?:.+[._-])?keys?\\.(?:json|txt|csv)",
+    ".*c[oó]digos?[ _-]?(?:de[ _-]?)?(?:recupera[cç][aã]o|backup).*",
+    ".*frase[ _-]?(?:semente|secreta).*",
+    "(?:.+[._-])?(?:keys?|chaves?)\\.(?:json|txt|csv)",
   ].join("|")})$`,
   "i",
 );
@@ -183,7 +185,8 @@ export class ChatFiles {
     this.asked.push(now);
     const path = resolve(query.path);
     if (!this.options.touched.allows(query.agentId, path)) return { refused: "not_allowed" };
-    if (secretName(path) || PRIVATE.test(basename(path))) return { refused: "sensitive" };
+    if (secretName(path) || PRIVATE.test(basename(path).normalize("NFC")))
+      return { refused: "sensitive" };
     // Neither reached through a link nor out of where this computer allows.
     const real = tryCanonical(path);
     if (real === undefined) return { refused: "not_found" };

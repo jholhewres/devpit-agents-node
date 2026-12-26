@@ -15,6 +15,8 @@
   agent's folders, a file that by its name
   may hold a secret does not open, and what looks like one in a text is hidden. This needs a version of
   devpit Agents that offers it.
+- What looks like a secret is told by its Portuguese name too, as in `Senha: x` or
+  `Chave de API: x`, wherever text leaves this computer; and so is a file, as `senhas.txt`.
 - The log no longer keeps what a provider or a CLI wrote in an error once a conversation may
   hold a document, a mail or a page: only that it failed.
 

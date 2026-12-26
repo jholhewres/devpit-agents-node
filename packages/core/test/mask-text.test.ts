@@ -90,3 +90,53 @@ test("abuse case: a text made to be slow is read in little time", () => {
     }
   }
 }, 60_000);
+
+test("a secret under a Portuguese name is hidden, however it is written down", () => {
+  for (const text of [
+    `Senha: ${word}`,
+    `senha = ${word}`,
+    `**Senha:** ${word}`,
+    `Senha: \`${word}\``,
+    `Senha do banco: ${word}`,
+    `**Senha do banco:** ${word}`,
+    `Senha para o painel de produção: ${word}`,
+    `SENHA_DO_BANCO=${word}`,
+    `{"senha":"${word}"}`,
+    `Senha do Wi-Fi: ${word}`,
+    `**Senha do usuário:** ${word}`,
+    `Segredo: ${word}`,
+    `Chave de API: ${word}`,
+    `**Chave de API**: ${word}`,
+    `chave_api=${word}`,
+    `Chave secreta: ${word}`,
+    `CHAVE SECRETA: ${word}`,
+    `Credencial: ${word}`,
+    `Credenciais de acesso: ${word}`,
+    `| usuário | senha |\n|---|---|\n| ana | ${word} |`,
+    `| Senha do Wi-Fi | ${word} |`.replace(/^/, "| Campo | Valor |\n|---|---|\n"),
+  ]) {
+    const told = maskText(text);
+    expect(told).not.toContain(word);
+    expect(told).toContain("[hidden]");
+  }
+  expect(maskText(`usuário;senha\nana;${word}`, true)).toBe("usuário;senha\nana;[hidden]");
+});
+
+test("Portuguese text that only speaks of secrets stays as it is", () => {
+  for (const text of [
+    "A senha expira em 30 dias.",
+    "A senha é obrigatória e a chave de API fica no cofre.",
+    "Senha: obrigatória",
+    "Troque a senha do banco a cada 90 dias: é a regra da casa.",
+    "O segredo do sucesso é a rotina.",
+    "Ela desenha: linhas, curvas e cores.",
+    "Resenha: um bom livro sobre viagens.",
+    "Palavras-chave: vendas, clientes, metas",
+    "Chave: valor",
+    "senha_expira_em: 30",
+    "tamanho mínimo da senha: 8",
+    "| campo | tipo |\n|---|---|\n| nome | texto |",
+    "| Etapa | Descrição | Prazo |\n|---|---|---|\n| Senha | Trocar no primeiro acesso | hoje |",
+  ])
+    expect(maskText(text)).toBe(text);
+});

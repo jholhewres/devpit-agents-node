@@ -280,10 +280,21 @@ test("abuse case: a secret in a file's text is hidden, and files that often hold
     "wallet.json",
     "storageState.json",
     "prod.tfvars.json",
+    "senhas.txt",
+    "senha-do-banco.md",
+    "minhasenha.txt",
+    "segredos.json",
+    "credenciais.csv",
+    "chave de api.txt",
+    "chave_secreta.md",
+    "chaves.json",
+    "códigos de recuperação.txt",
+    "codigos-de-recuperacao.txt",
   ];
   for (const name of names) {
     await writeFile(join(work, name), "{}");
     touch(join(work, name));
+    now += 60_000;
     expect([name, (await read(join(work, name))).refused]).toEqual([name, "sensitive"]);
   }
   for (const name of [
@@ -294,9 +305,14 @@ test("abuse case: a secret in a file's text is hidden, and files that often hold
     "keys.en.json",
     "key-results.csv",
     "appsettings.schema.json",
+    "resenha.md",
+    "desenha.md",
+    "palavras-chave.md",
+    "código.md",
   ]) {
     await writeFile(join(work, name), "{}");
     touch(join(work, name));
+    now += 60_000;
     expect([name, (await read(join(work, name))).text]).toEqual([name, "{}"]);
   }
 });

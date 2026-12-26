@@ -2,7 +2,7 @@ import { HIDDEN, maskTold, namesSecret } from "./mask.ts";
 
 /** A name and its value with Markdown's marks between them: `**Password:** x`, `` token: `x` ``. */
 const MARKED =
-  /(?<![A-Za-z0-9.-])([A-Za-z][\w.-]{0,63}(?: [A-Za-z]\w{0,31})?)((?:\*\*|__|[`"' ]){0,4}[:=](?:\*\*|__|[`"'* \t]){0,6})([^\s`|"']{3,})/g;
+  /(?<![A-Za-z0-9.-])([A-Za-z][\w.-]{0,63}(?: (?:d[aeo]s? )?[A-Za-zÀ-ÿ][\wÀ-ÿ-]{0,31})?)((?:\*\*|__|[`"' ]){0,4}[:=](?:\*\*|__|[`"'* \t]){0,6})([^\s`|"']{3,})/g;
 /** A list's item that has its name in one field and its value in the next. */
 const PAIR =
   /("(?:key|name)"\s{0,40}:\s{0,40}"([^"\\]{1,128})"\s{0,40},\s{0,40}"value"\s{0,40}:\s{0,40}")((?:[^"\\]|\\.)+)"/gi;
@@ -16,7 +16,9 @@ const named = (name: string) =>
     name
       .replace(/\([^()]*\)/g, "")
       .replace(/^[\s"'`*]+|[\s"'`*]+$/g, "")
-      .replace(/[\s"'`*]+/g, "_"),
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .replace(/[\s"'`*-]+/g, "_"),
   );
 const hide = (cell: string) => cell.replace(/\S(?:[\s\S]*\S)?/, HIDDEN);
 
