@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { stillOn } from "../src/codex/config.ts";
-import { problemOf, withoutKey } from "../src/codex/problem.ts";
+import { loggedOf, problemOf, withoutKey } from "../src/codex/problem.ts";
 
 const KEY = "sk-proj-Ab12Cd34Ef56Gh78Ij90";
 
@@ -21,6 +21,11 @@ test("only the type of an error and the node's own words are told", () => {
   }
   expect(problemOf({ message: "unexpected status 401 Unauthorized" }).type).toBe("unauthorized");
   expect(problemOf(undefined).message).toBe("Codex ended the turn with an error. (other)");
+});
+
+test("the log keeps nothing a provider wrote to a conversation with a document", () => {
+  expect(loggedOf(`refused: ${KEY}`, KEY)).toEqual({ wrote: "refused: [key]" });
+  expect(loggedOf("your request was: the document", KEY, true)).toEqual({});
 });
 
 test("the key and each piece of it are taken out, however they are cut or masked", () => {

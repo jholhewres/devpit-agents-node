@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DEFAULT_PROFILE } from "@devpit/protocol";
 import { ioOf } from "../cli-output.ts";
-import { withoutKey } from "../codex/problem.ts";
+import { loggedOf, withoutKey } from "../codex/problem.ts";
 import {
   CliLoginMissing,
   CliMissing,
@@ -174,7 +174,7 @@ export class AcpEngine implements Engine {
       failed: (wrote) =>
         this.options.logger?.warn("the CLI told of an error", {
           cli: this.id,
-          wrote: withoutKey(wrote.slice(0, 8000), key).slice(0, 1000),
+          ...loggedOf(wrote, key, launch.quiet),
         }),
     });
     async function* items() {

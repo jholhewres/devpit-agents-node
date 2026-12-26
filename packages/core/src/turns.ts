@@ -999,6 +999,7 @@ export class Turns {
             reads,
             ownServers: own !== undefined,
             home: dir,
+            ...(running.outside === false ? {} : { quiet: true }),
             ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
             ...(agent.model ? { model: agent.model } : {}),
             ...(resumeId ? { resume: resumeId } : {}),
@@ -1272,7 +1273,8 @@ export class Turns {
               );
             });
       } else {
-        if (tail && !running.cancelled) this.log.debug("CLI stderr", { turnId, tail });
+        if (tail && !running.cancelled && running.outside === false)
+          this.log.debug("CLI stderr", { turnId, tail });
         const refused =
           result?.noLogin && !running.cancelled && !running.lost
             ? await engine.refused(env)

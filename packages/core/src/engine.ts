@@ -138,6 +138,8 @@ export type EngineLaunch =
       sources: SourceChoice;
       model?: string;
       resume?: string;
+      /** Its conversation may hold a document or a page: what a provider wrote may repeat it. */
+      quiet?: boolean;
       /** The agent's own folder on this computer, for a CLI that keeps its files apart by agent. */
       home?: string;
     })

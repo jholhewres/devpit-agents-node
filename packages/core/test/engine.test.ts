@@ -18,6 +18,7 @@ import {
   SecretStore,
   type StreamItem,
   Supervisor,
+  streamLogger,
   Turns,
   type Work,
 } from "@devpit/node-core";
@@ -494,6 +495,18 @@ describe("a CLI that speaks ACP", () => {
     const { result } = await run("key");
     expect(result).toMatchObject({ ok: false, errorCode: "cli_login" });
     expect(JSON.stringify(result)).not.toContain("sk-");
+  });
+
+  test("what the provider wrote is logged without the key, and not at all from a quiet launch", async () => {
+    const lines: string[] = [];
+    const logger = streamLogger((line) => lines.push(line));
+    await run("key", {}, { logger });
+    expect(lines.join()).toContain("401 Unauthorized");
+    expect(lines.join()).not.toContain("sk-acp");
+    lines.length = 0;
+    await run("key", { quiet: true }, { logger });
+    expect(lines.join()).toContain("the CLI told of an error");
+    expect(lines.join()).not.toContain("Unauthorized");
   });
 
   test("a message is never one of its commands", async () => {

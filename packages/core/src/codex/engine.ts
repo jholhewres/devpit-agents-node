@@ -20,7 +20,7 @@ import type { Logger } from "../logger.ts";
 import type { McpConfig } from "../mcp/config.ts";
 import { type Allowed, codexConfig, codexServers, KEY_VAR, plainModels } from "./config.ts";
 import { Conversation } from "./conversation.ts";
-import { withoutKey } from "./problem.ts";
+import { loggedOf, withoutKey } from "./problem.ts";
 
 type Env = Record<string, string | undefined>;
 type Models = NonNullable<ReturnType<typeof plainModels>>;
@@ -154,7 +154,7 @@ export class CodexEngine implements Engine {
         this.options.logger?.warn("Codex ended a turn with an error", {
           type,
           status,
-          wrote: withoutKey(wrote.slice(0, 8000), env[KEY_VAR]).slice(0, 1000),
+          ...loggedOf(wrote, env[KEY_VAR], launch.kind === "turn" && launch.quiet),
         }),
       ...(resume ? { resume } : {}),
     });
