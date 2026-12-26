@@ -501,7 +501,7 @@ the memory itself, as before, and nothing below is sent.
   and never by the model:
   `outside: false` only when the node knows every tool the calling CLI
   conversation called, and none read a page, a service, a server of others or a
-  NanoBot's result; absent means it may have. `project`: a session's folder is
+  NanoBot's result, and no message of it came with a document; absent means it may have. `project`: a session's folder is
   in its project's.
 - **What a turn or session starts with**, `memory {always, fresh, whole}` on
   `turn.start` and `session.start`, at most 1,200, 2,800 and 2,800 characters.
@@ -764,7 +764,11 @@ Since 1.2:
   `file_missing` when one did not come whole or is something else: text in another
   encoding too, so the cloud sends UTF-8. What a document says, and its name, reach
   the agent as data. A PDF goes to the CLIs of `PDF_CLIS`; with another, the turn ends
-  with `file_unsupported`, so the cloud says so before it is sent. On OpenCode the
+  with `file_unsupported`, so the cloud says so before it is sent; so does a turn whose
+  `source` is not `operator`. Parts not yet named by a turn are given up when the turn is
+  cancelled or withdrawn and when the connection drops: the cloud sends them again with
+  their turn. In such a turn a connector's write is always asked about, and its
+  conversation counts as one that read from outside (`tool.call.memory`). On OpenCode the
   model may take none: OpenCode then has it tell the person. A session never takes a document.
 - With `memory.places` announced by the cloud, `memory_save` takes `projectId` (with
   `scope: project`) and `companyId` (with `scope: company`); the cloud decides which the

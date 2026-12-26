@@ -263,7 +263,7 @@ describe("what waits to start", () => {
     await ask("me20", "operator");
     expect(refused).toEqual(["a78", "a76"]);
     // Its size counts too.
-    await ask("huge", "operator", { size: 9 * 1024 * 1024 });
+    await ask("huge", "operator", { size: 33 * 1024 * 1024 });
     expect(refused.at(-1)).toBe("huge");
   });
 

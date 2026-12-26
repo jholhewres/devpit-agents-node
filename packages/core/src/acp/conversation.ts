@@ -233,14 +233,13 @@ export class AcpConversation {
     const prompt = [
       // One that begins with a slash is a command of the CLI's own, whoever wrote it.
       { type: "text", text: /^\s*\//.test(said.text) ? `Message: ${said.text}` : said.text },
-      ...said.blocks.map((block, i) =>
+      ...said.blocks.map((block) =>
         block.type === "image"
           ? { type: "image", mimeType: block.source.media_type, data: block.source.data }
           : {
               type: "resource",
               resource: {
-                // Its name is in the text: here it would be an address.
-                uri: `attachment:///${i + 1}.pdf`,
+                uri: `attachment:///${block.title}`,
                 mimeType: block.source.media_type,
                 blob: block.source.data,
               },

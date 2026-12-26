@@ -39,7 +39,8 @@ export type Room = { fits: (entry: Ask) => boolean; shortages: Shortage[] };
 const MAX_ENTRIES = 100;
 /** Some of them are the operator's, whatever else waits. */
 const OPERATOR_ENTRIES = 20;
-const MAX_SIZE = 8 * 1024 * 1024;
+/** In characters: a turn with the most documents and pictures takes some 14 Mi. */
+const MAX_SIZE = 32 * 1024 * 1024;
 /** After this long one goes a class up in the order, never among the operator's. */
 const AGES_MS = 5 * 60_000;
 /**
