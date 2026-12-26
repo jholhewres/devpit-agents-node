@@ -1,21 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { constants } from "node:fs";
-import {
-  appendFile,
-  link,
-  mkdir,
-  open,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { link, mkdir, open, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentScope, FileQuery, FileState } from "@devpit/protocol";
 import { AllowList } from "../src/allowlist.ts";
 import { ChatFiles, NO_LINK, TouchedFiles } from "../src/chat-files.ts";
-import { watchChanges } from "../src/watch.ts";
 import { tempHome } from "./helpers.ts";
 
 let tmp: Awaited<ReturnType<typeof tempHome>>;
@@ -207,18 +196,6 @@ test.if(process.platform !== "win32")(
       swap.kill();
       await swap.exited;
     }
-    // After so many changes a Mac tells of the next ones late, those of other tests too.
-    const quiet = join(root, "quiet");
-    await writeFile(quiet, "");
-    let told = false;
-    const stop = watchChanges(quiet, () => {
-      told = true;
-    });
-    for (let i = 0; i < 500 && !told; i++) {
-      await appendFile(quiet, "x");
-      await Bun.sleep(20);
-    }
-    stop();
     expect(said.some((s) => s.text === "private")).toBe(false);
   },
   30_000,
