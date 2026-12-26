@@ -137,12 +137,15 @@ const BEFORE_VALUE = [
  * `senha do banco: x`, `chave de API (produção): x`. A sentence is often written so too:
  * what stands there counts only when it is no plain word.
  */
+const OF_WHAT =
+  "(?:[ \\t]{1,3}(?:d[aeo]s?|n[ao]s?|para|pra)(?:[ \\t]{1,3}[\\wÀ-ÿ\\u0300-\\u036f-]{1,40}){1,2})";
+const IN_BRACKETS = "(?:[ \\t]{0,3}\\([^()\\n]{1,40}\\))";
 const PORTUGUESE_PHRASE = new RegExp(
-  `${PORTUGUESE}s?(?:[ \\t]{1,3}(?:d[aeo]s?|n[ao]s?|para|pra)(?:[ \\t]{1,3}[\\wÀ-ÿ\\u0300-\\u036f-]{1,40}){1,2}){0,2}(?:[ \\t]{0,3}\\([^()\\n]{1,40}\\))?[ \\t]{0,20}[:=][ \\t]{0,20}`,
+  `${PORTUGUESE}s?(?:${OF_WHAT}{1,2}${IN_BRACKETS}?|${IN_BRACKETS})[ \\t]{0,20}(?::|=(?![=>]))[ \\t]{0,20}`,
   "gi",
 );
 /** The number of a Brazilian invoice, which is called an access key and is no secret. */
-const INVOICE = /^\d{44}(?!\d)/;
+export const INVOICE = /^\d{44}(?!\d)/;
 
 const ADDRESS = /\b[a-z][a-z0-9+.-]{0,20}:\/\//gi;
 
@@ -207,7 +210,7 @@ const odd = (word: string) =>
     );
 
 /** Whether a word may be a secret: `hunter2`, `dXNlcjpw`, `a!b`; not `password`, `apiKey`, `x-auth`, `8080`. */
-function suspect(word: string): boolean {
+export function suspect(word: string): boolean {
   const letters = word.replace(/[-_.?!*#]+/g, "");
   if (/^(?:\d{0,4}|[a-z]{1,40}|[A-Z]{1,40})$/.test(letters)) return false;
   if (!/^[A-Za-z]+$/.test(letters)) return true;

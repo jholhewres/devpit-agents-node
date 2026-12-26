@@ -1,4 +1,4 @@
-import { HIDDEN, maskTold, namesSecret } from "./mask.ts";
+import { HIDDEN, INVOICE, maskTold, namesSecret, suspect } from "./mask.ts";
 
 /** A name and its value with Markdown's marks between them: `**Password:** x`, `` token: `x` ``. */
 const MARKED =
@@ -67,15 +67,18 @@ function maskTables(text: string): string {
  * document: in bold, in a table, in a list of names and values. It cannot know every secret.
  */
 export function maskText(text: string, csv = false): string {
+  // An accent apart from its letter would part a name in two.
   const marked = text
-    .replace(MARKED, (all, name: string, between: string, value: string) =>
-      // Without a mark it is a line as any other, for `maskTold` to judge.
-      /[*_`"']/.test(name.slice(-2) + between) &&
-      named(name) &&
-      maskTold(`password: ${value}`).includes(HIDDEN)
-        ? name + between + HIDDEN
-        : all,
-    )
+    .normalize("NFC")
+    .replace(MARKED, (all, name: string, between: string, value: string) => {
+      if (!named(name) || INVOICE.test(value)) return all;
+      const marked = /[*_`"']/.test(name.slice(-2) + between);
+      // Of a line with no mark, `maskTold` judges a name of one word. One of several may be a sentence.
+      const hidden = marked
+        ? maskTold(`password: ${value}`).includes(HIDDEN)
+        : name.includes(" ") && suspect(value);
+      return hidden ? name + between + HIDDEN : all;
+    })
     .replace(PAIR, (all, before: string, name: string) =>
       named(name) ? `${before}${HIDDEN}"` : all,
     );
