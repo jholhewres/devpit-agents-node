@@ -758,9 +758,9 @@ Since 1.2:
   is not known yet does not open. When asked, the node checks: inside the scope the
   agent has now and the allow-list, a plain file with one name, no link on the way. It
   never reads a file that may hold a secret by its name (`sensitive`), hides in a text
-  what looks like one, and lists no folder. Otherwise `refused` says why: `not_allowed`,
-  `not_found`, `sensitive`, `too_large`, `not_supported` or `rate_limited`, when the
-  cloud asks too often.
+  what looks like one, as far as it can tell, and lists no folder. Otherwise `refused`
+  says why: `not_allowed`, `not_found`, `sensitive`, `too_large`, `not_supported` or
+  `rate_limited`, when the cloud asks too often.
 - Text (`text/markdown`, `text/plain`, `application/json`) comes as UTF-8 up to 512
   KiB, then `truncated`; a picture (`image/png`, `image/jpeg`, `image/webp`,
   `image/gif`) as base64 up to 700 KiB, past which it is `too_large`.

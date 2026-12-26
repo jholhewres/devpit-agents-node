@@ -13,7 +13,7 @@ import {
 import type { FolderCheck } from "./allowlist.ts";
 import { tryCanonical, within } from "./canonical.ts";
 import { type Logger, silentLogger } from "./logger.ts";
-import { maskTold } from "./mask.ts";
+import { maskText } from "./mask-text.ts";
 import type { DevpitNode } from "./node.ts";
 import { inScope } from "./scope.ts";
 import { secretName } from "./sessions/secret-names.ts";
@@ -44,11 +44,28 @@ const TYPES: Record<string, NonNullable<FileState["mediaType"]>> = {
  * Files of settings, sign-ins or codes that often hold a secret. A session may work with
  * them, so its guard lets them be; the chat has no need to show them.
  */
-const PRIVATE =
-  /^(?:\.?mcp\.json|\.claude\.json|(?:.+\.)?local\.(?:settings\.)?json|appsettings\..+\.json|env\.json|s?ftp\.json|.*(?:adminsdk|cookies?|recovery[_-]?codes?).*|(?:.+[._-])?keys?(?:[._-].+)?\.(?:json|txt|csv))$/i;
+const PRIVATE = new RegExp(
+  `^(?:${[
+    "\\.?mcp\\.json",
+    "\\.claude\\.json",
+    "(?:.+\\.)?local\\.(?:settings\\.)?json",
+    "appsettings\\.(?!schema\\.).+\\.json",
+    ".+\\.tfvars\\.json",
+    "env\\.json",
+    "s?ftp\\.json",
+    "wallet\\.json",
+    "storage[_-]?state\\.json",
+    ".*adminsdk.*",
+    "(?:.+[._-])?cookies?\\.(?:json|txt)",
+    ".*(?:recovery|backup)[_-]?codes?.*",
+    ".*seed[_-]?phrases?.*",
+    "(?:.+[._-])?keys?\\.(?:json|txt|csv)",
+  ].join("|")})$`,
+  "i",
+);
 
 /** Of a Mac, whose system then opens nothing that is reached through a link (`O_NOFOLLOW_ANY`). */
-const NO_LINK = process.platform === "darwin" ? 0x20000000 : (constants.O_NOFOLLOW ?? 0);
+export const NO_LINK = process.platform === "darwin" ? 0x20000000 : (constants.O_NOFOLLOW ?? 0);
 
 /** The tools of Claude Code that read or write the one file they are given. */
 export const FILE_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"] as const;
@@ -195,7 +212,7 @@ export class ChatFiles {
       }
       const head = await readUpTo(file, MAX_FILE_TEXT);
       if (head.includes(0)) return { refused: "not_supported" };
-      return { mediaType, bytes, ...textOf(head, bytes) };
+      return { mediaType, bytes, ...textOf(head, bytes, /\.csv$/i.test(path)) };
     } finally {
       await file.close();
     }
@@ -209,11 +226,12 @@ async function openedAt(file: FileHandle, path: string): Promise<string | undefi
 }
 
 /** A file's text within the limit, with what looks like a secret in it hidden. */
-function textOf(head: Buffer, bytes: number): { text: string; truncated?: true } {
+function textOf(head: Buffer, bytes: number, csv: boolean): { text: string; truncated?: true } {
   let text = new TextDecoder().decode(head);
-  // Cut after a whole word: a part of a secret does not look like one.
-  if (bytes > head.length) text = text.slice(0, text.search(/\s\S*$/) + 1 || undefined);
-  text = maskTold(text);
+  // Cut after a whole word or value: a part of a secret does not look like one.
+  if (bytes > head.length)
+    text = text.slice(0, text.search(/[\s"',;][^\s"',;]*$/) + 1 || undefined);
+  text = maskText(text, csv);
   const fits = Buffer.byteLength(text) <= MAX_FILE_TEXT;
   if (!fits) text = new TextDecoder().decode(Buffer.from(text).subarray(0, MAX_FILE_TEXT - 3));
   return { text, ...(bytes > head.length || !fits ? { truncated: true as const } : {}) };

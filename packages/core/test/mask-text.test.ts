@@ -1,0 +1,65 @@
+import { expect, test } from "bun:test";
+import { maskText } from "../src/mask-text.ts";
+
+/** Put together here, so that no scanner takes this file for one that leaks. */
+const word = "hunter" + "2x";
+
+test("a secret written down in a document is hidden: in bold, in code, in a table, in a list", () => {
+  for (const text of [
+    `Password: \`${word}\``,
+    `**Password:** ${word}`,
+    `- __API key__: ${word}`,
+    `**Token**: \`${word}\``,
+    `| user | password |\n|---|---|\n| ana | ${word} |\n| bia | ${word} ${word} |`,
+    `user | password\n--- | ---\nana | ${word}`,
+    `[{"key":"token","value":"${word}"},{ "name": "DB_PASSWORD",\n "value": "${word}" }]`,
+  ]) {
+    const told = maskText(text);
+    expect(told).not.toContain(word);
+    expect(told).toContain("[hidden]");
+  }
+  const table = maskText(`| user | password |\n|---|---|\n| ana | ${word} |\n\nEnd | of it`);
+  expect(table).toBe("| user | password |\n|---|---|\n| ana | [hidden] |\n\nEnd | of it");
+});
+
+test("a CSV's column of secrets is hidden, whatever parts it, and no other column", () => {
+  for (const sign of [",", ";", "\t"]) {
+    const row = (...cells: string[]) => cells.join(sign);
+    const text = [
+      row("user", "password", "city"),
+      row(`"Silva${sign} Ana"`, word, "Recife"),
+      row("bia", `"${word}${sign}${word}"`, "Natal"),
+    ].join("\n");
+    expect(maskText(text, true)).toBe(
+      [
+        row("user", "password", "city"),
+        row(`"Silva${sign} Ana"`, "[hidden]", "Recife"),
+        row("bia", "[hidden]", "Natal"),
+      ].join("\n"),
+    );
+  }
+});
+
+test("a document with nothing to hide stays as it is", () => {
+  const text = [
+    "# Report",
+    "**Status:** done. The screen for a new password works, and `token` is a word.",
+    "| name | total |",
+    "|---|---|",
+    "| a \\| b | 10 |",
+    '{"key":"color","value":"blue"}',
+  ].join("\n");
+  expect(maskText(text)).toBe(text);
+  expect(maskText("name,total\na,1\n", true)).toBe("name,total\na,1\n");
+});
+
+test("abuse case: a text made to be slow is read in little time", () => {
+  for (const piece of ["a", "a ", "**a", "password: ", "a: ", "-", "|-", '"key":"a"', '","']) {
+    const text = `password,b\n${piece.repeat(Math.ceil((512 * 1024) / piece.length))}x`;
+    for (const csv of [false, true]) {
+      const from = performance.now();
+      maskText(text, csv);
+      expect(performance.now() - from).toBeLessThan(5000);
+    }
+  }
+}, 60_000);

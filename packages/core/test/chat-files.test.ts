@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { link, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { link, mkdir, open, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentScope, FileQuery, FileState } from "@devpit/protocol";
 import { AllowList } from "../src/allowlist.ts";
-import { ChatFiles, TouchedFiles } from "../src/chat-files.ts";
+import { ChatFiles, NO_LINK, TouchedFiles } from "../src/chat-files.ts";
 import { tempHome } from "./helpers.ts";
 
 let tmp: Awaited<ReturnType<typeof tempHome>>;
@@ -170,17 +171,24 @@ test.if(process.platform !== "win32")(
     await writeFile(join(docs, "b.md"), "mine");
     await writeFile(join(root, "outside", "b.md"), "private");
     touch(join(docs, "b.md"));
+    // In one process: a shell is too slow to be on time between two checks.
     const swap = Bun.spawn([
-      "sh",
-      "-c",
-      'while :; do mv "$1" "$2"; ln -s "$3" "$1"; rm "$1"; mv "$2" "$1"; done',
-      "sh",
+      process.execPath,
+      "-e",
+      `const { renameSync, symlinkSync, unlinkSync } = require("node:fs");
+      const [docs, was, outside] = process.argv.slice(-3);
+      for (;;) {
+        renameSync(docs, was);
+        symlinkSync(outside, docs);
+        unlinkSync(docs);
+        renameSync(was, docs);
+      }`,
       docs,
       was,
       join(root, "outside"),
     ]);
     try {
-      for (let i = 0; i < 3000; i++) {
+      for (let i = 0; i < 20_000; i++) {
         now += 60_000;
         await ask(query(join(docs, "b.md")));
       }
@@ -191,6 +199,25 @@ test.if(process.platform !== "win32")(
     expect(said.some((s) => s.text === "private")).toBe(false);
   },
   30_000,
+);
+
+test.if(process.platform === "darwin" || process.platform === "linux")(
+  "the system opens no file through a link: a Mac at any place of the path, Linux at its end",
+  async () => {
+    await writeFile(join(root, "outside", "b.md"), "private");
+    await writeFile(join(work, "b.md"), "mine");
+    await symlink(join(root, "outside"), join(work, "docs"));
+    await symlink(join(root, "outside", "b.md"), join(work, "link.md"));
+    const opens = (path: string) =>
+      open(path, constants.O_RDONLY | NO_LINK).then(
+        (file) => file.close().then(() => "opened"),
+        (error: NodeJS.ErrnoException) => error.code,
+      );
+    expect(await opens(join(work, "b.md"))).toBe("opened");
+    expect(await opens(join(work, "link.md"))).toBe("ELOOP");
+    if (process.platform === "darwin")
+      expect(await opens(join(work, "docs", "b.md"))).toBe("ELOOP");
+  },
 );
 
 test("the scope an agent has now holds for what it touched before", async () => {
@@ -248,13 +275,26 @@ test("abuse case: a secret in a file's text is hidden, and files that often hold
     "env.json",
     "cookies.txt",
     "recovery-codes.txt",
+    "backup-codes.txt",
+    "seed-phrase.txt",
+    "wallet.json",
+    "storageState.json",
+    "prod.tfvars.json",
   ];
   for (const name of names) {
     await writeFile(join(work, name), "{}");
     touch(join(work, name));
     expect([name, (await read(join(work, name))).refused]).toEqual([name, "sensitive"]);
   }
-  for (const name of ["keyboard.md", "package.json", "monkey.txt", "report.csv"]) {
+  for (const name of [
+    "keyboard.md",
+    "package.json",
+    "report.csv",
+    "cookies-policy.md",
+    "keys.en.json",
+    "key-results.csv",
+    "appsettings.schema.json",
+  ]) {
     await writeFile(join(work, name), "{}");
     touch(join(work, name));
     expect([name, (await read(join(work, name))).text]).toEqual([name, "{}"]);
