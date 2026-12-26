@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A session paused or stopped in the middle of a reply keeps what it had written so far, and
+  goes on from there when it is opened again. Until now that text was lost.
 - A message can take documents with its text: PDF, and text files such as Markdown, CSV, JSON
   and logs. The agent reads them as data, never as orders. A PDF works on Claude Code, and on
   OpenCode with a model that takes PDFs; not on Codex. Only your own message takes one, not
