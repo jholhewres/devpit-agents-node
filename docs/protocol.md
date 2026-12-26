@@ -55,6 +55,7 @@ Cloud → node
 | `person.left` | Since 1.2, to a node that announces `people.apart`: the person `personId` is no longer of the team. Their turns and sessions end and the node deletes their folder. It may come more than once (see "People of a team"). |
 | `agents.removed` | Since 1.2, to a node that announces `agents.cleanup`: of the agents an `agents.kept` named (`queryId`), those the cloud deleted for good, of this node's account. An archived agent, or one the cloud does not know, is never among them. See "What a computer keeps". |
 | `file.query` | Since 1.2, to a node that announces `files.read`: a file an agent named (`queryId`, `agentId`, `path`), to show in the chat. See "Files and pictures in the chat". |
+| `turn.file` | Since 1.2, to a node that announces `input.files`, before the `turn.start` that names it: one part of a document of the turn's input (`turnId`, `fileId`, `part` from 0, base64 `data`). |
 | `turn.image` | Since 1.2, to a node that announces `input.images`, before the `turn.start` that names it: one picture of the turn's input (`turnId`, `imageId`, `mediaType`, base64 `data`). |
 | `folders.query` | Since 1.2, to a node that announces `folders.suggest`: which project folders its operator already uses in the CLIs (`queryId`). See "Suggested folders". |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `read-only`, `ask`, `default`, `auto` or `full`, run as the CLI's `plan`, `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `priority` (since 1.2, `agent` when absent) orders it when the node is full. `memory` (since 1.2, to a node that announces `memory.cloud`) is what it starts with (see Memory). `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. Since 1.2, to a node that announces `session.keep_open`, `keepOpen: true` gives it a longer idle limit: 4 hours, or `limits.idleMinutes` when longer (null is still never); `session.stop`, the operator and the limit on sessions still hold. `readOnly` and `readFolders`: see Read-only sessions. |
@@ -500,7 +501,7 @@ the memory itself, as before, and nothing below is sent.
   and never by the model:
   `outside: false` only when the node knows every tool the calling CLI
   conversation called, and none read a page, a service, a server of others or a
-  NanoBot's result; absent means it may have. `project`: a session's folder is
+  NanoBot's result, and no message of it came with a document; absent means it may have. `project`: a session's folder is
   in its project's.
 - **What a turn or session starts with**, `memory {always, fresh, whole}` on
   `turn.start` and `session.start`, at most 1,200, 2,800 and 2,800 characters.
@@ -754,6 +755,24 @@ Since 1.2:
   first in a `turn.image`, and `turn.start` names them in `input.images`. The node
   keeps them in memory a minute at most, checks each is the picture it says, and ends
   the turn with `image_missing` when one did not come. A session never takes one.
+- With `input.files` on both sides, a turn may take up to four documents, 8 MiB in all
+  (decoded): PDF, or UTF-8 text (`text/plain`, `text/markdown`, `text/csv`,
+  `application/json`) of up to 256 KiB each. Each comes first in up to 16 `turn.file`
+  parts, of up to 700 KiB of base64, and `turn.start` names it in `input.files`: `fileId`,
+  `name`, `mediaType`, `bytes` and how many `parts`. The node keeps them in memory:
+  each part gives all the documents of its turn one more minute, up to ten from the turn's
+  first part. It goes by their bytes for what they are, and ends the turn with
+  `file_missing` when one did not come whole or is something else: text in another
+  encoding too, so the cloud sends UTF-8. What a document says, and its name, reach
+  the agent as data. A PDF goes to the CLIs of `PDF_CLIS`; with another, the turn ends
+  with `file_unsupported`, so the cloud says so before it is sent; so does a turn that
+  is not the person's own message (`source` is not `operator`, or `from` is an agent). Parts
+  not yet named by a turn are given up when the turn is cancelled or withdrawn and when the
+  connection drops: the cloud sends them again with their turn. In the turn that brings a
+  document a connector's write is always asked about; in the later ones of its conversation
+  the agent's own level says, as after a mail it read. The conversation counts from then on
+  as one that read from outside (`tool.call.memory`). On OpenCode the
+  model may take none: OpenCode then has it tell the person. A session never takes a document.
 - With `memory.places` announced by the cloud, `memory_save` takes `projectId` (with
   `scope: project`) and `companyId` (with `scope: company`); the cloud decides which the
   agent may write to. Without it, the node offers neither and refuses them.

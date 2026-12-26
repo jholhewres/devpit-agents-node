@@ -44,6 +44,11 @@ export function problemOf(error: Record<string, unknown> | undefined): Problem {
   };
 }
 
+/** What the log keeps of a provider's words: nothing from a quiet launch, and never the key. */
+export function loggedOf(wrote: string, key: string | undefined, quiet = false) {
+  return quiet ? {} : { wrote: withoutKey(wrote.slice(0, 8000), key).slice(0, 1000) };
+}
+
 /** So short a run of characters is in any text. */
 const PIECE = 4;
 

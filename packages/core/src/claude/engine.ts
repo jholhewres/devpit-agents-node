@@ -144,8 +144,8 @@ export class ClaudeEngine implements Engine {
     }
     return {
       ...(servers ? { servers } : {}),
-      say(text, images = []) {
-        const content = [{ type: "text", text: turn ? withoutMentions(text) : text }, ...images];
+      say(text, blocks = []) {
+        const content = [{ type: "text", text: turn ? withoutMentions(text) : text }, ...blocks];
         io.write({ type: "user", message: { role: "user", content } });
       },
       hangUp: io.end,

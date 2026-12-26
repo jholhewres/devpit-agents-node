@@ -5,10 +5,12 @@ import {
   type ConnectorUse,
   cliToken,
   type ErrorInfo,
+  INPUT_FILES,
   INPUT_IMAGES,
   MEMORY_CLOUD,
   type MemoryCaller,
   type NodeToCloud,
+  PDF_CLIS,
   PROTOCOL_MAJOR,
   TURN_KEEP,
   TURN_KEPT_SEC,
@@ -68,6 +70,7 @@ import type { PermissionPolicy } from "./sessions/permissions.ts";
 import type { SourceChoice } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
+import { TurnFiles } from "./turn-files.ts";
 import { TurnImages } from "./turn-images.ts";
 import { windows } from "./windows/path.ts";
 
@@ -238,6 +241,8 @@ type Running = {
    * from its start: undefined while that is not known.
    */
   outside?: boolean;
+  /** Its message came with documents. */
+  files?: boolean;
 };
 
 /**
@@ -341,6 +346,7 @@ export class Turns {
   private readonly outside: OutsideMarks;
   /** Pictures sent for turns that have not started yet. */
   private readonly images = new TurnImages();
+  private readonly files = new TurnFiles();
   private readonly ran: RanTurns;
   /** How the last turns ended, to say again: what went out as a connection dropped may be lost. */
   private readonly kept = new KeptEnds(KEPT_ENDS_MS);
@@ -379,6 +385,8 @@ export class Turns {
       if (!this.images.keep(m))
         this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
     });
+    options.node.announce(INPUT_FILES);
+    options.node.on("turn.file", (m) => this.files.keep(m));
     options.node.on("turn.withdraw", (m) => this.withdraw(m));
     options.node.announce(TURN_WITHDRAW);
     options.node.count("turns", () => this.supervisor.count("turn"));
@@ -428,7 +436,8 @@ export class Turns {
     if (reads) return said(true, "It only reads.");
     if (identity.checkOnly) return said(false, `${tool} did not run: a status check only reads.`);
     const { ceiling } = await own.permissions.get();
-    if (use.level === "full" && use.writes === "free" && ceiling === "full")
+    // What a document says may have asked for it: the person is there, and is asked.
+    if (use.level === "full" && use.writes === "free" && ceiling === "full" && !running.files)
       return said(true, "The agent's level lets it write.");
     const permit = await own.permit({
       agentId,
@@ -584,6 +593,38 @@ export class Turns {
       });
       return;
     }
+    const files = message.input.files
+      ? this.files.take(turnId, message.input.files)
+      : { text: "", blocks: [] };
+    if ("missing" in files) {
+      this.done(turnId, "error", started, {
+        ...by,
+        error: {
+          code: "file_missing",
+          message: `The document ${files.missing} did not come whole, or is not what it says.`,
+        },
+      });
+      return;
+    }
+    const { files: sent, source, from } = message.input;
+    // Work an agent hands on is `operator` too, from that agent.
+    if (sent && (source !== "operator" || (from?.kind ?? "operator") !== "operator")) {
+      this.done(turnId, "error", started, {
+        ...by,
+        error: {
+          code: "file_unsupported",
+          message: "Only the person's own message takes a document.",
+        },
+      });
+      return;
+    }
+    if (files.blocks.length && !PDF_CLIS.includes(agent.cli)) {
+      this.done(turnId, "error", started, {
+        ...by,
+        error: { code: "file_unsupported", message: `${agent.cli} does not take a PDF.` },
+      });
+      return;
+    }
     const engine = this.engines.find(({ id }) => id === agent.cli);
     if (!engine) {
       this.done(turnId, "error", started, {
@@ -635,6 +676,7 @@ export class Turns {
       timedOut: false,
       heardAt: started,
       openTools: new Set(),
+      ...(message.input.files ? { files: true } : {}),
       ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
     };
     this.running.set(turnId, running);
@@ -660,7 +702,10 @@ export class Turns {
       id: turnId,
       agentId: agent.id,
       priority,
-      size: JSON.stringify(message).length,
+      size: [...(pictures?.blocks ?? []), ...files.blocks].reduce(
+        (sum, { source }) => sum + source.data.length,
+        JSON.stringify(message).length + files.text.length,
+      ),
       ...(this.options.node.cloudCan("queue")
         ? {
             onWait: (waiting) => {
@@ -878,6 +923,7 @@ export class Turns {
           : undefined;
         return [
           turnInput(message.input),
+          files.text,
           // Project knowledge, read like project memory: by technical turns of the project only.
           message.projectProfile && message.project && message.agent.type === "technical"
             ? profileBlock(message.projectProfile)
@@ -924,11 +970,14 @@ export class Turns {
             error: error.message,
           }),
         );
+      /** Not to be repeated in the log: what came from outside, or from an agent that may quote it. */
+      const unlogged = () =>
+        running.outside !== false || (message.input.from?.kind ?? "operator") !== "operator";
       /** One start of the CLI: resuming `resumeId` when given. `strays` came up, so it was told nothing. */
       const startOnce = async (resumeId: string | undefined) => {
         // A conversation that begins here read nothing yet; one resumed, what its file says.
         running.outside =
-          message.input.source === "nanobot"
+          message.input.source === "nanobot" || message.input.files
             ? true
             : resumeId
               ? await engine.readOutside(configDir, resumeId, person !== undefined)
@@ -953,6 +1002,7 @@ export class Turns {
             reads,
             ownServers: own !== undefined,
             home: dir,
+            quiet: unlogged,
             ...(own && !strict ? { settingsPath: own.settingsPath } : {}),
             ...(agent.model ? { model: agent.model } : {}),
             ...(resumeId ? { resume: resumeId } : {}),
@@ -992,7 +1042,7 @@ export class Turns {
           else {
             if (asked && running.connectors) running.connectors.now = asked;
             given = true;
-            proc.say(userOf(resumeId), pictures?.blocks);
+            proc.say(userOf(resumeId), [...(pictures?.blocks ?? []), ...files.blocks]);
           }
           // Left open, it can be asked again about a server that comes late.
           if (halted() || !asked || !use) await proc.hangUp();
@@ -1226,7 +1276,8 @@ export class Turns {
               );
             });
       } else {
-        if (tail && !running.cancelled) this.log.debug("CLI stderr", { turnId, tail });
+        if (tail && !running.cancelled && !unlogged())
+          this.log.debug("CLI stderr", { turnId, tail });
         const refused =
           result?.noLogin && !running.cancelled && !running.lost
             ? await engine.refused(env)
@@ -1379,6 +1430,7 @@ export class Turns {
   }
 
   cancel(turnId: string): void {
+    this.files.forget(turnId);
     const running = this.running.get(turnId);
     if (!running) return;
     running.cancelled = true;
@@ -1396,6 +1448,7 @@ export class Turns {
         turnId,
         status,
       });
+    this.files.forget(turnId);
     const running = this.running.get(turnId);
     if (!running || running.lost) tell("unknown");
     // One cancelled before ends as cancelled.
@@ -1414,6 +1467,8 @@ export class Turns {
    * connection to come back, every turn is lost.
    */
   private disconnected(): void {
+    // Their turns did not start: the cloud sends both again.
+    this.files.clear();
     const { node } = this.options;
     if (!node.cloudCan(TURN_KEEP) || node.connection.current.kind !== "offline") {
       this.lose();
@@ -1482,6 +1537,7 @@ export class Turns {
   async stopAll(): Promise<void> {
     this.away?.cancel();
     this.images.clear();
+    this.files.clear();
     const all = [...this.running];
     for (const [turnId, running] of all) {
       running.cancelled = true;
