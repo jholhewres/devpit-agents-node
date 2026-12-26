@@ -13,6 +13,7 @@ import {
 import type { FolderCheck } from "./allowlist.ts";
 import { tryCanonical, within } from "./canonical.ts";
 import { type Logger, silentLogger } from "./logger.ts";
+import { endOfNames } from "./mask.ts";
 import { maskText } from "./mask-text.ts";
 import type { DevpitNode } from "./node.ts";
 import { inScope } from "./scope.ts";
@@ -23,6 +24,8 @@ import { isWorktreeOf } from "./worktree.ts";
 const PER_AGENT = 256;
 /** Agents whose files are kept, the latest. */
 const AGENTS_KEPT = 64;
+/** The names of secrets a text may have; a long log has fewer. */
+const NAMES_READ = 5000;
 /** Questions taken a minute, of all agents. */
 const PER_MINUTE = 30;
 
@@ -234,10 +237,16 @@ function textOf(head: Buffer, bytes: number, csv: boolean): { text: string; trun
   // Cut after a whole word or value: a part of a secret does not look like one.
   if (bytes > head.length)
     text = text.slice(0, text.search(/[\s"',;][^\s"',;]*$/) + 1 || undefined);
+  // Each name costs time to judge: a text of nothing else is shown up to there.
+  const end = endOfNames(text, NAMES_READ);
+  if (end !== undefined) text = text.slice(0, end);
   text = maskText(text, csv);
   const fits = Buffer.byteLength(text) <= MAX_FILE_TEXT;
   if (!fits) text = new TextDecoder().decode(Buffer.from(text).subarray(0, MAX_FILE_TEXT - 3));
-  return { text, ...(bytes > head.length || !fits ? { truncated: true as const } : {}) };
+  return {
+    text,
+    ...(bytes > head.length || end !== undefined || !fits ? { truncated: true as const } : {}),
+  };
 }
 
 /** The first `most` bytes of an open file. */

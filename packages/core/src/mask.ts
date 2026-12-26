@@ -441,6 +441,13 @@ const ENDS_IN_NAME = new RegExp(`${NAME}$`, "i");
 /** Whether a field or a variable of this name holds a secret. */
 export const namesSecret = (name: string): boolean => ENDS_IN_NAME.test(name);
 
+/** Where the first `most` names of secrets in a text end; undefined when it has no more than that. */
+export function endOfNames(text: string, most: number): number | undefined {
+  let count = 0;
+  for (const { index } of text.matchAll(new RegExp(NAME, "gi"))) if (++count > most) return index;
+  return undefined;
+}
+
 /** The secrets an environment holds, by the names of its variables. */
 export const secretsIn = (env: Record<string, string | undefined>): string[] =>
   Object.entries(env).flatMap(([name, held]) =>

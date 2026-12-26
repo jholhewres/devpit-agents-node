@@ -328,3 +328,15 @@ test("a file always gets an answer: too large once written out, or no text at al
   expect(await read(odd)).toMatchObject({ refused: "too_large" });
   expect((await read(binary)).refused).toBe("not_supported");
 });
+
+test("abuse case: a text that is all names of secrets holds the node for little time", async () => {
+  for (const [i, piece] of ["senha=>", "password=>", "token='${x", "**senha**: a1 "].entries()) {
+    const path = join(work, `slow${i}.log`);
+    await writeFile(path, piece.repeat(Math.ceil((512 * 1024) / piece.length)));
+    touch(path);
+    const from = performance.now();
+    const answer = await read(path);
+    expect(performance.now() - from).toBeLessThan(2500);
+    expect(answer.truncated).toBe(true);
+  }
+}, 30_000);
