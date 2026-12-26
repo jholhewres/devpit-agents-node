@@ -2940,9 +2940,9 @@ export class Sessions {
         await this.learnSecrets();
         // The open dialog was read from an older one, and may be this one's.
         if (s.ask?.batched && !(request && bothReads(s.ask.request, request))) {
-          const { id, options, parsed, seen } = s.ask;
+          const { id, options, parsed, seen, drawnAt = Date.now() } = s.ask;
           const reading = unboundReading(parsed, this.maskOf(s));
-          s.ask = { id, options, parsed, seen, reading, toldAt: Date.now() };
+          s.ask = { id, options, parsed, seen, reading, drawnAt, toldAt: Date.now() };
           this.state(s, s.state, "prompt_read", parsed.question);
         }
         if (!request) return;
@@ -3226,6 +3226,7 @@ export class Sessions {
         ? { action: back.reading.action, approvable: false }
         : unboundReading(parsed, this.maskOf(s)),
       seen: s.requests.last,
+      drawnAt: now,
       toldAt: now,
     };
     if (!back) this.bind(s, s.ask);
@@ -3612,15 +3613,20 @@ export class Sessions {
   ): Promise<boolean> {
     await s.typing.catch(() => {});
     const from = Date.now();
-    let drawn = ask.parsed.fingerprint;
+    let drawn = { parsed: ask.parsed, at: ask.drawnAt };
     let since = s.requests.whole(ask.parsed, ask) ? 0 : from;
     let tried: number | undefined;
     let reads = !ask.unclosed;
     while (Date.now() - from < ANSWER_MS) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
       if (!shown || !s.requests.same(shown, ask) || shown.selected === undefined) return false;
-      if (shown.fingerprint !== drawn) since = Date.now();
-      drawn = shown.fingerprint;
+      // A clock on it is no change: one that runs each second would never be answered.
+      if (
+        shown.fingerprint !== drawn.parsed.fingerprint &&
+        !s.requests.ticked(shown, drawn.parsed, drawn.at)
+      )
+        since = Date.now();
+      drawn = { parsed: shown, at: Date.now() };
       // Read after the screen, so the key that brought this drawing counts. tmux tells the second.
       const key = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name)) + 1000;
       const early = Math.max(since, key) + REPORT_MS - Date.now();

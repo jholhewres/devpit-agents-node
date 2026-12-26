@@ -679,6 +679,134 @@ describe("which request a dialog is", () => {
     expect(came.same(cut(two), open(cut(one)))).toBe(false);
   });
 
+  describe("a dialog that counts down to its own refusal", () => {
+    const says = (time: string) =>
+      ` Claude Code will automatically block this request in ${time}, to avoid holding up an unattended session`;
+    const plain = (...body: string[]) =>
+      dialog([RULE, " Fetch", ...body, " Do you want to proceed?", ...OPTIONS]);
+    const same = (a: ParsedAsk, b: ParsedAsk, seconds: number, ...reports: ToolRequest[]) => {
+      const requests = new PermissionRequests();
+      for (const report of reports) requests.add(report, 10);
+      const drawnAt = Date.now() - seconds * 1000;
+      return requests.same(b, {
+        parsed: a,
+        reading: unboundReading(a),
+        seen: requests.last,
+        drawnAt,
+      });
+    };
+
+    test("is the same one while its time goes down as the clock goes on", () => {
+      for (const [from, to, seconds] of [
+        ["1m 2s", "58s", 4],
+        ["25 seconds", "1 second", 24],
+        ["5 minutes", "4 minutes", 30],
+        ["2:05", "1:55", 10],
+      ] as const) {
+        expect(same(plain(says(from)), plain(says(to)), seconds)).toBe(true);
+        expect(same(plain(says(from)), plain(says(to)), seconds, bash("ls"))).toBe(true);
+      }
+      // Drawn shorter, it is broken elsewhere.
+      const [a, b] = [says("1m 2s"), says("58s")];
+      const lines = (text: string) => plain(...text.split("\n"));
+      expect(
+        same(lines(a.replace("in 1m 2s", "in 1m\n 2s")), lines(b.replace("up an", "up\n an")), 4),
+      ).toBe(true);
+      // Under its call too, and with its top out of view.
+      const under = (time: string) =>
+        dialog([...bashDialog("ls").slice(0, 6), says(time), ...bashDialog("ls").slice(6)]);
+      expect(same(under("40 seconds"), under("30 seconds"), 10)).toBe(true);
+    });
+
+    test("abuse case: it is another one when its time jumps, goes up, or anything else changes", () => {
+      expect(same(plain(says("55s")), plain(says("5s")), 1)).toBe(false);
+      expect(same(plain(says("30s")), plain(says("60s")), 30)).toBe(false);
+      expect(same(plain(says("60s")), plain(says("60s")), 20)).toBe(false);
+      expect(same(plain(says("1 minute")), plain(says("2 minutes")), 0)).toBe(false);
+      expect(same(plain(says("0 or so")), plain(says("5s")), 1)).toBe(false);
+      expect(same(plain(" rm a", says("6s")), plain(" rm b", says("5s")), 1)).toBe(false);
+      // Two lines of a call are not one.
+      expect(same(plain(" ls", " a", says("6s")), plain(" ls a", says("5s")), 1)).toBe(false);
+      // Nor are the same lines in another order.
+      expect(same(plain("│ rm a", " b", says("6s")), plain(" b", "│ rm a", says("5s")), 1)).toBe(
+        false,
+      );
+      // Any other time is the call's, or may be.
+      expect(same(plain(" wait 6s"), plain(" wait 5s"), 1)).toBe(false);
+      expect(same(plain(" http://10.0.0.1:90/"), plain(" http://10.0.0.1:80/"), 10)).toBe(false);
+      expect(same(plain(" https://h/5s/x"), plain(" https://h/0/x"), 1)).toBe(false);
+      // Nor is a folder's name a time, in an edit whose question names the file alone.
+      const edit = (dir: string) => {
+        const lines = fileDialog(`data/${dir}/a.json`);
+        return dialog(
+          lines.map((l) => (l.includes("Do you want") ? " Do you want to create a.json?" : l)),
+        );
+      };
+      expect(same(edit("5m"), edit("15m"), 1)).toBe(false);
+      expect(same(edit("5min"), edit("15min"), 1)).toBe(false);
+      // A call reported since is another's, whatever the time says.
+      const since = new PermissionRequests();
+      const parsed = plain(says("6s"));
+      const open = { parsed, reading: unboundReading(parsed), seen: 0, drawnAt: Date.now() - 1000 };
+      since.add(undefined, 10);
+      expect(since.same(plain(says("5s")), open)).toBe(false);
+    });
+  });
+
+  test("a call that holds the CLI's words about its countdown is the same prompt while it shows", () => {
+    const says =
+      "echo automatically block this request in 90s, to avoid holding up an unattended session";
+    const request = bash(says);
+    const requests = new PermissionRequests();
+    requests.add(request, 10);
+    const parsed = dialog(bashDialog(says));
+    const drawnAt = Date.now() - 20_000;
+    const open = { parsed, reading: unboundReading(parsed), seen: requests.last, drawnAt };
+    expect(requests.same(parsed, { ...open, request })).toBe(true);
+    expect(requests.same(parsed, open)).toBe(true);
+    // Another time in it is another command, broken over lines or not.
+    const at = (text: string) => dialog(bashDialog(...text.split("\n")));
+    expect(requests.same(at(says.replace("90s", "70s")), open)).toBe(false);
+    expect(requests.same(at(says.replace("block", "\nblock").replace("90s", "70s")), open)).toBe(
+      false,
+    );
+  });
+
+  test("a report made since takes a prompt's id only if it could be about the same words", () => {
+    const parsed = dialog(bashDialog("ls"));
+    const after = (report: ToolRequest | undefined) => {
+      const requests = new PermissionRequests();
+      requests.add(bash("ls"), 10);
+      const open = { ...requests.take(parsed, folder), parsed, seen: requests.last };
+      requests.add(report, 20);
+      return requests.same(parsed, open as Parameters<typeof requests.same>[1]);
+    };
+    expect(after(bash("ls -la"))).toBe(true);
+    expect(after(bash("ls", join(folder, "src")))).toBe(false);
+    expect(after(undefined)).toBe(false);
+  });
+
+  test("an Enter that a counting prompt did not take is not told as taken", () => {
+    const at = (time: string) =>
+      dialog([
+        ...bashDialog("ls").slice(0, 6),
+        ` Claude Code will automatically block this request in ${time}, to avoid holding up an unattended session`,
+        ...bashDialog("ls").slice(6),
+      ]);
+    const requests = new PermissionRequests();
+    requests.add(bash("ls"), 10);
+    const parsed = at("90s");
+    const open = {
+      ...requests.take(parsed, folder),
+      parsed,
+      seen: 1,
+      drawnAt: Date.now() - 10_000,
+    };
+    const pressed = open as Parameters<typeof requests.still>[1];
+    expect(requests.still(at("80s"), pressed, requests.last)).toBe(true);
+    expect(requests.still(at("90s"), pressed, requests.last)).toBe(false);
+  });
+
   test("the log tells how a drawing changed, and none of its text", () => {
     const [a, b] = ["key abc123", "key xyz789"].map((c) => dialog(bashDialog(c))) as [
       ParsedAsk,

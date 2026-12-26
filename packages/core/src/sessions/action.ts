@@ -297,6 +297,8 @@ function between(body: string[]): string[] | undefined {
   return body.slice(from + 1, to);
 }
 
+/** What a dialog about an edit starts with. */
+const EDIT_HEADER = /^(?:Create|Edit|Overwrite|Write) file\b/i;
 /** What Claude Code 2.1.346 draws before each line of a command that takes more than one, or is long. */
 const MARK = /^│(?: |$)/;
 /** A command of one line has no mark up to here. */
@@ -402,9 +404,7 @@ export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly
       const shown = over.slice(-count).join("");
       return shown !== "" && (isAbsolute(shown) ? shown : join(request.cwd, shown)) === path;
     });
-    return /^(?:Create|Edit|Overwrite|Write) file\b/i.test(header) && path !== "" && shows
-      ? "exact"
-      : undefined;
+    return EDIT_HEADER.test(header) && path !== "" && shows ? "exact" : undefined;
   }
   if (shape(request.tool) === "read") {
     if (ask.cut) return undefined;
@@ -519,13 +519,70 @@ const WORKING = /^[·✢✳✶✻✽*] \S.{0,80}… \((?:\d+[hms] ?)+(?: ?· .{0
 function timeless({ body, cut, question, options }: ParsedAsk, alone: boolean): string {
   const first = body.findIndex((l) => SEPARATOR.test(l));
   const last = body.findLastIndex((l) => SEPARATOR.test(l));
+  // Over an edit is its path, which may hold what looks like a time.
+  const edit = EDIT_HEADER.test(body.find(Boolean) ?? "");
   const lines = body.map((line, i) => {
+    if (edit && i < first) return line;
     const apart = first >= 0 && (i > last || (!cut && i < first));
     if (MARK.test(line)) return line;
     if (apart) return line.replace(CLOCK, "0s");
     return alone && (first < 0 || i < first) && WORKING.test(line) ? "" : line;
   });
   return [cut, ...lines, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n");
+}
+
+/** A dialog's words, those that may be its call's apart from the CLI's: with no separators, only marks tell. */
+function wordsOf({ body, cut, question, options }: ParsedAsk): { call: string; cli: string } {
+  const first = body.findIndex((l) => SEPARATOR.test(l));
+  const last = body.findLastIndex((l) => SEPARATOR.test(l));
+  const calls = (line: string, i: number) => MARK.test(line) || (i <= last && (cut || i >= first));
+  // Where each of the call's lines stood stays told.
+  const cli = body.map((l, i) => (calls(l, i) ? "\0" : l));
+  return {
+    call: body.filter(calls).join("\n"),
+    cli: [...cli, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n"),
+  };
+}
+
+/** What the CLI says on a prompt that nobody answers, broken over lines at any of its spaces. */
+const COUNTDOWN =
+  /automatically\s+block\s+this\s+request\s+in\s+(\d[\w\s:]{0,40}),\s+to\s+avoid\s+holding\s+up\s+an\s+unattended\s+session/;
+/** How far the time it counts may be from the node's own clock: it is read, and drawn, a little late. */
+const DRIFT_S = 3;
+
+/** A time in seconds, and its smallest unit: `2 minutes` stays so for a minute. */
+function secondsOf(time: string): { all: number; unit: number } | undefined {
+  const parts = /^\d+(?::[0-5]\d){1,2}$/.test(time)
+    ? time.split(":").map((n, i, { length }) => [Number(n), 60 ** (length - 1 - i)] as const)
+    : /^(?:\d+\s*(?:h|m|s|hours?|minutes?|seconds?)(?:\s+|$))+$/.test(time)
+      ? [...time.matchAll(/(\d+)\s*([hms])/g)].map(
+          ([, n, of]) => [Number(n), of === "h" ? 3600 : of === "m" ? 60 : 1] as const,
+        )
+      : [];
+  if (!parts.length) return undefined;
+  return {
+    all: parts.reduce((sum, [n, unit]) => sum + n * unit, 0),
+    unit: Math.min(...parts.map(([, unit]) => unit)),
+  };
+}
+
+/**
+ * Whether two drawings are alike but for the CLI's countdown, which went down as much as the
+ * clock went on: one that starts again is another prompt's. Nothing else may differ, so a call
+ * that writes the CLI's words can only pass for one that says the same.
+ */
+function countedDown(now: ParsedAsk, was: ParsedAsk, elapsedMs: number): boolean {
+  if (now.cut !== was.cut) return false;
+  const [shown, drawn] = [wordsOf(now), wordsOf(was)];
+  const left = secondsOf(COUNTDOWN.exec(shown.cli)?.[1] ?? "");
+  const before = secondsOf(COUNTDOWN.exec(drawn.cli)?.[1] ?? "");
+  if (!left || !before || shown.call !== drawn.call) return false;
+  const slack = DRIFT_S + (left.unit > 1 || before.unit > 1 ? Math.max(left.unit, before.unit) : 0);
+  return (
+    shown.cli.replace(COUNTDOWN, "\x01") === drawn.cli.replace(COUNTDOWN, "\x01") &&
+    left.all <= before.all &&
+    Math.abs(before.all - left.all - elapsedMs / 1000) <= slack
+  );
 }
 
 /** What changed between two drawings, by its shape alone: `aaa 00a`. For the log, which holds no text. */
@@ -558,6 +615,8 @@ export type OpenAsk = {
   /** That request is one of several reported at once, so not the newest. */
   batched?: boolean;
   seen: number;
+  /** When it was drawn as `parsed`; without it, no countdown is told from another dialog's. */
+  drawnAt?: number;
 };
 /** What a dialog is read from. */
 type Taken = Required<Pick<OpenAsk, "request" | "reading" | "partly" | "batched">>;
@@ -645,10 +704,18 @@ export class PermissionRequests {
     if (newer.length && (now.cut || own === "partly")) return false;
     // So can one made at once with it, that still waits.
     if (open.request && own !== "exact" && this.pending().length) return false;
-    if (now.fingerprint === open.parsed.fingerprint) return true;
+    // A call reported since that shows the same words is another: maybe in another folder.
+    if (open.request && newer.some(({ request }) => !request || renders(now, request) === "exact"))
+      return false;
+    if (now.fingerprint === open.parsed.fingerprint)
+      // One that counts down shows the same time again only as another prompt's.
+      return (
+        open.drawnAt === undefined ||
+        !COUNTDOWN.test(wordsOf(now).cli) ||
+        countedDown(now, open.parsed, Date.now() - open.drawnAt)
+      );
     // A clock beside the call runs on, and it is the same dialog.
-    const alone = !this.lost && !this.pending().length;
-    if (!newer.length && timeless(now, alone) === timeless(open.parsed, alone)) return true;
+    if (!newer.length && this.ticked(now, open.parsed, open.drawnAt)) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
     if (open.request?.tool === BASH) return own !== undefined;
     // An edit is told by what it changes, which only its drawing says, and not at every width alike.
@@ -660,6 +727,13 @@ export class PermissionRequests {
     return !this.reports.some((report) => couldBe(now, report)) && alike(now, open.parsed);
   }
 
+  /** Whether only a clock moved since a dialog was drawn as `was`, at `drawnAt`. */
+  ticked(now: ParsedAsk, was: ParsedAsk, drawnAt?: number): boolean {
+    const alone = !this.lost && !this.pending().length;
+    if (timeless(now, alone) === timeless(was, alone)) return true;
+    return drawnAt !== undefined && countedDown(now, was, Date.now() - drawnAt);
+  }
+
   /**
    * Whether `now` can only be the dialog `open`, still there after its key: nothing
    * was reported since `last`, and no other request could be it.
@@ -669,7 +743,8 @@ export class PermissionRequests {
       !this.lost &&
       this.last === last &&
       this.whole(now, open) &&
-      flat(now) === flat(open.parsed) &&
+      (flat(now) === flat(open.parsed) ||
+        (open.drawnAt !== undefined && countedDown(now, open.parsed, Date.now() - open.drawnAt))) &&
       this.same(now, open) &&
       this.reports.filter((report) => couldBe(now, report)).length === 1
     );

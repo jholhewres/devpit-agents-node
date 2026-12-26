@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
+  click while it counts.
+- When a permission prompt told with its command is answered at the terminal, a click on it is no
+  longer taken for the next one, which shows the same command for another folder.
+- Two edits of files with one name, in folders called like `5m` and `15m`, are two prompts.
+
 ## 0.6.0
 
 - A NanoBot's mission can use a tool of your own Claude Code's MCP servers whose name does not
