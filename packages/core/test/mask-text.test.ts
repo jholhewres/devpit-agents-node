@@ -12,6 +12,8 @@ test("a secret written down in a document is hidden: in bold, in code, in a tabl
     `**Token**: \`${word}\``,
     `| user | password |\n|---|---|\n| ana | ${word} |\n| bia | ${word} ${word} |`,
     `user | password\n--- | ---\nana | ${word}`,
+    `| Field | Value |\n|---|---|\n| Password | ${word} |`,
+    `| user | password (prod) |\n|---|---|\n| ana | ${word} |`,
     `[{"key":"token","value":"${word}"},{ "name": "DB_PASSWORD",\n "value": "${word}" }]`,
   ]) {
     const told = maskText(text);
@@ -40,6 +42,11 @@ test("a CSV's column of secrets is hidden, whatever parts it, and no other colum
   }
 });
 
+test("a CSV's cell of several lines moves no column, and no character is lost", () => {
+  const text = `note,password\n"one\ntwo, three",${word}\n"x"y,"${word}"z\n`;
+  expect(maskText(text, true)).toBe('note,password\n"one\ntwo, three",[hidden]\n"x"y,[hidden]\n');
+});
+
 test("a document with nothing to hide stays as it is", () => {
   const text = [
     "# Report",
@@ -54,7 +61,19 @@ test("a document with nothing to hide stays as it is", () => {
 });
 
 test("abuse case: a text made to be slow is read in little time", () => {
-  for (const piece of ["a", "a ", "**a", "password: ", "a: ", "-", "|-", '"key":"a"', '","']) {
+  for (const piece of [
+    "token,",
+    "token|",
+    "a",
+    "a ",
+    "**a",
+    "password: ",
+    "a: ",
+    "-",
+    "|-",
+    '"key":"a"',
+    '","',
+  ]) {
     const text = `password,b\n${piece.repeat(Math.ceil((512 * 1024) / piece.length))}x`;
     for (const csv of [false, true]) {
       const from = performance.now();

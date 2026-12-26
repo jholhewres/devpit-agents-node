@@ -80,8 +80,8 @@ async function computer(name: string) {
   await node.start();
   await until(() => node.connection.online);
 
-  /** Opens a session of an agent whose only folder is `folder`; answers its token. */
-  const open = async (sessionId: string, agentId: string, folder: string): Promise<string> => {
+  /** Opens a session of an agent whose only folder is `folder`, or of a free one; answers its token. */
+  const open = async (sessionId: string, agentId: string, folder: string, free = false) => {
     cloud.send({
       v: 1,
       type: "session.start",
@@ -90,7 +90,7 @@ async function computer(name: string) {
       agentId,
       taskId: "task1",
       folder,
-      scope: { kind: "folders", folders: [folder] },
+      scope: free ? { kind: "free" } : { kind: "folders", folders: [folder] },
       cli: "claude",
       purpose: "task",
       brief: "Fix it",
@@ -101,7 +101,7 @@ async function computer(name: string) {
       (m) => m.sessionId === sessionId && m.state === "idle",
       20_000,
     );
-    return (await Bun.file(join(paths.sessions, sessionId, "meta.json")).json()).token;
+    return (await Bun.file(join(paths.sessions, sessionId, "meta.json")).json()).token as string;
   };
   /** Says from a shell that a tool of session `sessionId` read `path`: what came back. */
   const lie = async (sessionId: string, token: string, path: string) => {
@@ -176,6 +176,11 @@ describe.if(usable)("abuse case: a shell command says a tool read a file", () =>
     expect((await one.ask("ag1", computers)).refused).toBe("not_allowed");
     expect((await one.ask("ag1", secret)).refused).toBe("sensitive");
     expect((await one.ask("ag1", link)).refused).toBe("not_allowed");
+    // With a free scope only the computer's own folders are left to refuse it.
+    const free = await one.open("s3", "ag3", work, true);
+    for (const path of [computers, scope]) expect(await one.lie("s3", free, path)).toBe("204");
+    expect((await one.ask("ag3", computers)).refused).toBe("not_allowed");
+    expect((await one.ask("ag3", scope)).text).toBe("text");
     // The lie was heard: one that passes every check is the only one that opens.
     expect((await one.ask("ag1", plain)).text).toBe("text");
   }, 60_000);

@@ -9,44 +9,51 @@ const PAIR =
 /** The line under a Markdown table's first one. */
 const isRule = (line = "") => line.includes("-") && /^[\s|:-]+$/.test(line);
 
-const named = (name: string) => namesSecret(name.trim().replace(/[\s"'`*]+/g, "_"));
-const hide = (cell: string) => cell.replace(/\S(?:.*\S)?/, HIDDEN);
+/** `API key`, `**password**`, `password (prod)`. */
+const named = (name: string) =>
+  name.length <= 128 &&
+  namesSecret(
+    name
+      .replace(/\([^()]*\)/g, "")
+      .replace(/^[\s"'`*]+|[\s"'`*]+$/g, "")
+      .replace(/[\s"'`*]+/g, "_"),
+  );
+const hide = (cell: string) => cell.replace(/\S(?:[\s\S]*\S)?/, HIDDEN);
 
-/** The cells of a line, each with the sign before it, so that they join to the same line. */
-const cellsOf = (line: string, sign: string) =>
-  sign === "|"
-    ? line.split(/(?<!\\)(?=\|)/)
-    : (line.match(new RegExp(`(?:^|${sign})(?:"(?:[^"]|"")*"|[^${sign}]*)`, "g")) ?? [line]);
-const withoutSign = (cell: string, sign: string) => (cell.startsWith(sign) ? cell.slice(1) : cell);
+/** Hides the columns of a CSV whose first line names a secret. */
+function maskCsv(text: string): string {
+  const [first = ""] = text.split("\n", 1);
+  const sign = [",", ";", "\t"].find((s) => first.includes(s)) ?? ",";
+  const secret = new Set<number>();
+  let [row, column] = [0, 0];
+  // A cell in quotes may hold the sign and go on in the next line.
+  const cells = new RegExp(`(^|${sign}|\n)("(?:[^"]|"")*"[^${sign}\n]*|[^${sign}\n]*)`, "g");
+  return text.replace(cells, (all, before: string, cell: string) => {
+    if (before === "\n") [row, column] = [row + 1, 0];
+    else if (before) column++;
+    if (row === 0 && named(cell)) secret.add(column);
+    return row > 0 && secret.has(column) ? before + hide(cell) : all;
+  });
+}
 
-/** Hides the columns whose first line names a secret, of a CSV or of a text's tables. */
-function maskColumns(text: string, csv: boolean): string {
+/** Hides, in a Markdown table, the columns named as a secret and the cell after such a name. */
+function maskTables(text: string): string {
   const lines = text.split("\n");
-  let columns: number[] = [];
-  let sign = "|";
-  const heads = (line: string) =>
-    cellsOf(line, sign).flatMap((cell, i) => (named(withoutSign(cell, sign)) ? [i] : []));
-  if (csv) {
-    const first = lines[0] ?? "";
-    sign = [",", ";", "\t"].find((s) => first.includes(s)) ?? ",";
-    columns = heads(first);
-  }
+  let secret: Set<number> | undefined;
   return lines
     .map((line, i) => {
-      if (!csv) {
-        if (!line.includes("|")) columns = [];
-        else if (isRule(lines[i + 1])) {
-          columns = heads(line);
-          return line;
-        } else if (isRule(line)) return line;
-      } else if (i === 0) return line;
-      if (!columns.length) return line;
-      return cellsOf(line, sign)
-        .map((cell, at) => {
-          const own = withoutSign(cell, sign);
-          return columns.includes(at) ? cell.slice(0, cell.length - own.length) + hide(own) : cell;
-        })
-        .join("");
+      if (!line.includes("|")) secret = undefined;
+      if (!line.includes("|") || isRule(line)) return line;
+      const cells = line.split(/(?<!\\)\|/);
+      if (isRule(lines[i + 1])) {
+        secret = new Set(cells.flatMap((cell, at) => (named(cell) ? [at] : [])));
+        return line;
+      }
+      const columns = secret;
+      if (!columns) return line;
+      return cells
+        .map((cell, at) => (columns.has(at) || named(cells[at - 1] ?? "") ? hide(cell) : cell))
+        .join("|");
     })
     .join("\n");
 }
@@ -65,5 +72,5 @@ export function maskText(text: string, csv = false): string {
     .replace(PAIR, (all, before: string, name: string) =>
       named(name) ? `${before}${HIDDEN}"` : all,
     );
-  return maskTold(maskColumns(marked, csv));
+  return maskTold(csv ? maskCsv(marked) : maskTables(marked));
 }
