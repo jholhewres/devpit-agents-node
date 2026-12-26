@@ -246,6 +246,41 @@ announced `nanobots` to.
   node goes on; once it ended the node sends that `nanobot.done` again, for 75
   minutes and until it restarts. So a cloud whose connection dropped, or that
   heard nothing, sends it again.
+- **Attempts** (`nanobots.attempts`). `nanobot.start` may bring an `attemptId`, and the
+  `nanobot.done` of that attempt brings it back. The cloud makes it: any id, never used
+  twice in a run. It is not a count that may go back. Both fields are optional.
+  - The same attempt sent again is the same work, whatever else in the order changed, a new
+    grant too: the node goes on with it, or sends its end again, an error or `cancelled`
+    too. `limit` and `disk_full` are still no end.
+  - Another attempt runs anew, also after one that ended well. If one of that `runId` still
+    waits or runs, the node stops it, which answers `cancelled` with its own `attemptId`, and
+    starts the new one once nothing of the old one runs. The order is checked, and a
+    mission's approval used, before the old one is stopped.
+  - Ends are kept in memory. A node that started again since runs the same attempt again,
+    except where its approval is already used up (below), and except a mission that names a
+    tool that `missionToolClass` does not call a `read`, of the agent's own servers
+    (`mcp.servers`) or approved by the operator: it may have written, so the node keeps on
+    disk that it began and answers `already_ran`, with no `calls`. When it cannot keep or
+    read that record, it does not run the mission: `not_recorded`. It keeps the last 500
+    of those attempts.
+  - With no `attemptId` everything is as before it, but that a mission's end brings the
+    `calls` it made. Once a cloud names the attempts of a run, it names them in every order
+    of it.
+  - A node that does not announce it drops the field and sends none back; its `orderDigest`
+    is then another, and an approval that covers the field is refused. So the cloud sends it
+    only to a node that announces it.
+- **Whether a mission may be tried again by itself.** Each call is counted when it begins, as
+  `failed` until it is answered well, so `calls` also has those a stop cut short. With an
+  `attemptId`, a mission that began always brings `calls`, `[]` when it made none.
+  A tool that **may write** is one the operator approved, or one of the agent's own servers
+  that `missionToolClass` does not call a `read`: the operator gave the agent that server, so
+  the mission needs no approval for it.
+  - `calls` without one that may write: none was called.
+  - `calls` with one, `ok` or `failed`: it may have done its work. Do not repeat it alone.
+  - No `calls`: this process of the node did not begin it. If the order was sent only once,
+    nothing was called. If it was sent more than once, suppose that it was.
+  - No `nanobot.done` at all, or one with no `attemptId` and no `calls`: not known, so suppose
+    that one that may write was called, when the mission names any.
 - A lost connection stops no run. `nanobot.cancel` does, and answers `cancelled`.
   After 10 minutes, or its own `seconds`, a run ends with `timeout`.
 - The error `limit` is no end: as many wait as may, so send it again later. Two
@@ -279,7 +314,8 @@ its own, announced by a node where it works.
   the same way.
 - `calls` in `nanobot.done` counts each tool's calls that were made, never what
   went in or out: `web_search` and `web_open` for the web, an MCP
-  server's tool by its own name.
+  server's tool by its own name. A mission's say the `server` too, and count as failed a
+  call that got no answer.
 
 **A run as its agent** (`nanobots.agent`). An order with `agent` runs as that
 agent: its `prompt` after the CLI's own system prompt, then the job; its MCP
@@ -311,8 +347,53 @@ settings, an empty folder. It does not take its agent's turn.
   `devpit-node mcp cli-servers allow` (`mcp_not_allowed`). The server must be a remote
   one over https that the operator added (`no_tools` otherwise). The run is given its
   address alone, the CLI holds its login, and no other server or setting of the
-  operator's comes with it. Only tools named as reads (`namedAsRead`) are taken;
-  any other is `mission_invalid`, and the CLI refuses what the mission does not name.
+  operator's comes with it. `missionToolClass(name)` says what may be done with each of
+  these tools, on both sides: `read` goes, `ask` needs the operator's approval (below),
+  `never` is refused, approved or not. The open web is looked at first, in the tool's name
+  (`fetch_uri`, `fetchURLHTML`, `search_google`, `search_online`) and in its server's
+  (`mcp__web__search`): `never`. So is a `fetch` of nothing in particular. So is a second action joined to
+  a read (`list_and_delete`, `get_e_apagar`). A read that goes on with what may be a write is
+  `ask` (`search_reindex`), and so is `open` after a read (`list_open_issues`). What may not go is `mission_invalid`, and the CLI
+  refuses what the mission does not name.
+- **Tools the operator approved by name** (`nanobots.approved_tools`). For a mission with
+  tools that are `ask`, `agent.missionTools` brings `{grant, keyId, signature}`, beside
+  `mission` and never in it. The grant (`missionToolsGrant`) is signed as an approval of a
+  connection is, over the UTF-8 bytes of `canonicalJson(grant)`, with a key the node trusts:
+  - `kind` `nanobot.mission_tools`; `id`, the grant's own; `approvalId`, what the operator
+    approved; `runId`, `nanobotId`, `agentId`, `nodeId`; `cliProfile`, `default` when the
+    order names none, and an order with more than one profile is refused; `issuedAt` and
+    `expiresAt`, at most five minutes apart.
+  - `tools`: exactly the mission's tools that are `ask`, no more and no fewer.
+    `missionToolsBy(tools, configured).ask` gives them, where `configured` are the names of
+    the order's `mcp.servers` for that computer.
+  - `orderDigest`: the SHA-256, in hex, of the UTF-8 bytes of `missionOrderText(order)`, for
+    the order exactly as it is sent. Anything the sender still changes after it, such as
+    `cliProfiles` or a connection's token, makes the node refuse it. So does a field that
+    node does not know.
+  - The node uses it up on arrival, on disk, before the run waits for its place.
+  - With an `attemptId`, **each attempt has one grant**. The same attempt sent again brings the
+    grant it had, never a new one. A node that started again answers `already_ran` once the
+    attempt began, whatever its grant, and `approval_invalid` when only the grant was used;
+    both with no `calls`. After `limit` or
+    `disk_full` the grant may be used up: send a new attempt with a new one.
+  - With no `attemptId`, each time the order is handed out it has a new grant, also after
+    `limit` or a lost connection. While the run goes on, or once it ended well, the order sent
+    again is the same work and its new grant is not used. One that ended with an error is
+    tried again under a new grant, and told the same end under the same one.
+  - `issuedAt` may be up to five minutes ahead of the computer's clock. On a computer whose
+    clock is that much behind, a grant of five minutes can still be taken about ten minutes
+    after it was signed. It is good once all the same.
+  - `approval_invalid`: the approval is not good here, for this order, now or any more.
+    `mission_invalid`: a tool is `never`, or `ask` with no approval. `mcp_not_allowed`: the
+    computer does not allow the CLI's own servers. It is checked again when the run starts.
+  - An unreadable grant makes the whole order unreadable, which is not answered.
+  - The approval is of names. The node cannot tell what a tool does, with which arguments,
+    nor that the server at that name is the one the operator had in mind: it checks no
+    fingerprint of the server's address.
+- **A tool's name in a mission** is `mcp__SERVER__TOOL`. The server's name goes up to the
+  first `__`; the tool's own may have more, as one behind a gateway does
+  (`mcp__gate__mail__read`), and the last part is what says that it reads. A node before
+  0.3.33 cannot read an order with such a name, and does not answer it.
 - `no_agent_runs`: this node does not run them; it then does not announce
   `nanobots.agent`.
 

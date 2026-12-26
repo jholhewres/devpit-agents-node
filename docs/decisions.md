@@ -2336,3 +2336,60 @@ ADRs in `docs/adr/`. Newest last.
     the hook's yes (checked with 2.1.357: the tool is not even offered).
   - In a session `connectorWrites: ask` asks at every level. Checked with the real
     CLI: a hook's `ask` shows the prompt under `bypassPermissions` and `auto` too.
+- **2026-12-23 — A mission's tools, approved by exact name.** Decided with the operator
+  (ADR-0003, amendment of the same day).
+  - The cloud and the node each had a rule for what is named as a read, and they differed
+    behind a gateway: `release__list_items` passed one and not the other. Both now ask
+    `missionToolClass`. A `read` is what passed both, so no mission lost or won a tool, but
+    for a server someone named `claude_ai_...` themselves: that is how Claude's connectors look.
+  - Missions have more words that write than sessions, in Portuguese too. A session asks its
+    person at each call and a mission runs with nobody there. The sessions' list is the same.
+  - `never` is by the tool's own name, after the last `__`. What is before it names a service,
+    so a verb there is only `ask`. A second action and the open web count anywhere.
+    An `e` before `mail`, `commerce` or `signature` is no second action. Names in odd
+    casing, such as `getEAPAGAR`, are not told apart and may pass as a read.
+  - A noun that is also a verb, with no read before it, is `never`: `issue_read` cannot be
+    told from what files an issue by a rule this small.
+  - The approval is used on arrival, not when the run starts, so it can be short.
+  - An order whose run failed is told that end again for 75 minutes. A new grant tells a new
+    attempt from the same order sent twice, so only then does it run again.
+  - A mission's `calls` name the server beside the tool: a whole name is longer than `tool`
+    may be, and a cloud from before would refuse the message.
+- **2026-12-23 — After the review of a mission's approved tools.** Decided with the operator.
+  - The open web is looked at before whether a name reads: `fetch_uri` and `search_websearch`
+    were taken as reads. In the plural and in one word (`fetchurl`) too.
+  - A read that goes on with what may be a write is `ask`, not `never`: what was free now
+    needs a click, and nothing that was refused opens. A second action joined to a read is
+    `never` in both languages: `get_e_apagar` as much as `get_and_delete`. `list_trash` and `get_fork` stay
+    reads, as the word is a thing there. The one change the other way is `open` after a read,
+    which is a state: `never` to `ask`.
+  - `fork`, `rebase` and `cherry_pick` write. The rule of the sessions did not change.
+  - A run's attempts have an id of the cloud's, not a number: its count of attempts goes back
+    when a node had no room, and two attempts would then have the same.
+  - Another attempt stops the one before it, instead of waiting for it or being refused: the
+    cloud only makes one when it gave up on the other.
+  - `calls` is `[]` for a mission that began and called nothing, so that none is told from not
+    known. Only with an attempt's id: a cloud from before is told what it was.
+  - Ends are still kept in memory alone. The approval, used up on disk, is what keeps an
+    attempt from running twice after the node starts again.
+- **2026-12-24 — More names of the open web, and missions that write with no approval.**
+  Decided with the operator.
+  - The list of words was widened, instead of letting only wholly known names be reads, which
+    would have asked for a click for most tools that only read. A list never ends: a name that
+    says nothing of the web is still taken at its word.
+  - Words run together count (`fetchURLHTML`, `fetch_urlcontent`, `search_webimages`), and so
+    do search engines, but `google`, `online` and others that are also something else only
+    beside a word that searches: `search_google` is the web, `search_google_drive` and
+    `list_online_users` are not.
+  - A server named as the web lends that to its tools. A tool named `fetch` alone takes an
+    address nearly always, so it is `never` whatever its server.
+  - A name is split into words before `cherry` and `pick`, or `re` and its verb, are joined.
+    Joined first, `getAndCherryPick` lost its `and`. The verbs beside a cherry-pick are now
+    read as anywhere else, so one that is a thing after a read (`get_cherry_pick_change`)
+    went from `never` to `ask`.
+  - A mission may write through a server of its agent's profile with no approval, so nothing
+    on disk kept the same attempt from running twice. `ran-attempts.json` does, as
+    `ran-turns.json` does for turns, with a digest of each attempt and nothing else.
+- **2026-12-26 — An attempt with approved tools is kept on disk too.** After a start of the
+  node, the same attempt with a new grant would have run again: only its grant was used up.
+  `ran-attempts.json` now has every attempt whose mission names a tool that is not a `read`.

@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./name": "./src/name.ts"
+    "./name": "./src/name.ts",
+    "./tool-words": "./src/tool-words.ts"
   },
   "files": [
     "src"

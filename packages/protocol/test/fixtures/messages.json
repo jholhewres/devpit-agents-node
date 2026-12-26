@@ -5,6 +5,7 @@
       "type": "nanobot.start",
       "id": "nb1",
       "runId": "run1",
+      "attemptId": "attempt1",
       "nanobot": {
         "id": "bot1",
         "name": "Invoices"
@@ -485,6 +486,7 @@
       "v": 1,
       "type": "nanobot.done",
       "runId": "run1",
+      "attemptId": "attempt1",
       "status": "ok",
       "outcome": {
         "kind": "result",

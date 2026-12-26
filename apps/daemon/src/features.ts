@@ -85,6 +85,8 @@ import {
   MEMORY_CLOUD,
   MEMORY_REVIEW,
   MEMORY_SUMMARIZE,
+  NANOBOTS_APPROVED_TOOLS,
+  NANOBOTS_ATTEMPTS,
   NANOBOTS_CLI_READS,
   PEOPLE_APART,
   PEOPLE_PARALLEL,
@@ -525,6 +527,8 @@ export async function features(
     claudeBin,
     allowList: node.allowList,
     operations,
+    approvals,
+    attempts: new RanTurns(ctx.paths.ranAttempts, logger),
     tools: new RunTools({
       mcp,
       version: VERSION,
@@ -544,9 +548,11 @@ export async function features(
     logger,
   });
   node.announce("nanobots.operation");
+  node.announce(NANOBOTS_ATTEMPTS);
   node.announce("nanobots.agent", () => nanobots.runsAgents);
   node.announce("nanobots.mission", () => nanobots.runsAgents);
   node.announce(NANOBOTS_CLI_READS, () => nanobots.runsAgents);
+  node.announce(NANOBOTS_APPROVED_TOOLS, () => nanobots.takesApprovedTools);
   node.announce("nanobots.web", () => nanobots.searchesWeb);
   const ran = new RanTurns(ctx.paths.ranTurns, logger);
   // The cloud lets a turn wait only for a node that can say whether it ran here.

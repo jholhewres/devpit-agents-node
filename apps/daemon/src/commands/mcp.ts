@@ -53,6 +53,10 @@ export const mcpCommand: Command = async (args, ctx) => {
           ? "Profiles may load the CLI's own MCP servers on this node."
           : "Profiles may not load the CLI's own MCP servers on this node.",
       );
+      if (allowed)
+        ctx.out(
+          "A NanoBot's mission may read with them too, with your login: with the tools named as reads, and with those you approve on the web by their exact names. The node cannot tell what such a tool really does.",
+        );
       return 0;
     }
     case "allow": {

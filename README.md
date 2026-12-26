@@ -540,7 +540,8 @@ devpit-node secrets allow GITHUB_TOKEN https://other.example
 
 # An http server without a secret, allowed by its origin.
 devpit-node mcp allow-origin https://mcp.example.com
-# Agent turns may also load Claude Code's own MCP servers; sessions never do.
+# Agent turns may also load Claude Code's own MCP servers; sessions never do. A NanoBot's
+# mission may use exact tools of them: those named as reads, and those you approve on the web.
 devpit-node mcp cli-servers allow
 ```
 
