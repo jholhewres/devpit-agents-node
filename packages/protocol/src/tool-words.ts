@@ -243,7 +243,7 @@ export function missionToolClass(name: string): MissionToolClass {
   if (own.length === 1 && reachesWeb([...server, ...own])) return "never";
   if (namedAsRead(name) && !saysChanges(tool)) {
     if (tool.split("__").some((part) => actsTwice(missionWords(part)))) return "never";
-    return mayWriteToo(own) ? "ask" : "read";
+    return mayWriteToo(words) ? "ask" : "read";
   }
   if (words.some((_, at) => joins(words, at))) return "never";
   const looks = LOOKS.test(own[0] ?? "") || LOOKS_PT.test(own[0] ?? "");

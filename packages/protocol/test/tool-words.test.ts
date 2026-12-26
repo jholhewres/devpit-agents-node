@@ -226,7 +226,14 @@ describe("what the name of a tool of the CLI's own servers says", () => {
   });
 
   test("a read that goes on with what may be a write is for the operator", () => {
-    const names = ["search_reindex", "get_apagar", "find_notify", "fetch_resend"];
+    const names = [
+      "search_reindex",
+      "get_apagar",
+      "find_notify",
+      "fetch_resend",
+      "apagar__get_x",
+      "get_e__apagar__get_x",
+    ];
     expect(classes(names)).toEqual(all(names, "ask"));
     // The word is a thing there, or nothing comes after it to do.
     const things = [

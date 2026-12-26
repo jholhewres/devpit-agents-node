@@ -21,9 +21,9 @@
 - A mission that may write, with a tool you approved or with its agent's own MCP server, does
   not run the same try twice, also after this computer or its node started again.
 - This computer's page no longer shows a stray "null" under its name.
-- Tried with the real Claude Code, in a signed-in profile and with a list of servers made for
-  the test. Not tried: the usual `~/.claude` folder, and approved tools of a list that a
-  person's own Claude Code gives.
+- A mission's approved tools were tried with the real Claude Code, in a signed-in profile and
+  with a list of servers made for the test. Not tried: the usual `~/.claude` folder, and a
+  list that a person's own Claude Code gives.
 
 ## 0.5.0
 
