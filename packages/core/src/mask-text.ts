@@ -25,18 +25,20 @@ function maskCsv(text: string): string {
   const [first = ""] = text.split("\n", 1);
   const sign = [",", ";", "\t"].find((s) => first.includes(s)) ?? ",";
   const secret = new Set<number>();
-  let [row, column] = [0, 0];
+  let [row, column] = [-1, 0];
   // A cell in quotes may hold the sign and go on in the next line.
-  const cells = new RegExp(`(^|${sign}|\n)("(?:[^"]|"")*"[^${sign}\n]*|[^${sign}\n]*)`, "g");
-  return text.replace(cells, (all, before: string, cell: string) => {
+  const cells = new RegExp(`(${sign}|\n)("(?:[^"]|"")*"[^${sign}\n]*|[^${sign}\n]*)`, "g");
+  // The first line begins as the others do: an empty first cell is still one.
+  const told = `\n${text}`.replace(cells, (all, before: string, cell: string) => {
     if (before === "\n") [row, column] = [row + 1, 0];
-    else if (before) column++;
+    else column++;
     if (row === 0 && named(cell)) secret.add(column);
     return row > 0 && secret.has(column) ? before + hide(cell) : all;
   });
+  return told.slice(1);
 }
 
-/** Hides, in a Markdown table, the columns named as a secret and the cell after such a name. */
+/** Hides, in a Markdown table, the columns named as a secret and in one of two columns the cell after such a name. */
 function maskTables(text: string): string {
   const lines = text.split("\n");
   let secret: Set<number> | undefined;
@@ -51,9 +53,9 @@ function maskTables(text: string): string {
       }
       const columns = secret;
       if (!columns) return line;
-      return cells
-        .map((cell, at) => (columns.has(at) || named(cells[at - 1] ?? "") ? hide(cell) : cell))
-        .join("|");
+      const pair = cells.filter((cell) => cell.trim()).length === 2;
+      const after = (at: number) => pair && named(cells[at - 1] ?? "");
+      return cells.map((cell, at) => (columns.has(at) || after(at) ? hide(cell) : cell)).join("|");
     })
     .join("\n");
 }

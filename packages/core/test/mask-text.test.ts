@@ -47,6 +47,13 @@ test("a CSV's cell of several lines moves no column, and no character is lost", 
   expect(maskText(text, true)).toBe('note,password\n"one\ntwo, three",[hidden]\n"x"y,[hidden]\n');
 });
 
+test("a CSV whose first cell is empty hides its own column of secrets", () => {
+  expect(maskText(`,user,password\n0,ana,${word}\n`, true)).toBe(
+    ",user,password\n0,ana,[hidden]\n",
+  );
+  expect(maskText(`password,user\n${word},ana`, true)).toBe("password,user\n[hidden],ana");
+});
+
 test("a document with nothing to hide stays as it is", () => {
   const text = [
     "# Report",
@@ -54,6 +61,7 @@ test("a document with nothing to hide stays as it is", () => {
     "| name | total |",
     "|---|---|",
     "| a \\| b | 10 |",
+    "| apiKey | string | Where it is kept |",
     '{"key":"color","value":"blue"}',
   ].join("\n");
   expect(maskText(text)).toBe(text);
