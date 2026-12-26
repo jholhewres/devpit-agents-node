@@ -14,8 +14,9 @@ permissions:
 #   only `ssh-keygen` and `gh`.
 #
 # Linux and Windows do not wait for a Mac (docs/releasing.md): `publish` puts them out, named by
-# the release `newest`. `whole` adds the Mac's programs when `mac` has made them, and only then
-# is it the latest release, which is all a Mac, and any node up to 0.3.29, looks at.
+# the release `newest`. `whole` adds the Mac's programs when `mac` has made them and `mac-check`
+# has passed the tests on a Mac, and only then is it the latest release, which is all a Mac, and
+# any node up to 0.3.29, looks at.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -216,9 +217,28 @@ jobs:
         with:
           key: ${{ steps.files.outputs.key }}
           path: dist/release
+  # The tests on a Mac, apart from what makes its programs. Nothing of it is kept.
+  mac-check:
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: brew install tmux
+      - run: bun install --frozen-lockfile
+      - run: bun test apps/daemon/test/launchd-real.test.ts
+        env:
+          DEVPIT_TEST_LAUNCHD: 1
+      # The temporary folder by its real name, as the node reports folders.
+      - run: TMPDIR=$(cd "$TMPDIR" && pwd -P) bun test --timeout 30000
   # The release has every program from here on.
   whole:
-    needs: [publish, mac]
+    needs: [publish, mac, mac-check]
     runs-on: ubuntu-latest
     environment: release
     permissions:
