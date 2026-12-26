@@ -673,6 +673,8 @@ const TOLD_NOW =
   "This call did not run: the text below was written to you while you worked. Read it first. It holds over your brief and over what you were doing. If it changes this work, change it now; if it is about something else, finish what you are doing and then see to it. Make this call again only if it still fits.";
 const CALL_HELD =
   "This call did not run: you were just told something, in the answer to the call made with this one. Read that first, and make this call again only if it still fits.";
+/** How long a CLI may take to write down the reply it is stopped in; it took 200 ms. */
+const KEEP_REPLY_MS = 2000;
 const NOT_SENT =
   "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
 const NOT_KEPT =
@@ -4259,6 +4261,7 @@ export class Sessions {
       const lines = (await atMost(1000, this.options.tmux.capture(s.name, TAIL_LINES))) ?? [];
       tail = stripControl(lines.join("\n")).slice(-(TAIL_CHARS - 400));
     }
+    if (reason === "stopped" && !how.revoked) await this.keepReply(s);
     const closed = await this.close(s.start.sessionId, s.name, {
       // At its prompt with nothing open, the CLI may leave as the operator would have it.
       exit: s.state === "idle" && !s.ask && s.briefed && !how.revoked,
@@ -4300,6 +4303,41 @@ export class Sessions {
     });
     if (!this.live.size) this.rest();
     this.log.info("session ended", { sessionId: s.start.sessionId, reason });
+  }
+
+  /**
+   * Has a CLI at work write down what it said so far, as its person's Esc does: ended in the
+   * middle of a reply it keeps none of it, and the conversation opened again would not know.
+   * It is ended whether it did or not.
+   */
+  private async keepReply(s: Live): Promise<void> {
+    if (s.state !== "busy" || s.ask || !s.transcript) return;
+    const { transcript } = s;
+    const { tmux } = this.options;
+    const until = Date.now() + KEEP_REPLY_MS;
+    const look = async () =>
+      (await atMost(
+        Math.max(1, until - Date.now()),
+        tmux.screen(s.name).catch(() => []),
+      )) ?? [];
+    const screen = await look();
+    // An Esc in a menu is an answer, and at its prompt it has nothing to stop.
+    if (!screen.length || menuOn(screen) || inputAtRest(screen) !== undefined) return;
+    const pressed = Date.now();
+    await atMost(
+      KEEP_REPLY_MS,
+      this.press(s, "Escape").catch(() => {}),
+    );
+    while (Date.now() < until) {
+      const at = await interruptedAt(transcript).catch(() => undefined);
+      if (at !== undefined && at >= pressed) return;
+      // Stopped before it said anything: the prompt is back in its input, and nothing is written.
+      if (inputAtRest(await look())) return;
+      await Bun.sleep(50);
+    }
+    this.log.debug("a session ended with no word that its reply was written down", {
+      sessionId: s.start.sessionId,
+    });
   }
 
   private readonly endedListeners = new Set<(sessionId: string) => void>();

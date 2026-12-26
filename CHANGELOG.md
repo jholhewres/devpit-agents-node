@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A session paused or stopped in the middle of a reply keeps what it had written so far, and
+  goes on from there when it is opened again. Until now that text was lost.
+
 ## 0.6.1
 
 - A permission prompt that counts down to its own refusal keeps its id, and takes the operator's

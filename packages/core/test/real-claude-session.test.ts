@@ -19,7 +19,7 @@ import {
   treeOf,
 } from "@devpit/node-core";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
-import { FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
 /**
@@ -210,6 +210,55 @@ test.if(enabled)(
       30_000,
     );
     expect(await tmux.list()).toEqual([]);
+  },
+  400_000,
+);
+
+test.if(enabled)(
+  "a real session stopped in the middle of its reply goes on from there once opened again",
+  async () => {
+    const start = (id: string, resume = false) =>
+      cloud.send({
+        v: 1,
+        type: "session.start",
+        id,
+        sessionId: "real2",
+        agentId: "tech1",
+        taskId: "task2",
+        folder: work,
+        cli: "claude",
+        model: "haiku",
+        purpose: "task",
+        brief:
+          "This is a test of long replies. Use no tool. Write 300 short numbered sentences about the sea, one per line.",
+        ...(resume ? { resume } : {}),
+        mcp: { servers: [], loadCliServers: false },
+      });
+    const screen = async () => (await tmux.capture("dp-real2", 400).catch(() => [])).join("\n");
+    start("req3");
+    await eventually(async () => /^\s*20\. /m.test(await screen()), 120_000);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "real2", reason: "operator" });
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "real2", 30_000);
+    const seen = cloud.messages("session.state").length;
+    start("req4", true);
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "real2",
+      kind: "operator",
+      text: "Use no tool. Reply with LAST= and the number of the last sentence you wrote, 0 if none.",
+    });
+    await until(() => {
+      const states = cloud.messages("session.state").slice(seen);
+      return states.some((m) => m.state === "busy") && states.at(-1)?.state === "idle";
+    }, 120_000);
+    const last = [...(await screen()).matchAll(/LAST=\s*(\d+)/g)].at(-1)?.[1];
+    expect(Number(last)).toBeGreaterThanOrEqual(20);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "real2" });
+    await until(
+      () => cloud.messages("session.ended").filter((m) => m.sessionId === "real2").length === 2,
+      30_000,
+    );
   },
   400_000,
 );

@@ -224,6 +224,42 @@ async function allEnded() {
 const stop = (reason?: "done" | "idle" | "operator") =>
   cloud.send({ v: 1, type: "session.stop", sessionId: "s1", ...(reason ? { reason } : {}) });
 
+describe.if(hasTmux)("a session stopped in the middle of its turn", () => {
+  test("its CLI writes down what it had said before it ends, so opened again it goes on from there", async () => {
+    await open();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-work",
+    });
+    await took("please-work");
+    await until(() => lastState() === "busy");
+    stop("operator");
+    expect(await allEnded()).toMatchObject([{ sessionId: "s1", reason: "stopped" }]);
+    expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
+    expect(await tmux.list()).toEqual([]);
+  }, 40_000);
+
+  test("one at its prompt, and one that asks for a permission, get no Esc", async () => {
+    await open();
+    const keys = spyOn(tmux, "keys");
+    stop("operator");
+    await allEnded();
+    expect(keys.mock.calls.flat()).not.toContain("Escape");
+    cloud.send(start({ id: "req2", sessionId: "s2", brief: "please-permission" }));
+    await until(
+      () => cloud.messages("session.state").some((m) => m.sessionId === "s2" && m.ask),
+      15_000,
+    );
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s2" });
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s2", 15_000);
+    expect(keys.mock.calls.flat()).not.toContain("Escape");
+    keys.mockRestore();
+  }, 40_000);
+});
+
 describe.if(hasTmux)("a session that waits for a place", () => {
   const of = (id: string) => cloud.messages("session.state").filter((m) => m.sessionId === id);
   /** A node that takes one session, taken by s1; s2 waits. */
