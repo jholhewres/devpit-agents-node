@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
+  click while it counts.
+
 ## 0.5.0
 
 - In testing: agents, the Assistant and NanoBots can run on Codex, with your own OpenAI API key.

@@ -654,7 +654,9 @@ describe("which request a dialog is", () => {
       dialog([working(n), " │ line 8", ` ${SEP}`, ...bashDialog("").slice(6), " ↑ 9 more lines"]);
     const whole = (n: number) =>
       dialog([RULE, " Bash command", ` Waited ${n}s`, ...bashDialog("ls").slice(3)]);
-    for (const at of [cut, whole])
+    const words = (n: number) =>
+      dialog([RULE, " Bash command", ` Refused in ${n} seconds`, ...bashDialog("ls").slice(3)]);
+    for (const at of [cut, whole, words])
       for (const n of [2, 3, 40])
         expect(new PermissionRequests().same(at(n), open(at(1)))).toBe(true);
   });
@@ -677,6 +679,50 @@ describe("which request a dialog is", () => {
     const came = new PermissionRequests();
     came.add(bash("git push --force"), 10);
     expect(came.same(cut(two), open(cut(one)))).toBe(false);
+  });
+
+  describe("a dialog with no separators that counts down", () => {
+    const plain = (...body: string[]) =>
+      dialog([RULE, " Fetch", ...body.map((l) => ` ${l}`), " Do you want to proceed?", ...OPTIONS]);
+    const same = (a: ParsedAsk, b: ParsedAsk, seconds: number, ...reports: ToolRequest[]) => {
+      const requests = new PermissionRequests();
+      for (const report of reports) requests.add(report, 10);
+      const drawnAt = Date.now() - seconds * 1000;
+      return requests.same(b, {
+        parsed: a,
+        reading: unboundReading(a),
+        seen: requests.last,
+        drawnAt,
+      });
+    };
+    const refused = (time: string) => plain(`It is refused in ${time}, as nobody`, "answers it");
+
+    test("is the same one while its time moves as the clock does", () => {
+      expect(same(refused("1m 2s"), refused("58s"), 4)).toBe(true);
+      expect(same(refused("25 seconds"), refused("1 second"), 24)).toBe(true);
+      expect(same(refused("5 minutes"), refused("4 minutes"), 30)).toBe(true);
+      expect(same(refused("2:05"), refused("1:55"), 10, bash("ls"))).toBe(true);
+      // Drawn shorter, it is broken elsewhere.
+      expect(same(plain("Refused in 1m", "2s, as said"), plain("Refused in 58s, as said"), 4)).toBe(
+        true,
+      );
+    });
+
+    test("abuse case: it is another one when the time jumps, a call holds it, or a word changes", () => {
+      expect(same(refused("5s"), refused("55s"), 1)).toBe(false);
+      expect(same(refused("5 minutes"), refused("1 minute"), 1)).toBe(false);
+      expect(same(plain("sleep 5s"), plain("sleep 6s"), 1, bash("sleep 6s"))).toBe(false);
+      expect(same(plain("rm 5s"), plain("ls 6s"), 1)).toBe(false);
+      expect(same(plain("port 5"), plain("port 6"), 1)).toBe(false);
+      // A call that shows as one never lends its times.
+      expect(same(dialog(bashDialog("sleep 5s")), dialog(bashDialog("sleep 6s")), 1)).toBe(false);
+      expect(same(plain("│ sleep 5s"), plain("│ sleep 6s"), 1)).toBe(false);
+      // Nor is one kept whose call the node could not read.
+      const unread = new PermissionRequests();
+      unread.add(undefined, 10);
+      const open = { parsed: refused("5s"), reading: unboundReading(refused("5s")), seen: 1 };
+      expect(unread.same(refused("4s"), { ...open, drawnAt: Date.now() - 1000 })).toBe(false);
+    });
   });
 
   test("the log tells how a drawing changed, and none of its text", () => {

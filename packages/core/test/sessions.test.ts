@@ -852,6 +852,21 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
     }, 40_000);
 
+    for (const report of ["with no report", "beside a report it does not show"])
+      test(`a prompt that counts down to its refusal, ${report}, keeps its id and takes the operator's answer`, async () => {
+        sessionEnv.FAKE_PERMISSION = "timed";
+        if (report === "with no report") sessionEnv.FAKE_NO_REQUEST = "1";
+        cloud.send(start({ brief: "please-permission" }));
+        const ask = await asked();
+        // Several reads, each with another time on the screen.
+        await sleep(6000);
+        const told = cloud.messages("session.state").flatMap((m) => (m.ask ? [m.ask.id] : []));
+        expect([...new Set(told)]).toEqual([ask.id]);
+        cloud.send(answer(ask.id, "no"));
+        await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
+        expect(cloud.messages("error").some((m) => m.re === "a1")).toBe(false);
+      }, 40_000);
+
     describe("a prompt taller than the screen with no report, drawn again at each size the web's terminal asks", () => {
       const command = Array.from({ length: 50 }, (_, i) => `echo folder-${i}`).join("\n");
       const ids = (after = 0) =>

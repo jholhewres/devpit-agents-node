@@ -14,7 +14,8 @@ import { join } from "node:path";
  * redrawn from the cursor up as Claude Code does;
  * FAKE_MENU=project shows it unless the servers of the CLI's own are off, and
  * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
- * draws a permission dialog (FAKE_PERMISSION=edit for the edit one) whose
+ * draws a permission dialog (FAKE_PERMISSION=edit for the edit one, =timed for one of a tool
+ * whose dialog has no separators and counts down the seconds until it is refused) whose
  * chosen option goes to $FAKE_CLAUDE_LOG.chose, other keys to .typed; FAKE_DROP_ENTER is how many Enters it loses. `--help`
  * lists the permission modes, $FAKE_MODES (comma separated) when set.
  * With FAKE_PROMPT=1 it keeps an input line of its own as Claude Code does, where
@@ -175,6 +176,8 @@ let dropped = Number(process.env.FAKE_DROP_ENTER ?? 0);
 /** A permission dialog as Claude Code 2.1 draws it; FAKE_PERMISSION=edit draws the edit one. */
 async function permission() {
   const edit = process.env.FAKE_PERMISSION === "edit";
+  const timed = process.env.FAKE_PERMISSION === "timed";
+  const began = Date.now();
   const question = edit ? "Do you want to create a.txt?" : "Do you want to proceed?";
   const options = edit
     ? ["Yes", "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)", "No"]
@@ -202,6 +205,12 @@ async function permission() {
       "\\u254c".repeat(40), ...text, "\\u254c".repeat(40), " " + question,
       ...options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o),
     ];
+    if (timed) {
+      const left = 90 - Math.floor((Date.now() - began) / 1000);
+      const says = "automatically block this request in " + Math.floor(left / 60) + "m " + (left % 60) + "s, to avoid holding up an unattended session";
+      process.stdout.write("\\x1b[2J\\x1b[H" + ["\\u2500".repeat(40), " Fetch", " Claude Code will " + says, " " + question, ...options.map((o, i) => (i === at ? " \\u276f " : "   ") + (i + 1) + ". " + o)].join("\\n") + "\\n\\n esc to cancel\\n");
+      return;
+    }
     let lines = drawn([" " + (edit ? "1 hi" : pieces())]).join("\\n").split("\\n");
     const over = lines.length + 3 - process.stdout.rows;
     if (over > 0) lines = [...drawn(command.split("\\n").map((l) => " \\u2502 " + l)).slice(over + 1), " \\u2191 " + (over + 1) + " more lines"];
@@ -213,6 +222,7 @@ async function permission() {
   render();
   let typed = "";
   process.stdout.on("resize", () => dialog && render());
+  const ticks = timed ? setInterval(render, 1000) : undefined;
   const chose = await new Promise((resolve) => {
     let open = true;
     // Keys that come together are taken one by one, in order.
@@ -232,6 +242,7 @@ async function permission() {
     process.stdin.on("data", on);
     hook("Notification", { message: "Claude needs your permission to use Bash" });
   });
+  clearInterval(ticks);
   process.stdin.setRawMode(false);
   dialog = false;
   if (process.env.FAKE_CLAUDE_LOG) {
