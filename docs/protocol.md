@@ -744,17 +744,23 @@ Since 1.2:
 - With `files.read` on both sides, the cloud may ask with `file.query` for a file an
   agent read or wrote. The node reads it only when a session of that agent on this
   computer read or wrote it with Claude Code's own file tools (`Read`, `Write`, `Edit`,
-  `MultiEdit`, `NotebookEdit`) and the call ended well, which the session's hook tells the
-  node. A path in a text, in a tool's result, in a shell command or from the cloud never
-  counts, and neither does a person's own session. What a session's subagents opened does.
-  A command a session may run could tell its hook of a file no tool opened, one it could
-  have read itself: every check below holds for it too. The list is in memory: a node that
-  starts again has none, and one whose agent's scope is not known yet does not open. When asked, the node checks again: inside the scope the agent has
-  now and the allow-list, a plain file with one name, no link on the way. It never reads a
-  file that may hold a secret by its name (`sensitive`), hides in a text what looks like one, and lists no
-  folder. Otherwise `refused` says
-  why: `not_allowed`, `not_found`, `sensitive`, `too_large`, `not_supported` or
-  `rate_limited`, when the cloud asks too often.
+  `MultiEdit`, `NotebookEdit`) and the call ended well, which the session's hook tells
+  the node. A path in a text, in a tool's result, in a shell command or from the cloud
+  never counts, and neither does a person's own session. What a session's subagents
+  opened does. The list is a convenience: it says what is worth offering, and is not
+  what protects a file. The checks made when a file is asked for are, every time. For a
+  command that a session runs has that session's token and could name a file no tool
+  opened, and one that runs as the same user of the system could take another session's
+  token from the node's folder and name one for it. The file then still opens only for
+  the account and the agent of the session whose token it is, in that agent's folders,
+  and who told the lie is answered nothing. A token alone speaks for no other session.
+  The list is in memory: a node that starts again has none, and one whose agent's scope
+  is not known yet does not open. When asked, the node checks: inside the scope the
+  agent has now and the allow-list, a plain file with one name, no link on the way. It
+  never reads a file that may hold a secret by its name (`sensitive`), hides in a text
+  what looks like one, and lists no folder. Otherwise `refused` says why: `not_allowed`,
+  `not_found`, `sensitive`, `too_large`, `not_supported` or `rate_limited`, when the
+  cloud asks too often.
 - Text (`text/markdown`, `text/plain`, `application/json`) comes as UTF-8 up to 512
   KiB, then `truncated`; a picture (`image/png`, `image/jpeg`, `image/webp`,
   `image/gif`) as base64 up to 700 KiB, past which it is `too_large`.

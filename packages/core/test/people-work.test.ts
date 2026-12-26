@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
+  ChatFiles,
   ClosedSessions,
   DevpitNode,
   exec,
@@ -15,6 +16,7 @@ import {
   SecretStore,
   Sessions,
   Tmux,
+  TouchedFiles,
   Turns,
   tmuxSocketFor,
 } from "@devpit/node-core";
@@ -131,8 +133,11 @@ exec "$@"`,
     runDir: join(paths.run, "agents"),
     claudeBin: () => turnBin,
   });
+  const touched = new TouchedFiles();
+  new ChatFiles({ node, touched });
   sessionsOptions = {
     ...common,
+    touched,
     tmux,
     closed,
     secrets: new SecretStore(paths.secrets),
@@ -274,6 +279,33 @@ describe.if(usable)("the work of a team's person", () => {
     // None of the account's or the project's own MCP servers.
     expect(await read("bwrap.calls")).toContain("--strict-mcp-config");
   }, 40_000);
+
+  test("abuse case: what a person's session says it read, its agent's chat never opens", async () => {
+    const path = join(work, "notes.md");
+    await writeFile(path, "text");
+    cloud.send(session("s1", "ana"));
+    cloud.send(session("s2"));
+    for (const id of ["s1", "s2"]) await idle(id);
+    const settings = await Bun.file(join(paths.sessions, "s1", "settings.json")).json();
+    expect(settings.hooks.PostToolUse).toBeUndefined();
+    let asked = 0;
+    const lieAndAsk = async (id: string) => {
+      const { token, channel } = await Bun.file(join(paths.sessions, id, "meta.json")).json();
+      const { status } = await fetch(`http://localhost/hooks/${id}/PostToolUse`, {
+        unix: channel,
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tool: "Read", path }),
+      });
+      expect(status).toBe(204);
+      const queryId = `q${++asked}`;
+      cloud.send({ v: 1, type: "file.query", queryId, agentId: "tech1", path });
+      return cloud.waitFor("file.state", (m) => m.queryId === queryId);
+    };
+    expect((await lieAndAsk("s1")).refused).toBe("not_allowed");
+    // The same words from the owner's session of that agent do count.
+    expect((await lieAndAsk("s2")).text).toBe("text");
+  }, 30_000);
 
   test("an agent's turn for one person reads no session of another's, nor of the owner's", async () => {
     cloud.send(session("s1", "bia"));
