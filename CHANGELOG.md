@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - A message can take documents with its text: PDF, and text files such as Markdown, CSV, JSON
   and logs. The agent reads them as data, never as orders. A PDF works on Claude Code, and on
