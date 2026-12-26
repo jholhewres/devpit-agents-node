@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { namedAsRead, type PermissionLevel } from "@devpit/protocol";
+import { CHANGES } from "@devpit/protocol/tool-words";
 import { classifyRequest } from "../src/sessions/action.ts";
 import { guard, guardHook } from "../src/sessions/guard.ts";
-import { CHANGES } from "../src/sessions/mcp-reads.ts";
 import { secretGlob, secretName } from "../src/sessions/secret-names.ts";
 import { tempHome } from "./helpers.ts";
 

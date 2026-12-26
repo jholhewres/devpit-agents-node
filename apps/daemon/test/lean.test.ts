@@ -26,7 +26,7 @@ async function loaded(entry: string): Promise<{ files: string[]; packages: strin
 
 // A session's CLI starts a hook at every tool call and keeps a proxy open: with
 // all of the node loaded each hook took 50 ms and each proxy 11 MB (docs/runtime.md).
-test("a hook and the MCP proxy load only their own few files: no zod, no protocol", async () => {
+test("a hook and the MCP proxy load only their own few files: no zod, no schema", async () => {
   const { files, packages } = await loaded(`${root}apps/daemon/src/main.ts`);
   expect(packages).toEqual([]);
   expect(files).toEqual([
@@ -49,5 +49,6 @@ test("a hook and the MCP proxy load only their own few files: no zod, no protoco
     "packages/core/src/windows/path.ts",
     "packages/core/src/windows/programs.ts",
     "packages/protocol/src/name.ts",
+    "packages/protocol/src/tool-words.ts",
   ]);
 });

@@ -16,6 +16,7 @@ import {
   nodePaths,
   PermissionPolicy,
   processes,
+  RanTurns,
   RunTools,
   readOutcome,
   SecretStore,
@@ -25,6 +26,8 @@ import {
 } from "@devpit/node-core";
 import {
   canonicalJson,
+  type MissionToolsGrant,
+  missionOrderText,
   NANOBOT_PARTIAL_CHARS,
   type NanobotAgent,
   type NanobotDone,
@@ -46,6 +49,8 @@ let services: FakeConnections;
 let notes: ReturnType<typeof Bun.serve>;
 /** What the agent's own MCP server was called with. */
 let noted: string[];
+/** What a call of the agent's own server waits for, when it is not to be answered yet. */
+let held: PromiseWithResolvers<void> | undefined;
 let node: DevpitNode;
 let mcp: McpServer;
 let supervisor: Supervisor;
@@ -110,6 +115,7 @@ beforeEach(async () => {
   logged = [];
   asked = [];
   noted = [];
+  held = undefined;
   services = new FakeConnections();
   // The agent's own MCP server, over http on this computer.
   notes = Bun.serve({
@@ -122,6 +128,7 @@ beforeEach(async () => {
       if (rpc.method === "tools/list")
         return say({ tools: [{ name: "notes_find", inputSchema: { type: "object" } }] });
       noted.push(String(rpc.params?.name));
+      await held?.promise;
       return say({ content: [{ type: "text", text: "Tietê: 4.1 m, mark 3.5 m" }], isError: false });
     },
   });
@@ -215,6 +222,7 @@ beforeEach(async () => {
   await until(() => node.connection.online);
 });
 afterEach(async () => {
+  held?.resolve();
   await nanobots.stopAll();
   await node.stop();
   mcp.stop();
@@ -534,6 +542,41 @@ describe("a NanoBot mission", () => {
     ]);
   });
 
+  test("a tool with `__` in its own name is of the server before it, and only if that has it", async () => {
+    const list = "mcp__gateway__taskboards__board_list";
+    const board = agent({
+      mission: { ...mission, tools: [list] },
+      mcp: {
+        servers: [
+          { ...notesServer(), name: "gateway" },
+          { ...notesServer(), name: "taskboards" },
+        ],
+        loadCliServers: false,
+      },
+    });
+    await steps([
+      { start: { tools: [list, "mcp__gateway__taskboards__board_move"] } },
+      { call: "taskboards__board_list", server: "gateway" },
+      { answer: RESULT },
+    ]);
+    expect(await run({ agent: board })).toMatchObject({ status: "ok", outcome: RESULT });
+    expect(noted).toEqual(["taskboards__board_list"]);
+    const argv = (await read("argv")).split("\n");
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe(`mcp__devpit,${list}`);
+    expect(Object.keys(JSON.parse(await read("mcp.json")).mcpServers)).toEqual([
+      "devpit",
+      "gateway",
+    ]);
+    // Well formed, but the server does not offer it.
+    await steps([
+      { start: { tools: ["mcp__gateway__taskboards__board_get"] } },
+      { answer: RESULT },
+    ]);
+    expect(await run({ runId: "unseen", agent: board })).toMatchObject({
+      error: { code: "no_tools" },
+    });
+  });
+
   test("an empty tool selection inherits no profile privileges", async () => {
     await steps([{ answer: RESULT }]);
     expect(await run({ agent: { ...withNotes(), mission } })).toMatchObject({ status: "ok" });
@@ -568,6 +611,75 @@ describe("a NanoBot mission", () => {
     }
   });
 
+  describe("with a tool of its agent's own server that may write", () => {
+    const create = "mcp__notes__create_note";
+    const writes = (attemptId: string, tools = [create]) => ({
+      attemptId,
+      agent: agent({
+        mission: { ...mission, tools },
+        mcp: { servers: [notesServer()], loadCliServers: false },
+      }),
+    });
+    let path: string;
+    /** The node's side as it is after a start: only what is on disk is known. */
+    async function restart() {
+      await nanobots.stopAll();
+      nanobots = new Nanobots({ ...nanobotsOptions(), attempts: new RanTurns(path) });
+    }
+    const uses = (tool: string) =>
+      steps([
+        { start: { tools: [`mcp__notes__${tool}`] } },
+        { call: tool, server: "notes" },
+        { answer: RESULT },
+      ]);
+    beforeEach(async () => {
+      path = join(home.home, "ran-attempts.json");
+      await restart();
+    });
+
+    test("an attempt sent again to a node that started again since does not run twice", async () => {
+      await uses("create_note");
+      const calls = [{ tool: "create_note", server: "notes", ok: 1, failed: 0 }];
+      expect(await run(writes("a1"))).toMatchObject({ status: "ok", calls });
+      await restart();
+      const again = await run(writes("a1"));
+      expect(again).toMatchObject({ attemptId: "a1", error: { code: "already_ran" } });
+      expect(again).not.toHaveProperty("calls");
+      expect(noted).toEqual(["create_note"]);
+      // The record says which attempts, by a digest, and nothing of what they did.
+      expect(JSON.parse(await Bun.file(path).text())).toEqual([
+        { id: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      ]);
+      // Another attempt is the cloud's to decide, and runs.
+      expect(await run(writes("a2"))).toMatchObject({ attemptId: "a2", status: "ok" });
+      expect(noted).toEqual(["create_note", "create_note"]);
+    });
+
+    test("one whose tools only read runs again, and so does one that names no attempt", async () => {
+      await uses("find_note");
+      const reads = writes("a1", ["mcp__notes__find_note"]);
+      await run(reads);
+      await restart();
+      expect(await run(reads)).toMatchObject({ status: "ok" });
+      await uses("create_note");
+      const { attemptId: _, ...unnamed } = writes("a1");
+      expect(await run({ runId: "old", ...unnamed })).toMatchObject({ status: "ok" });
+      await restart();
+      expect(await run({ runId: "old", ...unnamed })).toMatchObject({ status: "ok" });
+    });
+
+    test("with a record that cannot be read or kept, it is not begun", async () => {
+      await uses("create_note");
+      await writeFile(path, "{");
+      expect(await run(writes("a1"))).toMatchObject({ error: { code: "not_recorded" } });
+      path = join(home.home, "gone", "is-a-file");
+      await writeFile(join(home.home, "gone"), "");
+      await restart();
+      expect(await run(writes("a2"))).toMatchObject({ error: { code: "not_recorded" } });
+      expect(noted).toEqual([]);
+    });
+  });
+
   describe("with a server of the CLI's own", () => {
     const get = "mcp__tracker__getIssue";
     const tracked = (tools = [get], mcp: Partial<NanobotAgent["mcp"]> = {}) =>
@@ -593,6 +705,18 @@ describe("a NanoBot mission", () => {
       expect(tracker).toEqual({ type: "http", url: `http://127.0.0.1:${notes.port}/mcp` });
     });
 
+    test("behind a gateway too, it reads with what is named as a read", async () => {
+      await commands.setCliServers(true);
+      const list = "mcp__tracker__issues__list_recent";
+      await steps([
+        { start: { tools: [list] } },
+        { call: "issues__list_recent", server: "tracker" },
+        { answer: RESULT },
+      ]);
+      expect(await run({ agent: tracked([list]) })).toMatchObject({ status: "ok" });
+      expect(noted).toEqual(["issues__list_recent"]);
+    });
+
     test("abuse case: no write, no server switched off or unknown, and only with the computer's leave", async () => {
       expect(await run({ agent: tracked() })).toMatchObject({ error: { code: "mcp_not_allowed" } });
       await commands.setCliServers(true);
@@ -601,6 +725,10 @@ describe("a NanoBot mission", () => {
         [tracked(["mcp__tracker__executeRead"]), "mission_invalid"],
         [tracked(["mcp__tracker__getOrCreateIssue"]), "mission_invalid"],
         [tracked(["mcp__tracker__fetchUrl"]), "mission_invalid"],
+        [tracked(["mcp__tracker__issues__create"]), "mission_invalid"],
+        [tracked(["mcp__tracker__search__index_rebuild"]), "mission_invalid"],
+        [tracked(["mcp__tracker__delete__get_issue"]), "mission_invalid"],
+        [tracked(["mcp__gone__issues__list_recent"]), "no_tools"],
         [tracked([get], { cliServersOff: ["tracker"] }), "no_tools"],
         [tracked([get], { loadCliServers: false }), "no_tools"],
         [tracked(["mcp__gone__getIssue"]), "no_tools"],
@@ -613,6 +741,337 @@ describe("a NanoBot mission", () => {
       for (const [n, [request, code]] of tries.entries())
         expect(await run({ runId: `own${n}`, agent: request })).toMatchObject({ error: { code } });
       expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
+    });
+  });
+
+  describe("with tools the operator approved by name", () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const key = { id: "k1", publicKey: String(publicKey.export({ format: "jwk" }).x) };
+    const list = "mcp__tracker__taskboards__board_list";
+    const card = "mcp__tracker__taskboards__board_card_get";
+    const get = "mcp__tracker__getUser";
+    let paths: ReturnType<typeof nodePaths>;
+
+    /** The node's side as it is after a start: what was used is read from disk again. */
+    async function restart(attempts?: RanTurns) {
+      await nanobots.stopAll();
+      const approvals = new Approvals({
+        node,
+        nodeId: "n1",
+        path: paths.approvals,
+        keysPath: paths.approvalKeys,
+      });
+      await approvals.keys.offer("n1", [key]);
+      nanobots = new Nanobots({
+        ...nanobotsOptions(),
+        approvals,
+        ...(attempts ? { attempts } : {}),
+      });
+    }
+
+    const plain = (tools: string[], over: Partial<NanobotStart> = {}) =>
+      order({
+        agent: agent({
+          mission: { ...mission, tools },
+          mcp: { servers: [], loadCliServers: true },
+        }),
+        ...over,
+      });
+    let grants = 0;
+    /** The order, with the approval the cloud signs for it. */
+    function approved(
+      base: NanobotStart,
+      over: Partial<MissionToolsGrant> = {},
+      by = privateKey,
+    ): NanobotStart {
+      const grant: MissionToolsGrant = {
+        kind: "nanobot.mission_tools",
+        id: `grant${++grants}`,
+        approvalId: "approval1",
+        runId: base.runId,
+        nanobotId: base.nanobot.id,
+        agentId: base.agent?.id ?? "",
+        nodeId: "n1",
+        cliProfile: "default",
+        tools: [list],
+        orderDigest: new Bun.CryptoHasher("sha256").update(missionOrderText(base)).digest("hex"),
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        ...over,
+      };
+      const signature = sign(null, Buffer.from(canonicalJson(grant)), by).toString("base64url");
+      const missionTools = { grant, keyId: key.id, signature };
+      return { ...base, agent: { ...(base.agent as NanobotAgent), missionTools } };
+    }
+    const works = (tools = [list], call = "taskboards__board_list") =>
+      steps([{ start: { tools } }, { call, server: "tracker" }, { answer: RESULT }]);
+    const started = () => Bun.file(join(home.home, "claude.argv")).exists();
+
+    beforeEach(async () => {
+      paths = nodePaths(join(home.home, "node"));
+      await commands.setCliServers(true);
+      await restart();
+    });
+
+    test("it calls the approved tool, that one alone, and says how often", async () => {
+      expect(nanobots.takesApprovedTools).toBe(true);
+      const other = "mcp__tracker__taskboards__board_summary";
+      await steps([
+        { start: { tools: [get, list, other] } },
+        { call: "taskboards__board_list", server: "tracker", args: { secret: "private-argument" } },
+        { call: "taskboards__board_list", server: "tracker" },
+        { tool: other },
+        { answer: RESULT },
+      ]);
+      const ended = await run(approved(plain([get, list])));
+      expect(ended).toMatchObject({ status: "ok", outcome: RESULT });
+      expect(ended.calls).toEqual([
+        { tool: "taskboards__board_list", server: "tracker", ok: 2, failed: 0 },
+      ]);
+      expect(noted).toEqual(["taskboards__board_list", "taskboards__board_list"]);
+      const argv = (await read("argv")).split("\n");
+      expect(argv[argv.indexOf("--allowedTools") + 1]).toBe(`mcp__devpit,${get},${list}`);
+      expect(await read("prompt")).toContain(`The names of ${list} do not say`);
+      expect([...cloud.raw, ...logged].join(" ")).not.toContain("private-argument");
+    });
+
+    test("abuse case: without an approval nothing of it starts, and it says which tool", async () => {
+      const ended = await run(plain([list]));
+      expect(ended).toMatchObject({ error: { code: "mission_invalid" } });
+      expect(ended.error?.message).toContain(list);
+      expect(await started()).toBe(false);
+    });
+
+    test("a mission that only reads needs none, and takes none it does not need", async () => {
+      await works([get], "getUser");
+      expect(await run(plain([get]))).toMatchObject({ status: "ok", outcome: RESULT });
+      const more = approved(plain([get], { runId: "more" }), { tools: [get] });
+      expect(await run(more)).toMatchObject({ error: { code: "approval_invalid" } });
+    });
+
+    test("abuse case: an approval for anything else, or not good here, opens nothing", async () => {
+      const base = plain([list]);
+      const past = (ms: number) => new Date(Date.now() - ms).toISOString();
+      const stranger = generateKeyPairSync("ed25519").privateKey;
+      const good = approved(base);
+      const signed = good.agent?.missionTools as NonNullable<NanobotAgent["missionTools"]>;
+      const withSigned = (over: object) => ({
+        ...good,
+        agent: { ...(good.agent as NanobotAgent), missionTools: { ...signed, ...over } },
+      });
+      const changed = (over: Partial<NanobotStart>, of: Partial<NanobotAgent> = {}) => ({
+        ...good,
+        ...over,
+        agent: { ...(good.agent as NanobotAgent), ...of },
+      });
+      const tries: Record<string, NanobotStart> = {
+        "signed by another key": approved(base, {}, stranger),
+        "a key not trusted": withSigned({ keyId: "k2" }),
+        "changed after it was signed": withSigned({
+          grant: { ...signed.grant, approvalId: "approval2" },
+        }),
+        expired: approved(base, { issuedAt: past(120_000), expiresAt: past(1000) }),
+        "from the future": approved(base, {
+          issuedAt: past(-10 * 60_000),
+          expiresAt: past(-12 * 60_000),
+        }),
+        "another computer": approved(base, { nodeId: "n2" }),
+        "another NanoBot": approved(base, { nanobotId: "bot2" }),
+        "another agent": approved(base, { agentId: "ag2" }),
+        "another run": approved(base, { runId: "run2" }),
+        "another profile": approved(base, { cliProfile: "work" }),
+        "a name too many": approved(base, { tools: [list, card] }),
+        "a name too few": approved(plain([list, card])),
+        "another name": approved(base, { tools: [card] }),
+        "another mission": changed(
+          {},
+          { mission: { ...mission, tools: [list], skill: "Delete what is late." } },
+        ),
+        "another job": changed({ instruction: "Something else." }),
+        "other limits": changed({ limits: { calls: 60 } }),
+        "another prompt": changed({}, { prompt: "You are someone else." }),
+        "another model": changed({ model: "opus" }),
+        "the profile of the order": changed({}, { cliProfiles: ["work"] }),
+        "one of several profiles": approved(
+          { ...base, agent: { ...(base.agent as NanobotAgent), cliProfiles: ["work", "home"] } },
+          { cliProfile: "work" },
+        ),
+      };
+      for (const [n, [what, request]] of Object.entries(tries).entries()) {
+        cloud.send(request);
+        await until(() => cloud.messages("nanobot.done").length > n, 5000);
+        const ended = cloud.messages("nanobot.done")[n] as NanobotDone;
+        expect([what, ended.error?.code]).toEqual([what, "approval_invalid"]);
+      }
+      expect(await started()).toBe(false);
+      // None of them used up the good one.
+      await works();
+      expect(await run(good)).toMatchObject({ status: "ok" });
+    });
+
+    test("abuse case: no approval is good for a tool named as one that writes", async () => {
+      for (const [n, name] of ["board_card_trash", "salvar", "fetch_url", "move"].entries()) {
+        const tool = `mcp__tracker__taskboards__${name}`;
+        const request = approved(plain([tool], { runId: `never${n}` }), { tools: [tool] });
+        expect(await run(request)).toMatchObject({ error: { code: "mission_invalid" } });
+        const beside = approved(plain([list, tool], { runId: `beside${n}` }));
+        expect(await run(beside)).toMatchObject({ error: { code: "mission_invalid" } });
+      }
+      expect(await started()).toBe(false);
+    });
+
+    test("the computer's own leave still holds, and a refusal for it uses up nothing", async () => {
+      await commands.setCliServers(false);
+      const request = approved(plain([list]));
+      expect(await run(request)).toMatchObject({ error: { code: "mcp_not_allowed" } });
+      expect(await started()).toBe(false);
+      await commands.setCliServers(true);
+      await restart();
+      await works();
+      expect(await run(request)).toMatchObject({ status: "ok" });
+    });
+
+    test("abuse case: it is good once, also after the node starts again", async () => {
+      const failing = [{ start: { tools: [] } }, { answer: RESULT }];
+      await steps(failing);
+      const request = approved(plain([list]));
+      expect(await run(request)).toMatchObject({ error: { code: "no_tools" } });
+      await works();
+      // The same order again is told the same end, and opens nothing.
+      expect(await run(request)).toMatchObject({ error: { code: "no_tools" } });
+      await restart();
+      expect(await run(request)).toMatchObject({ error: { code: "approval_invalid" } });
+      expect(noted).toEqual([]);
+    });
+
+    test("a failed attempt is tried again under a new approval; one that went well is not", async () => {
+      await steps([{ start: { tools: [] } }, { answer: RESULT }]);
+      expect(await run(approved(plain([list])))).toMatchObject({ error: { code: "no_tools" } });
+      await works();
+      const second = await run(approved(plain([list])));
+      expect(second).toMatchObject({ status: "ok", outcome: RESULT });
+      expect(await run(approved(plain([list])))).toEqual(second);
+      expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("the same attempt under a new approval is told its end; another attempt runs", async () => {
+      await steps([{ start: { tools: [] } }, { answer: RESULT }]);
+      const attempt = (attemptId: string) => approved(plain([list], { attemptId }));
+      const first = await run(attempt("a1"));
+      expect(first).toMatchObject({ attemptId: "a1", error: { code: "no_tools" }, calls: [] });
+      await works();
+      expect(await run(attempt("a1"))).toEqual(first);
+      expect(noted).toEqual([]);
+      const second = await run(attempt("a2"));
+      expect(second).toMatchObject({ attemptId: "a2", status: "ok" });
+      expect(second.calls).toEqual([
+        { tool: "taskboards__board_list", server: "tracker", ok: 1, failed: 0 },
+      ]);
+      // Each its own end, so that nobody counts the calls of one twice or gives them to another.
+      expect(await run(attempt("a1"))).toEqual(first);
+      expect(await run(attempt("a2"))).toEqual(second);
+      expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("the same attempt under a new approval does not run twice after the node starts again", async () => {
+      const kept = () => new RanTurns(paths.ranAttempts);
+      await restart(kept());
+      await works();
+      const attempt = (attemptId: string) => approved(plain([list], { attemptId }));
+      expect(await run(attempt("a1"))).toMatchObject({ status: "ok" });
+      await restart(kept());
+      const again = await run(attempt("a1"));
+      expect(again).toMatchObject({ attemptId: "a1", error: { code: "already_ran" } });
+      expect(again).not.toHaveProperty("calls");
+      expect(noted).toEqual(["taskboards__board_list"]);
+      expect(await run(attempt("a2"))).toMatchObject({ attemptId: "a2", status: "ok" });
+    });
+
+    test("a call that began and was not answered is told, when it is stopped or replaced", async () => {
+      const calls = [{ tool: "taskboards__board_list", server: "tracker", ok: 0, failed: 1 }];
+      held = Promise.withResolvers();
+      await works();
+      const ends = () => cloud.messages("nanobot.done");
+      cloud.send(approved(plain([list], { attemptId: "a1" })));
+      await until(() => noted.length > 0, 10_000);
+      cloud.send(approved(plain([list], { attemptId: "a2" })));
+      await until(() => ends().length > 0, 10_000);
+      expect(ends()[0]).toMatchObject({ attemptId: "a1", status: "cancelled", calls });
+      await until(() => noted.length > 1, 10_000);
+      cloud.send({ v: 1, type: "nanobot.cancel", runId: "run1" });
+      await until(() => ends().length > 1, 10_000);
+      expect(ends()[1]).toMatchObject({ attemptId: "a2", status: "cancelled", calls });
+    });
+
+    test("one refused before it began says no calls, so nobody takes it for one that made none", async () => {
+      const request = approved(plain([list], { attemptId: "a1" }));
+      await works();
+      expect(await run(request)).toMatchObject({ status: "ok" });
+      // The node forgot how it ended, and its approval is used up: it does not run twice.
+      await restart();
+      const again = await run(request);
+      expect(again).toMatchObject({ attemptId: "a1", error: { code: "approval_invalid" } });
+      expect(again).not.toHaveProperty("calls");
+      expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("abuse case: an attempt changed after the approval was signed opens nothing", async () => {
+      const request = { ...approved(plain([list], { attemptId: "a1" })), attemptId: "a2" };
+      expect(await run(request)).toMatchObject({ error: { code: "approval_invalid" } });
+      expect(await started()).toBe(false);
+    });
+
+    test("one that waits for its place past its approval's time still runs", async () => {
+      await steps([{ wait: 2500 }, { answer: RESULT }]);
+      cloud.send(order({ runId: "first", agent: agent() }));
+      await eventually(() => Bun.file(join(home.home, "claude.said")).exists());
+      await works();
+      const expiresAt = new Date(Date.now() + 800).toISOString();
+      cloud.send(approved(plain([list]), { expiresAt }));
+      await until(() => cloud.messages("nanobot.done").length > 1, 10_000);
+      expect(cloud.messages("nanobot.done")).toMatchObject([
+        { runId: "first", status: "ok" },
+        { runId: "run1", status: "ok", outcome: RESULT },
+      ]);
+      // Used while the other still ran: by the time it had its place it was over.
+      const at = (what: string) => logged.findIndex((line) => line.includes(what));
+      expect(at("approval of a mission's tools used")).toBeLessThan(at("nanobot ended"));
+      expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("the leave taken back while it waits stops it, approved or not", async () => {
+      await steps([{ wait: 1500 }, { answer: RESULT }]);
+      cloud.send(order({ runId: "first", agent: agent() }));
+      await eventually(() => Bun.file(join(home.home, "claude.said")).exists());
+      cloud.send(approved(plain([list])));
+      await until(() => logged.some((l) => l.includes("approval of a mission's tools used")));
+      await commands.setCliServers(false);
+      await until(() => cloud.messages("nanobot.done").length > 1, 10_000);
+      expect(cloud.messages("nanobot.done")[1]).toMatchObject({
+        error: { code: "mcp_not_allowed" },
+      });
+      expect(noted).toEqual([]);
+    });
+
+    test("a withdrawn key, an unreadable record or a node with no approvals refuses it", async () => {
+      await new ApprovalKeys(paths.approvalKeys).offer("n1", []);
+      expect(await run(approved(plain([list])))).toMatchObject({
+        error: { code: "approval_invalid" },
+      });
+      await new ApprovalKeys(paths.approvalKeys).trust([key.publicKey]);
+      await writeFile(paths.approvals, "incomplete", { mode: 0o600 });
+      await nanobots.stopAll();
+      await restart();
+      expect(await run(approved(plain([list], { runId: "unread" })))).toMatchObject({
+        error: { code: "approval_invalid" },
+      });
+      await nanobots.stopAll();
+      nanobots = make(true);
+      expect(nanobots.takesApprovedTools).toBe(false);
+      expect(await run(approved(plain([list], { runId: "none" })))).toMatchObject({
+        error: { code: "approval_invalid" },
+      });
+      expect(await started()).toBe(false);
     });
   });
 

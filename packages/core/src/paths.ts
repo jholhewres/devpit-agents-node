@@ -34,6 +34,8 @@ export type NodePaths = {
   toolRefresh: string;
   /** The turns that ran here, so that none runs twice. */
   ranTurns: string;
+  /** The attempts of NanoBots' missions that may have written and must not run twice. */
+  ranAttempts: string;
   /** The most this computer runs at once, where its operator said so. */
   ceilings: string;
   /** The operator's permission levels for sessions: default and ceiling. */
@@ -107,6 +109,7 @@ export function nodePaths(home: string): NodePaths {
     closedSessions: join(home, "closed-sessions.json"),
     toolRefresh: join(home, "tool-refresh.json"),
     ranTurns: join(home, "ran-turns.json"),
+    ranAttempts: join(home, "ran-attempts.json"),
     ceilings: join(home, "limits.json"),
     permissions: join(home, "permissions.json"),
     sources: join(home, "sources.json"),

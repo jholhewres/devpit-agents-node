@@ -943,7 +943,9 @@ describe("diagnose", () => {
 describe("mcp", () => {
   test("mcp cli-servers is off until the operator allows it; relative commands are refused", () => {
     expect(cli(["mcp", "cli-servers"]).out).toContain("may not load");
-    expect(cli(["mcp", "cli-servers", "allow"]).out).toContain("may load");
+    const allowed = cli(["mcp", "cli-servers", "allow"]).out;
+    expect(allowed).toContain("may load");
+    expect(allowed).toContain("approve on the web by their exact names");
     expect(cli(["mcp", "list"]).out).toContain("may load the CLI's own MCP servers");
     expect(cli(["mcp", "cli-servers", "deny"]).out).toContain("may not load");
     expect(cli(["mcp", "cli-servers", "maybe"]).code).toBe(2);

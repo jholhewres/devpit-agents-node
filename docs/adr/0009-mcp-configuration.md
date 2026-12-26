@@ -49,7 +49,10 @@ on the machine or where its secrets go (ADR-0003). So:
   http server's URL and headers may hold no `${...}` but `${secret:NAME}`.
 - "Also load my CLI's own MCP servers" skips these approvals, so it holds only
   when the operator allowed it on the node (`devpit-node mcp cli-servers
-  allow`); otherwise the launch is refused with `mcp_not_allowed`.
+  allow`); otherwise the launch is refused with `mcp_not_allowed`. A NanoBot's mission is
+  given exact tools of them alone: those named as reads, and those the operator approved by
+  name for that attempt of the run. Never one named as the open web, also when it is named as
+  a read (ADR-0003, amendment of 2026-12-23).
 - Server names are unique, and none may be the devpit Agents MCP's or start with
   `composio`, which connections use.
 

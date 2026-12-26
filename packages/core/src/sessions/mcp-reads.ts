@@ -1,34 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { CHANGES, LOOKS, saysChanges, THINGS, wordsOf } from "@devpit/protocol/tool-words";
 
-// The guard runs before every tool call: no zod and no protocol here.
+// The guard runs before every tool call: no zod here, and of the protocol only files with none.
 
 /** A tool of another MCP server, by the whole name Claude Code calls it. */
 const NAME = /^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/;
-/** What a tool that changes something is called by, whatever its server says of it. */
-export const CHANGES = new Set(
-  `accept activate add answer append apply approve archive assign attach authenticate authorize ban batch block bulk
-  book buy call cancel change charge checkout clear click clone close comment commit complete
-  configure connect convert copy create deactivate decline delete deploy destroy disable disconnect
-  dismiss drag drop duplicate edit empty enable erase eval evaluate exec execute fill finish forget
-  generate grant handoff import increment insert install invite invoke issue join kill launch leave link lock
-  login logout mark merge message migrate modify mount move mutate mute navigate open patch pause pay pin place play post
-  press propose provision publish purchase purge push put react reassign reboot refund register reject release remove rename
-  reopen replace reply reset resolve restart restore resume retry revoke rollback rotate run save scale schedule sell send
-  set share sign spawn start stop store submit subscribe swap switch sync tap terminate toggle
-  transfer transition trigger truncate type unarchive unlink unlock unpin unpublish unsubscribe update upgrade upload
-  upsert wipe withdraw write`.split(/\s+/),
-);
-
-/** Of those, the ones that also name a thing: `get_issue` changes none. */
-const THINGS = new Set(
-  "answer batch block book bulk charge comment commit import issue link merge message order place post purchase push reply release run scale share store submit transfer trigger type".split(
-    " ",
-  ),
-);
-const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
-
 /** What a name alone says plainly: `query`, `fetch`, `read` and `view` take a text or an address that may do more. */
 const PLAIN = /^(?:count|describe|find|get|list|lookup|search|show)$/;
 /** The open web, where what was read could leave. */
@@ -36,24 +14,10 @@ const WEB = /^(?:url|urls|uri|web|webpage|website|webhook|browser|http|https)$/;
 /** What else a server that says a tool only reads may call it by. */
 const TELLS = /^(?:discover|info|status|whoami)$/;
 
-const wordsOf = (tool: string) =>
-  tool
-    .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, end, next, last) =>
-      last ? `${last}_` : `${end}_${next}`,
-    )
-    .toLowerCase()
-    .split(/[^a-z]+/);
-
 /** Why a tool may not run unasked, if it may not. */
 export function refusedRead(name: string): "name" | "changes" | undefined {
   if (!NAME.test(name)) return "name";
-  const tool = name.slice(name.indexOf("__", 5) + 2);
-  const words = wordsOf(tool).filter(Boolean);
-  // `find_and_run` does both.
-  const looks = LOOKS.test(words[0] ?? "") && !words.includes("and");
-  return words.some((word) => CHANGES.has(word) && !(looks && THINGS.has(word)))
-    ? "changes"
-    : undefined;
+  return saysChanges(name.slice(name.indexOf("__", 5) + 2)) ? "changes" : undefined;
 }
 
 /** What a server says of one of its tools. What it does not say reads as `false`. */
@@ -67,7 +31,7 @@ export type ToolHint = { readOnly: boolean; destructive: boolean };
  */
 export function readsOnly(tool: string, says?: ToolHint, marks = false): boolean {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(tool) || says?.destructive) return false;
-  const words = wordsOf(tool).filter(Boolean);
+  const words = wordsOf(tool);
   if (words.some((word) => word === "and" || word === "or" || word === "then")) return false;
   const read = says?.readOnly === true;
   // `chat_message_search` looks too, but only its server's word tells that from a name alone.

@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
-import { entityId, instant, typedText } from "./envelope.ts";
+import { cliProfileName, entityId, instant, typedText } from "./envelope.ts";
+import {
+  type MissionToolClass,
+  missionToolClass,
+  missionToolParts,
+  NOT_FOR_MISSIONS,
+} from "./tool-words.ts";
 
 /** nanobots.mission v1. Only the server can hydrate project paths and memory. */
 const documentName = z
@@ -16,10 +22,14 @@ export const missionTool = z
     error: "not a tool's exact name, mcp__SERVER__TOOL",
   })
   // A server's name never doubles its separators, so the rest is the tool's, `__` and all.
-  .refine((name) => name.split("__").every(Boolean), {
-    error: "not a tool's exact name, mcp__SERVER__TOOL",
-  })
-  .refine((name) => !/^(devpit|run|composio.*)$/i.test(name.split("__")[1] ?? ""), {
+  .refine(
+    (name) => {
+      const parts = missionToolParts(name);
+      return !!parts && parts.server.length <= 64 && parts.tool.length <= 128;
+    },
+    { error: "not a tool's exact name, mcp__SERVER__TOOL" },
+  )
+  .refine((name) => !NOT_FOR_MISSIONS.test(missionToolParts(name)?.server ?? ""), {
     error: "of a server that no mission may use: devpit's own, or a connection's",
   });
 export const nanobotMission = z
@@ -40,50 +50,75 @@ export type NanobotMission = z.infer<typeof nanobotMission>;
  * remote servers. The cloud then sends that agent's `mcp.loadCliServers` and `cliServersOff`.
  */
 export const NANOBOTS_CLI_READS = "nanobots.cli_reads";
-const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
-/** A second thing it does, or the open web, where what was read could leave. */
-const MORE = /^(?:and|or|then|url|urls|web|webpage|website|browser|http|https)$/;
-
-/** What a tool behind another server's name may do besides: `mcp__SERVER__create__get_id`. */
-const WRITES = new Set(
-  `accept activate add answer append apply approve archive assign attach authenticate authorize ban
-  batch block bulk book buy call cancel change charge checkout clear click clone close comment
-  commit complete configure connect convert copy create deactivate decline delete deploy destroy
-  disable disconnect dismiss drag drop duplicate edit empty enable erase eval evaluate exec
-  execute fill finish forget generate grant handoff import increment insert install invite
-  invoke issue join kill launch leave link lock login logout mark merge message migrate modify
-  mount move mutate mute navigate open patch pause pay pin place play post press propose
-  provision publish purchase purge push put react reassign reboot refund register reject release
-  remove rename reopen replace reply reset resolve restart restore resume retry revoke rollback
-  rotate run save scale schedule sell send set share sign spawn start stop store submit
-  subscribe swap switch sync tap terminate toggle transfer transition trigger truncate type
-  unarchive unlink unlock unpin unpublish unsubscribe update upgrade upload upsert wipe withdraw
-  write`.split(/\s+/),
-);
-
-const wordsOf = (name: string) =>
-  name
-    .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, end, next, last) =>
-      last ? `${last}_` : `${end}_${next}`,
-    )
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
 
 /**
- * Whether a tool of the CLI's own servers is named as one that only reads (`mcp__SERVER__TOOL`).
- * Of a tool with `__` in its name, the last part says what it does, and none before it may write.
+ * Since 1.2: a node that announces it takes `agent.missionTools`, the operator's approval of
+ * the tools of the CLI's own servers whose names do not say whether they change anything
+ * (`missionToolClass`: `ask`). Any other node drops it and refuses the mission.
  */
-export function namedAsRead(name: string): boolean {
-  if (!missionTool.safeParse(name).success) return false;
-  const parts = name.split("__").slice(2).map(wordsOf);
-  const last = parts.pop() ?? [];
-  const before = parts.flat();
-  return (
-    LOOKS.test(last[0] ?? "") &&
-    ![...before, ...last].some((word) => MORE.test(word)) &&
-    !before.some((word) => WRITES.has(word))
+export const NANOBOTS_APPROVED_TOOLS = "nanobots.approved_tools";
+/** The longest such an approval lives: it has to arrive within that, not to run. */
+export const MISSION_TOOLS_GRANT_MS = 5 * 60_000;
+
+/**
+ * The operator's approval, for one attempt of one run: signed by the cloud over
+ * `canonicalJson(grant)`. Unknown keys are refused, so what is checked is what was signed.
+ */
+export const missionToolsGrant = z
+  .object({
+    kind: z.literal("nanobot.mission_tools"),
+    /** This grant's alone: it is good once. Each attempt brings a new one. */
+    id: entityId,
+    /** What the operator approved, as the cloud keeps it; the same in every run under it. */
+    approvalId: entityId,
+    runId: entityId,
+    nanobotId: entityId,
+    agentId: entityId,
+    nodeId: entityId,
+    /** The CLI profile it runs with, always named: `default` when the order names none. */
+    cliProfile: cliProfileName,
+    /** All the mission's tools that need it, each by its whole name, and no other. */
+    tools: z
+      .array(missionTool)
+      .min(1)
+      .max(12)
+      .refine((tools) => new Set(tools).size === tools.length, "The same tool twice"),
+    /** The SHA-256, in hex, of `missionOrderText` of the order it goes in. */
+    orderDigest: argsDigest,
+    issuedAt: instant,
+    expiresAt: instant,
+  })
+  .strict()
+  .refine(
+    ({ issuedAt, expiresAt }) => {
+      const span = Date.parse(expiresAt) - Date.parse(issuedAt);
+      return span > 0 && span <= MISSION_TOOLS_GRANT_MS;
+    },
+    { message: "valid for at most five minutes" },
   );
+export type MissionToolsGrant = z.infer<typeof missionToolsGrant>;
+export const signedMissionTools = z
+  .object({
+    grant: missionToolsGrant,
+    keyId: approvalKeyId,
+    signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+  })
+  .strict();
+export type SignedMissionTools = z.infer<typeof signedMissionTools>;
+
+/**
+ * A mission's tools of the CLI's own servers, by what may be done with them. `configured` are
+ * the servers the agent's profile has for that computer: their tools need no approval.
+ */
+export function missionToolsBy(
+  tools: readonly string[],
+  configured: readonly string[],
+): Record<MissionToolClass, string[]> {
+  const by: Record<MissionToolClass, string[]> = { read: [], ask: [], never: [] };
+  for (const tool of new Set(tools))
+    if (!configured.includes(missionToolParts(tool)?.server ?? ""))
+      by[missionToolClass(tool)].push(tool);
+  return by;
 }
 
 /** nanobots.operation v1: names from the node's catalog, never executable text. */
