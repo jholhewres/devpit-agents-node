@@ -506,9 +506,8 @@ const alike = (a: ParsedAsk, b: ParsedAsk) => {
   return short.cut ? flat(long).endsWith(flat(short)) : flat(short) === flat(long);
 };
 
-/** A time as the CLI may count it: `1m 32s`, `45 seconds`, `4:05`. */
-const COUNTED =
-  /\b(?:\d+ ?(?:h(?:ours?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)\b[ ,]*(?:and )?)+|\b\d+(?::\d\d){1,2}\b/g;
+/** A running time, as the CLI writes it: `1m 32s`. */
+const CLOCK = /\b\d+[hms](?: \d+[ms])*\b/g;
 /** The CLI's own line while it works: `✶ Crunching… (1m 32s · ↓ 430 tokens)`. */
 const WORKING = /^[·✢✳✶✻✽*] \S.{0,80}… \((?:\d+[hms] ?)+(?: ?· .{0,80})?\)$/;
 
@@ -523,22 +522,28 @@ function timeless({ body, cut, question, options }: ParsedAsk, alone: boolean): 
   const lines = body.map((line, i) => {
     const apart = first >= 0 && (i > last || (!cut && i < first));
     if (MARK.test(line)) return line;
-    if (apart) return line.replace(COUNTED, "0");
+    if (apart) return line.replace(CLOCK, "0s");
     return alone && (first < 0 || i < first) && WORKING.test(line) ? "" : line;
   });
   return [cut, ...lines, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n");
 }
 
-/** How far a counted time may be from the node's own clock: it is read, and drawn, a little late. */
+/** What the CLI says on a prompt that nobody answers, broken over lines at any of its spaces. */
+const COUNTDOWN =
+  /automatically\s+block\s+this\s+request\s+in\s+(\d[\w\s:]{0,40}),\s+to\s+avoid\s+holding\s+up\s+an\s+unattended\s+session/;
+/** How far the time it counts may be from the node's own clock: it is read, and drawn, a little late. */
 const DRIFT_S = 3;
 
-/** A counted time in seconds, and its smallest unit: `2 minutes` stays so for a minute. */
-function secondsOf(time: string): { all: number; unit: number } {
-  const parts = time.includes(":")
+/** A time in seconds, and its smallest unit: `2 minutes` stays so for a minute. */
+function secondsOf(time: string): { all: number; unit: number } | undefined {
+  const parts = /^\d+(?::[0-5]\d){1,2}$/.test(time)
     ? time.split(":").map((n, i, { length }) => [Number(n), 60 ** (length - 1 - i)] as const)
-    : [...time.matchAll(/(\d+) ?([hms])/g)].map(
-        ([, n, of]) => [Number(n), of === "h" ? 3600 : of === "m" ? 60 : 1] as const,
-      );
+    : /^(?:\d+\s*(?:h|m|s|hours?|minutes?|seconds?)(?:\s+|$))+$/.test(time)
+      ? [...time.matchAll(/(\d+)\s*([hms])/g)].map(
+          ([, n, of]) => [Number(n), of === "h" ? 3600 : of === "m" ? 60 : 1] as const,
+        )
+      : [];
+  if (!parts.length) return undefined;
   return {
     all: parts.reduce((sum, [n, unit]) => sum + n * unit, 0),
     unit: Math.min(...parts.map(([, unit]) => unit)),
@@ -546,38 +551,22 @@ function secondsOf(time: string): { all: number; unit: number } {
 }
 
 /**
- * Whether two drawings of a dialog with no separators are alike but for times that moved, up or
- * down, as much as the clock did in between: a prompt that says when it will be refused. Nothing
- * there tells the CLI's words from the call's, so none that a report holds counts as the CLI's.
+ * Whether two drawings are alike but for the CLI's countdown, which went down as much as the
+ * clock went on: one that starts again is another prompt's. Nothing else may differ, so a call
+ * that writes the CLI's words can only pass for one that says the same.
  */
-function countedOn(now: ParsedAsk, was: ParsedAsk, elapsedMs: number, reports: Report[]): boolean {
-  if (
-    now.cut ||
-    was.cut ||
-    [...now.body, ...was.body].some((l) => SEPARATOR.test(l) || MARK.test(l))
-  )
-    return false;
-  // A time may be broken over two lines, elsewhere at each length.
-  const [a, b] = [now, was].map(({ body, question, options }) =>
-    [...body, question, ...options.map((o) => `${o.index}.${o.text}`)].filter(Boolean).join(" "),
-  ) as [string, string];
-  if (a.replace(COUNTED, "0") !== b.replace(COUNTED, "0")) return false;
-  const before = b.match(COUNTED) ?? [];
-  const moved = (a.match(COUNTED) ?? []).flatMap((time, i) =>
-    time === before[i] ? [] : [[time, before[i] ?? ""]],
+function countedDown(now: ParsedAsk, was: ParsedAsk, elapsedMs: number): boolean {
+  if (now.cut !== was.cut) return false;
+  const left = secondsOf(COUNTDOWN.exec(now.fingerprint)?.[1] ?? "");
+  const before = secondsOf(COUNTDOWN.exec(was.fingerprint)?.[1] ?? "");
+  if (!left || !before) return false;
+  const rest = ({ fingerprint }: ParsedAsk) => fingerprint.replace(COUNTDOWN, "\0");
+  const slack = DRIFT_S + (left.unit > 1 || before.unit > 1 ? Math.max(left.unit, before.unit) : 0);
+  return (
+    rest(now) === rest(was) &&
+    left.all <= before.all &&
+    Math.abs(before.all - left.all - elapsedMs / 1000) <= slack
   );
-  return moved.every(([time = "", old = ""]) => {
-    const [to, from] = [secondsOf(time), secondsOf(old)];
-    const off = Math.abs(Math.abs(to.all - from.all) - elapsedMs / 1000);
-    const told = reports.some(
-      ({ request }) =>
-        !request ||
-        [...Object.values(request.input), ...textsOf(request.shown?.input)].some(
-          (text) => text?.includes(time.trim()) || text?.includes(old.trim()),
-        ),
-    );
-    return !told && off <= DRIFT_S + (Math.max(to.unit, from.unit) > 1 ? 60 : 0);
-  });
 }
 
 /** What changed between two drawings, by its shape alone: `aaa 00a`. For the log, which holds no text. */
@@ -610,7 +599,7 @@ export type OpenAsk = {
   /** That request is one of several reported at once, so not the newest. */
   batched?: boolean;
   seen: number;
-  /** When it was drawn as `parsed`; without it, no time it counts is told from another dialog's. */
+  /** When it was drawn as `parsed`; without it, no countdown is told from another dialog's. */
   drawnAt?: number;
 };
 /** What a dialog is read from. */
@@ -717,8 +706,7 @@ export class PermissionRequests {
   ticked(now: ParsedAsk, was: ParsedAsk, drawnAt?: number): boolean {
     const alone = !this.lost && !this.pending().length;
     if (timeless(now, alone) === timeless(was, alone)) return true;
-    if (this.lost || drawnAt === undefined) return false;
-    return countedOn(now, was, Date.now() - drawnAt, this.reports);
+    return drawnAt !== undefined && countedDown(now, was, Date.now() - drawnAt);
   }
 
   /**

@@ -654,9 +654,7 @@ describe("which request a dialog is", () => {
       dialog([working(n), " │ line 8", ` ${SEP}`, ...bashDialog("").slice(6), " ↑ 9 more lines"]);
     const whole = (n: number) =>
       dialog([RULE, " Bash command", ` Waited ${n}s`, ...bashDialog("ls").slice(3)]);
-    const words = (n: number) =>
-      dialog([RULE, " Bash command", ` Refused in ${n} seconds`, ...bashDialog("ls").slice(3)]);
-    for (const at of [cut, whole, words])
+    for (const at of [cut, whole])
       for (const n of [2, 3, 40])
         expect(new PermissionRequests().same(at(n), open(at(1)))).toBe(true);
   });
@@ -681,9 +679,11 @@ describe("which request a dialog is", () => {
     expect(came.same(cut(two), open(cut(one)))).toBe(false);
   });
 
-  describe("a dialog with no separators that counts down", () => {
+  describe("a dialog that counts down to its own refusal", () => {
+    const says = (time: string) =>
+      ` Claude Code will automatically block this request in ${time}, to avoid holding up an unattended session`;
     const plain = (...body: string[]) =>
-      dialog([RULE, " Fetch", ...body.map((l) => ` ${l}`), " Do you want to proceed?", ...OPTIONS]);
+      dialog([RULE, " Fetch", ...body, " Do you want to proceed?", ...OPTIONS]);
     const same = (a: ParsedAsk, b: ParsedAsk, seconds: number, ...reports: ToolRequest[]) => {
       const requests = new PermissionRequests();
       for (const report of reports) requests.add(report, 10);
@@ -695,33 +695,56 @@ describe("which request a dialog is", () => {
         drawnAt,
       });
     };
-    const refused = (time: string) => plain(`It is refused in ${time}, as nobody`, "answers it");
 
-    test("is the same one while its time moves as the clock does", () => {
-      expect(same(refused("1m 2s"), refused("58s"), 4)).toBe(true);
-      expect(same(refused("25 seconds"), refused("1 second"), 24)).toBe(true);
-      expect(same(refused("5 minutes"), refused("4 minutes"), 30)).toBe(true);
-      expect(same(refused("2:05"), refused("1:55"), 10, bash("ls"))).toBe(true);
+    test("is the same one while its time goes down as the clock goes on", () => {
+      for (const [from, to, seconds] of [
+        ["1m 2s", "58s", 4],
+        ["25 seconds", "1 second", 24],
+        ["5 minutes", "4 minutes", 30],
+        ["2:05", "1:55", 10],
+      ] as const) {
+        expect(same(plain(says(from)), plain(says(to)), seconds)).toBe(true);
+        expect(same(plain(says(from)), plain(says(to)), seconds, bash("ls"))).toBe(true);
+      }
       // Drawn shorter, it is broken elsewhere.
-      expect(same(plain("Refused in 1m", "2s, as said"), plain("Refused in 58s, as said"), 4)).toBe(
-        true,
-      );
+      const [a, b] = [says("1m 2s"), says("58s")];
+      const lines = (text: string) => plain(...text.split("\n"));
+      expect(
+        same(lines(a.replace("in 1m 2s", "in 1m\n 2s")), lines(b.replace("up an", "up\n an")), 4),
+      ).toBe(true);
+      // Under its call too, and with its top out of view.
+      const under = (time: string) =>
+        dialog([...bashDialog("ls").slice(0, 6), says(time), ...bashDialog("ls").slice(6)]);
+      expect(same(under("40 seconds"), under("30 seconds"), 10)).toBe(true);
     });
 
-    test("abuse case: it is another one when the time jumps, a call holds it, or a word changes", () => {
-      expect(same(refused("5s"), refused("55s"), 1)).toBe(false);
-      expect(same(refused("5 minutes"), refused("1 minute"), 1)).toBe(false);
-      expect(same(plain("sleep 5s"), plain("sleep 6s"), 1, bash("sleep 6s"))).toBe(false);
-      expect(same(plain("rm 5s"), plain("ls 6s"), 1)).toBe(false);
-      expect(same(plain("port 5"), plain("port 6"), 1)).toBe(false);
-      // A call that shows as one never lends its times.
-      expect(same(dialog(bashDialog("sleep 5s")), dialog(bashDialog("sleep 6s")), 1)).toBe(false);
-      expect(same(plain("│ sleep 5s"), plain("│ sleep 6s"), 1)).toBe(false);
-      // Nor is one kept whose call the node could not read.
-      const unread = new PermissionRequests();
-      unread.add(undefined, 10);
-      const open = { parsed: refused("5s"), reading: unboundReading(refused("5s")), seen: 1 };
-      expect(unread.same(refused("4s"), { ...open, drawnAt: Date.now() - 1000 })).toBe(false);
+    test("abuse case: it is another one when its time jumps, goes up, or anything else changes", () => {
+      expect(same(plain(says("55s")), plain(says("5s")), 1)).toBe(false);
+      expect(same(plain(says("30s")), plain(says("60s")), 30)).toBe(false);
+      expect(same(plain(says("1 minute")), plain(says("2 minutes")), 0)).toBe(false);
+      expect(same(plain(says("0 or so")), plain(says("5s")), 1)).toBe(false);
+      expect(same(plain(" rm a", says("6s")), plain(" rm b", says("5s")), 1)).toBe(false);
+      // Two lines of a call are not one.
+      expect(same(plain(" ls", " a", says("6s")), plain(" ls a", says("5s")), 1)).toBe(false);
+      // Any other time is the call's, or may be.
+      expect(same(plain(" wait 6s"), plain(" wait 5s"), 1)).toBe(false);
+      expect(same(plain(" http://10.0.0.1:90/"), plain(" http://10.0.0.1:80/"), 10)).toBe(false);
+      expect(same(plain(" https://h/5s/x"), plain(" https://h/0/x"), 1)).toBe(false);
+      const [one, two] = ["5min", "15min"].map((d) => dialog(fileDialog(`data/${d}/a.json`))) as [
+        ParsedAsk,
+        ParsedAsk,
+      ];
+      const under = (ask: ParsedAsk) => ({
+        ...ask,
+        fingerprint: ask.fingerprint.replace(ask.question, "Q"),
+      });
+      expect(same(under(one), under(two), 1)).toBe(false);
+      // A call reported since is another's, whatever the time says.
+      const since = new PermissionRequests();
+      const parsed = plain(says("6s"));
+      const open = { parsed, reading: unboundReading(parsed), seen: 0, drawnAt: Date.now() - 1000 };
+      since.add(undefined, 10);
+      expect(since.same(plain(says("5s")), open)).toBe(false);
     });
   });
 
