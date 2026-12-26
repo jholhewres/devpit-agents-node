@@ -145,6 +145,8 @@ test("Portuguese text that only speaks of secrets stays as it is", () => {
     "A senha é obrigatória e a chave de API fica no cofre.",
     "Senha: obrigatória",
     "Senha atual: digite a sua",
+    "Regras da senha: mínimo de 8 caracteres",
+    "Troca da senha do sistema: é feita no portal",
     "fix: corrige a senha do login: agora valida",
     "Alterar senha do usuário no sistema: tela pronta",
     "Política para a senha do sistema: deve ter 8 caracteres",

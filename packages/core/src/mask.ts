@@ -211,7 +211,11 @@ const odd = (word: string) =>
 
 /** Whether a word may be a secret: `hunter2`, `dXNlcjpw`, `a!b`; not `password`, `apiKey`, `x-auth`, `8080`. */
 export function suspect(word: string): boolean {
-  const letters = word.replace(/[-_.?!*#]+/g, "");
+  // An accent makes no word less plain.
+  const letters = word
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[-_.?!*#]+/g, "");
   if (/^(?:\d{0,4}|[a-z]{1,40}|[A-Z]{1,40})$/.test(letters)) return false;
   if (!/^[A-Za-z]+$/.test(letters)) return true;
   return (
