@@ -525,7 +525,7 @@ function h(tag, props = {}, ...children) {
     if (name.startsWith("on")) made[name] = set;
     else made.setAttribute(name, set === true ? "" : set);
   }
-  made.append(...children.flat().filter((child) => child !== undefined && child !== false && child !== ""));
+  made.append(...children.flat().filter((child) => child != null && child !== false && child !== ""));
   if (value !== undefined) made.value = value;
   return made;
 }

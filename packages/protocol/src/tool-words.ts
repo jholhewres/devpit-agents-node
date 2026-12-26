@@ -200,12 +200,15 @@ const mayWriteToo = (words: string[]) =>
         CHANGES.has(word) && !THINGS.has(word),
   );
 
+/** What an `e` before it makes a thing of, and not a second action. */
+const E_THING = /^(?:mails?|commerce|signatures?|invoices?)$/;
+
 /** Whether it joins a second action to the first, as `get_e_apagar` does. */
 const actsTwice = (words: string[]) =>
   words.some((word, at) => {
-    // `get_ou` has nothing after it to do, and an `e_mail` is a thing.
+    // `get_ou` has nothing after it to do, and an `e_mail` or `e_commerce` is a thing.
     const next = words[at + 1];
-    return SECOND.test(word) && next !== undefined && !(word === "e" && /^mails?$/.test(next));
+    return SECOND.test(word) && next !== undefined && !(word === "e" && E_THING.test(next));
   });
 
 /**
@@ -238,7 +241,7 @@ export function missionToolClass(name: string): MissionToolClass {
   // `google` alone may be a drive; with a `search` of nothing in particular it is the web.
   if (own.length === 1 && reachesWeb([...server, ...own])) return "never";
   if (namedAsRead(name) && !saysChanges(tool)) {
-    if (actsTwice(own)) return "never";
+    if (actsTwice(words)) return "never";
     return mayWriteToo(own) ? "ask" : "read";
   }
   if (words.some((word) => SECOND.test(word))) return "never";

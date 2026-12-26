@@ -9,8 +9,9 @@
   of devpit Agents that asks for the approval.
 - The end of a mission's run says which tools it called and how often, never with what.
 - A mission no longer uses a tool named as one that opens addresses or searches the web, such
-  as `fetch_uri`. One whose name reads and then does something else,
-  such as `search_reindex`, needs your approval, and `list_open_issues` can now have it.
+  as `fetch_uri`. One whose name reads and goes on with what may be a
+  write, such as `search_reindex`, needs your approval, and `list_open_issues` can now have
+  it. One joined to a second action, such as `get_and_delete`, stays refused.
 - A NanoBot's run that is tried again really runs again, never beside the try before it, and
   its end says which try it was. This needs a version of devpit Agents that tells them apart.
 - More names are taken for the open web, which no mission may reach: `fetchURLHTML`,
@@ -18,6 +19,7 @@
   as the web. `searchReIndex` needs your approval, as `search_reindex` does.
 - A mission that may write, with a tool you approved or with its agent's own MCP server, does
   not run the same try twice, also after this computer or its node started again.
+- This computer's page no longer shows a stray "null" under its name.
 
 ## 0.5.0
 

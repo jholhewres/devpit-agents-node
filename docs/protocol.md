@@ -261,7 +261,8 @@ announced `nanobots` to.
     tool that `missionToolClass` does not call a `read`, of the agent's own servers
     (`mcp.servers`) or approved by the operator: it may have written, so the node keeps on
     disk that it began and answers `already_ran`, with no `calls`. When it cannot keep or
-    read that record, it does not run the mission: `not_recorded`.
+    read that record, it does not run the mission: `not_recorded`. It keeps the last 500
+    of those attempts.
   - With no `attemptId` everything is as before it, but that a mission's end brings the
     `calls` it made. Once a cloud names the attempts of a run, it names them in every order
     of it.

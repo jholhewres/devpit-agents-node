@@ -215,6 +215,8 @@ describe("what the name of a tool of the CLI's own servers says", () => {
     const names = [
       "list_and_delete",
       "get_e_apagar",
+      "get_e_apagar__get_x",
+      "get_and_delete__get_x",
       "getEApagar",
       "get_ou_criar",
       "docs__get_ou_criar",
@@ -235,6 +237,7 @@ describe("what the name of a tool of the CLI's own servers says", () => {
       "get_rebase_status",
       "get_cherry_pick",
       "get_e_mail",
+      "list_e_signatures",
       "getEMail",
       "get_ou",
     ];
