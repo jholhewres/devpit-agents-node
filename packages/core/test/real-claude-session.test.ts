@@ -237,6 +237,9 @@ test.if(enabled)(
     const screen = async () => (await tmux.capture("dp-real2", 400).catch(() => [])).join("\n");
     start("req3");
     await eventually(async () => /^\s*20\. /m.test(await screen()), 120_000);
+    // A draft hides on its screen that it works.
+    await tmux.paste("dp-real2", "half a thought");
+    await eventually(async () => (await screen()).includes("half a thought"));
     cloud.send({ v: 1, type: "session.stop", sessionId: "real2", reason: "operator" });
     await cloud.waitFor("session.ended", (m) => m.sessionId === "real2", 30_000);
     const seen = cloud.messages("session.state").length;

@@ -242,6 +242,41 @@ describe.if(hasTmux)("a session stopped in the middle of its turn", () => {
     expect(await tmux.list()).toEqual([]);
   }, 40_000);
 
+  const works = async () => {
+    await open();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-work",
+    });
+    await took("please-work");
+    await until(() => lastState() === "busy");
+  };
+
+  test("a draft in its input, which hides that it works, changes nothing of that", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_ANSWERS: "1" });
+    await works();
+    await tmux.paste("dp-s1", "half a thought");
+    await eventually(async () =>
+      (await tmux.screen("dp-s1")).some((l) => l.includes("half a thought")),
+    );
+    stop("operator");
+    await allEnded();
+    expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
+  }, 40_000);
+
+  test("one that takes a prompt it held once it is stopped is ended before that prompt runs", async () => {
+    env.FAKE_QUEUED = "and the lint";
+    await works();
+    const at = Date.now();
+    stop("operator");
+    await allEnded();
+    expect(await Bun.file(transcript).text()).toContain("and the lint");
+    expect(Date.now() - at).toBeLessThan(1500);
+  }, 40_000);
+
   test("one at its prompt, and one that asks for a permission, get no Esc", async () => {
     await open();
     const keys = spyOn(tmux, "keys");

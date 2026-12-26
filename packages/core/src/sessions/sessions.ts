@@ -143,7 +143,7 @@ import { cliTempOf, prepareSeal, tempOf } from "./sealing.ts";
 import { secretName } from "./secret-names.ts";
 import { type SourceChoice, settingSources } from "./sources.ts";
 import { stripControl, typedText } from "./text.ts";
-import { interruptedAt, lastReplies, wasPrompted } from "./transcript.ts";
+import { interruptedAt, interruptedSince, lastReplies, wasPrompted } from "./transcript.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Whether a name in the sessions' folder may be a session's: programs can put others there. */
@@ -675,6 +675,10 @@ const CALL_HELD =
   "This call did not run: you were just told something, in the answer to the call made with this one. Read that first, and make this call again only if it still fits.";
 /** How long a CLI may take to write down the reply it is stopped in; it took 200 ms. */
 const KEEP_REPLY_MS = 2000;
+/** Past this, an Esc that stopped nothing is pressed once more. */
+const ESC_AGAIN_MS = 400;
+/** Below its input, while it works. */
+const WORKS = /esc to interrupt/i;
 const NOT_SENT =
   "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
 const NOT_KEPT =
@@ -4311,7 +4315,7 @@ export class Sessions {
    * It is ended whether it did or not.
    */
   private async keepReply(s: Live): Promise<void> {
-    if (s.state !== "busy" || s.ask || !s.transcript) return;
+    if (s.state !== "busy" || s.ask || s.unsent || !s.transcript) return;
     const { transcript } = s;
     const { tmux } = this.options;
     const until = Date.now() + KEEP_REPLY_MS;
@@ -4320,20 +4324,30 @@ export class Sessions {
         Math.max(1, until - Date.now()),
         tmux.screen(s.name).catch(() => []),
       )) ?? [];
+    const pressEsc = () =>
+      atMost(
+        KEEP_REPLY_MS,
+        this.press(s, "Escape").catch(() => {}),
+      );
     const screen = await look();
-    // An Esc in a menu is an answer, and at its prompt it has nothing to stop.
-    if (!screen.length || menuOn(screen) || inputAtRest(screen) !== undefined) return;
+    // An Esc in a menu is an answer. A draft or a narrow pane hides that the CLI works: its hooks say so.
+    if (!screen.length || menuOn(screen)) return;
+    const drafted = inputText(screen);
     const pressed = Date.now();
-    await atMost(
-      KEEP_REPLY_MS,
-      this.press(s, "Escape").catch(() => {}),
-    );
+    await pressEsc();
+    let again = false;
     while (Date.now() < until) {
-      const at = await interruptedAt(transcript).catch(() => undefined);
-      if (at !== undefined && at >= pressed) return;
+      // It may take a message it held right after: ended at once, that one does not run.
+      if (await interruptedSince(transcript, pressed).catch(() => false)) return;
+      const now = await look();
       // Stopped before it said anything: the prompt is back in its input, and nothing is written.
-      if (inputAtRest(await look())) return;
-      await Bun.sleep(50);
+      if (drafted === "" && inputAtRest(now)) return;
+      // The first one may only have closed a view of its own, or left a mode of its input.
+      if (!again && Date.now() - pressed > ESC_AGAIN_MS && WORKS.test(now.join("\n"))) {
+        again = true;
+        if (!menuOn(now)) await pressEsc();
+      }
+      await Bun.sleep(20);
     }
     this.log.debug("a session ended with no word that its reply was written down", {
       sessionId: s.start.sessionId,
