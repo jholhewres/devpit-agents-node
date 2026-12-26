@@ -2940,9 +2940,9 @@ export class Sessions {
         await this.learnSecrets();
         // The open dialog was read from an older one, and may be this one's.
         if (s.ask?.batched && !(request && bothReads(s.ask.request, request))) {
-          const { id, options, parsed, seen } = s.ask;
+          const { id, options, parsed, seen, drawnAt = Date.now() } = s.ask;
           const reading = unboundReading(parsed, this.maskOf(s));
-          s.ask = { id, options, parsed, seen, reading, toldAt: Date.now() };
+          s.ask = { id, options, parsed, seen, reading, drawnAt, toldAt: Date.now() };
           this.state(s, s.state, "prompt_read", parsed.question);
         }
         if (!request) return;

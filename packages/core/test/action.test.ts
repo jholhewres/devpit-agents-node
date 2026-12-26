@@ -721,6 +721,7 @@ describe("which request a dialog is", () => {
     test("abuse case: it is another one when its time jumps, goes up, or anything else changes", () => {
       expect(same(plain(says("55s")), plain(says("5s")), 1)).toBe(false);
       expect(same(plain(says("30s")), plain(says("60s")), 30)).toBe(false);
+      expect(same(plain(says("60s")), plain(says("60s")), 20)).toBe(false);
       expect(same(plain(says("1 minute")), plain(says("2 minutes")), 0)).toBe(false);
       expect(same(plain(says("0 or so")), plain(says("5s")), 1)).toBe(false);
       expect(same(plain(" rm a", says("6s")), plain(" rm b", says("5s")), 1)).toBe(false);

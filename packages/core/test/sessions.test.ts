@@ -8,7 +8,16 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { appendFile, mkdir, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
@@ -866,6 +875,38 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
         await eventually(async () => (await chose().catch(() => "")) === "4", 10_000);
         expect(cloud.messages("error").some((m) => m.re === "a1")).toBe(false);
       }, 40_000);
+
+    describe("abuse case: a click on one prompt is never the next one's, which took its place at the terminal", () => {
+      const nexts: [string, Record<string, unknown>][] = [
+        ["the very same", {}],
+        ["in another folder", { cwd: "/srv/elsewhere" }],
+        ["with another command", { command: "echo other" }],
+        ["with other options", { options: ["Yes", "Yes, and allow all of it", "No"] }],
+      ];
+      for (const kind of ["bash", "timed"])
+        for (const [name, next] of nexts)
+          test(`${kind}: ${name}`, async () => {
+            if (kind === "timed") sessionEnv.FAKE_PERMISSION = "timed";
+            sessionEnv.FAKE_COMMAND = "echo one";
+            sessionEnv.FAKE_AGAIN = JSON.stringify(next);
+            cloud.send(start({ brief: "please-permission" }));
+            const first = await asked();
+            // Read once more, past the time in which two are told apart by nothing.
+            await sleep(kind === "timed" ? 4500 : 1500);
+            await tmux.keys("dp-s1", "Enter");
+            await eventually(async () => (await chose().catch(() => "")) === "1", 5000);
+            await rm(join(root, "claude.chose"));
+            // At once: the node may not have read the next one yet.
+            cloud.send(answer(first.id, "yes", "old"));
+            const refused = await cloud.waitFor("error", (m) => m.re === "old", 20_000);
+            expect(refused.code).toBe("ask_closed");
+            expect(await chose().catch(() => "none")).toBe("none");
+            const told = () => cloud.messages("session.state").findLast((m) => m.ask)?.ask?.id;
+            await eventually(async () => told() !== first.id, 10_000);
+            cloud.send(answer(told() as string, "yes", "new"));
+            await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
+          }, 60_000);
+    });
 
     describe("a prompt taller than the screen with no report, drawn again at each size the web's terminal asks", () => {
       const command = Array.from({ length: 50 }, (_, i) => `echo folder-${i}`).join("\n");

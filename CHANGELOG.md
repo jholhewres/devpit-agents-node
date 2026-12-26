@@ -4,6 +4,8 @@
 
 - A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
   click while it counts.
+- A click on a permission prompt is no longer taken for the next one, when that shows the same
+  command for another folder and took its place at the terminal.
 
 ## 0.5.0
 

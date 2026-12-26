@@ -688,7 +688,15 @@ export class PermissionRequests {
     if (newer.length && (now.cut || own === "partly")) return false;
     // So can one made at once with it, that still waits.
     if (open.request && own !== "exact" && this.pending().length) return false;
-    if (now.fingerprint === open.parsed.fingerprint) return true;
+    // A call reported since that shows the same words is another: maybe in another folder.
+    if (open.request && newer.some((report) => couldBe(now, report))) return false;
+    if (now.fingerprint === open.parsed.fingerprint)
+      // One that counts down shows the same time again only as another prompt's.
+      return (
+        open.drawnAt === undefined ||
+        !COUNTDOWN.test(now.fingerprint) ||
+        countedDown(now, open.parsed, Date.now() - open.drawnAt)
+      );
     // A clock beside the call runs on, and it is the same dialog.
     if (!newer.length && this.ticked(now, open.parsed, open.drawnAt)) return true;
     if (newer.some((report) => couldBe(now, report))) return false;
