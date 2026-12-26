@@ -40,7 +40,10 @@ export class RanTurns {
     try {
       held = await readJson(this.path);
     } catch (error) {
-      this.log.warn("could not read the turns that ran", { error: (error as Error).message });
+      this.log.warn("could not read the turns that ran", {
+        path: this.path,
+        error: (error as Error).message,
+      });
       return false;
     }
     if (held === undefined) return true;
@@ -99,7 +102,10 @@ export class RanTurns {
       } catch (error) {
         // What is kept in memory still holds while this process lives.
         this.unwritten = true;
-        this.log.warn("could not keep the turns that ran", { error: (error as Error).message });
+        this.log.warn("could not keep the turns that ran", {
+          path: this.path,
+          error: (error as Error).message,
+        });
       }
       return !this.unwritten;
     });

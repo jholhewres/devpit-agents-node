@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
 import { cliProfileName, entityId, instant, typedText } from "./envelope.ts";
-import { type MissionToolClass, missionToolClass, missionToolParts } from "./tool-words.ts";
+import {
+  type MissionToolClass,
+  missionToolClass,
+  missionToolParts,
+  NOT_FOR_MISSIONS,
+} from "./tool-words.ts";
 
 /** nanobots.mission v1. Only the server can hydrate project paths and memory. */
 const documentName = z
@@ -24,7 +29,7 @@ export const missionTool = z
     },
     { error: "not a tool's exact name, mcp__SERVER__TOOL" },
   )
-  .refine((name) => !/^(devpit|run|composio.*)$/i.test(missionToolParts(name)?.server ?? ""), {
+  .refine((name) => !NOT_FOR_MISSIONS.test(missionToolParts(name)?.server ?? ""), {
     error: "of a server that no mission may use: devpit's own, or a connection's",
   });
 export const nanobotMission = z

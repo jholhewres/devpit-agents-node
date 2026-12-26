@@ -2356,8 +2356,9 @@ ADRs in `docs/adr/`. Newest last.
 - **2026-12-23 — After the review of a mission's approved tools.** Decided with the operator.
   - The open web is looked at before whether a name reads: `fetch_uri` and `search_websearch`
     were taken as reads. In the plural and in one word (`fetchurl`) too.
-  - A read that goes on with a second action or a write is `ask`, not `never`: what was free
-    now needs a click, and nothing that was refused opens. `list_trash` and `get_fork` stay
+  - A read that goes on with what may be a write is `ask`, not `never`: what was free now
+    needs a click, and nothing that was refused opens. A second action joined to a read is
+    `never` in both languages: `get_e_apagar` as much as `get_and_delete`. `list_trash` and `get_fork` stay
     reads, as the word is a thing there. The one change the other way is `open` after a read,
     which is a state: `never` to `ask`.
   - `fork`, `rebase` and `cherry_pick` write. The rule of the sessions did not change.
@@ -2387,3 +2388,6 @@ ADRs in `docs/adr/`. Newest last.
   - A mission may write through a server of its agent's profile with no approval, so nothing
     on disk kept the same attempt from running twice. `ran-attempts.json` does, as
     `ran-turns.json` does for turns, with a digest of each attempt and nothing else.
+- **2026-12-26 — An attempt with approved tools is kept on disk too.** After a start of the
+  node, the same attempt with a new grant would have run again: only its grant was used up.
+  `ran-attempts.json` now has every attempt whose mission names a tool that is not a `read`.

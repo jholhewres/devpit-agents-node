@@ -258,8 +258,8 @@ announced `nanobots` to.
     mission's approval used, before the old one is stopped.
   - Ends are kept in memory. A node that started again since runs the same attempt again,
     except where its approval is already used up (below), and except a mission that names a
-    tool of the agent's own servers (`mcp.servers`) that `missionToolClass` does not call a
-    `read`: it may have written, so the node keeps on disk that it began and answers
+    tool that `missionToolClass` does not call a `read`, of the agent's own servers
+    (`mcp.servers`) or approved by the operator: it may have written, so the node keeps on disk that it began and answers
     `already_ran`, with no `calls`. When it cannot keep or read that record, it does not run
     the mission: `not_recorded`.
   - With no `attemptId` everything is as before it. Once a cloud names the attempts of a run,
@@ -349,8 +349,9 @@ settings, an empty folder. It does not take its agent's turn.
   these tools, on both sides: `read` goes, `ask` needs the operator's approval (below),
   `never` is refused, approved or not. The open web is looked at first, in the tool's name
   (`fetch_uri`, `fetchURLHTML`, `search_google`, `search_online`) and in its server's
-  (`mcp__web__search`): `never`. So is a `fetch` of nothing in particular. A read that goes on with a second action or a write is `ask`
-  (`get_e_apagar`, `search_reindex`), and so is `open` after a read (`list_open_issues`). What may not go is `mission_invalid`, and the CLI
+  (`mcp__web__search`): `never`. So is a `fetch` of nothing in particular. So is a second action joined to
+  a read (`list_and_delete`, `get_e_apagar`). A read that goes on with what may be a write is
+  `ask` (`search_reindex`), and so is `open` after a read (`list_open_issues`). What may not go is `mission_invalid`, and the CLI
   refuses what the mission does not name.
 - **Tools the operator approved by name** (`nanobots.approved_tools`). For a mission with
   tools that are `ask`, `agent.missionTools` brings `{grant, keyId, signature}`, beside
@@ -369,8 +370,9 @@ settings, an empty folder. It does not take its agent's turn.
     node does not know.
   - The node uses it up on arrival, on disk, before the run waits for its place.
   - With an `attemptId`, **each attempt has one grant**. The same attempt sent again brings the
-    grant it had, never a new one: a node that forgot the attempt then answers
-    `approval_invalid` with no `calls` and does not run it twice. After `limit` or
+    grant it had, never a new one. A node that started again answers `already_ran` once the
+    attempt began, whatever its grant, and `approval_invalid` when only the grant was used;
+    both with no `calls`. After `limit` or
     `disk_full` the grant may be used up: send a new attempt with a new one.
   - With no `attemptId`, each time the order is handed out it has a new grant, also after
     `limit` or a lost connection. While the run goes on, or once it ended well, the order sent

@@ -165,17 +165,12 @@ const keyOf = (order: NanobotStart) => {
 const tellsCalls = (order: NanobotStart) => Boolean(order.attemptId && order.agent?.mission);
 
 /**
- * What an attempt is kept by, when its mission may write through a server of its agent's profile:
- * no approval that is good once keeps those from running twice.
+ * What an attempt is kept by, when its mission may write: with a tool of its agent's own server,
+ * or with one the operator approved, whatever new approval the same attempt comes back with.
  */
-function writingAttempt({ runId, attemptId, agent }: NanobotStart, nodeId: string) {
+function writingAttempt({ runId, attemptId, agent }: NanobotStart) {
   if (!attemptId || !agent?.mission) return undefined;
-  const configured = configuredFor(agent, nodeId).map((s) => s.name);
-  const writes = agent.mission.tools.some(
-    (tool) =>
-      configured.includes(missionToolParts(tool)?.server ?? "") &&
-      missionToolClass(tool) !== "read",
-  );
+  const writes = agent.mission.tools.some((tool) => missionToolClass(tool) !== "read");
   return writes ? digestOf({ runId, attemptId }) : undefined;
 }
 
@@ -376,7 +371,7 @@ export class Nanobots {
 
   /** Why an attempt that may write is not begun, when it began here before this start of the node. */
   private async ranBefore(order: NanobotStart): Promise<Ended | undefined> {
-    const attempt = writingAttempt(order, this.options.agents?.nodeId ?? "");
+    const attempt = writingAttempt(order);
     if (!attempt) return undefined;
     this.attemptsKnown ||= await this.attempts.load();
     if (this.attempts.get(attempt)) return ALREADY_RAN;
@@ -721,7 +716,7 @@ export class Nanobots {
       };
       const input = agentRunInput(mission, files);
       // On disk before the CLI has its job: a node that starts again does not run it twice.
-      const attempt = writingAttempt(order, deps.nodeId);
+      const attempt = writingAttempt(order);
       if (attempt && !(await this.attempts.began(attempt))) {
         this.attempts.forget(attempt);
         return NOT_RECORDED;

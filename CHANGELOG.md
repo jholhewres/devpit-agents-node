@@ -16,8 +16,8 @@
 - More names are taken for the open web, which no mission may reach: `fetchURLHTML`,
   `search_google`, `search_online`, a tool named just `fetch`, and any tool of a server named
   as the web. `searchReIndex` needs your approval, as `search_reindex` does.
-- A mission whose agent has an MCP server of its own that may write does not run the same try
-  twice, also after this computer or its node started again.
+- A mission that may write, with a tool you approved or with its agent's own MCP server, does
+  not run the same try twice, also after this computer or its node started again.
 
 ## 0.5.0
 

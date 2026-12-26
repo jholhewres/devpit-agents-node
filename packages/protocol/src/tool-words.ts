@@ -55,13 +55,16 @@ export function missionToolParts(name: string): { server: string; tool: string }
   return { server, tool: tool.join("__") };
 }
 
+/** Servers no mission may use: devpit's own, and the connections'. */
+export const NOT_FOR_MISSIONS = /^(?:devpit|run|composio.*)$/i;
+
 /** The same, only for a name a mission may hold: one exact tool of a server it may use. */
 export function missionToolOf(name: string): { server: string; tool: string } | undefined {
   const parts = missionToolParts(name);
   return parts &&
     /^[A-Za-z0-9_-]{1,64}$/.test(parts.server) &&
     /^[A-Za-z0-9_-]{1,128}$/.test(parts.tool) &&
-    !/^(?:devpit|run|composio.*)$/i.test(parts.server)
+    !NOT_FOR_MISSIONS.test(parts.server)
     ? parts
     : undefined;
 }
@@ -188,17 +191,22 @@ function missionWords(tool: string): string[] {
   return whole;
 }
 
-/** Whether a tool named as a read says, after that, that it does something else too. */
-function readsAndMore(words: string[]): boolean {
-  return words.some((word, at) => {
-    if (MISSION_CHANGES.has(word)) return !MISSION_THINGS.has(word);
-    // One that was split, as `re_place`: whole, `saysChanges` had it already.
-    if (CHANGES.has(word)) return !THINGS.has(word);
+/** Whether a tool named as a read goes on with a word that may be a write. */
+const mayWriteToo = (words: string[]) =>
+  words.some((word) =>
+    MISSION_CHANGES.has(word)
+      ? !MISSION_THINGS.has(word)
+      : // One that was split, as `re_place`: whole, `saysChanges` had it already.
+        CHANGES.has(word) && !THINGS.has(word),
+  );
+
+/** Whether it joins a second action to the first, as `get_e_apagar` does. */
+const actsTwice = (words: string[]) =>
+  words.some((word, at) => {
     // `get_ou` has nothing after it to do, and an `e_mail` is a thing.
     const next = words[at + 1];
     return SECOND.test(word) && next !== undefined && !(word === "e" && /^mails?$/.test(next));
   });
-}
 
 /**
  * What a mission may do with a tool of the CLI's own servers, which runs with the operator's own
@@ -229,7 +237,10 @@ export function missionToolClass(name: string): MissionToolClass {
     return "never";
   // `google` alone may be a drive; with a `search` of nothing in particular it is the web.
   if (own.length === 1 && reachesWeb([...server, ...own])) return "never";
-  if (namedAsRead(name) && !saysChanges(tool)) return readsAndMore(own) ? "ask" : "read";
+  if (namedAsRead(name) && !saysChanges(tool)) {
+    if (actsTwice(own)) return "never";
+    return mayWriteToo(own) ? "ask" : "read";
+  }
   if (words.some((word) => SECOND.test(word))) return "never";
   const looks = LOOKS.test(own[0] ?? "") || LOOKS_PT.test(own[0] ?? "");
   const doubtful = (word: string) => looks && (THINGS.has(word) || MAY_BE_READ.has(word));

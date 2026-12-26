@@ -211,18 +211,20 @@ describe("what the name of a tool of the CLI's own servers says", () => {
     expect(classes(reads)).toEqual(all(reads, "read"));
   });
 
-  test("a read that goes on with a second action or a write is for the operator", () => {
+  test("a read joined to a second action is never a mission's, in either language", () => {
     const names = [
+      "list_and_delete",
       "get_e_apagar",
       "getEApagar",
       "get_ou_criar",
       "docs__get_ou_criar",
       "list_e_avisar",
-      "search_reindex",
-      "get_apagar",
-      "find_notify",
-      "fetch_resend",
     ];
+    expect(classes(names)).toEqual(all(names, "never"));
+  });
+
+  test("a read that goes on with what may be a write is for the operator", () => {
+    const names = ["search_reindex", "get_apagar", "find_notify", "fetch_resend"];
     expect(classes(names)).toEqual(all(names, "ask"));
     // The word is a thing there, or nothing comes after it to do.
     const things = [

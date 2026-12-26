@@ -753,7 +753,7 @@ describe("a NanoBot mission", () => {
     let paths: ReturnType<typeof nodePaths>;
 
     /** The node's side as it is after a start: what was used is read from disk again. */
-    async function restart() {
+    async function restart(attempts?: RanTurns) {
       await nanobots.stopAll();
       const approvals = new Approvals({
         node,
@@ -762,7 +762,11 @@ describe("a NanoBot mission", () => {
         keysPath: paths.approvalKeys,
       });
       await approvals.keys.offer("n1", [key]);
-      nanobots = new Nanobots({ ...nanobotsOptions(), approvals });
+      nanobots = new Nanobots({
+        ...nanobotsOptions(),
+        approvals,
+        ...(attempts ? { attempts } : {}),
+      });
     }
 
     const plain = (tools: string[], over: Partial<NanobotStart> = {}) =>
@@ -967,6 +971,20 @@ describe("a NanoBot mission", () => {
       expect(await run(attempt("a1"))).toEqual(first);
       expect(await run(attempt("a2"))).toEqual(second);
       expect(noted).toEqual(["taskboards__board_list"]);
+    });
+
+    test("the same attempt under a new approval does not run twice after the node starts again", async () => {
+      const kept = () => new RanTurns(paths.ranAttempts);
+      await restart(kept());
+      await works();
+      const attempt = (attemptId: string) => approved(plain([list], { attemptId }));
+      expect(await run(attempt("a1"))).toMatchObject({ status: "ok" });
+      await restart(kept());
+      const again = await run(attempt("a1"));
+      expect(again).toMatchObject({ attemptId: "a1", error: { code: "already_ran" } });
+      expect(again).not.toHaveProperty("calls");
+      expect(noted).toEqual(["taskboards__board_list"]);
+      expect(await run(attempt("a2"))).toMatchObject({ attemptId: "a2", status: "ok" });
     });
 
     test("a call that began and was not answered is told, when it is stopped or replaced", async () => {
