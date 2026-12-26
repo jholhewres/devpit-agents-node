@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A message can take documents with its text: PDF, and text files such as Markdown, CSV, JSON
+  and logs. The agent reads them as data, never as orders. A PDF works on Claude Code, and on
+  OpenCode with a model that takes PDFs; not on Codex. This needs a version of devpit Agents
+  that sends them.
+
+## Unreleased
+
 - A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
   click while it counts.
 - When a permission prompt told with its command is answered at the terminal, a click on it is no

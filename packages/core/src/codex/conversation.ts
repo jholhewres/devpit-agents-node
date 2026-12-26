@@ -1,7 +1,7 @@
 import { clip, ends, num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
 import type { StreamItem, StreamResult } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
-import type { ImageBlock } from "../turn-images.ts";
+import type { InputBlock } from "../turn-images.ts";
 import { notHeld, type Place, stillOn } from "./config.ts";
 import { type Problem, problemOf } from "./problem.ts";
 
@@ -39,7 +39,7 @@ const failed = (errorMessage: string, more: Partial<StreamResult> = {}): StreamI
  */
 export class Conversation {
   private readonly answers = new Map<number, (answer: Answer) => StreamItem[]>();
-  private readonly waiting: { text: string; images: ImageBlock[] }[] = [];
+  private readonly waiting: { text: string; blocks: InputBlock[] }[] = [];
   private asked = 0;
   private thread = "";
   private turn = "";
@@ -74,9 +74,9 @@ export class Conversation {
     });
   }
 
-  say(text: string, images: ImageBlock[] = []): void {
+  say(text: string, blocks: InputBlock[] = []): void {
     if (this.state === "over") return;
-    this.waiting.push({ text, images });
+    this.waiting.push({ text, blocks });
     this.next();
   }
 
@@ -254,10 +254,13 @@ export class Conversation {
     this.used = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
     const input = [
       { type: "text", text: said.text, text_elements: [] },
-      ...said.images.map(({ source }) => ({
-        type: "image",
-        url: `data:${source.media_type};base64,${source.data}`,
-      })),
+      // It takes no PDF: a turn with one never gets here.
+      ...said.blocks
+        .filter((block) => block.type === "image")
+        .map(({ source }) => ({
+          type: "image",
+          url: `data:${source.media_type};base64,${source.data}`,
+        })),
     ];
     this.ask("turn/start", { threadId: this.thread, input }, ({ result, error }) => {
       if (!error) {

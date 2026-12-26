@@ -3,7 +3,7 @@ import type { Connectors } from "./claude/connectors.ts";
 import type { CliServers } from "./claude/servers.ts";
 import type { OfferedTool } from "./mcp/server.ts";
 import type { SourceChoice } from "./sessions/sources.ts";
-import type { ImageBlock } from "./turn-images.ts";
+import type { InputBlock } from "./turn-images.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -160,8 +160,8 @@ export type Spawn = (
 ) => Promise<Bun.Subprocess<"pipe", "pipe", "pipe">>;
 
 export type EngineProcess = {
-  /** Says one message to it, with the pictures sent along. */
-  say(text: string, images?: ImageBlock[]): void;
+  /** Says one message to it, with the pictures and PDFs sent along. */
+  say(text: string, blocks?: InputBlock[]): void;
   /** How its own servers are; only of a turn that may have them, with the capability. */
   servers?: Connectors;
   /** Nothing more will be said to it. */

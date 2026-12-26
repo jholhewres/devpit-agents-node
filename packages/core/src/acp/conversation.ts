@@ -1,7 +1,7 @@
 import { clip, ends, num, obj, startedServers, str } from "../cli-output.ts";
 import type { StreamItem, StreamResult } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
-import type { ImageBlock } from "../turn-images.ts";
+import type { InputBlock } from "../turn-images.ts";
 import type { AcpManifest } from "./manifest.ts";
 
 type Json = Record<string, unknown>;
@@ -27,7 +27,7 @@ const failed = (errorMessage: string, more: Partial<StreamResult> = {}): StreamI
  */
 export class AcpConversation {
   private readonly answers = new Map<number, (answer: Answer) => StreamItem[]>();
-  private readonly waiting: { text: string; images: ImageBlock[] }[] = [];
+  private readonly waiting: { text: string; blocks: InputBlock[] }[] = [];
   private asked = 0;
   private session = "";
   private state: "opening" | "idle" | "busy" | "over" = "opening";
@@ -67,9 +67,9 @@ export class AcpConversation {
     );
   }
 
-  say(text: string, images: ImageBlock[] = []): void {
+  say(text: string, blocks: InputBlock[] = []): void {
     if (this.state === "over") return;
-    this.waiting.push({ text, images });
+    this.waiting.push({ text, blocks });
     this.next();
   }
 
@@ -233,11 +233,19 @@ export class AcpConversation {
     const prompt = [
       // One that begins with a slash is a command of the CLI's own, whoever wrote it.
       { type: "text", text: /^\s*\//.test(said.text) ? `Message: ${said.text}` : said.text },
-      ...said.images.map(({ source }) => ({
-        type: "image",
-        mimeType: source.media_type,
-        data: source.data,
-      })),
+      ...said.blocks.map((block, i) =>
+        block.type === "image"
+          ? { type: "image", mimeType: block.source.media_type, data: block.source.data }
+          : {
+              type: "resource",
+              resource: {
+                // Its name is in the text: here it would be an address.
+                uri: `attachment:///${i + 1}.pdf`,
+                mimeType: block.source.media_type,
+                blob: block.source.data,
+              },
+            },
+      ),
     ];
     this.ask("session/prompt", { sessionId: this.session, prompt }, (answer) => [
       ...this.whole(),

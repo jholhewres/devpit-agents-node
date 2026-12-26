@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { approvalAnswer, approvalGrantMessage, approvalRequest } from "./approvals.ts";
-import { fileQuery, fileState, turnImage } from "./chat-files.ts";
+import { fileQuery, fileState, turnFile, turnImage } from "./chat-files.ts";
 import { agentsKept, agentsRemoved } from "./cleanup.ts";
 import { issuesOf, MAX_MESSAGE_BYTES, type ParseIssue, PROTOCOL_MAJOR } from "./envelope.ts";
 import { foldersFound, foldersQuery } from "./folders.ts";
@@ -88,6 +88,7 @@ export const cloudToNode = z.discriminatedUnion("type", [
   agentsRemoved,
   fileQuery,
   turnImage,
+  turnFile,
   foldersQuery,
 ]);
 

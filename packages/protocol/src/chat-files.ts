@@ -12,6 +12,12 @@ export const FILES_READ = "files.read";
  */
 export const INPUT_IMAGES = "input.images";
 
+/**
+ * Since 1.2, in both: a turn may take documents with its text (`turn.file`, and
+ * `input.files` in `turn.start`). Only turns, as with pictures.
+ */
+export const INPUT_FILES = "input.files";
+
 /** The most text a file gives, in UTF-8 bytes; past it, `truncated`. */
 export const MAX_FILE_TEXT = 512 * 1024;
 /** The most base64 one picture takes, as a file or as a turn's input. */
@@ -21,6 +27,25 @@ export const MAX_TURN_IMAGES = 4;
 
 export const imageType = z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export const fileTextType = z.enum(["text/markdown", "text/plain", "application/json"]);
+/** What a document of a turn may be. Text is UTF-8; `.log` is `text/plain`. */
+export const turnFileType = z.enum([
+  "application/pdf",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+]);
+/** The most documents one turn takes. */
+export const MAX_TURN_FILES = 4;
+/** The most bytes of a turn's documents together, decoded. */
+export const MAX_TURN_FILES_BYTES = 8 * 1024 * 1024;
+/** The most bytes of one that is text: a model reads all of it. */
+export const MAX_TURN_TEXT_BYTES = 256 * 1024;
+/** The most parts one comes in, each up to `MAX_IMAGE_BASE64`. */
+export const MAX_FILE_PARTS = 16;
+/** The CLIs that take a PDF. With another, a turn that has one ends with `file_unsupported`. */
+export const PDF_CLIS: readonly string[] = ["claude", "opencode"];
+
 const base64 = z
   .string()
   .max(MAX_IMAGE_BASE64)
@@ -72,6 +97,37 @@ export const turnImageRef = z.object({
   bytes: z.number().int().min(1),
 });
 
+/**
+ * Cloud → node, before the `turn.start` that names it: one part of a document of a
+ * turn's input. The node keeps it in memory for a minute at most.
+ */
+export const turnFile = message("turn.file", {
+  turnId: entityId,
+  fileId: entityId,
+  part: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_FILE_PARTS - 1),
+  data: base64.min(1),
+});
+
+/** In `turn.start.input.files`: a document whose parts were sent before it. */
+export const turnFileRef = z
+  .object({
+    fileId: entityId,
+    /** As the person's computer calls it, without its folder: data, for the model to read. */
+    name: z.string().min(1).max(200),
+    mediaType: turnFileType,
+    bytes: z.number().int().min(1).max(MAX_TURN_FILES_BYTES),
+    parts: z.number().int().min(1).max(MAX_FILE_PARTS),
+  })
+  .refine((f) => f.mediaType === "application/pdf" || f.bytes <= MAX_TURN_TEXT_BYTES, {
+    message: "text is too large",
+  });
+
 export type FileQuery = z.infer<typeof fileQuery>;
 export type FileState = z.infer<typeof fileState>;
 export type TurnImage = z.infer<typeof turnImage>;
+export type TurnFile = z.infer<typeof turnFile>;
+export type TurnFileRef = z.infer<typeof turnFileRef>;

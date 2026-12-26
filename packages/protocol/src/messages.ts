@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { MAX_TURN_IMAGES, turnImageRef } from "./chat-files.ts";
+import {
+  MAX_TURN_FILES,
+  MAX_TURN_FILES_BYTES,
+  MAX_TURN_IMAGES,
+  turnFileRef,
+  turnImageRef,
+} from "./chat-files.ts";
 import { carried, engineInfo } from "./engines.ts";
 import {
   absolutePath,
@@ -431,6 +437,19 @@ export const turnStart = message("turn.start", {
      * `turn.image`. One that did not come ends the turn with `image_missing`.
      */
     images: z.array(turnImageRef).min(1).max(MAX_TURN_IMAGES).optional(),
+    /**
+     * Since 1.2, to a node that announces `input.files`: documents sent before in
+     * `turn.file`. One that did not come whole, or is not what it says, ends the turn
+     * with `file_missing`; one its CLI does not take, with `file_unsupported`.
+     */
+    files: z
+      .array(turnFileRef)
+      .min(1)
+      .max(MAX_TURN_FILES)
+      .refine((all) => all.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_TURN_FILES_BYTES, {
+        message: "the documents are too large together",
+      })
+      .optional(),
   }),
   /** The project and company the turn is about, for project and company memory. */
   project: projectRef.optional(),

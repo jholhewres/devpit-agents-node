@@ -5,10 +5,12 @@ import {
   type ConnectorUse,
   cliToken,
   type ErrorInfo,
+  INPUT_FILES,
   INPUT_IMAGES,
   MEMORY_CLOUD,
   type MemoryCaller,
   type NodeToCloud,
+  PDF_CLIS,
   PROTOCOL_MAJOR,
   TURN_KEEP,
   TURN_KEPT_SEC,
@@ -68,6 +70,7 @@ import type { PermissionPolicy } from "./sessions/permissions.ts";
 import type { SourceChoice } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
+import { TurnFiles } from "./turn-files.ts";
 import { TurnImages } from "./turn-images.ts";
 import { windows } from "./windows/path.ts";
 
@@ -341,6 +344,7 @@ export class Turns {
   private readonly outside: OutsideMarks;
   /** Pictures sent for turns that have not started yet. */
   private readonly images = new TurnImages();
+  private readonly files = new TurnFiles();
   private readonly ran: RanTurns;
   /** How the last turns ended, to say again: what went out as a connection dropped may be lost. */
   private readonly kept = new KeptEnds(KEPT_ENDS_MS);
@@ -379,6 +383,8 @@ export class Turns {
       if (!this.images.keep(m))
         this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
     });
+    options.node.announce(INPUT_FILES);
+    options.node.on("turn.file", (m) => this.files.keep(m));
     options.node.on("turn.withdraw", (m) => this.withdraw(m));
     options.node.announce(TURN_WITHDRAW);
     options.node.count("turns", () => this.supervisor.count("turn"));
@@ -581,6 +587,26 @@ export class Turns {
           code: "image_missing",
           message: `The picture ${pictures.missing} did not come, or is not the picture it says.`,
         },
+      });
+      return;
+    }
+    const files = message.input.files
+      ? this.files.take(turnId, message.input.files)
+      : { text: "", blocks: [] };
+    if ("missing" in files) {
+      this.done(turnId, "error", started, {
+        ...by,
+        error: {
+          code: "file_missing",
+          message: `The document ${files.missing} did not come whole, or is not what it says.`,
+        },
+      });
+      return;
+    }
+    if (files.blocks.length && !PDF_CLIS.includes(agent.cli)) {
+      this.done(turnId, "error", started, {
+        ...by,
+        error: { code: "file_unsupported", message: `${agent.cli} does not take a PDF.` },
       });
       return;
     }
@@ -878,6 +904,7 @@ export class Turns {
           : undefined;
         return [
           turnInput(message.input),
+          files.text,
           // Project knowledge, read like project memory: by technical turns of the project only.
           message.projectProfile && message.project && message.agent.type === "technical"
             ? profileBlock(message.projectProfile)
@@ -992,7 +1019,7 @@ export class Turns {
           else {
             if (asked && running.connectors) running.connectors.now = asked;
             given = true;
-            proc.say(userOf(resumeId), pictures?.blocks);
+            proc.say(userOf(resumeId), [...(pictures?.blocks ?? []), ...files.blocks]);
           }
           // Left open, it can be asked again about a server that comes late.
           if (halted() || !asked || !use) await proc.hangUp();
@@ -1482,6 +1509,7 @@ export class Turns {
   async stopAll(): Promise<void> {
     this.away?.cancel();
     this.images.clear();
+    this.files.clear();
     const all = [...this.running];
     for (const [turnId, running] of all) {
       running.cancelled = true;

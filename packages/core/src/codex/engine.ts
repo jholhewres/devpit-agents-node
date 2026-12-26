@@ -162,7 +162,7 @@ export class CodexEngine implements Engine {
       for await (const line of io.lines) yield* conversation.take(line);
     }
     return {
-      say: (text, images) => conversation.say(text, images),
+      say: (text, blocks) => conversation.say(text, blocks),
       hangUp: () => conversation.hangUp(),
       items: items(),
       errors: async () => withoutKey(await io.errors(), env[KEY_VAR]),

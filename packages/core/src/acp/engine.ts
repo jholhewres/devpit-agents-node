@@ -196,7 +196,7 @@ export class AcpEngine implements Engine {
       yield* pushed.splice(0);
     }
     return {
-      say: (text, images) => conversation.say(text, images),
+      say: (text, blocks) => conversation.say(text, blocks),
       hangUp: () => conversation.hangUp(),
       items: items(),
       errors: async () => withoutKey(await io.errors(), key),
