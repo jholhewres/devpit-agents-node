@@ -259,11 +259,12 @@ announced `nanobots` to.
   - Ends are kept in memory. A node that started again since runs the same attempt again,
     except where its approval is already used up (below), and except a mission that names a
     tool that `missionToolClass` does not call a `read`, of the agent's own servers
-    (`mcp.servers`) or approved by the operator: it may have written, so the node keeps on disk that it began and answers
-    `already_ran`, with no `calls`. When it cannot keep or read that record, it does not run
-    the mission: `not_recorded`.
-  - With no `attemptId` everything is as before it. Once a cloud names the attempts of a run,
-    it names them in every order of it.
+    (`mcp.servers`) or approved by the operator: it may have written, so the node keeps on
+    disk that it began and answers `already_ran`, with no `calls`. When it cannot keep or
+    read that record, it does not run the mission: `not_recorded`.
+  - With no `attemptId` everything is as before it, but that a mission's end brings the
+    `calls` it made. Once a cloud names the attempts of a run, it names them in every order
+    of it.
   - A node that does not announce it drops the field and sends none back; its `orderDigest`
     is then another, and an approval that covers the field is refused. So the cloud sends it
     only to a node that announces it.

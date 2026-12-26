@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - A NanoBot's mission can use a tool of your own Claude Code's MCP servers whose name does not
   say whether it changes anything, such as `board_list`, once you approve that exact name on
@@ -9,7 +9,7 @@
   of devpit Agents that asks for the approval.
 - The end of a mission's run says which tools it called and how often, never with what.
 - A mission no longer uses a tool named as one that opens addresses or searches the web, such
-  as `fetch_uri`, without anyone asked. One whose name reads and then does something else,
+  as `fetch_uri`. One whose name reads and then does something else,
   such as `search_reindex`, needs your approval, and `list_open_issues` can now have it.
 - A NanoBot's run that is tried again really runs again, never beside the try before it, and
   its end says which try it was. This needs a version of devpit Agents that tells them apart.
