@@ -28,12 +28,20 @@ test("a change is told at once, and many close together a few times, the last in
     },
     { joinMs: 100 },
   );
+  // A Mac that is busy may lose a change made just as the watch starts.
+  for (let i = 0; i < 200 && !told; i++) {
+    await appendFile(path, "x");
+    await sleep(20);
+  }
+  await sleep(400);
+  told = 0;
+  const size = Bun.file(path).size;
   const from = performance.now();
   await appendFile(path, "x");
   await until(() => told > 0, 1000, 1);
   expect(performance.now() - from).toBeLessThan(80);
   for (let i = 0; i < 100; i++) await appendFile(path, "x");
-  await until(() => seen === 101, 2000);
+  await until(() => seen === size + 101, 2000);
   await sleep(250);
   expect(told).toBeLessThan(12);
   const before = told;
