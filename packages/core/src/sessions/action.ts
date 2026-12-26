@@ -297,9 +297,9 @@ function between(body: string[]): string[] | undefined {
   return body.slice(from + 1, to);
 }
 
-/** What Claude Code 2.1.346 draws before each line of a command that takes more than one, or is long. */
 /** What a dialog about an edit starts with. */
 const EDIT_HEADER = /^(?:Create|Edit|Overwrite|Write) file\b/i;
+/** What Claude Code 2.1.346 draws before each line of a command that takes more than one, or is long. */
 const MARK = /^│(?: |$)/;
 /** A command of one line has no mark up to here. */
 const UNMARKED_MAX = 80;
@@ -536,7 +536,8 @@ function wordsOf({ body, cut, question, options }: ParsedAsk): { call: string; c
   const first = body.findIndex((l) => SEPARATOR.test(l));
   const last = body.findLastIndex((l) => SEPARATOR.test(l));
   const calls = (line: string, i: number) => MARK.test(line) || (i <= last && (cut || i >= first));
-  const cli = body.filter((l, i) => !calls(l, i));
+  // Where each of the call's lines stood stays told.
+  const cli = body.map((l, i) => (calls(l, i) ? "\0" : l));
   return {
     call: body.filter(calls).join("\n"),
     cli: [...cli, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n"),
@@ -578,7 +579,7 @@ function countedDown(now: ParsedAsk, was: ParsedAsk, elapsedMs: number): boolean
   if (!left || !before || shown.call !== drawn.call) return false;
   const slack = DRIFT_S + (left.unit > 1 || before.unit > 1 ? Math.max(left.unit, before.unit) : 0);
   return (
-    shown.cli.replace(COUNTDOWN, "\0") === drawn.cli.replace(COUNTDOWN, "\0") &&
+    shown.cli.replace(COUNTDOWN, "\x01") === drawn.cli.replace(COUNTDOWN, "\x01") &&
     left.all <= before.all &&
     Math.abs(before.all - left.all - elapsedMs / 1000) <= slack
   );

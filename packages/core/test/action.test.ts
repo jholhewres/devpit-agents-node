@@ -727,6 +727,10 @@ describe("which request a dialog is", () => {
       expect(same(plain(" rm a", says("6s")), plain(" rm b", says("5s")), 1)).toBe(false);
       // Two lines of a call are not one.
       expect(same(plain(" ls", " a", says("6s")), plain(" ls a", says("5s")), 1)).toBe(false);
+      // Nor are the same lines in another order.
+      expect(same(plain("│ rm a", " b", says("6s")), plain(" b", "│ rm a", says("5s")), 1)).toBe(
+        false,
+      );
       // Any other time is the call's, or may be.
       expect(same(plain(" wait 6s"), plain(" wait 5s"), 1)).toBe(false);
       expect(same(plain(" http://10.0.0.1:90/"), plain(" http://10.0.0.1:80/"), 10)).toBe(false);
