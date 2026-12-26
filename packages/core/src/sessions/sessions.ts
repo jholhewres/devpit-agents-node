@@ -677,8 +677,6 @@ const CALL_HELD =
 const KEEP_REPLY_MS = 2000;
 /** Past this, an Esc that stopped nothing is pressed once more. */
 const ESC_AGAIN_MS = 400;
-/** Below its input, while it works. */
-const WORKS = /esc to interrupt/i;
 const NOT_SENT =
   "A message was typed into this session and did not go in. It may be at its prompt: look at its terminal.";
 const NOT_KEPT =
@@ -4342,8 +4340,9 @@ export class Sessions {
       const now = await look();
       // Stopped before it said anything: the prompt is back in its input, and nothing is written.
       if (drafted === "" && inputAtRest(now)) return;
-      // The first one may only have closed a view of its own, or left a mode of its input.
-      if (!again && Date.now() - pressed > ESC_AGAIN_MS && WORKS.test(now.join("\n"))) {
+      // The first one may only have closed a view of its own, or left a mode of its input, which
+      // its screen does not always say.
+      if (!again && Date.now() - pressed > ESC_AGAIN_MS) {
         again = true;
         if (!menuOn(now)) await pressEsc();
       }

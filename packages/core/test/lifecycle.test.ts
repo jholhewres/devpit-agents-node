@@ -267,6 +267,15 @@ describe.if(hasTmux)("a session stopped in the middle of its turn", () => {
     expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
   }, 40_000);
 
+  test("an Esc that only closed a view of its own is pressed once more", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_ANSWERS: "1", FAKE_VIEW: "1" });
+    await works();
+    await tmux.paste("dp-s1", "half a thought");
+    stop("operator");
+    await allEnded();
+    expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
+  }, 40_000);
+
   test("one that takes a prompt it held once it is stopped is ended before that prompt runs", async () => {
     env.FAKE_QUEUED = "and the lint";
     await works();

@@ -31,7 +31,7 @@ import { join } from "node:path";
  * `please-background` ends it with a task still running; `please-wake` too, and
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
  * FAKE_ANSWERS=1 has an Esc in that box find an answer begun, and FAKE_QUEUED a prompt that is
- * taken as soon as the turn is stopped.
+ * taken as soon as the turn is stopped. FAKE_VIEW=1 has the first Esc only close a view.
  * FAKE_BOX=1 always draws that input in its box; FAKE_FOLD=1 shows a paste of many
  * lines as Claude Code does, folded; FAKE_EXAMPLE=1 shows an example in its box until
  * its first prompt; FAKE_RECORD=1 writes each prompt in its transcript.
@@ -476,6 +476,10 @@ process.stdin.on("data", (data) => {
   if (prompting) {
     if (late) {
       input += String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "").replaceAll("\\r", "\\n");
+      return;
+    }
+    if (working && String(data) === "\\x1b" && process.env.FAKE_VIEW === "1") {
+      process.env.FAKE_VIEW = "";
       return;
     }
     if (working && String(data) === "\\x1b" && process.env.FAKE_QUEUED) {
