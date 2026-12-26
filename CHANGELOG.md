@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1
+## Unreleased
 
 - A message can take documents with its text: PDF, and text files such as Markdown, CSV, JSON
   and logs. The agent reads them as data, never as orders. A PDF works on Claude Code, and on
@@ -12,7 +12,7 @@
 - The log no longer keeps what a provider or a CLI wrote in an error once a conversation may
   hold a document, a mail or a page: only that it failed.
 
-## Unreleased
+## 0.6.1
 
 - A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
   click while it counts.
