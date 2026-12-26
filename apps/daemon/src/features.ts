@@ -36,7 +36,6 @@ import {
   McpReads,
   McpServer,
   Meter,
-  NamedFiles,
   NanobotOperations,
   Nanobots,
   namedClaude,
@@ -70,6 +69,7 @@ import {
   TerminalInputConsent,
   Terminals,
   ToolRefresh,
+  TouchedFiles,
   Turns,
   textOutcome,
   tryCanonical,
@@ -571,8 +571,14 @@ export async function features(
   node.announce(PEOPLE_APART, () => people.apart);
   node.announce(PEOPLE_PARALLEL, () => people.apart);
 
+  // The files the chat may show: only those an agent's sessions read or wrote.
+  const touched = new TouchedFiles();
+  // Only where the system itself can say that no link was on the way.
+  if (process.platform === "linux" || process.platform === "darwin")
+    new ChatFiles({ node, touched, logger });
   const turns = new Turns({
     node,
+    touched,
     people,
     engines: [codex, acp],
     toolRefresh,
@@ -650,6 +656,7 @@ export async function features(
   const sealCommand = pinnedCommand("sealed-shell");
   const sessions = new Sessions({
     node,
+    touched,
     toolRefresh,
     mcp,
     cloudMemory,

@@ -11,6 +11,14 @@
 - In the turn that brings a document, a write by a connector always asks you first, whatever the
   agent's level. In the later messages of that conversation the agent's level counts again, as
   after a mail or a page it read, and the document is still part of the conversation.
+- The chat can open a file that an agent's session read or wrote on your computer: text,
+  Markdown, CSV, JSON, logs and pictures. Only one its Claude Code opened itself with its file
+  tools counts, never one that a text names or a shell command read. It must still be in that
+  agent's folders, a file that by its name
+  may hold a secret does not open, and what looks like one in a text is hidden. This needs a version of
+  devpit Agents that offers it.
+- What looks like a secret is told by its Portuguese name too, as in `Senha: x` or
+  `Chave de API: x`, wherever text leaves this computer; and so is a file, as `senhas.txt`.
 - The log no longer keeps what a provider or a CLI wrote in an error once a conversation may
   hold a document, a mail or a page: only that it failed.
 

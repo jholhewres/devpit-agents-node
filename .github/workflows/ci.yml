@@ -137,6 +137,9 @@ jobs:
           if arch -x86_64 /usr/bin/true; then test "$(dist/release/devpit-node-darwin-x64 --version)" = "$version"; fi
       - if: matrix.target == 'darwin-x64'
         run: bun test --timeout 30000 apps/daemon/test/installer.test.ts apps/daemon/test/launchd.test.ts
+      # What keeps the chat's files from being reached through a link is the Mac's own, on both chips.
+      - if: matrix.target == 'darwin-x64'
+        run: TMPDIR=$(cd "$TMPDIR" && pwd -P) bun test --timeout 60000 packages/core/test/chat-files.test.ts
       - if: matrix.target == 'darwin-arm64'
         run: bun test apps/daemon/test/launchd-real.test.ts
         env:

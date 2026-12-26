@@ -8,13 +8,13 @@ const FILES =
 /** Those of the same names that are made to be shared. */
 const SHARED = /^(?:\.env[._-](?:.+[._-])?(?:example|sample|template|dist)|.+\.pub)$/i;
 const WORDS =
-  /secret|credential|password|passwd|(?:^|[._-])(?:tokens?|api[_-]?keys?|private[_-]?keys?|service[_-]?accounts?)(?:[._-]|$)/i;
+  /secret|credential|password|passwd|(?:^|[._-])(?:tokens?|api[_-]?keys?|private[_-]?keys?|service[_-]?accounts?)(?:[._-]|$)|(?<!de|re)senhas?(?![a-z])|segredo|credencia(?:l|is)|chaves?[ ._-]?(?:d[aeo]s?[ ._-]?)?(?:api|acesso|secretas?|privadas?)(?![a-z])/i;
 /** Code about secrets, in languages whose files seldom hold one. */
 const CODE =
   /\.(?:[mc]?tsx?|jsx|vue|svelte|go|rs|java|kts?|swift|cs|c|cc|cpp|hpp|css|scss|less|html?)$/i;
 /** Folders that are all secrets. */
 const FOLDERS =
-  /^(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.azure|gcloud|\.?secrets?|\.?credentials?)$/i;
+  /^(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.azure|gcloud|\.?secrets?|\.?credentials?|segredos?|credenciais)$/i;
 
 /**
  * Whether a path's names say it holds a secret: `.env`, a key, a credentials

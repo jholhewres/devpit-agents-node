@@ -49,10 +49,15 @@ const KEY_END = /(?:\r?\n|\\r|\\n){1,4}[-+ ]?-----END /y;
  * The part of a name that says its value is a secret, up to the name's end:
  * `DB_PASSWORD`, `apiKey`, `x-auth-token`. Not of one that says what kind of
  * thing it is, where it is or how many there are: `TOKEN_FILE`, `tokens_per_day`.
+ * In Portuguese too: `senha`, `chave de API`; not in `desenha` or `resenha`.
  */
+const PORTUGUESE =
+  "(?:(?<!de|re)senha|segredo|credencia(?:l|is)|chaves?[-_ ]?(?:d[aeo]s?[-_ ]?)?(?:api|acesso|secreta|privada))";
 const NAME =
-  "(?:password|passwd|passphrase|(?<![A-Za-z])(?:(?:ssh|db|pg|my|ftp|smtp|mail|user|admin|root|redis|rsync|svn)?pass(?!w|phrase|o|ed|age|ing|iv)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key)" +
-  "(?!i[sz]|s?[-_]?(?:per|type|count|limit|url|uri|file|path|name|expir|ttl|max|min|id|field|len|policy)(?![a-z]{3}))[A-Za-z0-9_]{0,32}";
+  "(?:password|passwd|passphrase|(?<![A-Za-z])(?:(?:ssh|db|pg|my|ftp|smtp|mail|user|admin|root|redis|rsync|svn)?pass(?!w|phrase|o|ed|age|ing|iv)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key|" +
+  PORTUGUESE +
+  ")" +
+  "(?!i[sz]|s?[-_]?(?:per|type|count|limit|url|uri|file|path|name|expir|ttl|max|min|id|field|len|policy|tipo|limite|arquivo|caminho|nome|tamanho|validade)(?![a-z]{3}))[A-Za-z0-9_]{0,32}";
 /** A quote, also as it is written inside another one. */
 const QUOTE = "\\\\{0,3}[\"']";
 /** Between words of one line; a line that ends in `\` goes on in the next. */
@@ -128,6 +133,20 @@ const BEFORE_VALUE = [
   /\b(?:bearer[ \t]{1,20}(?=[a-z0-9._~+/=-]{8})|(?:basic|token)[ \t]{1,20}(?=[a-z._~+/=-]{0,100}\d[a-z0-9._~+/=-]{7}|[a-z._~+/=-]{24}))/gi,
 ];
 
+/**
+ * `senha do banco: x`, `chave de API (produção): x`. A sentence is often written so too:
+ * what stands there counts only when it is no plain word.
+ */
+const OF_WHAT =
+  "(?:[ \\t]{1,3}(?:d[aeo]s?|n[ao]s?|para|pra)(?:[ \\t]{1,3}[\\wÀ-ÿ\\u0300-\\u036f-]{1,40}){1,2})";
+const IN_BRACKETS = "(?:[ \\t]{0,3}\\([^()\\n]{1,40}\\))";
+const PORTUGUESE_PHRASE = new RegExp(
+  `${PORTUGUESE}s?(?:${OF_WHAT}{1,2}${IN_BRACKETS}?|${IN_BRACKETS})[ \\t]{0,20}(?::|=(?![=>]))[ \\t]{0,20}`,
+  "gi",
+);
+/** The number of a Brazilian invoice, which is called an access key and is no secret. */
+export const INVOICE = /^\d{44}(?!\d)/;
+
 const ADDRESS = /\b[a-z][a-z0-9+.-]{0,20}:\/\//gi;
 
 /** Each password of a `scheme://user:password@host`; a user alone is no secret. */
@@ -167,7 +186,7 @@ function* linesOfKeys(text: string): Generator<Span> {
 
 /** What stands where a secret would and is none: a plain word of settings or of a program, or a path. */
 const PLAIN =
-  /^(?:true|false|null|undefined|none|yes|no|on|off|required|string|number|boolean|unknown|any|void|never|object|new|await|async|typeof|function|(?:this|self|process\.env|import\.meta\.env)\.\w+|[a-z]+(?:\[\])+|\d{1,4}|\[hidden\]|(?:\.{1,2}|~)\/.*|\/[a-z_.-]*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
+  /^(?:true|false|null|undefined|none|yes|no|on|off|required|sim|n[ãa]o|nenhum[ao]?|vazi[ao]|opcional|obrigat[óo]ri[ao]|m[íi]nimo|m[áa]ximo|string|number|boolean|unknown|any|void|never|object|new|await|async|typeof|function|(?:this|self|process\.env|import\.meta\.env)\.\w+|[a-z]+(?:\[\])+|\d{1,4}|\[hidden\]|(?:\.{1,2}|~)\/.*|\/[a-z_.-]*|(?:\/[a-z][a-z0-9_.-]*){2,}\/?)$/i;
 const plain = (word: string) => PLAIN.test(word) && !wordsOf(word).some(odd);
 
 /** The words of a text, whatever a shell or a program would read between them. */
@@ -191,8 +210,12 @@ const odd = (word: string) =>
     );
 
 /** Whether a word may be a secret: `hunter2`, `dXNlcjpw`, `a!b`; not `password`, `apiKey`, `x-auth`, `8080`. */
-function suspect(word: string): boolean {
-  const letters = word.replace(/[-_.?!*#]+/g, "");
+export function suspect(word: string): boolean {
+  // An accent makes no word less plain.
+  const letters = word
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[-_.?!*#]+/g, "");
   if (/^(?:\d{0,4}|[a-z]{1,40}|[A-Z]{1,40})$/.test(letters)) return false;
   if (!/^[A-Za-z]+$/.test(letters)) return true;
   return (
@@ -328,14 +351,16 @@ function* secretsOf(text: string, code = false): Generator<Span> {
   for (const { index, 0: key } of text.matchAll(KNOWN)) yield [index, index + key.length];
   yield* linesOfKeys(text);
   yield* passwordsInAddresses(text);
-  for (const before of BEFORE_VALUE) {
+  for (const before of [...BEFORE_VALUE, PORTUGUESE_PHRASE]) {
     before.lastIndex = 0;
     for (let m = before.exec(text); m; m = before.exec(text)) {
       const at = m.index + m[0].length;
       const named =
         before === BEFORE_VALUE[0] &&
         ((names && nameInCode(text, m.index, at)) || isReference(text, m.index, at));
-      const found = named ? undefined : valueAt(text, at);
+      const value = named || INVOICE.test(text.slice(at, at + 45)) ? undefined : valueAt(text, at);
+      const said = before === PORTUGUESE_PHRASE && value && !suspect(text.slice(...value));
+      const found = said ? undefined : value;
       if (found) yield found;
       before.lastIndex = Math.max(at, found?.[1] ?? 0);
     }
@@ -422,6 +447,13 @@ export const maskTold = masking();
 const ENDS_IN_NAME = new RegExp(`${NAME}$`, "i");
 /** Whether a field or a variable of this name holds a secret. */
 export const namesSecret = (name: string): boolean => ENDS_IN_NAME.test(name);
+
+/** Where the first `most` names of secrets in a text end; undefined when it has no more than that. */
+export function endOfNames(text: string, most: number): number | undefined {
+  let count = 0;
+  for (const { index } of text.matchAll(new RegExp(NAME, "gi"))) if (++count > most) return index;
+  return undefined;
+}
 
 /** The secrets an environment holds, by the names of its variables. */
 export const secretsIn = (env: Record<string, string | undefined>): string[] =>

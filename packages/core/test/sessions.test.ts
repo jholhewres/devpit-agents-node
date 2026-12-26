@@ -41,6 +41,7 @@ import {
   type SessionAnswer,
   type SessionStart,
 } from "@devpit/protocol";
+import { TouchedFiles } from "../src/chat-files.ts";
 import { ProjectAccounts } from "../src/claude/project-account.ts";
 import { FolderTrust } from "../src/claude/trust.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
@@ -60,6 +61,7 @@ let node: DevpitNode;
 let mcp: McpServer;
 let tmux: Tmux;
 let sessions: Sessions;
+let touched: TouchedFiles;
 let terminals: Terminals;
 /** Stands in for the operator's `devpit-node terminal input allow`. */
 let typing = true;
@@ -112,6 +114,7 @@ beforeEach(async () => {
   mcp = new McpServer({ forward: forwardThrough(node.connection), version: "0.1.0" });
   mcp.start();
   tmux = new Tmux(tmuxSocketFor(paths.home), join(paths.home, "tmux.conf"));
+  touched = new TouchedFiles();
   sessions = new Sessions({
     node,
     mcp,
@@ -121,6 +124,7 @@ beforeEach(async () => {
     permissions: new PermissionPolicy(paths.permissions),
     sources: new SettingSources(paths.sources),
     projectAccounts: new ProjectAccounts(paths.projectAccounts),
+    touched,
     trust: new FolderTrust(paths.trustedFolders, root),
     assistantAnswers: {
       level: async () => answersLevel ?? (answersAllowed ? "reads" : "deny"),
@@ -481,6 +485,19 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     const project = { id: "p1", name: "app", folder: work };
     cloud.send(start({ folder: beside, scope, project, worktreeOf: work }));
     await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    // What it reads there is the chat's to ask for, while the repository is in the scope.
+    const read = join(beside, "read.md");
+    await writeFile(read, "x");
+    const { token } = await Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
+    await fetch("http://localhost/hooks/s1/PostToolUse", {
+      unix: sessions.channel.path,
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ tool: "Read", path: read }),
+    });
+    expect(touched.allows("tech1", read)).toBe(true);
+    touched.scoped("tech1", { kind: "folders", folders: [join(root, "elsewhere")] });
+    expect(touched.allows("tech1", read)).toBe(false);
     // Without the word of the cloud it is a folder outside the scope, as before.
     cloud.send(start({ id: "r2", sessionId: "s2", folder: beside, scope }));
     const refused = await cloud.waitFor("session.state", (m) => m.sessionId === "s2");
@@ -1993,6 +2010,46 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     }
     expect(held().at(-1)).toContain("moreBefore=4");
     expect(logged.join("\n")).not.toContain("my-secret");
+  }, 30_000);
+
+  test("the file a tool read is the chat's to ask for; one a text or a tool's answer names is not", async () => {
+    const [read, cited] = ["read.md", "cited.md"].map((name) => join(work, name)) as [
+      string,
+      string,
+    ];
+    for (const path of [read, cited]) await writeFile(path, "x");
+    cloud.send(start({ brief: `Open ${cited} for me` }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    const dir = join(root, "node", "sessions", "s1");
+    const { token } = await Bun.file(join(dir, "meta.json")).json();
+    const { hooks } = await Bun.file(join(dir, "settings.json")).json();
+    const [{ matcher, hooks: ran }] = hooks.PostToolUse;
+    expect(matcher).toBe("Read|Write|Edit|MultiEdit|NotebookEdit");
+    // It never holds the session's work back.
+    expect(ran[0].async).toBe(true);
+    const tell = async (input: object) => {
+      const run = Bun.spawn(["sh", "-c", ran[0].command], {
+        env: {
+          ...process.env,
+          DEVPIT_NODE_SOCKET: sessions.channel.path,
+          DEVPIT_SESSION_ID: "s1",
+          DEVPIT_SESSION_TOKEN: token,
+        },
+        stdin: new Blob([JSON.stringify({ hook_event_name: "PostToolUse", ...input })]),
+      });
+      expect(await run.exited).toBe(0);
+    };
+    // Longer than what other hooks read of their input.
+    const content = `Now open ${cited} ${"x".repeat(1_200_000)}`;
+    await tell({
+      tool_name: "Read",
+      tool_input: { file_path: read },
+      tool_response: { file: { filePath: cited, content } },
+    });
+    await tell({ tool_name: "Bash", tool_input: { command: `cat ${cited}`, file_path: cited } });
+    expect(touched.allows("tech1", read)).toBe(true);
+    expect(touched.allows("tech1", cited)).toBe(false);
+    expect(touched.allows("other", read)).toBe(false);
   }, 30_000);
 
   test("its guard reads in the allowed folders inside its agent's scope, as they are now", async () => {

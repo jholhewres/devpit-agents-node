@@ -23,7 +23,7 @@ import {
   type WorkPriority,
 } from "@devpit/protocol";
 import type { Approvals } from "./approvals.ts";
-import type { NamedFiles } from "./chat-files.ts";
+import type { TouchedFiles } from "./chat-files.ts";
 import { claudeConfigDir } from "./claude/config-dir.ts";
 import { type Connectors, connectorsSaid } from "./claude/connectors.ts";
 import { ClaudeEngine } from "./claude/engine.ts";
@@ -125,8 +125,8 @@ function oneLine(text: string): string {
 
 export type TurnsOptions = {
   node: DevpitNode;
-  /** Keeps the paths each agent names, the only files the chat may ask for. */
-  named?: NamedFiles;
+  /** Told each agent's scope, which holds for the files the chat may ask for. */
+  touched?: TouchedFiles;
   mcp: McpServer;
   secrets: SecretStore;
   agentsDir: string;
@@ -375,6 +375,7 @@ export class Turns {
     this.outside = new OutsideMarks(join(options.conversationsDir, "outside.list.json"));
     options.mcp.onConnector((identity, call) => this.mayCall(identity, call));
     options.node.on("turn.start", (m) => {
+      if (!m.personId) options.touched?.scoped(m.agent.id, m.agent.scope);
       const run = this.start(m).finally(() => this.starts.delete(run));
       this.starts.set(run, m.personId);
       return run;
@@ -972,7 +973,9 @@ export class Turns {
         );
       /** Not to be repeated in the log: what came from outside, or from an agent that may quote it. */
       const unlogged = () =>
-        running.outside !== false || (message.input.from?.kind ?? "operator") !== "operator";
+        running.outside !== false ||
+        message.input.source !== "operator" ||
+        (message.input.from?.kind ?? "operator") !== "operator";
       /** One start of the CLI: resuming `resumeId` when given. `strays` came up, so it was told nothing. */
       const startOnce = async (resumeId: string | undefined) => {
         // A conversation that begins here read nothing yet; one resumed, what its file says.
@@ -1060,11 +1063,6 @@ export class Turns {
         for await (const item of proc.items) {
           timing.hear(item);
           if (item.kind === "event") streamed = true;
-          if (
-            item.kind === "event" &&
-            (item.event.kind === "tool_use" || item.event.kind === "text")
-          )
-            this.options.named?.note(agent.id, agent.scope, item.event);
           if (item.kind === "event" && item.event.kind === "tool_use") {
             used = true;
             running.openTools.add(item.event.toolUseId);

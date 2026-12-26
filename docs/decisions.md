@@ -2222,10 +2222,18 @@ ADRs in `docs/adr/`. Newest last.
     or pictures would put a PDF reader, and what a hostile PDF does to one, in the node.
   - `projectId` and `companyId` of `memory_save` are offered only to a cloud that
     announces `memory.places`: one before drops arguments it does not know.
-  - `files.read` is not announced yet. A turn has no file tools, so a path in what it
-    wrote proves nothing: the cloud's own prompt can put one there. It waits for a
-    source the cloud cannot write: the files an agent's own tools read or wrote in a
-    session, as the CLI's hooks tell the node, for that session only.
+  - What the chat may open (`files.read`) is what a session's own file tools read or
+    wrote, as Claude Code's `PostToolUse` hook tells the node, and only that: it does not
+    run for a call that failed, for a shell command or for a file the person mentions with
+    `@` (tried with 2.1.358). A turn has no file tools, so a path in what it wrote proves
+    nothing: the cloud's own prompt can put one there. Codex and OpenCode run no sessions
+    here, so they have none.
+  - The agent's scope is the one it has when the file is opened, not when it was read.
+    A folder on the way, swapped for a link and back, passes every check made by path:
+    Linux says where the open file is, and a Mac opens none through a link. Elsewhere
+    the node does not announce it.
+  - A session that may run any command could tell its own hook of a file it did not read.
+    It could have read it as well: the checks at opening hold for both.
 - **Turns that wait, and turns the network ended (card #148).**
   - Waiting is ending the turn: the cloud keeps the task open and starts another when a
     session reports, asks or stops. The prompt says so, as turns of up to 15 minutes

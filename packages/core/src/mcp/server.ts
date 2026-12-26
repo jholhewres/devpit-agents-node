@@ -174,6 +174,7 @@ export type HookEvent =
   | "Notification"
   | "UserPromptSubmit"
   | "PreToolUse"
+  | "PostToolUse"
   | "NextCall"
   | "PermissionRequest"
   | "Elicitation";
@@ -184,6 +185,7 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
   "Notification",
   "UserPromptSubmit",
   "PreToolUse",
+  "PostToolUse",
   "NextCall",
   "PermissionRequest",
   "Elicitation",

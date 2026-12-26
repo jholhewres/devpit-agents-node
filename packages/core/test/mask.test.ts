@@ -403,3 +403,18 @@ test("no text of quotes and names takes more than a moment to mask", () => {
       expect(performance.now() - from).toBeLessThan(1000);
     }
 });
+
+test("a comparison with a Portuguese name is told whole, as with an English one", () => {
+  for (const line of [
+    "if (senha === confirmaSenha) {",
+    "if (senha == null) return",
+    "$senha === $confirma",
+    "if (password === confirmPassword) {",
+    "const ok = (senha) => senha.length > 8;",
+  ]) {
+    expect(maskTold(line)).toBe(line);
+    expect(maskTold(line, "whole", true)).toBe(line);
+  }
+  expect(maskTold(`senha = "${word}"`, "whole", true)).toBeUndefined();
+  expect(maskTold(`senha do banco = ${word}`)).toBe(`senha do banco = ${HIDDEN}`);
+});

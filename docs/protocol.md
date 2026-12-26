@@ -54,7 +54,7 @@ Cloud → node
 | `specialist.start` / `specialist.cancel` | Since 1.2, same nodes: one run the operator clicked for, or stop it. |
 | `person.left` | Since 1.2, to a node that announces `people.apart`: the person `personId` is no longer of the team. Their turns and sessions end and the node deletes their folder. It may come more than once (see "People of a team"). |
 | `agents.removed` | Since 1.2, to a node that announces `agents.cleanup`: of the agents an `agents.kept` named (`queryId`), those the cloud deleted for good, of this node's account. An archived agent, or one the cloud does not know, is never among them. See "What a computer keeps". |
-| `file.query` | Since 1.2, to a node that announces `files.read`: a file an agent named (`queryId`, `agentId`, `path`), to show in the chat. See "Files and pictures in the chat". |
+| `file.query` | Since 1.2, to a node that announces `files.read`: a file an agent read or wrote (`queryId`, `agentId`, `path`), to show in the chat. See "Files and pictures in the chat". |
 | `turn.file` | Since 1.2, to a node that announces `input.files`, before the `turn.start` that names it: one part of a document of the turn's input (`turnId`, `fileId`, `part` from 0, base64 `data`). |
 | `turn.image` | Since 1.2, to a node that announces `input.images`, before the `turn.start` that names it: one picture of the turn's input (`turnId`, `imageId`, `mediaType`, base64 `data`). |
 | `folders.query` | Since 1.2, to a node that announces `folders.suggest`: which project folders its operator already uses in the CLIs (`queryId`). See "Suggested folders". |
@@ -741,12 +741,25 @@ Since 1.2, with `agents.placement` announced on both sides:
 
 Since 1.2:
 
-- With `files.read` on both sides (no node announces it yet), the cloud may ask with `file.query` for a file an
-  agent named. The node reads it only when that agent named or wrote that path in a
-  turn or session on this computer, inside the agent's scope and the allow-list, and it
-  is a plain file, not reached through a link. It never reads a file that may hold a
-  secret (`sensitive`), and lists no folder. Otherwise `refused` says why:
-  `not_allowed`, `not_found`, `sensitive`, `too_large`, `not_supported` or
+- With `files.read` on both sides, the cloud may ask with `file.query` for a file an
+  agent read or wrote. The node reads it only when a session of that agent on this
+  computer read or wrote it with Claude Code's own file tools (`Read`, `Write`, `Edit`,
+  `MultiEdit`, `NotebookEdit`) and the call ended well, which the session's hook tells
+  the node. A path in a text, in a tool's result, in a shell command or from the cloud
+  never counts, and neither does a person's own session. What a session's subagents
+  opened does. The list is a convenience: it says what is worth offering, and is not
+  what protects a file. The checks made when a file is asked for are, every time. For a
+  command that a session runs has that session's token and could name a file no tool
+  opened, and one that runs as the same user of the system could take another session's
+  token from the node's folder and name one for it. The file then still opens only for
+  the account and the agent of the session whose token it is, in that agent's folders,
+  and who told the lie is answered nothing. A token alone speaks for no other session.
+  The list is in memory: a node that starts again has none, and one whose agent's scope
+  is not known yet does not open. When asked, the node checks: inside the scope the
+  agent has now and the allow-list, a plain file with one name, no link on the way. It
+  never reads a file that may hold a secret by its name (`sensitive`), hides in a text
+  what looks like one, as far as it can tell, and lists no folder. Otherwise `refused`
+  says why: `not_allowed`, `not_found`, `sensitive`, `too_large`, `not_supported` or
   `rate_limited`, when the cloud asks too often.
 - Text (`text/markdown`, `text/plain`, `application/json`) comes as UTF-8 up to 512
   KiB, then `truncated`; a picture (`image/png`, `image/jpeg`, `image/webp`,
