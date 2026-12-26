@@ -1,12 +1,7 @@
 import { z } from "zod";
 import { approvalKeyId, argsDigest } from "./approvals.ts";
 import { cliProfileName, entityId, instant, typedText } from "./envelope.ts";
-import {
-  type MissionToolClass,
-  missionToolClass,
-  missionToolOf,
-  missionToolParts,
-} from "./tool-words.ts";
+import { type MissionToolClass, missionToolClass, missionToolParts } from "./tool-words.ts";
 
 /** nanobots.mission v1. Only the server can hydrate project paths and memory. */
 const documentName = z
@@ -18,11 +13,20 @@ const documentName = z
 export const missionTool = z
   .string()
   .max(200)
-  .regex(/^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/)
+  .regex(/^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/, {
+    error: "not a tool's exact name, mcp__SERVER__TOOL",
+  })
+  // A server's name never doubles its separators, so the rest is the tool's, `__` and all.
   .refine(
-    (name) => missionToolOf(name) !== undefined,
-    "Not mcp__SERVER__TOOL of a server that a mission may use",
-  );
+    (name) => {
+      const parts = missionToolParts(name);
+      return !!parts && parts.server.length <= 64 && parts.tool.length <= 128;
+    },
+    { error: "not a tool's exact name, mcp__SERVER__TOOL" },
+  )
+  .refine((name) => !/^(devpit|run|composio.*)$/i.test(missionToolParts(name)?.server ?? ""), {
+    error: "of a server that no mission may use: devpit's own, or a connection's",
+  });
 export const nanobotMission = z
   .object({
     skill: typedText(3000).trim().min(1),

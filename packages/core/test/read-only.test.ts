@@ -52,7 +52,8 @@ describe("a session that only reads", () => {
   });
 
   test("abuse case: a command goes unasked only where it is closed in", () => {
-    expect(of("Bash", { command: "for f in *; do cat $f; done" })?.decision).toBe("ask");
+    for (const command of ["for f in *; do cat $f; done", "ls", "git log"])
+      expect(of("Bash", { command })).toMatchObject({ decision: "deny", rule: "command" });
     const sealed = (command: string) => `closed ${command}`;
     expect(of("Bash", { command: "rm -rf x" }, { sealed })).toMatchObject({
       decision: "allow",
@@ -60,8 +61,17 @@ describe("a session that only reads", () => {
     });
     // Not one that only reads: the shell changes nothing of it.
     expect(of("Bash", { command: "rm -rf x" }, { sealed, onlyReads: false })?.decision).toBe("ask");
-    for (const tool of ["Monitor", "WebFetch", "mcp__notes__search", "Skill"])
-      expect(of(tool, {}, { sealed })?.decision).toBe("ask");
+    // Nobody is asked: what may do more than read is refused, with why.
+    for (const [tool, rule] of [
+      ["Monitor", "tool"],
+      ["Skill", "tool"],
+      ["WebFetch", "web"],
+      ["mcp__notes__search", "other_server"],
+    ] as const)
+      expect(of(tool, {}, { sealed })).toMatchObject({ decision: "deny", rule });
+    expect(
+      of("mcp__notes__search", {}, { sealed, mcpReads: ["mcp__notes__search"] })?.decision,
+    ).toBe("allow");
   });
 
   test("abuse case: the hook closes a command in only for the shell the CLI has, and keeps its other arguments", async () => {
@@ -79,7 +89,7 @@ describe("a session that only reads", () => {
     const before = process.env.CLAUDE_CODE_SHELL;
     try {
       process.env.CLAUDE_CODE_SHELL = "/bin/bash";
-      expect(ask("--only-reads")?.permissionDecision).toBe("ask");
+      expect(ask("--only-reads")?.permissionDecision).toBe("deny");
       process.env.CLAUDE_CODE_SHELL = seal.shell;
       const said = ask("--only-reads");
       expect(said?.permissionDecision).toBe("allow");
@@ -94,7 +104,7 @@ describe("a session that only reads", () => {
       expect(command.endsWith("\nnode 'a'")).toBe(true);
       expect(ask()?.updatedInput).toBeUndefined();
       await writeFile(file, "spoiled");
-      expect(ask("--only-reads")?.permissionDecision).toBe("ask");
+      expect(ask("--only-reads")?.permissionDecision).toBe("deny");
     } finally {
       if (before === undefined) delete process.env.CLAUDE_CODE_SHELL;
       else process.env.CLAUDE_CODE_SHELL = before;
@@ -156,13 +166,18 @@ describe("a session that only reads", () => {
     await rm(agents, { recursive: true });
   });
 
-  test("asks for folders once, and never for one a yes would not open", () => {
+  test("opens the folders its operator opened already, by the list or the scope, and no other", () => {
     const ask = (folders: unknown, more: Partial<GuardInput> = {}) =>
       of(READ_FOLDERS, { folders }, more)?.decision;
-    expect(ask([docs])).toBe("ask");
+    // One this computer opens by itself is not one that anybody named.
+    expect(ask([docs])).toBe("deny");
     expect(ask([docs], { folders: [docs] })).toBeUndefined();
+    const named = { home: root, listed: [], automatic: true, scope: [folder, docs] };
+    expect(ask([docs], { openable: named })).toBeUndefined();
     expect(ask([docs], { openable: { home: root, listed: [], automatic: false } })).toBe("deny");
-    expect(ask([docs], { openable: { home: root, listed: [docs], automatic: false } })).toBe("ask");
+    expect(
+      ask([docs], { openable: { home: root, listed: [docs], automatic: false } }),
+    ).toBeUndefined();
     const scope = [folder];
     expect(ask([docs], { openable: { home: root, listed: [docs], automatic: true, scope } })).toBe(
       "deny",
@@ -179,7 +194,7 @@ describe("a session that only reads", () => {
       `${root}/docs/../.hidden`,
       7,
     ])
-      expect(ask([docs, never])).toBe("deny");
+      expect(ask([docs, never], { openable: { ...named, scope: [root, "/etc"] } })).toBe("deny");
     expect(ask([])).toBe("deny");
     expect(ask([docs], { openable: undefined })).toBe("deny");
   });

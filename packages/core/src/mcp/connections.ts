@@ -559,7 +559,11 @@ export class ConnectionRelay {
       let connection: string | undefined;
       if (!unasked(known)) {
         if (caller.onlyReads) {
-          const why = caller.turnId ? "a status check only reads" : "a NanoBot only reads";
+          const why = caller.turnId
+            ? "a status check only reads"
+            : caller.sessionId
+              ? "a read-only session only reads"
+              : "a NanoBot only reads";
           record("refused", { why });
           return said(`Not done: ${why}.`);
         }
@@ -569,7 +573,7 @@ export class ConnectionRelay {
           record("refused", { why: "no approval" });
           return said(permit.message);
         }
-        connection = permit.grant.connection;
+        if (permit.grant.kind === "connection") connection = permit.grant.connection;
         // It may have been stopped while it waited.
         if (this.lines.get(token)?.get(name) !== line) {
           record("refused", { why: "stopped while it waited" });

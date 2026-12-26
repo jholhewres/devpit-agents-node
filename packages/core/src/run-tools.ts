@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { NanobotDone, NanobotLimits } from "@devpit/protocol";
-import { toolPrefix } from "./claude/servers.ts";
 import { markData } from "./mcp/data.ts";
+import { toolPrefix } from "./mcp/names.ts";
 import { bearerOf, rpcError, rpcRequest, rpcResult, rpcWelcome } from "./mcp/rpc.ts";
 import type { McpServer } from "./mcp/server.ts";
 import { withoutEnd } from "./web/address.ts";

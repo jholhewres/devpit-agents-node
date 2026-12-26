@@ -1,16 +1,45 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { saysChanges } from "@devpit/protocol/tool-words";
+import { CHANGES, LOOKS, saysChanges, THINGS, wordsOf } from "@devpit/protocol/tool-words";
 
 // The guard runs before every tool call: no zod here, and of the protocol only files with none.
 
 /** A tool of another MCP server, by the whole name Claude Code calls it. */
 const NAME = /^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,128}$/;
+/** What a name alone says plainly: `query`, `fetch`, `read` and `view` take a text or an address that may do more. */
+const PLAIN = /^(?:count|describe|find|get|list|lookup|search|show)$/;
+/** The open web, where what was read could leave. */
+const WEB = /^(?:url|urls|uri|web|webpage|website|webhook|browser|http|https)$/;
+/** What else a server that says a tool only reads may call it by. */
+const TELLS = /^(?:discover|info|status|whoami)$/;
+
 /** Why a tool may not run unasked, if it may not. */
 export function refusedRead(name: string): "name" | "changes" | undefined {
   if (!NAME.test(name)) return "name";
   return saysChanges(name.slice(name.indexOf("__", 5) + 2)) ? "changes" : undefined;
+}
+
+/** What a server says of one of its tools. What it does not say reads as `false`. */
+export type ToolHint = { readOnly: boolean; destructive: boolean };
+
+/**
+ * Whether a tool of the CLI's own servers only reads, by its name without the server's and
+ * by what its server says of it. Both have to agree: its word lets no name through that does
+ * not say so too. One that marks none of its tools (`marks`) has only the names, and then only
+ * the plain ones count. In doubt it writes.
+ */
+export function readsOnly(tool: string, says?: ToolHint, marks = false): boolean {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(tool) || says?.destructive) return false;
+  const words = wordsOf(tool);
+  if (words.some((word) => word === "and" || word === "or" || word === "then")) return false;
+  const read = says?.readOnly === true;
+  // `chat_message_search` looks too, but only its server's word tells that from a name alone.
+  const looks = read
+    ? words.some((word) => LOOKS.test(word) || TELLS.test(word))
+    : PLAIN.test(words[0] ?? "") && !words.some((word) => WEB.test(word));
+  if (words.some((word) => CHANGES.has(word) && !(looks && THINGS.has(word)))) return false;
+  return looks && (read || !marks);
 }
 
 /** Whether a person let this very tool run unasked: the whole name, and one that changes nothing. */

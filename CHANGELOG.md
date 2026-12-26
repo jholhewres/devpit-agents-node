@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- A NanoBot's mission can name a tool that has `__` in its own name, as the tools of an MCP
-  gateway do. It was refused as invalid.
 - A NanoBot's mission can use a tool of your own Claude Code's MCP servers whose name does not
   say whether it changes anything, such as `board_list`, once you approve that exact name on
   the web. This computer must allow those servers, as before, and checks each run's approval
@@ -17,10 +15,61 @@
   its end says which try it was. This needs a version of devpit Agents that tells them apart.
 - More names are taken for the open web, which no mission may reach: `fetchURLHTML`,
   `search_google`, `search_online`, a tool named just `fetch`, and any tool of a server named
-  as the web. `get_and_cherry_pick` and the like are refused again, and `searchReIndex` needs
-  your approval, as `search_reindex` did.
+  as the web. `searchReIndex` needs your approval, as `search_reindex` does.
 - A mission whose agent has an MCP server of its own that may write does not run the same try
   twice, also after this computer or its node started again.
+
+## 0.5.0
+
+- In testing: agents, the Assistant and NanoBots can run on Codex, with your own OpenAI API key.
+  It needs Codex 0.177 or newer on this computer, and the key kept here:
+  `devpit-node secrets set CODEX_API_KEY`. A ChatGPT login is not used. What
+  OpenAI charges for it goes to that key. Codex gets the same devpit tools and
+  nothing else of your computer; it does not search the web, and sessions in the
+  terminal stay on Claude Code.
+- In testing: agents' turns can run on OpenCode, with a model and a key of yours for its provider:
+  `devpit-node secrets set OPENCODE_OPENROUTER_KEY`, for example. It needs OpenCode 2.6 and
+  Linux 6.12 or newer, as it only runs closed in by the system: it sees nothing of your computer.
+- When an agent changes to another CLI, its new conversation starts with the
+  latest of the one before, and can search the rest.
+
+## 0.4.0
+
+- A read-only session asks for no permission any more. What it may not do is refused with the
+  reason, and its agent reads how many calls were. It opens the other folders that you listed on
+  this computer or named in the agent's scope, and no others. Of the services connected to its
+  agent it only reads too.
+- On a computer that cannot close commands in (macOS, Windows, an old Linux), a read-only session
+  now runs none, and reads with its own tools.
+- A session says where its work stands: step, what comes next and what holds it. Agents may leave
+  a follow-up for later on a task of theirs, and say how long they wait for another's answer.
+  These need a cloud that takes them.
+- A message a session holds can be delivered at once, which cuts what it is doing.
+- A session kept open may say until when, a day at most.
+- An agent may learn from finished work with a small model on this computer, when you turn it on.
+
+## 0.3.33
+
+- An agent that works in a project may also open a session in a git worktree beside it, so two
+  pieces of work go on at once. Only where this computer's allowed folders open that worktree,
+  and only when git itself says it belongs to the project's repository.
+- A NanoBot may read with a tool that has `__` in its own name, as those of a server that stands
+  before others do, and a refused name says which rule it broke.
+- A permission prompt keeps its id while a clock on the screen beside its call runs, so that the
+  operator's click still finds it. A prompt that is drawn anew by itself is told in the log.
+
+## 0.3.32
+
+- When you ask an agent for something, it can read with the MCP servers of its own Claude Code
+  profile, such as an issue tracker or a team chat, without your letting each tool run first.
+  This computer still has to allow them (`devpit-node mcp cli-servers allow`).
+- What creates, sends, changes or deletes with one of them waits for your click in the chat, good
+  for that one call. An agent at full access may do it by itself, if you leave its connectors
+  free to write.
+- One server that is misconfigured, slow or has no login no longer takes the others with it. The
+  agent is told which are out and why.
+- An agent's answer no longer waits while Claude Code lists all its servers.
+- devpit Agents shows up to 256 of your servers instead of 64, and how each one is.
 
 ## 0.3.31
 

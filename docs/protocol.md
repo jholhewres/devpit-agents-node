@@ -42,9 +42,11 @@ Cloud → node
 |---|---|
 | `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`, `memory.cloud`, `specialists` and `chat.search`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
-| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory), and `carried`, to a node that announces `engine.codex`: what was said before the agent changed CLI (see Engines). |
+| `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory), and `carried`, to a node that announces `engine.codex` or `engine.opencode`: what was said before the agent changed CLI (see Engines). |
+| `turn.withdraw` | Since 1.2, only to a node that announces `turn.withdraw`: take back a turn that still waits to start, and no other. See Engines. |
 | `tool.result` | Answer to a forwarded `tool.call` (`re`), with `data` when it carries outside text. Since 1.2 the answer to an `ask` names its `questionId`. The agent's answer comes as a `session.send`, typed at the session's next idle prompt. |
 | `repo.query` | Since 1.2, only to a node that announces `repo`: the state of the repository a folder is in, for its project's page. |
+| `memory.review` | Since 1.2, only to a node that announces `memory.review`: look at finished work (`said`, each with a `ref`) for up to `most` things worth remembering, with a small `model` and nothing else. See Memory. |
 | `memory.summarize` | Since 1.2, only to a node that announces `memory.summarize`: sum up what was said in a conversation (`said`, the summary so far in `previous`), with a small `model` and nothing else. See Memory. |
 | `nanobot.start` / `nanobot.cancel` | Since 1.2, only to a node that announces `nanobots`: reason over what the cloud collected for a NanoBot (`instruction`, `fields`, `items`, `answers`, `model`), or stop. See NanoBots. |
 | `specialist.install` / `specialist.withdraw` | Since 1.2, only to a node that announces `specialists`: install a package devpit signed, with the operator's click, or take a newer list of withdrawn versions. See Specialists. |
@@ -56,7 +58,8 @@ Cloud → node
 | `turn.image` | Since 1.2, to a node that announces `input.images`, before the `turn.start` that names it: one picture of the turn's input (`turnId`, `imageId`, `mediaType`, base64 `data`). |
 | `folders.query` | Since 1.2, to a node that announces `folders.suggest`: which project folders its operator already uses in the CLIs (`queryId`). See "Suggested folders". |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `read-only`, `ask`, `default`, `auto` or `full`, run as the CLI's `plan`, `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `priority` (since 1.2, `agent` when absent) orders it when the node is full. `memory` (since 1.2, to a node that announces `memory.cloud`) is what it starts with (see Memory). `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. Since 1.2, to a node that announces `session.keep_open`, `keepOpen: true` gives it a longer idle limit: 4 hours, or `limits.idleMinutes` when longer (null is still never); `session.stop`, the operator and the limit on sessions still hold. `readOnly` and `readFolders`: see Read-only sessions. |
-| `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). Since 1.2, to a node that announces `session.send.once`, its `id` is typed once: the node writes it down, then answers `session.state` with `re`, also when the text waits its turn, and answers the same again when the id comes again. An `error` with `re` says it was not typed, and the id may be sent again; a session that ends with a text it took and did not type says so (`session_ended`) before its `session.ended`. So does one whose text went in while somebody typed there (`typed_over`), as the node then presses no Enter: sent again at the next prompt, it is typed only if the conversation has not had it since, and only confirmed otherwise. Its `keepOpen`, when there, is the session's from then on: `false` undoes one from `session.start`. One sent again with the same `id` changes nothing. Since 1.2, to a node that announces `session.send.now`, one with `now: true` for a session at work waits for its next tool call instead of its next prompt: that call does not run, and its answer is the text. Only then does the node answer with `re`. A turn that ends first has it typed at the prompt, as any other. A subagent's calls are not held back. |
+| `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). Since 1.2, to a node that announces `session.send.once`, its `id` is typed once: the node writes it down, then answers `session.state` with `re`, also when the text waits its turn, and answers the same again when the id comes again. An `error` with `re` says it was not typed, and the id may be sent again; a session that ends with a text it took and did not type says so (`session_ended`) before its `session.ended`. So does one whose text went in while somebody typed there (`typed_over`), as the node then presses no Enter: sent again at the next prompt, it is typed only if the conversation has not had it since, and only confirmed otherwise. Its `keepOpen`, when there, is the session's from then on: `false` undoes one from `session.start`, and `keepOpenUntil` goes with it. One sent again with the same `id` changes nothing. Since 1.2, to a node that announces `session.send.now`, one with `now: true` for a session at work waits for its next tool call instead of its next prompt: that call does not run, and its answer is the text. Only then does the node answer with `re`. A turn that ends first has it typed at the prompt, as any other. A subagent's calls are not held back. |
+| `session.deliver` | Since 1.2, only to a node that announces it: cut what the session is doing, as an Esc of its person's would, so that the messages it holds are typed now. `by` is the operator, or the agent the session belongs to. Refused with `error`, and nothing cut: `nothing_held`, `not_busy` (at its prompt, or a prompt waits for its answer), `unknown_session`. |
 | `session.answer` | Since 1.2: the operator's answer (`yes`, `yes_auto`, `no`) to the permission prompt `askId` the session waits on, taken whatever the web-typing setting. The node re-reads the screen, moves the CLI's own selection to that option and presses Enter; it never types text. Refused with `error`: `ask_closed` (no such prompt open any more, or its id is stale), `choice_not_offered`, `above_ceiling` (`yes_auto` switches to a mode past the node's ceiling), `not_operator` (`by` is not the operator, or an agent's answer lacks `onBehalfOf` or `basis`), `needs_operator` (since 1.2: an agent's answer the node does not take; the cloud asks the operator in the web). The node logs who answered and what. Since 1.2 an agent may answer for the operator (`by.kind: agent`, `onBehalfOf` the operator, `basis {kind: chat\|rule, ref}`), and the node takes it only when `devpit-node permissions assistant-answers reads` (or `chat`) was run there, the session carries `chain: assistant` (or, with `chat` alone, any session: then every answer, a `no` or a plain read included, needs the `chat` basis described below), the choice is `yes` or `no` (never `yes_auto`), and for `yes` the prompt is a plain read in the folder, or one of the calls in ADR-0003's amendment of 2026-12-19 while the operator set `assistant-answers chat` there. For those the basis is `chat` and carries, in ms before this is sent, `agoMs` (when the operator wrote that message) and `askAgoMs` (when the cloud was first told of this prompt). The message must be the newer one, and newer than the prompt by the node's own clock too; without both, or with an older message, it answers `needs_operator`. The node reads `action` from Claude Code's PermissionRequest hook, the exact call, bound to the dialog only when the screen shows that same command or file; otherwise the prompt is `other`. |
 | `session.form` | Since 1.2: the operator's answer (`accept`, `without`, `decline`) to the form `formId` the session waits on (`form` in `session.state`): what an MCP server asks its person through the CLI (elicitation). `accept` sets the form's only field to yes, `without` sets it to no and accepts too. The node presses one key at a time and reads the screen after each: Enter goes out only on that same form, with the right button selected. It never types text; a form with any other field has no `options` and is answered in the terminal. Refused with `error`: `not_operator` (no agent and no rule answers one), `form_closed` (none open, or a stale id), `form_unread` (the screen did not show what the node expected, so nothing was answered; the form comes again with a new `id`), `form_unsure` (it did not close at the node's key, so it may still take it; it comes again with no `options`), `choice_not_offered`. |
 | `approval.answer` | Since 1.2: the node's `approval.request` `requestId` has no approval yet: `asked` (the operator has the card) or `refused`, with a `message` the agent gets as it is. |
@@ -67,13 +70,14 @@ Node → cloud
 
 | Type | Purpose |
 |---|---|
-| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.keep_open` (it takes `keepOpen`), `session.read_only` (it takes `readOnly` and `readFolders`, as a test at its start closed a command in and it could not get out), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `cli_profiles` (it takes `cliProfiles`; see CLI profiles), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above), `session.send.now` (it takes `now`) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud` and `memory.summarize` (see Memory), `specialists` (see Specialists), `folders.suggest` (it answers `folders.query`; see Suggested folders). |
+| `hello` | Protocol, node version, OS, architecture, capabilities (the token is in the upgrade header). Since 1.2 a node announces what it does beyond 1.1, and the cloud asks only an announcing node for it: `session.resume` (it opens a closed session again), `session.idle_close` (it keeps the idle and stalled clocks itself, so the cloud does not), `session.keep_open` (it takes `keepOpen`), `session.keep_until` (it takes `keepOpenUntil`), `session.deliver` (above), `session.read_only` (it takes `readOnly` and `readFolders`, as a test at its start closed a command in and it could not get out), `connections` (below), `cli_servers` (it leaves out the CLI's own servers a profile names), `cli_profiles` (it takes `cliProfiles`; see CLI profiles), `nanobots` (below), `repo` (it answers `repo.query`) `session.send.once` (it types each message once and confirms it: `session.send`, above), `session.send.now` (it takes `now`) and `turn.once` (it runs no turn twice: `already_ran`, below; not said while its record of turns could not be read whole, so it is read from each `hello`), `memory.cloud`, `memory.summarize` and `memory.review` (see Memory), `specialists` (see Specialists), `turn.withdraw` (it takes back a turn that waits; see Engines), `folders.suggest` (it answers `folders.query`; see Suggested folders), `worktrees` (it takes `session.start.worktreeOf`: the folder is a git worktree of the repository in that one, and has its place in the agent's scope; it looks at git's own files both ways and refuses with `not_a_worktree` when they do not agree. The allow-list holds as ever. Who can already write both in that folder and in the repository's `.git` can make the two agree, so this tells worktrees apart and is no wall between folders on the allow-list). |
 | `pong` | Keepalive answer. |
 | `settings.state` | The node's settings and their version (on connect and on change), allow-list read-only; since 1.2 `allowList.mode` says whether sessions open in its `folders` alone (`list`, and when it is not sent) or in the common folders inside them too (`auto`: the node refuses the home itself, hidden folders and the system's with `folder_not_allowed`); since 1.2 `terminalInput` says whether the web may type into live terminals, `permissions` the default and ceiling levels, `assistantAnswers` whether the Assistant may answer prompts and `assistantLevel` how far (`deny`, `reads`, `chat`; a node that sends only the first is at `reads` when it is true), and `cliProfiles` the CLI profiles named there (see CLI profiles), and `checks` what `devpit-node doctor` finds of git, the service, start at boot and memory, with the fix to show and copy. All of it is set on the node only. Since 1.2 `limits` are the ones that apply now, and `limits.ceiling` the most this computer takes. |
 | `mcp.state` | Since 1.2: the MCP servers one of the node's CLIs has of its own (`cli`, `servers`: `name`, `transport`, `scope` `user`, `plugin` or `account`), as the CLI lists them, and whether the operator lets turns load them (`allowed`). At most 64, names only: never a command, an address or a credential. On connect and on change; the CLI is asked every 6 hours. |
 | `turn.event` / `turn.done` | Streamed events (`init`, since 1.2 with the MCP servers the CLI started with, their status and tools; `text_delta`, `text`, `tool_use`, `tool_result`, and since 1.2 `queued`, and `compacted` to a cloud that announces `memory.cloud`) and the result of a turn. turn.done may carry `restarted` (since 1.2): the conversation the cloud named could not be resumed, so the turn began a new one (its `cliSessionId`), `not_found` (gone from the node's config dir) or `config_dir_changed` (made under another config dir, never resumed there); `previous` names the old id. Since 0.3.1 the node runs no turn twice: a `turn.start` for one whose CLI was already given the message ends with the error `already_ran`, whose text says how it ended here. It is final: only `busy` and `limit` are worth sending again. One that runs now is left to run, without an answer; one that only waited runs. |
 | `repo.state` | Since 1.2: the answer, with the same `queryId`: branch, head, upstream, how many paths changed, up to 20 commits, the remote (host and path only) and up to 10 pull requests as `gh` lists them. Nothing is fetched or written. `refused: not_allowed` for a folder not on the allow-list; `git: false` for one in no repository, in one whose root is not allowed, or in one part of whose history or config is. `dirty` is counted with every content filter off, and absent for a partial clone. Data. |
 | `folder.seen` | Since 1.2: a folder a session works in, once while the node runs, with its repository's root and remote when that root is allowed too; the cloud makes a project of it. Data. |
+| `memory.reviewed` | Since 1.2: what a `memory.review` found (`reviewId`, `proposals`, none being an answer too), or why it did not run. Data: the cloud decides what is kept. |
 | `memory.summarized` | Since 1.2: the summary a `memory.summarize` asked for (`summaryId`), or why there is none. Data. See Memory. |
 | `agents.kept` | Since 1.2, to a cloud that announces `agents.cleanup`, about once a day: up to 500 agents this computer keeps a folder or a conversation of (`queryId`, `agentIds`); more go in other messages. |
 | `file.state` | Since 1.2: the answer to a `file.query` (`queryId`): its `mediaType`, `bytes`, and `text` (`truncated` past 512 KiB) or base64 `data` for a picture, or `refused`. |
@@ -82,6 +86,7 @@ Node → cloud
 | `specialist.state` | Since 1.2: the Specialists installed and what isolates them here, on connect and on every change. See Specialists. |
 | `specialist.installed` / `specialist.checked` | Since 1.2: how a `specialist.install` ended, and what a `specialist.check` found missing, with the same `requestId`. |
 | `specialist.progress` / `specialist.done` | Since 1.2: where a run is, and how it ended: how many holes were confirmed, refuted and not tested. |
+| `turn.withdrawn` | Since 1.2, the answer to `turn.withdraw` (`re`), with a `status`: `withdrawn`, `started` or `unknown`. See Engines. |
 | `tool.call` | A devpit MCP call to be answered by the cloud, with the calling process's identity from its token (category, agent, session, task, turn). The account is never in the message: the cloud takes it from the connection and checks every id in `process` belongs to it. Since 1.2 a `memory_*` call or a session's `report`, to a cloud that announces `memory.cloud`, carries `memory {outside, project}`, what only the node knows of the caller (see Memory). |
 | `session.state` | Session `starting`, `busy`, `idle`, `waiting` (with the question), `ended`, `error`; since 1.2 with `compacted {at}`, when its conversation was last compacted (by the CLI itself, by the operator, or by the node to give it the current tools), sent at once and with every state after it: what the session was told before may be gone; and since 1.2 with the `permission` level it runs at, sent again when the level changes though the state did not, and after each `welcome` once for every open session. Since 1.2 also `interrupted {at, by, via, code}`, with `idle` and until the next turn starts, when the last turn stopped before its end: `by` is `operator` (with `via` `web` or `computer`), `agent`, `cli`, or `unknown` when the node cannot tell, and `code` is `key` (a key or a tap in its terminal), `refused` (a No to its prompt, from the web or by an agent), `usage_limit` or `api_error` (the CLI by itself: its account's limit, or its API did not answer) or `unknown` today. It carries nothing that was typed or shown. Since 1.2 also `background`, with `idle`: how many tasks and timers of its own the CLI still runs, one of which starts its next turn; absent when there is none. And `ask {id, kind: "permission", options}` while the screen shows a permission dialog the node reads: a new id per prompt; `yes_auto` only for a "switch to accept edits / auto mode" option within the ceiling, never for one that saves a standing rule. A state without `ask` means no prompt is open. `queued {reason, ahead}` (since 1.2) says a `starting` session waits for a place. Since 1.2 `ask.action {kind, inScope, summary}` is the node's reading of what the prompt would let happen: `read`, `test`, `edit`, `commit`, `push`, `pr`, `deploy`, `destructive`, `production`, or `other` when unsure; a command that names more than one is the worst of them. `ask.request` is the call itself, for the operator to read: `tool`, `description`, `command`, `file`, `diff` or `input`, `folder`, `branch`, `worktree`, what did not fit (`cut`), whether the screen shows only part of it (`partly`) and what made it ask (`why {level, rule}`). Its secrets are hidden on the node, but a command is whole or not there: one that may hold a secret, or is too long, has no `request`, and `ask.action.summary` says so. `ask.withheld` (`secret` or `too_long`) says why what the call would do was not sent, with no `request` or with one that lacks what its `cut` names. It is absent too when the node cannot tell which call the prompt shows. Either way the operator reads it in the session. `ask.grants` is the level `yes_auto` turns on. |
 | `session.screen` | A session's screen. No node sends it since 0.3.12. |
@@ -125,9 +130,11 @@ with is `default`, is not listed, and its login is the one in `clis`.
 
 ## Engines (since 1.2)
 
-An engine is how a node runs one CLI. A node with one for Codex announces
-`engine.codex`; only then does the cloud send it `cli: "codex"`. No node has one yet,
-and until then none offers `chat_search`.
+An engine is how a node runs one CLI. A node with one for Codex
+and an API key for it announces `engine.codex`, connecting again when a key is kept or
+removed, once nothing runs; only then does the cloud send it `cli: "codex"`.
+In the same way `engine.opencode` says that agents' turns, and nothing else, can run on
+OpenCode (ADR-0016): `clis` never names it, and `agent.model` must, as `PROVIDER/MODEL`.
 
 - `settings.state` says in each of `clis` whether the CLI is there (`installed`),
   whether it can be used (`loggedIn`) and, in `engine`, what the node does with it:
@@ -138,14 +145,20 @@ and until then none offers `chat_search`.
 - `turn.start` names the CLI in `agent.cli`, `nanobot.start` in `cli`. A
   `cliSessionId` goes only to the CLI it came from. `nanobot.start` may leave `model`
   out for another CLI than Claude Code, which then uses its own default.
-- A turn that waits for a place changes CLI in three steps: `turn.cancel`, its
-  `turn.done` with `cancelled`, and only then `turn.start` again, with the same
-  `turnId` if wanted. Sent before that answer, the second start is not taken.
+- A turn that waits for a place changes CLI once it was taken back. To a node that
+  announces `turn.withdraw` the cloud sends `turn.withdraw`, which touches only a turn
+  that still waits. `turn.withdrawn` answers it (`re`) with a `status`: `withdrawn` (it
+  is gone, no `turn.done` follows, and the same `turnId` may be started again),
+  `started` (too late, or cancelled before: it goes on, and its `turn.done` says how it
+  ends) or `unknown` (the node has no such turn: its `turn.done` was sent, or it never
+  came). To any other node it sends `turn.cancel` and waits for the `turn.done` with
+  `cancelled`. A `turn.start` sent before either answer is not taken.
 - The first turn after a change of CLI brings `carried`: up to 8,000 characters of
   what was said last, given as data. `outside` says whether that conversation read
   from outside; absent counts as true. The rest is found with `chat_search`.
 - A turn or a run ends with `cli_unsupported` when the node has no engine for the
   CLI, `cli_missing` when it is not installed, and `cli_login` when it has no key.
+  `model_unknown`: the CLI there does not know that model.
   The node never uses another CLI in its place.
 
 ## Connections (since 1.2)
@@ -376,7 +389,7 @@ settings, an empty folder. It does not take its agent's turn.
 - **A tool's name in a mission** is `mcp__SERVER__TOOL`. The server's name goes up to the
   first `__`; the tool's own may have more, as one behind a gateway does
   (`mcp__gate__mail__read`), and the last part is what says that it reads. A node before
-  0.3.32 cannot read an order with such a name, and does not answer it.
+  0.3.33 cannot read an order with such a name, and does not answer it.
 - `no_agent_runs`: this node does not run them; it then does not announce
   `nanobots.agent`.
 
@@ -394,13 +407,15 @@ session runs at `ask`.
   `unavailable` where the system cannot do it. The session is then open all the
   same, edits nothing and asks about each command. Absent until the node knows. The
   last one told holds.
-- `readFolders` names the other folders the task reads, up to 20. The session asks
-  about those the computer does not read unasked, together, in one prompt: an `ask`
-  whose `request.tool` is `mcp__devpit__read_folders` and whose `request.input` is
-  `{"folders": [...]}`. It asks so again when it finds that another is missing. Only
-  the operator's own yes is taken. It holds for that session, and is asked again
-  when the session is opened again.
-- No yes opens a folder outside the agent's scope, one the computer never opens, or
+- `readFolders` names the other folders the task reads, up to 20. Those listed on the computer
+  or named in the agent's scope are open from the start; the others stay closed, and the tool
+  `read_folders` refuses them with why. An older node asks the operator for them in one prompt.
+- A node that announces `session.read_only.quiet` asks for no permission in such a session: what
+  it may not do (another server's write, the web, a tool it does not know) is refused with a
+  reason the agent reads. Where the system cannot close commands in, it runs none. To a cloud
+  that announces the same it then says `reads_only` in place of `unavailable`, and in `refusals`
+  how many calls were refused, by rule: never a command, a path or a text.
+- Nothing opens a folder outside the agent's scope, one the computer never opens, or
   a file whose name says that it holds a secret. What else is in an opened folder is
   read, its hidden files and folders included.
 
@@ -508,6 +523,11 @@ the memory itself, as before, and nothing below is sent.
   characters at most, or `error` (`cli_missing`, `cli_login`, `cli_outdated`, `cli_error`,
   `node_error`, `limit`, which is no end: send it again later). The same `summaryId` again is
   the same work.
+- **`memory.review`**, to a node that announces it, runs in the same way and at the same
+  priority, after every turn and session. What a tool answered is never in `said`, only whether
+  it worked. A proposal names the `refs` it rests on; one that is not of this shape, or may hold
+  a secret, is dropped by the node. It answers `memory.reviewed`, with `unreadable` when the
+  model gave no list.
 
 ### A full node (since 1.2)
 
@@ -635,15 +655,29 @@ from running code or moving secrets on its own (ADR-0003):
 - In a turn, `loadCliServers: true` (drop `--strict-mcp-config`) is honored only when the
   operator allowed it on the node (`devpit-node mcp cli-servers allow`);
   otherwise the launch is refused with `mcp_not_allowed`. Their tools run in a
-  turn only as far as the operator's own Claude Code rules allow them.
+  turn only as far as the operator's own Claude Code rules allow them, but for
+  `connectors`.
+- `turn.start.connectors` (since 1.2, to a node that announces `cli_connectors`)
+  is the cloud's word that the operator's own request is behind the turn, with the
+  agent's `level` and its choice for `writes` (`free` or `ask`). The turn then reads
+  with the CLI's own servers unasked, and writes by itself only at `full` with
+  `free` under a ceiling of `full`; any other write asks with an
+  `approval.request` of the kind `cli`. It counts for an input of source `operator`,
+  or a `report` from the operator (their click), and for no person of a team.
+- `session.start.connectorWrites: "ask"` has a session ask before it writes with
+  one of them at any level.
 - `cliServersOff` (since 1.2) names servers of the CLI's own that a process does
   without: they are not started. In a turn it counts with `loadCliServers`; in a
   session, always. A name the process gets from the profile, from connections or
   devpit's own stays.
   What the CLI would start in the place of one left out (a plugin's copy of it) is
-  left out too; when the node cannot tell which, the process loads none of the
-  CLI's own. Nor does it when a server it is given could be taken for one of them
-  (`claude_ai_Mail` for `claude.ai Mail`).
+  left out too; when the node cannot tell which, a session loads none of the CLI's
+  own. A turn asks its own CLI what it has before it tells it anything, and leaves
+  out alone what may stand in for one switched off, or be taken for a server it is
+  given (`claude_ai_Mail` for `claude.ai Mail`).
+- `mcp.state` takes 64 servers, or 256 with how each was and whether the last try
+  at the list failed, to a cloud that announces `cli_connectors`. Up to 256 names go in
+  `cliServersOff` to a node that announces it.
 - An **http** server's URL is https, or plain http only to a loopback host. A
   `${secret:NAME}` is resolved into an http server only for an origin the
   secret was allowed for (`devpit-node secrets set NAME --for ORIGIN` or

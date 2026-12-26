@@ -277,7 +277,7 @@ describe("the session's conversation with its agent (since 1.2)", () => {
     expect(TOOLS.progress.categories).toEqual(["session"]);
   });
 
-  test("session_message answers a question; no tool interrupts or reads a session's steps", () => {
+  test("session_message answers a question; only deliverNow cuts, and no tool reads a session's steps", () => {
     const send = TOOLS.session_message.args;
     expect(send.safeParse({ sessionId: "s1", text: "go", questionId: "q1" }).success).toBe(true);
     // An agent that learned the older catalog may still say it: its message goes as any other.

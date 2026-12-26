@@ -5,8 +5,10 @@ import {
   cloudEndpoint,
   DevpitNode,
   Diagnosis,
+  detect,
   isAlive,
   isRevoked,
+  keepsCodexKey,
   type Logger,
   loadCredentials,
   markRevoked,
@@ -192,6 +194,7 @@ export const runCommand: Command = async (args, ctx) => {
     defaultName: ctx.config.name ?? defaultName(),
     logger,
     env: ctx.env,
+    detect: () => detect({ env: ctx.env, codexKey: () => keepsCodexKey(ctx.paths) }),
   });
   const running = await features(
     node,

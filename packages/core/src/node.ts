@@ -1,7 +1,11 @@
 import {
+  CLI_CONNECTORS,
+  CLI_SERVERS_BEFORE,
+  type CliInfo,
   type CloudToNode,
   type ErrorInfo,
   type Limits,
+  MAX_CLI_SERVERS,
   MAX_HELD_TURNS,
   type McpState,
   type NodeSettings,
@@ -11,6 +15,7 @@ import {
   type RefusedReason,
   type Welcome,
 } from "@devpit/protocol";
+
 import { AllowList, type AllowListChange } from "./allowlist.ts";
 import { profileFolders } from "./config.ts";
 import { Connection, type ConnectionState, type SocketFactory } from "./connection.ts";
@@ -44,8 +49,8 @@ export type NodeOptions = {
   backoff?: { baseMs: number; maxMs: number };
 };
 
-/** As many as the wire takes. */
-const MAX_CLI_SERVERS = 64;
+/** The MCP servers the operator's CLI has, as the web is told. */
+type CliServersReport = Pick<McpState, "cli" | "allowed" | "servers" | "problem">;
 
 /** The running node: one connection, its settings, its allow-list and the features. */
 export class DevpitNode {
@@ -69,10 +74,12 @@ export class DevpitNode {
   private written: { sessions: number; turns: number; states: string } | undefined;
   private states: (() => NodeRuntime["sessionsByState"]) | undefined;
   private disconnectListeners: (() => void)[] = [];
-  private cliServers: Pick<McpState, "cli" | "allowed" | "servers"> | undefined;
+  private cliServers: CliServersReport | undefined;
   private refusedListeners: ((reason: RefusedReason) => void)[] = [];
   private welcomeListeners: ((welcome: Welcome) => void)[] = [];
   private features = new Map<string, () => boolean>();
+  /** What the last hello said it does. */
+  private said: string[] = [];
 
   constructor(private readonly options: NodeOptions) {
     this.log = options.logger ?? silentLogger;
@@ -90,12 +97,15 @@ export class DevpitNode {
       logger: this.log,
       ...(options.createSocket ? { createSocket: options.createSocket } : {}),
       ...(options.backoff ? { backoff: options.backoff } : {}),
-      hello: () => ({
-        protocol: PROTOCOL_VERSION,
-        node: { version: options.version, os: options.os, arch: options.arch },
-        capabilities: this.capabilities(),
-        ...this.holding(),
-      }),
+      hello: () => {
+        this.said = this.capabilities();
+        return {
+          protocol: PROTOCOL_VERSION,
+          node: { version: options.version, os: options.os, arch: options.arch },
+          capabilities: this.said,
+          ...this.holding(),
+        };
+      },
       onOnline: (welcome) => {
         this.cloudKnows = new Set(welcome.capabilities);
         for (const listener of this.welcomeListeners) listener(welcome);
@@ -210,6 +220,16 @@ export class DevpitNode {
     this.features.set(capability, when);
   }
 
+  /**
+   * Connects again when the cloud was told otherwise of `capability` than holds now. For
+   * a moment in which nothing runs: what does belongs to the connection it began on.
+   */
+  sayAgain(capability: string): void {
+    const holds = this.features.get(capability)?.() ?? false;
+    if (!this.connection.online || this.said.includes(capability) === holds) return;
+    if (this.connection.renew()) this.log.info("told the cloud anew what it does", { capability });
+  }
+
   /** Calls back each time a welcomed connection is lost, and when the cloud refuses to have it back. */
   onDisconnect(listener: () => void): void {
     this.disconnectListeners.push(listener);
@@ -312,6 +332,14 @@ export class DevpitNode {
     if (this.connection.online) this.sendSettings();
   }
 
+  /** Whether a CLI can be used, as last read; a change goes out in settings.state. */
+  noteLogin(name: CliInfo["name"], loggedIn: boolean): void {
+    const cli = this.detected.clis.find((each) => each.name === name);
+    if (!cli || cli.loggedIn === loggedIn) return;
+    cli.loggedIn = loggedIn;
+    if (this.connection.online) this.sendSettings();
+  }
+
   /** The most this computer takes, as last read; a change goes out in settings.state. */
   noteCeiling(ceiling: Required<Limits>): void {
     if (Bun.deepEquals(ceiling, this.settings.ceiling)) return;
@@ -338,15 +366,25 @@ export class DevpitNode {
   }
 
   /** Tells the web which MCP servers the operator's own CLI has; a change only. */
-  noteCliServers(report: Pick<McpState, "cli" | "allowed" | "servers">): void {
-    const next = { ...report, servers: report.servers.slice(0, MAX_CLI_SERVERS) };
-    if (Bun.deepEquals(next, this.cliServers)) return;
-    this.cliServers = next;
+  noteCliServers(report: CliServersReport): void {
+    if (Bun.deepEquals(report, this.cliServers)) return;
+    this.cliServers = report;
     if (this.connection.online) this.sendCliServers();
   }
 
   private sendCliServers(): void {
-    if (this.cliServers) this.send({ v: PROTOCOL_MAJOR, type: "mcp.state", ...this.cliServers });
+    if (!this.cliServers) return;
+    const { problem, servers, ...rest } = this.cliServers;
+    const whole = this.cloudCan(CLI_CONNECTORS);
+    // A cloud from before takes no more, and would read an empty list as none.
+    if (!whole && problem && !servers.length) return;
+    this.send({
+      v: PROTOCOL_MAJOR,
+      type: "mcp.state",
+      ...rest,
+      servers: servers.slice(0, whole ? MAX_CLI_SERVERS : CLI_SERVERS_BEFORE),
+      ...(whole && problem ? { problem } : {}),
+    });
   }
 
   /** So the web shows a terminal read-only before anything typed is refused. */

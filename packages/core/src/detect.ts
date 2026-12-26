@@ -1,4 +1,5 @@
 import { type CliInfo, cliInfo, type TmuxInfo, tmuxInfo } from "@devpit/protocol";
+import { MIN_CODEX } from "./codex/config.ts";
 import { exec as defaultExec, type Exec } from "./exec.ts";
 import { namedClaude, windowsClaude } from "./windows/claude.ts";
 import { windows } from "./windows/path.ts";
@@ -8,6 +9,8 @@ export type DetectOptions = {
   exec?: Exec;
   /** Overrides the binary found on PATH. */
   claudeBin?: string;
+  /** Whether this computer keeps an API key for Codex; not told, it has none. */
+  codexKey?: () => Promise<boolean>;
 };
 
 const VERSION = /\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/;
@@ -82,6 +85,29 @@ async function lookAtClaude(
   return { info: wireSafe(info), searchesWeb };
 }
 
+/** With an engine only for a Codex the node knows how to hold; its own login is never looked at. */
+async function detectCodex(options: DetectOptions): Promise<CliInfo | undefined> {
+  const env = options.env ?? process.env;
+  const path = which("codex", env);
+  if (!path) return undefined;
+  const info: CliInfo = { name: "codex", installed: true, path };
+  const loggedIn = await options.codexKey?.().catch(() => false);
+  info.loggedIn = loggedIn ?? false;
+  try {
+    const said = await (options.exec ?? defaultExec)([path, "--version"], {
+      env,
+      timeoutMs: 10_000,
+    });
+    const match = said.code === 0 ? VERSION.exec(firstLine(said.stdout)) : null;
+    if (match) info.version = match[0];
+    if (match && Bun.semver.order(match[0], MIN_CODEX) >= 0)
+      info.engine = { nanobots: true, sessions: false, effort: false, cliServers: false };
+  } catch {
+    // Not runnable: its version stays unknown, and it has no engine.
+  }
+  return wireSafe(info);
+}
+
 /** What sessions run in. On Windows the node brings it (`HostedPanes`), so it is always there. */
 export async function detectTmux(options: DetectOptions = {}): Promise<TmuxInfo> {
   if (windows) return { installed: true };
@@ -107,6 +133,10 @@ export type Detected = {
 };
 
 export async function detect(options: DetectOptions = {}): Promise<Detected> {
-  const [claude, tmux] = await Promise.all([lookAtClaude(options), detectTmux(options)]);
-  return { clis: [claude.info], tmux, searchesWeb: claude.searchesWeb };
+  const [claude, codex, tmux] = await Promise.all([
+    lookAtClaude(options),
+    detectCodex(options),
+    detectTmux(options),
+  ]);
+  return { clis: [claude.info, ...(codex ? [codex] : [])], tmux, searchesWeb: claude.searchesWeb };
 }

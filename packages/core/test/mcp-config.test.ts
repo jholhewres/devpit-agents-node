@@ -93,7 +93,7 @@ describe("MCP config per process", () => {
       ],
       env: { TOKEN: SECRET },
     });
-    expect(prepared.strict).toBe(true);
+    expect(prepared.own).toBeUndefined();
     expect(mcp.identity(prepared.token)).toEqual(identity);
   });
 
@@ -359,6 +359,30 @@ describe("abuse cases: secrets sent to http MCP servers", () => {
     expect(await configsIn(home.home)).toEqual([]);
   });
 
+  test("Codex's key goes to no server, and an address with a secret to no CLI that would show it", async () => {
+    await secrets.set("CODEX_API_KEY", "sk-x", ["https://api.example.com"]);
+    await secrets.set("PATHY", "x", ["https://api.example.com"]);
+    const attempt = (url: string, headers: Record<string, string>, secretAddresses?: boolean) =>
+      prepareMcp({
+        mcp,
+        identity,
+        secrets,
+        commands,
+        nodeId: "n1",
+        dir: home.home,
+        profile: profile([{ name: "web", transport: "http", url, headers }]),
+        ...(secretAddresses === undefined ? {} : { secretAddresses }),
+      });
+    const key = { Authorization: "Bearer ${secret:CODEX_API_KEY}" };
+    const refused = { code: "secret_not_allowed" };
+    await expect(attempt("https://api.example.com/mcp", key)).rejects.toMatchObject(refused);
+    const address = "https://api.example.com/mcp?key=${secret:PATHY}";
+    await expect(attempt(address, {}, false)).rejects.toMatchObject(refused);
+    await (await attempt(address, {})).dispose();
+    const header = { Authorization: "Bearer ${secret:PATHY}" };
+    await (await attempt("https://api.example.com/mcp", header, false)).dispose();
+  });
+
   test("a secret in the URL's host is refused: its origin cannot be known before resolving it", async () => {
     const attempt = prepareMcp({
       mcp,
@@ -416,7 +440,6 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
       commands,
       nodeId: "n1",
       dir: home.home,
-      cliServers: { known: async () => ({ listed: [], hidden: [] }) },
       profile: profile(servers, loadCliServers),
     });
 
@@ -424,8 +447,8 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
     await expect(prep([], true)).rejects.toMatchObject({ code: "mcp_not_allowed" });
     expect(await configsIn(home.home)).toEqual([]);
     await commands.setCliServers(true);
-    expect((await prep([], true)).strict).toBe(false);
-    expect((await prep([], false)).strict).toBe(true);
+    expect((await prep([], true)).own).toBeDefined();
+    expect((await prep([], false)).own).toBeUndefined();
     expect((await commands.list()).length).toBe(2);
   });
 
@@ -439,14 +462,12 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
         commands,
         nodeId: "n1",
         dir: home.home,
-        cliServers: {
-          known: async () => ({ listed: ["my server", "other"], hidden: ["plugin:x:same"] }),
-        },
         profile: { servers: [], loadCliServers, cliServersOff },
       });
     const prepared = await off(true, ["my server", "devpit"]);
-    const path = prepared.settingsPath as string;
-    expect(prepared).toMatchObject({ strict: false, expected: ["other"] });
+    const path = prepared.own?.settingsPath as string;
+    // One found out later joins them; those the node gives the process never do.
+    await prepared.own?.leaveOut(["my server", "devpit", "plugin:x:same"]);
     expect(await Bun.file(path).json()).toEqual({
       deniedMcpServers: [{ serverName: "my server" }, { serverName: "plugin:x:same" }],
       env: { CLAUDE_CODE_SIMPLE: "0", CLAUDE_CODE_SAFE_MODE: "0" },
@@ -455,12 +476,12 @@ describe("abuse cases: what a profile alone cannot do on the node", () => {
     await prepared.dispose();
     expect(await Bun.file(path).exists()).toBe(false);
     // With none of the CLI's own loaded there is nothing to leave out.
-    expect((await off(false, ["my server"])).settingsPath).toBeUndefined();
+    expect((await off(false, ["my server"])).own).toBeUndefined();
     // A node that died leaves one behind: the next launch clears it.
     const left = await off(true, ["my server"]);
     mcp.revoke(left.token);
-    expect((await off(true, [])).settingsPath).toBeUndefined();
-    expect(await Bun.file(left.settingsPath as string).exists()).toBe(false);
+    await off(true, []);
+    expect(await Bun.file(left.own?.settingsPath as string).exists()).toBe(false);
   });
 
   test("a secret on a stdio server's command line is refused; env is the only way in", async () => {

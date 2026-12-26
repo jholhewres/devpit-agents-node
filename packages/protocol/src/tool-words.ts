@@ -4,7 +4,7 @@
  */
 
 /** What a tool that changes something is called by, whatever its server says of it. */
-const CHANGES = new Set(
+export const CHANGES = new Set(
   `accept activate add answer append apply approve archive assign attach authenticate authorize ban batch block bulk
   book buy call cancel change charge checkout clear click clone close comment commit complete
   configure connect convert copy create deactivate decline delete deploy destroy disable disconnect
@@ -14,21 +14,21 @@ const CHANGES = new Set(
   press propose provision publish purchase purge push put react reassign reboot refund register reject release remove rename
   reopen replace reply reset resolve restart restore resume retry revoke rollback rotate run save scale schedule sell send
   set share sign spawn start stop store submit subscribe swap switch sync tap terminate toggle
-  transfer transition trigger truncate type unarchive unlink unlock unpin unsubscribe update upgrade upload
+  transfer transition trigger truncate type unarchive unlink unlock unpin unpublish unsubscribe update upgrade upload
   upsert wipe withdraw write`.split(/\s+/),
 );
 
 /** Of those, the ones that also name a thing: `get_issue` changes none. */
-const THINGS = new Set(
+export const THINGS = new Set(
   "answer batch block book bulk charge comment commit import issue link merge message order place post purchase push reply release run scale share store submit transfer trigger type".split(
     " ",
   ),
 );
-const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
+export const LOOKS = /^(?:count|describe|fetch|find|get|list|lookup|query|read|search|show|view)$/;
 /** A second thing it does, or the open web, where what was read could leave. */
 const MORE = /^(?:and|or|then|url|urls|web|webpage|website|browser|http|https)$/;
 
-const wordsOf = (tool: string, apart = /[^a-z]+/) =>
+export const wordsOf = (tool: string, apart = /[^a-z]+/) =>
   tool
     .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, end, next, last) =>
       last ? `${last}_` : `${end}_${next}`,
@@ -70,14 +70,20 @@ const ownName = (tool: string) => tool.split("__").at(-1) ?? "";
 
 /**
  * Whether a tool of the CLI's own servers is named as one that only reads (`mcp__SERVER__TOOL`).
- * Behind a gateway its own name says it, not what is before it: `search__rebuild` is no search.
+ * Behind a gateway its own name says it, not what is before it (`search__rebuild` is no search),
+ * and nothing before it may write.
  * Not enough by itself for a mission: `missionToolClass` is what decides there.
  */
 export function namedAsRead(name: string): boolean {
   const tool = missionToolOf(name)?.tool;
   if (!tool) return false;
-  const [first = ""] = wordsOf(ownName(tool), /[^a-z0-9]+/);
-  return LOOKS.test(first) && !wordsOf(tool, /[^a-z0-9]+/).some((word) => MORE.test(word));
+  const parts = tool.split("__").map((part) => wordsOf(part, /[^a-z0-9]+/));
+  const [first = ""] = parts.pop() ?? [];
+  return (
+    LOOKS.test(first) &&
+    !wordsOf(tool, /[^a-z0-9]+/).some((word) => MORE.test(word)) &&
+    !parts.flat().some((word) => CHANGES.has(word))
+  );
 }
 
 /*
@@ -90,7 +96,7 @@ const MISSION_CHANGES = new Set(
   `ack acknowledge bind cherrypick decrypt demote detach discard dispatch emit encrypt enqueue escalate expire
   flush follow fork impersonate notify overwrite override promote rebase rebuild recompute reconfigure recreate redeploy redo
   regenerate reimport reindex reinstall renew reprocess rerun resend reserve resubmit resync
-  shutdown snooze trash unassign unblock undelete undo unfollow uninstall unmark unmute unpublish unshare
+  shutdown snooze trash unassign unblock undelete undo unfollow uninstall unmark unmute unshare
   untrash vote
   abrir adicionar adiciona agendar alterar altera anexar apagar apaga aprovar arquivar assinar ativar atribuir
   atualizar atualiza bloquear cadastrar cancelar cancela clonar comentar comprar conceder concluir configurar confirmar

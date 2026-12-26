@@ -6,108 +6,14 @@ import {
   nanobotOutcome,
 } from "@devpit/protocol";
 import { z } from "zod";
-import { markData, markRelayed } from "../mcp/data.ts";
-import { LINK_FIELD, linkField, plainText } from "../web/links.ts";
+import { markData, markRelayed } from "./mcp/data.ts";
+import { LINK_FIELD, linkField, plainText } from "./web/links.ts";
 
 const MAX_TEXT = 2000;
 const MAX_ITEMS = 50;
 const MAX_OPTIONS = 6;
 /** Of one outcome, as JSON: well within what the wire takes. */
 const MAX_CHARS = 400_000;
-
-/**
- * The command line of a NanoBot's run: the model and nothing else but the tools
- * its order brings. Each flag shuts one door, and what the CLI says it started
- * with is checked all the same.
- */
-export function nanobotArgs(input: {
-  bin: string;
-  model: string;
-  mcpPath: string;
-  promptPath: string;
-  /** The tools the CLI may use, by its names, and the node's settings for it. */
-  tools?: { names: string[]; settingsPath: string };
-}): string[] {
-  const { names, settingsPath } = input.tools ?? { names: [] };
-  return [
-    input.bin,
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    // No MCP server but the one the config given may name: no other is read.
-    "--mcp-config",
-    input.mcpPath,
-    "--strict-mcp-config",
-    // None of the operator's settings: their hooks, plugins and CLAUDE.md add context.
-    "--setting-sources",
-    "",
-    ...(settingsPath ? ["--settings", settingsPath] : []),
-    "--tools",
-    names.filter((name) => !name.startsWith("mcp__")).join(","),
-    ...(names.length ? ["--allowedTools", names.join(",")] : []),
-    "--disable-slash-commands",
-    "--permission-mode",
-    "dontAsk",
-    "--no-session-persistence",
-    "--system-prompt-file",
-    input.promptPath,
-    "--model",
-    input.model,
-  ];
-}
-
-/**
- * The command line of a NanoBot's run as its agent: the servers its config
- * names, the CLI's web search when it has the web, and nothing else. None of the
- * operator's settings, nothing kept after it: a conversation of its own.
- */
-export function agentRunArgs(input: {
-  bin: string;
-  model: string;
-  configPath: string;
-  promptPath: string;
-  /** Servers it may use in full. Never include a mission's profile servers here. */
-  servers: string[];
-  /** Only these fully qualified tools of a mission's profile servers. */
-  exactTools?: string[];
-  /** The CLI's own tools it may use: its web search, or none. */
-  builtIn: string[];
-  /** The node's settings for it: the hook its searches ask before. */
-  settingsPath?: string;
-}): string[] {
-  return [
-    input.bin,
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--mcp-config",
-    input.configPath,
-    "--strict-mcp-config",
-    "--setting-sources",
-    "",
-    ...(input.settingsPath ? ["--settings", input.settingsPath] : []),
-    "--tools",
-    input.builtIn.join(","),
-    "--allowedTools",
-    [...input.servers.map((s) => `mcp__${s}`), ...(input.exactTools ?? []), ...input.builtIn].join(
-      ",",
-    ),
-    "--disable-slash-commands",
-    "--permission-mode",
-    "dontAsk",
-    "--no-session-persistence",
-    "--append-system-prompt-file",
-    input.promptPath,
-    "--model",
-    input.model,
-  ];
-}
 
 /** The tools of a run, as its prompt tells of them. */
 export type PromptTools = { names: string[]; calls: number; today: string };

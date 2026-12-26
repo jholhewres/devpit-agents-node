@@ -1,5 +1,5 @@
 import type { TurnMeasured } from "@devpit/protocol";
-import type { StreamItem } from "./claude/stream.ts";
+import type { StreamItem } from "./engine.ts";
 import type { Logger } from "./logger.ts";
 
 type Tokens = { input: number; cacheRead: number; cacheWrite: number; output: number };

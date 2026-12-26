@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   AGENTS_PLACEMENT,
   type AgentScope,
+  CHAT_SEARCH,
   type CloudMemoryTool,
   type ConnectionServer,
   cloudMemoryArgs,
@@ -12,10 +13,15 @@ import {
   MEMORY_PLACES,
   type MemoryCaller,
   PLACEMENT_ARGS,
+  READ_ONLY_ARGS,
+  READ_ONLY_QUIET,
+  STANDING_ARGS,
+  STANDING_TOOLS,
   TOOLS,
   type ToolCategory,
   type ToolName,
   toolsFor,
+  WORK_STANDING,
 } from "@devpit/protocol";
 import { z } from "zod";
 import { type Logger, silentLogger } from "../logger.ts";
@@ -97,17 +103,31 @@ export const atHand = (category: ToolCategory, names: ToolName[]): ToolName[] =>
 
 /** Tools of something the operator may have installed (ADR-0010): offered only where it is. */
 const OPTIONAL: ReadonlySet<ToolName> = new Set<ToolName>(["devflow_status"]);
+/** Tools only some clouds answer: offered to a process whose cloud announced them. */
+const STANDING: ReadonlySet<ToolName> = new Set<ToolName>(STANDING_TOOLS);
+/** Arguments only some clouds take, by what a cloud announces when it does. */
+const SINCE_ARGS: [string, Partial<Record<ToolName, readonly string[]>>][] = [
+  [AGENTS_PLACEMENT, PLACEMENT_ARGS],
+  [WORK_STANDING, STANDING_ARGS],
+  [READ_ONLY_QUIET, READ_ONLY_ARGS],
+];
+/** A tool as the devpit MCP offers it. */
+export type OfferedTool = { name: string; description: string; inputSchema: unknown };
 
 /** One catalog for the prompt, discovery and dispatch, including after a CLI resume. */
 export function processTools(
   category: ToolCategory,
   checkOnly = false,
   onlyReads = false,
+  /** Whether the cloud answers `chat_search`. */
+  searchesChat = false,
 ): ToolName[] {
-  // Only a node that runs another CLI than Claude Code offers it, and none does yet.
   const names = toolsFor(category).filter(
     (name) =>
-      name !== "chat_search" && !OPTIONAL.has(name) && (onlyReads || name !== "read_folders"),
+      (searchesChat || name !== "chat_search") &&
+      !OPTIONAL.has(name) &&
+      !STANDING.has(name) &&
+      (onlyReads || name !== "read_folders"),
   );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
@@ -245,6 +265,24 @@ const REFUSAL_LOG_MS = 10_000;
 /** Where a process reaches one of its connections servers. */
 const CONNECTION_PATH = /^\/connections\/([A-Za-z0-9_-]{1,64})$/;
 
+/** Where a turn's hook asks whether a tool of the CLI's own servers may be called. */
+const CONNECTOR_PATH = "/connector";
+
+/** A call of a tool of the CLI's own servers, before it runs. */
+export type ConnectorCall = {
+  /** Its whole name, `mcp__SERVER__TOOL`. */
+  tool: string;
+  /** The server as the CLI names it, when it says. */
+  server?: string;
+  args: Record<string, unknown>;
+};
+const connectorCall = z.object({
+  tool: z.string().min(1).max(512),
+  server: z.string().min(1).max(256).optional(),
+  args: z.record(z.string(), z.unknown()),
+});
+export type ConnectorAnswer = { allow: boolean; reason: string };
+
 /** Under it the tools of NanoBots' runs are, which know their callers by tokens of their own. */
 const RUN_PATH = "/run/";
 
@@ -264,6 +302,8 @@ export function tokenDigest(token: string): string {
 export class McpServer {
   private server: ReturnType<typeof Bun.serve> | undefined;
   private grants = new Map<string, ProcessIdentity>();
+  /** The tokens whose process asked for its tools. */
+  private readonly asked = new Set<string>();
   private local = new Map<string, LocalTool>();
   /** Whether what an optional tool speaks for is on this computer now. */
   private installed = new Map<ToolName, () => boolean>();
@@ -273,6 +313,9 @@ export class McpServer {
   private inFlight = new Map<string, number>();
   private hookHandler: HookHandler | undefined;
   private runHandler: ((req: Request, path: string) => Promise<Response>) | undefined;
+  private connectorHandler:
+    | ((identity: ProcessIdentity, call: ConnectorCall) => Promise<ConnectorAnswer>)
+    | undefined;
   private observers: CallObserver[] = [];
   private cloudMemory: CloudMemoryBridge | undefined;
   private readonly log: Logger;
@@ -330,8 +373,7 @@ export class McpServer {
     const can = (capability: string) => this.options.cloudCan?.(capability) === true;
     if (name === "memory_save" && this.inCloud(name))
       return can(MEMORY_PLACES) ? [] : MEMORY_PLACE_ARGS;
-    const fields = (PLACEMENT_ARGS as Partial<Record<ToolName, readonly string[]>>)[name];
-    return fields && !can(AGENTS_PLACEMENT) ? fields : [];
+    return SINCE_ARGS.flatMap(([capability, args]) => (can(capability) ? [] : (args[name] ?? [])));
   }
 
   /** A tool's arguments as whoever answers it now takes them. */
@@ -350,8 +392,16 @@ export class McpServer {
   ): ToolName[] {
     const optional = toolsFor(identity.category).filter((name) => this.installed.get(name)?.());
     return [
-      ...processTools(identity.category, identity.checkOnly, identity.onlyReads),
+      ...processTools(
+        identity.category,
+        identity.checkOnly,
+        identity.onlyReads,
+        this.options.cloudCan?.(CHAT_SEARCH),
+      ),
       ...optional,
+      ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
+        ? toolsFor(identity.category).filter((name) => STANDING.has(name))
+        : []),
     ];
   }
 
@@ -367,7 +417,7 @@ export class McpServer {
   /** The JSON schema of a tool's arguments, built once per server and per who answers it. */
   private inputSchema(name: ToolName): unknown {
     const key =
-      `${this.inCloud(name) ? "cloud:" : ""}${this.unplaced(name).length ? "unplaced:" : ""}${name}` as ToolName;
+      `${this.inCloud(name) ? "cloud:" : ""}${this.unplaced(name).join()}:${name}` as ToolName;
     let schema = this.schemas.get(key);
     if (!schema) {
       schema = z.toJSONSchema(this.argsOf(name), { io: "input", unrepresentable: "any" });
@@ -395,6 +445,29 @@ export class McpServer {
 
   onHook(handler: HookHandler): void {
     this.hookHandler = handler;
+  }
+
+  /** Who decides on the calls of the CLI's own servers' tools; without it none runs. */
+  onConnector(
+    handler: (identity: ProcessIdentity, call: ConnectorCall) => Promise<ConnectorAnswer>,
+  ): void {
+    this.connectorHandler = handler;
+  }
+
+  private async connector(req: Request): Promise<Response> {
+    const identity = this.bearer(req);
+    if (req.method !== "POST" || !identity?.turnId) {
+      this.refused("not the token of a turn");
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
+    const call = connectorCall.safeParse(await req.json().catch(() => undefined));
+    // The turn may have ended while its body came.
+    if (!call.success || !this.bearer(req) || !this.connectorHandler)
+      return Response.json({ error: "no such call" }, { status: 400 });
+    const { server, ...rest } = call.data;
+    return Response.json(
+      await this.connectorHandler(identity, { ...rest, ...(server ? { server } : {}) }),
+    );
   }
 
   /** Answers what NanoBots' runs ask over loopback TCP; `handler` checks who asks. */
@@ -427,7 +500,11 @@ export class McpServer {
     return value;
   }
 
+  /** Whether the process holding `token` asked what tools it has: it reached the devpit MCP. */
+  listed = (token: string): boolean => this.asked.has(token);
+
   revoke(token: string): void {
+    this.asked.delete(token);
     this.grants.delete(token);
     this.options.connections?.close(token);
   }
@@ -545,6 +622,7 @@ export class McpServer {
       if (answer.status === 401) this.refused("not the token of a NanoBot's run");
       return answer;
     }
+    if (url.pathname === CONNECTOR_PATH && via === "tcp") return this.connector(req);
     const connection = CONNECTION_PATH.exec(url.pathname)?.[1];
     if (url.pathname !== "/mcp" && !connection) return new Response("not found", { status: 404 });
     if (req.method !== "POST") {
@@ -636,7 +714,9 @@ export class McpServer {
           ...(taskId ? { taskId } : {}),
           ...(sessionId ? { sessionId } : {}),
           ...(turnId ? { turnId } : {}),
-          ...(identity.category === "nanobot" || identity.checkOnly ? { onlyReads: true } : {}),
+          ...(identity.category === "nanobot" || identity.checkOnly || identity.onlyReads
+            ? { onlyReads: true }
+            : {}),
         },
         method,
         params,
@@ -733,6 +813,7 @@ export class McpServer {
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
+        this.asked.add(token);
         return rpcResult(id, {
           tools: this.offered(identity).map((tool) =>
             AT_HAND[identity.category].includes(tool.name as ToolName)

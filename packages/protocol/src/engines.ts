@@ -2,6 +2,8 @@ import { z } from "zod";
 
 /** Since 1.2: a node that can run agents on Codex too says so in its `hello`. */
 export const ENGINE_CODEX = "engine.codex";
+/** Since 1.2: a node that can run agents' turns on OpenCode says so in its `hello`, and its `clis` never do. */
+export const ENGINE_OPENCODE = "engine.opencode";
 
 /** Since 1.2: a cloud that answers `chat_search` says so in its `welcome`; to any other the node offers no such tool. */
 export const CHAT_SEARCH = "chat.search";

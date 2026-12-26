@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, McpServer, type ProcessIdentity, textOutcome } from "@devpit/node-core";
-import { AGENTS_PLACEMENT } from "@devpit/protocol";
+import { AGENTS_PLACEMENT, WORK_STANDING } from "@devpit/protocol";
 import { processTools as turnTools } from "../../../packages/core/src/mcp/server.ts";
 import { tempHome } from "../../../packages/core/test/helpers.ts";
 import { registerDevflow, registerNodeTools } from "../src/features.ts";
@@ -12,6 +12,7 @@ let root: string;
 let list: AllowList;
 let mcp: McpServer;
 const forwarded: string[] = [];
+let standing = false;
 let placement = false;
 
 const technical: ProcessIdentity = { category: "technical", accountId: "acc1", agentId: "ag1" };
@@ -26,9 +27,11 @@ beforeEach(async () => {
   await list.setAutomatic(false);
   forwarded.length = 0;
   placement = false;
+  standing = false;
   mcp = new McpServer({
     version: "0.1.0",
-    cloudCan: (capability) => placement && capability === AGENTS_PLACEMENT,
+    cloudCan: (capability) =>
+      (placement && capability === AGENTS_PLACEMENT) || (standing && capability === WORK_STANDING),
     forward: async ({ tool }) => {
       forwarded.push(tool);
       return textOutcome("started");
@@ -463,4 +466,19 @@ describe("devflow_status", () => {
     ).toBe(true);
     expect(await Bun.file(join(root, "ran")).exists()).toBe(false);
   });
+});
+
+test("follow-ups and what comes with them are for a cloud that takes them", async () => {
+  const followup = () => call("followup_set", { minutes: 30, about: "the pipeline" });
+  const cut = () => call("session_message", { sessionId: "s1", text: "stop", deliverNow: true });
+  const names = () => mcp.offered(technical).map(({ name }) => name);
+  expect(names()).not.toContain("followup_set");
+  // No such tool to it, and no such argument.
+  expect(await followup()).toBeUndefined();
+  expect((await cut()).isError).toBe(true);
+  expect(forwarded).toEqual([]);
+  standing = true;
+  expect(names()).toContain("followup_set");
+  for (const sent of [await followup(), await cut()]) expect(sent.isError).toBe(false);
+  expect(forwarded).toEqual(["followup_set", "session_message"]);
 });

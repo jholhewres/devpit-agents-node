@@ -12,7 +12,7 @@
     },
     "apps/daemon": {
       "name": "devpit-node",
-      "version": "0.3.31",
+      "version": "0.3.33",
       "bin": {
         "devpit-node": "./src/main.ts",
       },

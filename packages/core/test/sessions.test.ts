@@ -26,7 +26,12 @@ import {
   Tmux,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import type { AssistantLevel, SessionAnswer, SessionStart } from "@devpit/protocol";
+import {
+  type AssistantLevel,
+  READ_ONLY_QUIET,
+  type SessionAnswer,
+  type SessionStart,
+} from "@devpit/protocol";
 import { ProjectAccounts } from "../src/claude/project-account.ts";
 import { FolderTrust } from "../src/claude/trust.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
@@ -453,6 +458,45 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       }),
     );
     await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle");
+  }, 30_000);
+
+  test("a worktree beside its project's repository opens in the project's scope, and holds its project", async () => {
+    const beside = join(root, "beside");
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", work, ...args]);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    expect(git("worktree", "add", "-q", beside).exitCode).toBe(0);
+    await node.allowList.add(beside);
+    const scope = { kind: "folders" as const, folders: [work] };
+    const project = { id: "p1", name: "app", folder: work };
+    cloud.send(start({ folder: beside, scope, project, worktreeOf: work }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1" && m.state === "idle");
+    // Without the word of the cloud it is a folder outside the scope, as before.
+    cloud.send(start({ id: "r2", sessionId: "s2", folder: beside, scope }));
+    const refused = await cloud.waitFor("session.state", (m) => m.sessionId === "s2");
+    expect(refused.error?.code).toBe("outside_scope");
+  }, 30_000);
+
+  test("abuse case: a folder that only says it is a worktree is refused, and so is one of a repository outside the scope", async () => {
+    const fake = join(root, "fake");
+    await mkdir(fake);
+    await mkdir(join(work, ".git", "worktrees", "fake"), { recursive: true });
+    await writeFile(join(fake, ".git"), `gitdir: ${join(work, ".git", "worktrees", "fake")}\n`);
+    await node.allowList.add(fake);
+    const refusal = async (sessionId: string, folders: string[]) => {
+      const scope = { kind: "folders" as const, folders };
+      cloud.send(start({ id: `r-${sessionId}`, sessionId, folder: fake, scope, worktreeOf: work }));
+      const said = await cloud.waitFor("session.state", (m) => m.sessionId === sessionId);
+      return said.error?.code;
+    };
+    // The repository does not name it back, even with the folder itself in the scope.
+    expect(await refusal("s1", [work])).toBe("not_a_worktree");
+    expect(await refusal("s2", [work, fake])).toBe("not_a_worktree");
+    // Named back, it is one; but its repository is not the agent's.
+    await writeFile(join(work, ".git", "worktrees", "fake", "gitdir"), `${join(fake, ".git")}\n`);
+    expect(await refusal("s3", [join(root, "elsewhere")])).toBe("outside_scope");
+    expect(await tmux.list()).toEqual([]);
   }, 30_000);
 
   test("the brief reaches the pane verbatim through a paste buffer", async () => {
@@ -2687,58 +2731,53 @@ describe.if(hasTmux)("abuse cases", () => {
       const answer = await (await post("mcp", body)).json();
       return answer as { error?: object; result?: { isError: boolean } };
     };
-    const prompted = (folders: string[]) =>
-      post("hooks/s1/PermissionRequest", {
-        tool_name: "mcp__devpit__read_folders",
-        tool_input: {},
-        shown: { folders },
-        cwd: work,
-      });
     const permit = () => new PermissionPolicy(nodePaths(join(root, "node")).permissions);
 
-    test("is closed in or says that it is not, at no more than ask, and reads another folder only after a yes", async () => {
+    test("is closed in or says that it is not, at no more than ask, and reads the folders its scope names", async () => {
+      node.cloudCan = (one) => one === READ_ONLY_QUIET;
       await node.allowList.setAutomatic(true);
       await permit().set({ default: "full", ceiling: "full" });
       const [docs, notes] = [join(root, "docs"), join(root, "notes")];
-      for (const path of [docs, notes]) await mkdir(path);
-      cloud.send(start({ readOnly: true, readFolders: [docs, join(work, "src")] }));
+      const more = join(root, "more");
+      for (const path of [docs, notes, more]) await mkdir(path);
+      cloud.send(
+        start({
+          readOnly: true,
+          readFolders: [docs, notes, join(work, "src")],
+          scope: { kind: "folders", folders: [work, docs, more] },
+        }),
+      );
       const told = await cloud.waitFor("session.state", (m) => m.sessionId === "s1");
       expect(told).toMatchObject({
-        readOnly: canSeal() ? "enforced" : "unavailable",
+        readOnly: canSeal() ? "enforced" : "reads_only",
         permission: "ask",
       });
       await eventually(() => Bun.file(join(root, "claude.suggestion")).exists());
       const argv = await Bun.file(join(root, "claude.argv")).text();
       expect(argv).toContain("--permission-mode\nmanual");
-      expect(argv).toContain(`which the task needs: ${JSON.stringify([docs])}`);
+      expect(argv).toContain(`not open to this agent: ${JSON.stringify([notes])}`);
       const names = await Bun.file(join(root, "claude.env")).text();
       expect(names.includes("CLAUDE_CODE_SHELL")).toBe(canSeal());
       expect(names).toContain("CLAUDE_CODE_TMPDIR");
 
-      // With no prompt reported, with another one, or where no yes may reach.
-      expect((await readFolders([docs])).result?.isError).toBe(true);
-      await prompted([docs]);
-      expect((await readFolders([notes])).result?.isError).toBe(true);
-      expect((await readFolders([docs])).result?.isError).toBe(true);
-      await prompted([join(root, "node")]);
-      expect((await readFolders([join(root, "node")])).result?.isError).toBe(true);
-      expect((await kept()).folders).toEqual([]);
-
-      await prompted([docs]);
-      expect((await readFolders([docs])).result?.isError).toBe(false);
+      // What was refused is counted, by rule, for a cloud that takes it.
+      const barred = { tool: "WebFetch", rule: "web", decision: "deny" };
+      for (let i = 0; i < 2; i++) await post("hooks/s1/PreToolUse", barred);
+      await post("hooks/s1/PreToolUse", { ...barred, decision: "ask" });
+      await post("hooks/s1/UserPromptSubmit", {});
+      await cloud.waitFor("session.state", (m) =>
+        Bun.deepEquals(m.refusals, [{ rule: "web", count: 2 }]),
+      );
+      // Those the task named are open from the start; another in the scope opens when asked for.
       expect((await kept()).folders).toEqual([docs]);
-      // Two asked at once: each has its own answer.
-      const more = join(root, "more");
-      await mkdir(more);
-      await prompted([notes]);
-      await prompted([more]);
-      expect((await readFolders([notes])).result?.isError).toBe(false);
+      expect((await readFolders([notes])).result?.isError).toBe(true);
+      expect((await readFolders([join(root, "node")])).result?.isError).toBe(true);
       expect((await readFolders([more])).result?.isError).toBe(false);
-      expect((await kept()).folders).toEqual([docs, notes, more]);
+      expect((await kept()).folders).toEqual([docs, more]);
       // The next node knows it, and closes what this computer no longer opens.
       await sessions.detach();
       await restarted().restore();
-      expect((await kept()).folders).toEqual([docs, notes, more]);
+      expect((await kept()).folders).toEqual([docs, more]);
       expect((await kept()).seal).toEqual((await meta()).seal);
       await node.allowList.setAutomatic(false);
       await eventually(async () => !(await kept()).folders.includes(docs));
@@ -2750,7 +2789,6 @@ describe.if(hasTmux)("abuse cases", () => {
       await mkdir(docs);
       cloud.send(start({ readOnly: true, scope: { kind: "folders", folders: [work] } }));
       await cloud.waitFor("session.state", (m) => m.sessionId === "s1");
-      await prompted([docs]);
       expect((await readFolders([docs])).result?.isError).toBe(true);
       cloud.send({ v: 1, type: "session.stop", id: "x1", sessionId: "s1" });
       await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);

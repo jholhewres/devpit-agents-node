@@ -23,6 +23,8 @@ its login. A second CLI would be an `if` in each of them.
   - the process that gives: `send(text)`, `items` (its events, as they come),
     `interrupt()`, `end()` (nothing more will be said to it) and `exited`;
   - `compact(spec, spawn)`: shortens a conversation that nobody is using.
+  - `refresh` and `readOutside`: what the node needs of a kept conversation, whose
+    format only the engine knows.
 - An engine reports what its CLI says it started with: tools, servers and
   permission mode. The **node** judges that, in one place for every engine, and
   ends what started with more than it was given (ADR-0003). An engine cannot
@@ -34,30 +36,68 @@ its login. A second CLI would be an `if` in each of them.
 A table says what the node may ask of each engine. The node reads it before it
 asks; nothing is tried to see whether it works.
 
-| Capability | Claude Code |
-|---|---|
-| `resume`: goes on with a conversation after its process ended | yes |
-| `interrupt`: stops an answer and keeps the process | no: the node ends the process, and the next turn resumes |
-| `compact`: shortens a conversation when told to | yes |
-| `asksPermission`: asks the node before a tool runs, in a turn | no: turns have only the tools they are given |
-| `folderLimit`: what holds it to its folder in a turn | it has no tool that reads files |
-| `reportsUsage`: tokens, and cost where the CLI tells it | yes |
+| Capability | Claude Code | Codex |
+|---|---|---|
+| `resume`: goes on with a conversation after its process ended | yes | yes |
+| `interrupt`: stops an answer and keeps the process | no: the node ends the process, and the next turn resumes | no, the same |
+| `compact`: shortens a conversation when told to | yes | no: it does so by itself |
+| `asksPermission`: asks the node before a tool runs, in a turn | no: turns have only the tools they are given | no, the same |
+| `folderLimit`: what holds it to its folder in a turn | it has no tool that reads files | the same, and what is left of one is denied the disk |
+| `webSearch`: searches the web, asking the node before each search | yes | no: a run that needs it is refused |
+| `ownServers`: has MCP servers of its own, and says how they are | yes | no: it is given only the node's |
+| `turnTools`: its own tools a turn may start with; any other ends it | the one that finds MCP tools | none |
+| `resumesAnywhere`: takes a conversation from any folder, so the node must know it as the agent's | no | yes |
+| `secretAddresses`: keeps a server's address from the model and the disk | yes | no: a server with a secret in its address is refused |
+| `reportsUsage`: tokens, and cost where the CLI tells it | yes | yes, without the cost |
 
 A `no` states what the node uses today, not all that the CLI could do. It turns
 to `yes` with the code that uses it and its test.
+
+### Codex
+- The node speaks to `codex app-server` over its input and output. It runs in a
+  folder of the node's (`~/.devpit-node/codex`), which is its home too: none of the
+  person's Codex settings, skills, servers or logins is seen.
+- Its login is the person's own OpenAI API key, a local secret named
+  `CODEX_API_KEY`. It is given to the process in its environment, and the
+  node writes it nowhere else. Codex keeps what a provider answers with the
+  conversation, in the node's own folder: a key too, if the provider repeats it whole. A ChatGPT login is never used, looked at or asked for.
+- A key that is kept or removed is told to the cloud by a new connection, once nothing
+  runs, waits or has its end to tell. On a node that always has work this may take long,
+  with no limit: nothing is cut for it. What already runs goes on with the key it had.
+- Codex does not list its own tools, so the node turns each off by name, asks for the
+  configuration in force, and counts as a tool whatever is not as it was set: a
+  rule of the computer's may win over the node's. It asks for the features that are on
+  and for a company's rules too: with any of these, Codex does not run. The same judge as Claude Code's
+  then ends the run. An item that only a tool of Codex's own makes ends it too.
+- Each model comes with tools of its own: a shell, `apply_patch`, and for most only
+  code they run to reach any other. The node writes Codex's own list of models again
+  without them, so each calls its MCP tools directly; a model not on it is refused
+  (`model_unknown`), and so is one that Codex picks. Should a tool be left, the disk can be neither written nor read.
+- What runs with more than the node set is told nothing, whatever the judge is at.
+- Codex keeps all conversations in one folder and resumes any of them: the node
+  resumes only one it knows as the agent's own. It shows the model the address of a
+  server that fails, so a server with a secret in its address is refused.
+- A model may read the MCP resources of a server it was given only some tools of.
+- The names that are turned off belong to a version. Codex older than `MIN_CODEX`
+  has no engine; `real-codex.test.ts` runs the CLI itself against a model of the
+  test's, with no account, and is run before that version or the names change. A newer
+  Codex runs untested: a tool it adds is seen only once it is used, which ends the run. `doctor` warns of one
+  newer than `TESTED_CODEX`.
+- Of an error of the provider's, the cloud is told the type and the node's own words.
+  What the provider wrote goes to the local log, without the key or a piece of it of four characters or more.
 
 ### Tests
 - One set of contract tests runs over every engine: new conversation, resumed,
   one not found, interrupted, a process that dies, garbage in the output, usage,
   and a start with a tool it was not given.
 - It runs over Claude's engine with the fake `claude`, and over a fake engine
-  with no program behind it. The fake also runs turns and NanoBots, which shows
+  that has nothing of Claude Code's. The fake also runs turns and NanoBots, which shows
   that they hold nothing of Claude's.
 
 ### The wire
-Nothing changes. `agent.cli` already names the CLI; one with no engine here is
-refused as today (`cli_unsupported`). The cloud hears of an engine only when it
-can be used.
+`agent.cli` names the CLI; one with no engine here is refused
+(`cli_unsupported`), and never run on another. The cloud hears of an engine only
+when it can be used (docs/protocol.md, Engines).
 
 ## Left for later: sessions in the terminal
 `sessions/sessions.ts` still knows Claude Code. An engine for sessions needs
@@ -77,5 +117,5 @@ interface is designed with a second CLI at hand, not guessed from one.
 ## Consequences
 - A new CLI is a folder, a row in the table and a pass of the contract tests.
 - The prompts stay shared. What a CLI needs said differently is the engine's.
-- `mcp/launch.ts` keeps writing one neutral set of servers; putting it in the
-  form a CLI reads becomes the engine's when a second one needs another form.
+- `mcp/launch.ts` writes one set of servers, in Claude Code's form; the engine of
+  another CLI puts it in the form that CLI reads.

@@ -352,8 +352,9 @@ describe.if(tmuxBin !== null && process.platform === "linux")("a computer", () =
     await node?.exited;
     expect(copies()).toHaveLength(1);
     start();
-    await until(() => headless() === 0 && copies().length === 0, 40_000, 100);
-    expect(readdirSync(join(paths.run, "specialists"))).toEqual([]);
+    // The folder of a copy goes a moment after its files.
+    const kept = () => readdirSync(join(paths.run, "specialists"));
+    await until(() => headless() === 0 && copies().length === 0 && !kept().length, 40_000, 100);
     expect(containers()).toBe("");
   }, 120_000);
 

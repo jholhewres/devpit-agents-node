@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import {
+  type AcpFound,
   claudeMissing,
   cloudEndpoint,
   detect,
@@ -9,14 +10,20 @@ import {
   GIT_MISSING,
   gitBash,
   isAlive,
+  keepsCodexKey,
+  MIN_CODEX,
+  OPENCODE,
   onlyOurs,
   readRuntimeState,
+  SecretStore,
+  TESTED_CODEX,
 } from "@devpit/node-core";
-import type { NodeCheck } from "@devpit/protocol";
+import type { CliInfo, NodeCheck } from "@devpit/protocol";
 import type { Command, CommandContext } from "../context.ts";
 import { instanceAlive, instanceSocket } from "../instance.ts";
 import { logPath } from "../launchd.ts";
 import { readLocalState } from "../local.ts";
+import { openCodeOf } from "../opencode.ts";
 import { peopleOf } from "../people.ts";
 import { VERSION } from "../version.ts";
 import { logPath as windowsLog } from "../windows-service.ts";
@@ -202,6 +209,35 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
   ];
 }
 
+/** A Codex newer than the tested ones runs all the same: it is only told. */
+export function checkCodex({ path, version, engine }: CliInfo): Check {
+  const newer = version !== undefined && Bun.semver.order(version, TESTED_CODEX) > 0;
+  return {
+    name: "codex",
+    ok: engine !== undefined && !newer,
+    detail:
+      `${path} ${version ?? ""}${engine && newer ? `, newer than ${TESTED_CODEX}, the last one tested` : ""}`.trim(),
+    required: false,
+    fix: engine
+      ? `agents still run on it; if one fails, install Codex ${TESTED_CODEX}`
+      : `agents need Codex ${MIN_CODEX} or newer: update it`,
+  };
+}
+
+/** OpenCode, for who kept a key for it. */
+export function checkOpenCode({ path, version, why }: AcpFound): Check {
+  return {
+    name: "opencode",
+    ok: why === undefined,
+    detail: `${path} ${version ?? ""}`.trim(),
+    required: false,
+    fix:
+      why === "unsealed"
+        ? "agents do not run on it here: this computer cannot close it in, which needs Linux 6.12 or newer"
+        : `agents need OpenCode ${OPENCODE.min} or newer: update it`,
+  };
+}
+
 /** What the web shows of this computer besides its CLIs, tmux and folders. */
 export async function reportedChecks(ctx: CommandContext): Promise<NodeCheck[]> {
   const checks = [
@@ -235,14 +271,24 @@ async function reachable(url: string): Promise<string | undefined> {
 
 export const doctorCommand: Command = async (_args, ctx) => {
   const self = commandFor(ctx.nodeEnv);
-  const [found, local, git, service, state] = await Promise.all([
-    detect({ env: ctx.env, ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}) }),
+  const [found, local, git, service, state, openCode] = await Promise.all([
+    detect({
+      env: ctx.env,
+      codexKey: () => keepsCodexKey(ctx.paths),
+      ...(ctx.config.claude ? { claudeBin: ctx.config.claude } : {}),
+    }),
     readLocalState(ctx),
     checkGit(ctx),
     checkService(ctx),
     readRuntimeState(ctx.paths.state),
+    openCodeOf(ctx).look(),
   ]);
+  const keepsKey = await new SecretStore(ctx.paths.secrets).names().then(
+    (names) => names.some(OPENCODE.isKey),
+    () => false,
+  );
   const claude = found.clis.find((c) => c.name === "claude");
+  const codex = found.clis.find((c) => c.name === "codex");
   const { credentials, folders } = local;
   const socket = instanceSocket(ctx.paths.home);
   const running =
@@ -313,6 +359,9 @@ export const doctorCommand: Command = async (_args, ctx) => {
       required: true,
       fix: `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
     },
+    // Only for who gave this computer a key for it: no other needs it.
+    ...(codex?.loggedIn ? [checkCodex(codex)] : []),
+    ...(openCode && keepsKey ? [checkOpenCode(openCode)] : []),
     {
       name: "paired",
       ok: credentials !== undefined,

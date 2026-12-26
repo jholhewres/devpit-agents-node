@@ -2,6 +2,8 @@ import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
+  type AcpCli,
+  AcpEngine,
   Approvals,
   AssistantAnswers,
   Ceilings,
@@ -12,6 +14,8 @@ import {
   Clock,
   ClosedSessions,
   CloudMemory,
+  CODEX_KEY,
+  CodexEngine,
   ConnectionRelay,
   childEnv,
   cloudEndpoint,
@@ -26,6 +30,7 @@ import {
   forwardThrough,
   freeNow,
   inScope,
+  keepsCodexKey,
   type Logger,
   McpCommands,
   McpReads,
@@ -35,6 +40,7 @@ import {
   NanobotOperations,
   Nanobots,
   namedClaude,
+  OPENCODE,
   OutsideFoldersConsent,
   onlyOurs,
   outsideScope,
@@ -46,6 +52,7 @@ import {
   RanTurns,
   Repositories,
   Resources,
+  Reviews,
   RunTools,
   Sandboxes,
   SecretStore,
@@ -72,16 +79,22 @@ import {
 } from "@devpit/node-core";
 import {
   AGENTS_PLACEMENT,
+  CLI_CONNECTORS,
+  ENGINE_CODEX,
+  ENGINE_OPENCODE,
   MEMORY_CLOUD,
+  MEMORY_REVIEW,
   MEMORY_SUMMARIZE,
   NANOBOTS_APPROVED_TOOLS,
   NANOBOTS_ATTEMPTS,
   NANOBOTS_CLI_READS,
   PEOPLE_APART,
   PEOPLE_PARALLEL,
+  READ_ONLY_QUIET,
   SPECIALISTS,
   TERMINAL_HISTORY,
   TURN_KEEP,
+  WORKTREES,
 } from "@devpit/protocol";
 import { autoUpdate, updateCheck } from "./auto-update.ts";
 import { ChoiceLog } from "./choices.ts";
@@ -91,6 +104,7 @@ import { warnExposed } from "./exposed.ts";
 import { pinnedCommand } from "./install.ts";
 import { IDLE, type Instance, type Problem } from "./instance.ts";
 import { newestOnly } from "./newest.ts";
+import { openCodeOf } from "./opencode.ts";
 import { peopleOf } from "./people.ts";
 import { VERSION } from "./version.ts";
 
@@ -235,12 +249,17 @@ async function reportLocal(
   operations: NanobotOperations,
   profiles: ClaudeProfiles,
   update: { waiting?: string },
+  openCode: AcpCli,
+  sayEngines: () => void,
 ): Promise<() => void> {
   const permissions = new PermissionPolicy(ctx.paths.permissions);
   const answers = new AssistantAnswers(ctx.paths.assistantAnswers);
   const input = new TerminalInputConsent(ctx.paths.terminal);
   const ceilings = new Ceilings(ctx.paths.ceilings, undefined, logger);
   const choices = async () => {
+    node.noteLogin("codex", await keepsCodexKey(ctx.paths));
+    await openCode.look();
+    sayEngines();
     node.noteCeiling(await ceilings.get());
     const assistantLevel = await answers.level();
     node.note({
@@ -300,9 +319,14 @@ function reportCliServers(
   clock: Clock,
 ): () => void {
   const look = async () => {
-    const servers = (await own.look())?.servers;
-    if (servers)
-      node.noteCliServers({ cli: "claude", allowed: await commands.cliServersAllowed(), servers });
+    const found = await own.look();
+    if (found)
+      node.noteCliServers({
+        cli: "claude",
+        allowed: await commands.cliServersAllowed(),
+        servers: found.servers,
+        ...(found.failed ? { problem: "list_failed" } : {}),
+      });
   };
   const again = () => void look().catch(() => {});
   const commandsFile = basename(ctx.paths.mcpCommands);
@@ -421,6 +445,33 @@ export async function features(
         looking = false;
       });
   });
+  const codex = new CodexEngine({
+    bin: () => node.detection.clis.find((c) => c.name === "codex" && c.engine)?.path,
+    home: ctx.paths.codex,
+    key: () => secrets.get(CODEX_KEY),
+    env: () => ctx.env,
+    version: VERSION,
+    logger,
+  });
+  const openCode = openCodeOf(ctx);
+  await openCode.look();
+  const acp = new AcpEngine(OPENCODE, {
+    bin: openCode.bin,
+    closeIn: pinnedCommand("closed-cli"),
+    secret: (name) => secrets.get(name),
+    listed: mcp.listed,
+    env: () => ctx.env,
+    version: VERSION,
+    logger,
+  });
+  node.announce(ENGINE_OPENCODE, () => acp.installed());
+  // Only to who gave it a key: not yet tried with OpenAI itself, nobody is offered it unasked.
+  node.announce(
+    ENGINE_CODEX,
+    () =>
+      codex.installed() &&
+      node.detection.clis.some((c) => c.name === "codex" && c.loggedIn === true),
+  );
   const sources = new SettingSources(ctx.paths.sources);
   // Known before anything may start.
   node.noteCeiling(await new Ceilings(ctx.paths.ceilings).get());
@@ -452,7 +503,7 @@ export async function features(
   // An agent's conversation summed up for the cloud, by a small model as a NanoBot runs.
   const summariesDir = join(ctx.paths.run, "summaries");
   await rm(summariesDir, { recursive: true, force: true });
-  const summaries = new Summaries({
+  const small = {
     node,
     supervisor,
     clock,
@@ -460,11 +511,16 @@ export async function features(
     claudeBin,
     env: ctx.env,
     logger,
-  });
+  };
+  const summaries = new Summaries(small);
   node.announce(MEMORY_SUMMARIZE);
+  // What finished work teaches, when the operator lets an agent learn by itself.
+  const reviews = new Reviews(small);
+  node.announce(MEMORY_REVIEW);
   const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
+    engines: [codex],
     supervisor,
     clock,
     runDir: nanobotsDir,
@@ -518,12 +574,18 @@ export async function features(
   const turns = new Turns({
     node,
     people,
+    engines: [codex, acp],
     toolRefresh,
     ran,
     mcp,
     secrets,
     commands,
     cliServers,
+    connectors: {
+      hookCommand: pinnedCommand("hook"),
+      permissions: new PermissionPolicy(ctx.paths.permissions),
+      permit: (call) => approvals.permit(call),
+    },
     mcpReads: new McpReads(ctx.paths.mcpReads),
     profiles,
     agentsDir: ctx.paths.agents,
@@ -649,10 +711,27 @@ export async function features(
   // Known from the start, so the web opens a terminal read-only when typing is off.
   node.noteTerminalInput(await consent.allowed());
   const update: { waiting?: string } = {};
-  const stopReporting = await reportLocal(node, ctx, clock, logger, operations, profiles, update);
+  const stopReporting = await reportLocal(
+    node,
+    ctx,
+    clock,
+    logger,
+    operations,
+    profiles,
+    update,
+    openCode,
+    // A key that was kept or removed counts at once, or as soon as nothing runs.
+    supervisor.whenQuiet(() => {
+      node.sayAgain(ENGINE_CODEX);
+      node.sayAgain(ENGINE_OPENCODE);
+    }),
+  );
   node.announce("cli_servers");
+  node.announce(CLI_CONNECTORS);
+  node.announce(WORKTREES);
   const seals = await trySeal(ctx.paths.run, sealCommand, ctx.env);
   node.announce("session.read_only", () => seals);
+  node.announce(READ_ONLY_QUIET);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   node.announce(TERMINAL_HISTORY);
   const terminals = new Terminals({
@@ -700,6 +779,7 @@ export async function features(
   const stopRuns = (clean = false) =>
     Promise.all([
       summaries.stopAll(),
+      reviews.stopAll(),
       turns.stopAll(),
       nanobots.stopAll(),
       specialists?.stopAll({ clean }),

@@ -2,29 +2,16 @@ import { join } from "node:path";
 import { type CliProfile, cliProfileName, DEFAULT_PROFILE } from "@devpit/protocol";
 import { loadConfig } from "../config.ts";
 import { parseStatus } from "../detect.ts";
+import { type EngineLogin as ClaudeLogin, ProfileUnavailable } from "../engine.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { ownProfile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { claudeConfigDir, underConfigDir } from "./conversations.ts";
+import { claudeConfigDir, underConfigDir } from "./config-dir.ts";
 import { CliServers } from "./servers.ts";
 
+export type { EngineLogin as ClaudeLogin } from "../engine.ts";
+
 type Env = Record<string, string | undefined>;
-
-type LoginServers = Pick<CliServers, "known"> & Partial<Pick<CliServers, "addresses">>;
-
-/** The Claude Code login a process runs with. */
-export type ClaudeLogin = {
-  /** The profile's name, when the cloud asked for one. */
-  profile?: string;
-  configDir: string;
-  env: Env;
-  /** What the CLI has of its own under it. */
-  cliServers?: LoginServers;
-};
-
-export class ProfileUnavailable extends Error {
-  readonly code = "cli_profile_unavailable";
-}
 
 /** How long a login that was looked at counts. */
 const LOGIN_MS = 60_000;
@@ -174,7 +161,7 @@ export async function loginFor(
   node: {
     profiles?: Pick<ClaudeProfiles, "choose"> | undefined;
     env?: Env | undefined;
-    cliServers?: LoginServers | undefined;
+    cliServers?: NonNullable<ClaudeLogin["cliServers"]> | undefined;
   },
 ): Promise<ClaudeLogin> {
   const own = node.cliServers ? { cliServers: node.cliServers } : {};

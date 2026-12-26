@@ -14,6 +14,7 @@ import {
   label,
   message,
   messageId,
+  modelName,
   permissionLevel,
   typedText,
   webUrl,
@@ -29,7 +30,7 @@ const text = (max: number) => z.string().max(max);
 const name = (max: number) => label(max).pipe(z.string().min(1));
 /* ----------------------------------------------------------------- settings */
 
-export const cliName = z.enum(["claude", "codex"]);
+export const cliName = z.enum(["claude", "codex", "opencode"]);
 
 export const cliInfo = z.object({
   name: cliName,
@@ -262,7 +263,37 @@ export const cliServer = z.object({
   transport: z.enum(["stdio", "http", "sse"]),
   /** Where the CLI has it from: the operator's settings, a plugin or their CLI account. */
   scope: z.enum(["user", "plugin", "account"]),
+  /** Since 1.2, to a cloud that announces `cli_connectors`: how it was when last listed. */
+  status: z.enum(["connected", "failed", "needs_auth"]).optional(),
 });
+
+/**
+ * Announced by a node that takes `turn.start.connectors` and `session.start.connectorWrites`,
+ * and by a cloud that takes approvals of the kind `cli` and lists of more than
+ * `CLI_SERVERS_BEFORE` servers (since 1.2).
+ */
+export const CLI_CONNECTORS = "cli_connectors";
+/** Announced by a node that takes `session.start.worktreeOf` (since 1.2). */
+export const WORKTREES = "worktrees";
+/**
+ * Since 1.2. From a node: a session with `readOnly` asks for no permission, what it may not do
+ * is refused; where the system cannot close its commands in, it opens and runs none. From a
+ * cloud: it takes `reads_only` and `refusals` in `session.state`.
+ */
+export const READ_ONLY_QUIET = "session.read_only.quiet";
+/** The most servers of a CLI's own the other side takes when it does not announce `CLI_CONNECTORS`. */
+export const CLI_SERVERS_BEFORE = 64;
+export const MAX_CLI_SERVERS = 256;
+
+/** Whether an agent writes through its CLI's own connectors by itself, or asks for a click each time. */
+export const connectorWrites = z.enum(["free", "ask"]);
+
+/**
+ * What a turn born of the operator's request may do with the CLI's own servers: it reads
+ * with them, and writes by itself only at `full` with `free`; else each write waits for a click.
+ */
+export const connectorUse = z.object({ level: permissionLevel, writes: connectorWrites });
+export type ConnectorUse = z.infer<typeof connectorUse>;
 
 /** Node → cloud: the MCP servers one of its CLIs has of its own (since 1.2), in place of the last. */
 export const mcpState = message("mcp.state", {
@@ -271,7 +302,9 @@ export const mcpState = message("mcp.state", {
   cliProfile: cliToken.optional(),
   /** Whether the operator lets agents' turns load them on this computer. */
   allowed: z.boolean(),
-  servers: z.array(cliServer).max(64),
+  servers: z.array(cliServer).max(MAX_CLI_SERVERS),
+  /** Since 1.2, to a cloud that announces `cli_connectors`: the last try at the list failed, so this one is older. */
+  problem: z.enum(["list_failed"]).optional(),
 });
 
 export const mcpProfile = z.object({
@@ -292,7 +325,7 @@ export const mcpProfile = z.object({
    * does without. They are not started. A session loads the CLI's own whatever
    * `loadCliServers` says, so these hold there too.
    */
-  cliServersOff: z.array(cliServerName).max(64).optional(),
+  cliServersOff: z.array(cliServerName).max(MAX_CLI_SERVERS).optional(),
 });
 
 /* -------------------------------------------------------------------- turns */
@@ -381,7 +414,7 @@ export const turnStart = message("turn.start", {
     /** The agent's role prompt, appended to the CLI's system prompt. */
     prompt: text(32_000),
     cli: cliName.default("claude"),
-    model: cliToken.optional(),
+    model: modelName.optional(),
     /** The CLI conversation to resume. */
     cliSessionId: cliToken.optional(),
     cliProfiles: cliProfiles.optional(),
@@ -405,6 +438,12 @@ export const turnStart = message("turn.start", {
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
   mcp: mcpProfile.default({ servers: [], loadCliServers: false }),
+  /**
+   * Since 1.2, to a node that announces `cli_connectors`: the cloud's word that the operator's
+   * own request is behind this turn. Without it the CLI's own rules alone say what runs. It
+   * counts only with `mcp.loadCliServers`, and never for a person of a team.
+   */
+  connectors: connectorUse.optional(),
   connections: connections.optional(),
   workspace: workspaceRef.optional(),
   /**
@@ -433,11 +472,28 @@ export const turnCancel = message("turn.cancel", { turnId: entityId });
  */
 export const personLeft = message("person.left", { personId });
 
+/**
+ * Since 1.2, only to a node that announces `TURN_WITHDRAW`: takes back a turn that still
+ * waits to start, and leaves one that started as it is. Answered by `turn.withdrawn`.
+ */
+export const turnWithdraw = message("turn.withdraw", { turnId: entityId });
+export const TURN_WITHDRAW = "turn.withdraw";
+
+/**
+ * Node → cloud. `withdrawn`: it waited and is gone, with no `turn.done`, and its id may be
+ * started again. `started`: too late, and its `turn.done` says how it ends. `unknown`: the
+ * node has it no more, or never had it.
+ */
+export const turnWithdrawn = message("turn.withdrawn", {
+  turnId: entityId,
+  status: z.enum(["withdrawn", "started", "unknown"]),
+});
+
 export const turnEvent = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("init"),
     cliSessionId: cliToken,
-    model: cliToken.optional(),
+    model: modelName.optional(),
     /** Since 1.2: the MCP servers the CLI started with and the tools each offers so far. */
     mcp: z
       .array(
@@ -611,6 +667,11 @@ export const sessionStart = message("session.start", {
   brief: typedText(64_000).optional(),
   learn: learnTarget.optional(),
   project: projectRef.optional(),
+  /**
+   * Since 1.2, to a node that announces `worktrees`: `folder` is a git worktree of the repository
+   * in this one, the project's, whose place in the scope it takes. Refused when git does not say so.
+   */
+  worktreeOf: absolutePath.optional(),
   /** The project's learned profile, when it has one; given to the session as data. */
   projectProfile: projectProfileOnWire.optional(),
   company: companyRef.optional(),
@@ -618,6 +679,11 @@ export const sessionStart = message("session.start", {
   connections: connections.optional(),
   /** Since 1.2: the agent's level; without it, the node's default. Above the node's ceiling it is refused. */
   permission: permissionLevel.optional(),
+  /**
+   * Since 1.2, to a node that announces `cli_connectors`: `ask` has the session ask before a
+   * tool of the CLI's own servers that writes, whatever its level.
+   */
+  connectorWrites: connectorWrites.optional(),
   /** Since 1.2: the agent's scope (a learn session's is its target's folder); a folder outside it is refused. */
   scope: agentScope.optional(),
   workspace: workspaceRef.optional(),
@@ -640,6 +706,11 @@ export const sessionStart = message("session.start", {
    * never. False when absent.
    */
   keepOpen: z.boolean().optional(),
+  /**
+   * Since 1.2, to a node that announces `session.keep_until`, with `keepOpen`: until then
+   * sitting idle never closes it, and after that it is as if `keepOpen` were false.
+   */
+  keepOpenUntil: instant.optional(),
   /**
    * Since 1.2, to a node that announces `session.read_only`: the session only
    * reads. Its edits are refused, and its commands run closed in by the system,
@@ -684,11 +755,29 @@ export const sessionSend = message("session.send", {
   from: sender.optional(),
   /** Since 1.2, as in `session.start`, from now on. Absent it changes nothing. */
   keepOpen: z.boolean().optional(),
+  /** Since 1.2, as in `session.start`, read with `keepOpen`: absent, it has no end of its own. */
+  keepOpenUntil: instant.optional(),
   /**
    * Since 1.2, to a node that announces `session.send.now`: a session at work is
    * told it before its next tool call, which does not run.
    */
   now: z.boolean().optional(),
+});
+
+/** Announced by a node that takes `keepOpenUntil` (since 1.2). */
+export const KEEP_UNTIL = "session.keep_until";
+/** Announced by a node that takes `session.deliver` (since 1.2). */
+export const DELIVER_NOW = "session.deliver";
+
+/**
+ * Cloud → node (since 1.2): cuts what the session is doing, so that what it holds is typed now.
+ * With nothing held, or a prompt that waits for its answer, it does nothing: `error` says
+ * `nothing_held` or `not_busy`.
+ */
+export const sessionDeliverNow = message("session.deliver", {
+  sessionId: entityId,
+  /** Who asked: the operator, or the agent the session belongs to. */
+  by: sender,
 });
 
 /** Since 1.2: an answer a session's permission prompt offers. */
@@ -887,10 +976,16 @@ export const sessionState = message("session.state", {
   permission: permissionLevel.optional(),
   /**
    * Since 1.2, for one started with `readOnly`: whether the system closes its
-   * commands in (`enforced`), or each is asked about (`unavailable`). Absent until
-   * the node knows; the last one told holds.
+   * commands in (`enforced`), it runs none (`reads_only`, to a cloud that announces
+   * `session.read_only.quiet`), or `unavailable`: either, by the node's version.
+   * Absent until the node knows; the last one told holds.
    */
-  readOnly: z.enum(["enforced", "unavailable"]).optional(),
+  readOnly: z.enum(["enforced", "reads_only", "unavailable"]).optional(),
+  /** Since 1.2, of one started with `readOnly`: how many calls were refused, by the guard's rule. */
+  refusals: z
+    .array(z.object({ rule: z.string().regex(/^[a-z_]{1,40}$/), count: z.number().int().min(1) }))
+    .max(20)
+    .optional(),
   /** Since 1.2: the one of `cliProfiles` it runs with. */
   cliProfile: cliProfileName.optional(),
   /** Since 1.2: with `idle`, until the next turn starts, when its last one was stopped. */
@@ -1066,6 +1161,8 @@ export type CliServer = z.infer<typeof cliServer>;
 export type McpState = z.infer<typeof mcpState>;
 export type TurnCancel = z.infer<typeof turnCancel>;
 export type PersonLeft = z.infer<typeof personLeft>;
+export type TurnWithdraw = z.infer<typeof turnWithdraw>;
+export type TurnWithdrawn = z.infer<typeof turnWithdrawn>;
 export type SessionStop = z.infer<typeof sessionStop>;
 export type SessionState = z.infer<typeof sessionState>;
 export type SessionEnded = z.infer<typeof sessionEnded>;
@@ -1083,6 +1180,7 @@ export type ToolCall = z.infer<typeof toolCall>;
 export type ToolResult = z.infer<typeof toolResult>;
 export type SessionStart = z.infer<typeof sessionStart>;
 export type SessionSend = z.infer<typeof sessionSend>;
+export type SessionDeliverNow = z.infer<typeof sessionDeliverNow>;
 export type SessionAnswer = z.infer<typeof sessionAnswer>;
 export type SessionAsk = z.infer<typeof sessionAsk>;
 export type SessionForm = z.infer<typeof sessionForm>;

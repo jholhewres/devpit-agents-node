@@ -148,12 +148,16 @@ describe("a NanoBot's run", () => {
     expect(await read("prompt")).toContain('"amount": How much, with its currency');
   });
 
-  test("one for another CLI, or for Claude Code with no model, is refused", async () => {
+  test("one for a CLI with no engine here is refused, not run on Claude Code", async () => {
     cloud.send({ ...order(), cli: "codex" });
     expect((await done()).error?.code).toBe("cli_unsupported");
+    expect(await runs()).toBe(0);
+  });
+
+  test("one for Claude Code that names no model is refused: its default may be another's to pay", async () => {
     const { model: _, ...rest } = order();
-    cloud.send({ ...rest, runId: "run2" });
-    expect((await done(2)).error?.code).toBe("no_model");
+    cloud.send(rest);
+    expect((await done()).error?.code).toBe("no_model");
     expect(await runs()).toBe(0);
   });
 

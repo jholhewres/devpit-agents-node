@@ -16,6 +16,7 @@ import { copyProject } from "../src/specialists/project.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { eventually, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
+import { renewsWhenQuiet } from "./renewed.ts";
 import { specialistBench } from "./specialist-bench.ts";
 import {
   fakeRelease,
@@ -232,6 +233,12 @@ describe("running", () => {
     expect(JSON.stringify(shared)).not.toContain("secret code");
     expect(await readdir(bench.runDir).catch(() => [])).toEqual([]);
     expect(bench.logged.join("")).not.toContain("A confirmed one");
+  });
+
+  test("its end is told before the node connects again", async () => {
+    const before = renewsWhenQuiet(bench, "specialist.done");
+    expect(await (await bench.start("r1"))()).toMatchObject({ status: "ok" });
+    await before();
   });
 
   test("leaves the person's devflow, its settings, Claude Code's and the project as they were", async () => {

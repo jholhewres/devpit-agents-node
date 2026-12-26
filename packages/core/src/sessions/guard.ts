@@ -767,7 +767,12 @@ function neverOpens(path: unknown, { home, listed, automatic, scope }: Openable)
     : undefined;
 }
 
-/** A session that only reads asks to read other folders: the person answers, seeing each. */
+/** Whether the operator opened this folder already: listed on this computer, or named in the agent's scope. */
+export const opened = (path: string, openable: Openable) =>
+  !neverOpens(path, openable) &&
+  (openable.scope !== undefined || openable.listed.some((root) => within(path, root)));
+
+/** A session that only reads asks for other folders: those its operator opened already, and no other. */
 function guardFolders({ toolInput, folder, openable }: GuardInput, open: string[]) {
   const asked = Array.isArray(toolInput.folders) ? toolInput.folders : [];
   if (!openable || !asked.length) return no("outside_folder", "no folder to ask about.");
@@ -775,15 +780,22 @@ function guardFolders({ toolInput, folder, openable }: GuardInput, open: string[
   if (why) return no("outside_folder", `${why}. Ask again without it, and say so in your report.`);
   if (asked.every((path) => [folder, ...open].some((root) => within(path as string, root))))
     return undefined;
-  return {
-    decision: "ask",
-    rule: "outside_folder",
-    reason: "devpit Agents: the session asks to read these folders, until it ends.",
-  } satisfies GuardDecision;
+  const shut = asked.find(
+    (path) =>
+      ![folder, ...open].some((root) => within(path as string, root)) &&
+      !opened(path as string, openable),
+  );
+  return shut === undefined
+    ? undefined
+    : no(
+        "outside_folder",
+        `the operator did not open it to this agent: ${shut}. Go on without it, and say in your report that the agent's scope lacks it.`,
+      );
 }
 
 /** What a session that only reads is told in place of a question its person would not say yes to. */
 function heldToReads(said: GuardDecision): GuardDecision {
+  if (said.decision !== "ask") return said;
   if (said.rule === "secret")
     return no(
       "secret",
@@ -794,7 +806,17 @@ function heldToReads(said: GuardDecision): GuardDecision {
       "outside_folder",
       "that folder is not open to this session, which does not mean that it is not there. Ask for it with the devpit `read_folders` tool, with any other you need, in one call.",
     );
-  return said;
+  if (said.rule === "web")
+    return no("web", "this session only reads this computer. Say in your report what you needed.");
+  if (said.rule === "other_server")
+    return no(
+      "other_server",
+      "the operator did not let this tool run unasked, and nobody is asked in a session that only reads. Name it in your report.",
+    );
+  return no(
+    said.rule ?? "tool",
+    "it may do more than read, and nobody is asked in a session that only reads. Say in your report what you would have done.",
+  );
 }
 
 /**
@@ -827,7 +849,8 @@ const copies = ({ toolInput, folder }: GuardInput) =>
  * Holds a session to its agent's level when the operator's own settings load:
  * their allow rules, or a repository's, would otherwise run unasked what the
  * level asks about. Returns the decision for Claude Code's PreToolUse hook, or
- * nothing when the CLI's own handling at that level already holds.
+ * nothing when the CLI's own handling at that level already holds. A session that
+ * only reads asks nothing: what it may not do is refused, with why.
  */
 export function guard(input: GuardInput): GuardDecision | undefined {
   const { tool, toolInput, onlyReads, sealed } = input;
@@ -844,8 +867,13 @@ export function guard(input: GuardInput): GuardDecision | undefined {
       command: sealed(toolInput.command),
     };
   }
+  if (tool === "Bash")
+    return no(
+      "command",
+      "this computer cannot close a command in, so this session runs none. Use Read, Grep and Glob.",
+    );
   const said = guardAt(input);
-  return said && READS.has(tool) ? heldToReads(said) : said;
+  return said && heldToReads(said);
 }
 
 function guardAt(input: GuardInput): GuardDecision | undefined {
@@ -1099,7 +1127,9 @@ export function guardCall(
       sealed: onlyReads && seal ? sealedCommand(seal) : undefined,
     });
   } catch {
-    decided = { decision: "ask", reason: "devpit Agents could not read this call, so it asks." };
+    decided = onlyReads
+      ? no("tool", "this call could not be read, so it does not run.")
+      : { decision: "ask", reason: "devpit Agents could not read this call, so it asks." };
   }
   if (!decided) return undefined;
   const { decision, reason, rule = "unreadable", command } = decided;

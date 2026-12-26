@@ -8,6 +8,7 @@ import {
   entityId,
   jsonValue,
   label,
+  modelName,
   permissionLevel,
   typedText,
 } from "./envelope.ts";
@@ -32,7 +33,7 @@ const MAX_PROJECTS = 50;
  * and the account's most for a limit.
  */
 const agentSettings = {
-  model: cliToken.nullable().optional(),
+  model: modelName.nullable().optional(),
   role: label(40).optional(),
   canDo: profilePart,
   cannotDo: profilePart,
@@ -211,7 +212,7 @@ const nanobotSettings = {
     .describe(
       "Allow host MCP servers for isolated runs. For missions only explicitly selected tools are allowed.",
     ),
-  model: cliToken.nullish(),
+  model: modelName.nullish(),
   /** Since 1.2. */
   cliProfile: cliProfileName
     .nullish()
@@ -356,6 +357,16 @@ export const outsideCard = z
     "The one card of another system this work is for. Read it there first and copy it; never fill it from memory. Cards only mentioned do not go here.",
   );
 
+const keepOpenHours = z
+  .number()
+  .int()
+  .min(1)
+  .max(24)
+  .optional()
+  .describe(
+    "With keepOpen true: for how many hours, a day at most. Until then it is never closed for sitting idle.",
+  );
+
 export const TOOLS = {
   memory_search: tool({
     description: "Hybrid search over the memories this process may read.",
@@ -473,6 +484,12 @@ export const TOOLS = {
       agentId: entityId,
       request: z.string().min(1).max(32_000),
       projectId: entityId.optional(),
+      mode: z
+        .enum(["work", "read"])
+        .optional()
+        .describe(
+          "read: every session of the task only reads, takes no folder and asks for no permission. Use it when all the work is looking: a diagnosis, a review, a survey. Its agent cannot raise it. Default work.",
+        ),
       /**
        * Since 1.2: the kinds of permission prompt the Assistant may answer for this
        * task's sessions, from the operator's message; the node still holds its own limits
@@ -487,6 +504,12 @@ export const TOOLS = {
         })
         .optional(),
       card: outsideCard.optional(),
+      again: z
+        .literal(true)
+        .optional()
+        .describe(
+          "Only after you were told that this agent already has a session at work on this request, and it is other work.",
+        ),
     }),
     categories: ["assistant"],
     local: false,
@@ -628,6 +651,7 @@ export const TOOLS = {
           .describe(
             "true keeps the session open once its work is done or it sits idle, for a follow-up you expect; it still closes after 4 hours idle, and can be opened again. Close it sooner with session_stop. Default false.",
           ),
+        keepOpenHours,
         readOnly: z
           .literal(true)
           .optional()
@@ -639,7 +663,7 @@ export const TOOLS = {
           .max(20)
           .optional()
           .describe(
-            "With readOnly: the other folders the task reads, all of them. The operator is asked once about those not open already.",
+            "With readOnly: the other folders the task reads, all of them. Those in the agent's scope open at once, and no other does.",
           ),
         card: outsideCard.optional(),
       })
@@ -651,9 +675,10 @@ export const TOOLS = {
     data: false,
   }),
   sessions_list: tool({
-    description: "This agent's sessions and their state.",
+    description:
+      "This agent's sessions: state, where the work stands in the session's own words, and what was written to each and not read. For the Assistant, the open ones of the work it handed out.",
     args: z.object({}),
-    categories: ["technical"],
+    categories: ["assistant", "technical"],
     local: false,
     data: true,
   }),
@@ -685,6 +710,13 @@ export const TOOLS = {
         .describe(
           "true keeps the session open from now on, false undoes it; left out, nothing changes.",
         ),
+      keepOpenHours,
+      deliverNow: z
+        .literal(true)
+        .optional()
+        .describe(
+          "Cuts what the session is doing and types this at once. Only when what it does now is wrong or wasted: a command cut in the middle may leave its work half done.",
+        ),
     }),
     categories: ["technical"],
     local: false,
@@ -707,7 +739,38 @@ export const TOOLS = {
   agent_send: tool({
     description:
       "Send a message to another agent of the same operator; it reaches that agent as peer text, not a task.",
-    args: z.object({ agentId: entityId, text: typedText(32_000) }),
+    args: z.object({
+      agentId: entityId,
+      text: typedText(32_000),
+      answerMinutes: z
+        .number()
+        .int()
+        .min(5)
+        .max(1440)
+        .optional()
+        .describe(
+          "When you need an answer: with none after this long you get one turn that says so. task_get shows where the message is.",
+        ),
+    }),
+    categories: ["technical", "normal"],
+    local: false,
+    data: false,
+  }),
+  followup_set: tool({
+    description:
+      "Come back once to an open task of yours, to look at something outside that takes time (a pipeline, a deploy, an answer). It fires once and is dropped with the task. Not for your sessions: their report, question or stop wakes you.",
+    args: z.object({
+      taskId: entityId.optional(),
+      minutes: z.number().int().min(5).max(10_080),
+      about: typedText(1000).describe("What to look at then, and what decides it."),
+    }),
+    categories: ["technical", "normal"],
+    local: false,
+    data: false,
+  }),
+  followup_drop: tool({
+    description: "Drop a follow-up that no longer matters.",
+    args: z.object({ followupId: entityId }),
     categories: ["technical", "normal"],
     local: false,
     data: false,
@@ -752,9 +815,23 @@ export const TOOLS = {
   }),
   progress: tool({
     description:
-      "Tell the owning agent where the work stands at a milestone (did X, now Y). It reaches the agent with its next wake; it does not wake it.",
+      "Tell where the work stands at a milestone: in text, what you are on now. It replaces what you said before, and everyone above reads it; it wakes nobody, but for a blocker.",
     args: z.object({
       text: typedText(2000),
+      step: z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe("The step you are on, with total: only when the work has counted steps."),
+      total: z.number().int().min(1).max(1000).optional().describe("How many steps there are."),
+      next: typedText(300).optional().describe("What comes after this, in one line."),
+      blocker: typedText(300)
+        .optional()
+        .describe(
+          "What holds the work, in one line, when nobody has to answer a question: it wakes the owning agent once. Leave it out once it is gone.",
+        ),
       effect: z
         .literal(true)
         .optional()
@@ -831,6 +908,29 @@ export function toolsFor(category: ToolCategory): ToolName[] {
 export function mayCall(category: ToolCategory, name: string): name is ToolName {
   return isToolName(name) && (TOOLS[name].categories as readonly ToolCategory[]).includes(category);
 }
+
+/** Announced by a cloud that takes the tools and arguments below (since 1.2). */
+export const WORK_STANDING = "work.standing";
+
+/** The tools a node offers only to a cloud that announces `WORK_STANDING`. */
+export const STANDING_TOOLS = [
+  "followup_set",
+  "followup_drop",
+] as const satisfies readonly ToolName[];
+
+/** The arguments a node offers only to a cloud that announces `WORK_STANDING`. */
+export const STANDING_ARGS = {
+  progress: ["step", "total", "next", "blocker"],
+  delegate: ["again"],
+  agent_send: ["answerMinutes"],
+  session_start: ["keepOpenHours"],
+  session_message: ["keepOpenHours", "deliverNow"],
+} as const satisfies Partial<Record<ToolName, readonly string[]>>;
+
+/** The arguments a node offers only to a cloud that announces `READ_ONLY_QUIET`. */
+export const READ_ONLY_ARGS = {
+  delegate: ["mode"],
+} as const satisfies Partial<Record<ToolName, readonly string[]>>;
 
 /** The arguments a node offers only to a cloud that announces `agents.placement`. */
 export const PLACEMENT_ARGS = {

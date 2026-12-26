@@ -3,6 +3,7 @@ import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type AskReading,
+  changedShape,
   classifyRequest,
   type OpenAsk,
   PermissionRequests,
@@ -644,6 +645,46 @@ describe("which request a dialog is", () => {
       const told = requests.take(of(2), folder)?.request;
       expect([undefined, 2]).toContain(told?.shown?.input?.number as never);
     }
+  });
+
+  test("a dialog keeps its id while a clock beside its call runs, cut or not", () => {
+    const working = (n: number) => `✶ Crunching… (1m ${n}s · ↓ 430 tokens)`;
+    const open = (parsed: ParsedAsk) => ({ parsed, reading: unboundReading(parsed), seen: 0 });
+    const cut = (n: number) =>
+      dialog([working(n), " │ line 8", ` ${SEP}`, ...bashDialog("").slice(6), " ↑ 9 more lines"]);
+    const whole = (n: number) =>
+      dialog([RULE, " Bash command", ` Waited ${n}s`, ...bashDialog("ls").slice(3)]);
+    for (const at of [cut, whole])
+      for (const n of [2, 3, 40])
+        expect(new PermissionRequests().same(at(n), open(at(1)))).toBe(true);
+  });
+
+  test("abuse case: a clock in a call is the call's, and another call's dialog never keeps the id", () => {
+    const open = (parsed: ParsedAsk) => ({ parsed, reading: unboundReading(parsed), seen: 0 });
+    const same = (a: ParsedAsk, b: ParsedAsk, requests = new PermissionRequests()) =>
+      requests.same(b, open(a));
+    const of = (...command: string[]) => dialog(bashDialog(...command));
+    expect(same(of("sleep 5s"), of("sleep 9s"))).toBe(false);
+    expect(same(of("│ a", "│ sleep 5s"), of("│ a", "│ sleep 9s"))).toBe(false);
+    // Nor what a call writes to look like the CLI's own line.
+    const [one, two] = ["✶ Rm… (1s)", "✶ Rm… (2s)"];
+    expect(same(of(one), of(two))).toBe(false);
+    const cut = (text: string) =>
+      dialog([` ${text}`, " more", ` ${SEP}`, ...bashDialog("").slice(6), " ↑ 9 more lines"]);
+    const waits = new PermissionRequests();
+    waits.add(bash("git push --force"), 10);
+    expect(waits.same(cut(two), { ...open(cut(one)), seen: waits.last })).toBe(false);
+    const came = new PermissionRequests();
+    came.add(bash("git push --force"), 10);
+    expect(came.same(cut(two), open(cut(one)))).toBe(false);
+  });
+
+  test("the log tells how a drawing changed, and none of its text", () => {
+    const [a, b] = ["key abc123", "key xyz789"].map((c) => dialog(bashDialog(c))) as [
+      ParsedAsk,
+      ParsedAsk,
+    ];
+    expect(changedShape(b, a)).toMatch(/^0 lines, \d+ of \d+: aaa aaa000$/);
   });
 
   test("abuse case: a cut dialog read again is not told with a call that came while it showed", () => {

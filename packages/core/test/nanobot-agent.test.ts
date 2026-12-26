@@ -39,6 +39,7 @@ import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
 import { FakeConnections } from "./fake-connections.ts";
 import type { Step } from "./fake-nanobot-cli.ts";
 import { tempHome } from "./helpers.ts";
+import { renewsWhenQuiet } from "./renewed.ts";
 
 const CLOUD = "https://agents.example";
 
@@ -52,6 +53,7 @@ let noted: string[];
 let held: PromiseWithResolvers<void> | undefined;
 let node: DevpitNode;
 let mcp: McpServer;
+let supervisor: Supervisor;
 let nanobots: Nanobots;
 let logged: string[];
 /** What the node asked an approval for. */
@@ -177,11 +179,12 @@ beforeEach(async () => {
   commands = new McpCommands(paths.mcpCommands);
   await commands.allowOrigin(`http://127.0.0.1:${notes.port}`);
   runDir = join(paths.run, "nanobots");
+  supervisor = new Supervisor({ limit: () => 1, logger, graceMs: 500 });
   make = (agents) =>
     new Nanobots({
       node,
       allowList: node.allowList,
-      supervisor: new Supervisor({ limit: () => 1, logger, graceMs: 500 }),
+      supervisor,
       clock: new Clock(),
       runDir,
       claudeBin: () => bin,
@@ -1186,6 +1189,12 @@ describe("a NanoBot's fixed operation", () => {
     expect(await Bun.file(join(home.home, "claude.argv")).exists()).toBe(false);
     expect([...cloud.raw, ...logged].join(" ")).not.toMatch(/local-output|local-error/);
     expect(await readdir(runDir)).toEqual([]);
+  });
+
+  test("its end is told before the node connects again", async () => {
+    const before = renewsWhenQuiet({ node, cloud, supervisor }, "nanobot.done");
+    expect(await run(approved())).toHaveProperty("status", "ok");
+    await before();
   });
 
   test("only private executable files under private directories are listed; a changed revision is refused", async () => {

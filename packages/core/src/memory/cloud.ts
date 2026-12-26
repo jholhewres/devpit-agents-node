@@ -19,8 +19,8 @@ import {
 import { openConversation } from "../sessions/transcript.ts";
 
 const OWN = `mcp__${DEVPIT_MCP_NAME}__`;
-/** Of devpit's own tools, those that give what came from outside: a NanoBot's result. */
-const OUTSIDE_OWN = new Set(["nanobot_result"]);
+/** Of devpit's own tools, those that may give what came from outside: a NanoBot's result, and what was once said. */
+const OUTSIDE_OWN = new Set(["nanobot_result", "chat_search"]);
 /** A command that fetches from the network: what it prints was written by others. */
 const FETCHES = /\b(?:curl|wget|lynx|w3m|links|httpie|xh|aria2c)\b|\bhttps?:\/\/|\bgh\s+api\b/i;
 
