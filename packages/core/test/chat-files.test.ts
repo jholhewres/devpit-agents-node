@@ -12,6 +12,8 @@ let work: string;
 let ask: (query: FileQuery) => Promise<unknown>;
 let touched: TouchedFiles;
 let now = 0;
+/** The longest message the connection takes. */
+let most = Number.POSITIVE_INFINITY;
 const said: FileState[] = [];
 
 beforeEach(async () => {
@@ -26,8 +28,10 @@ beforeEach(async () => {
   await allowList.setAutomatic(false);
   await allowList.add(work);
   touched = new TouchedFiles();
+  for (const agent of ["ag1", "ag2"]) touched.scoped(agent, undefined);
   said.length = 0;
   now = 0;
+  most = Number.POSITIVE_INFINITY;
   new ChatFiles({
     node: {
       allowList,
@@ -36,6 +40,7 @@ beforeEach(async () => {
         ask = handler;
       }) as never,
       send: (message: unknown) => {
+        if (JSON.stringify(message).length > most) return false;
         said.push(message as FileState);
         return true;
       },
@@ -53,8 +58,9 @@ const query = (path: string, agentId = "ag1"): FileQuery => ({
   agentId,
   path,
 });
-const touch = (path: string, agentId = "ag1", scope?: AgentScope, tool = "Read") =>
-  touched.touch(agentId, scope, { tool, path });
+const touch = (path: string, agentId = "ag1", tool = "Read") =>
+  touched.touch(agentId, { tool, path });
+const only = (...folders: string[]): AgentScope => ({ kind: "folders", folders });
 const read = async (path: string, agentId = "ag1") => {
   await ask(query(path, agentId));
   return said.at(-1) as FileState;
@@ -92,7 +98,8 @@ test("abuse case: a secret, a link, a file out of the allow-list or the scope is
   // Inside the allow-list, but not in the agent's scope.
   await mkdir(join(work, "src"));
   await writeFile(join(work, "other.md"), "x");
-  touch(join(work, "other.md"), "ag3", { kind: "folders", folders: [join(work, "src")] });
+  touched.scoped("ag3", only(join(work, "src")));
+  touch(join(work, "other.md"), "ag3");
   expect((await read(join(work, "other.md"), "ag3")).refused).toBe("not_allowed");
   expect(said.some((s) => s.text !== undefined || s.data !== undefined)).toBe(false);
 });
@@ -101,7 +108,7 @@ test("a picture comes whole up to its limit; a long text is cut; other kinds are
   const png = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "binary"), Buffer.alloc(16)]);
   await writeFile(join(work, "shot.png"), png);
   await writeFile(join(work, "big.png"), Buffer.alloc(800 * 1024));
-  await writeFile(join(work, "long.txt"), "a".repeat(600 * 1024));
+  await writeFile(join(work, "long.txt"), "word ".repeat(122_880));
   await writeFile(join(work, "tool.sh"), "echo");
   for (const name of ["shot.png", "big.png", "long.txt", "tool.sh"]) touch(join(work, name));
   expect(await read(join(work, "shot.png"))).toMatchObject({
@@ -111,7 +118,7 @@ test("a picture comes whole up to its limit; a long text is cut; other kinds are
   expect((await read(join(work, "big.png"))).refused).toBe("too_large");
   const long = await read(join(work, "long.txt"));
   expect(long).toMatchObject({ truncated: true, bytes: 600 * 1024 });
-  expect(long.text?.length).toBe(512 * 1024);
+  expect(long.text).toBe("word ".repeat(104_857));
   expect((await read(join(work, "tool.sh"))).refused).toBe("not_supported");
   expect((await read(join(work, "gone.md"))).refused).toBe("not_allowed");
 });
@@ -130,11 +137,11 @@ test("only a tool that reads or writes a file counts, with a path of its own", a
   const path = join(work, "a.md");
   await writeFile(path, "x");
   for (const tool of ["Bash", "Grep", "mcp__s__Read", "", undefined])
-    touched.touch("ag1", undefined, { tool, path });
+    touched.touch("ag1", { tool, path });
   for (const odd of ["a.md", `see ${path}`, [path], undefined])
-    touched.touch("ag1", undefined, { tool: "Read", path: odd });
+    touched.touch("ag1", { tool: "Read", path: odd });
   expect((await read(path)).refused).toBe("not_allowed");
-  touch(path, "ag1", undefined, "Write");
+  touch(path, "ag1", "Write");
   expect((await read(path)).text).toBe("x");
 });
 
@@ -155,7 +162,7 @@ test("abuse case: a file or its folder swapped for a link after it was read is r
   expect(said.some((s) => s.text === "private")).toBe(false);
 });
 
-test.if(process.platform === "linux")(
+test.if(process.platform !== "win32")(
   "abuse case: a folder that keeps turning into a link and back gives nothing from outside",
   async () => {
     const [docs, was] = [join(work, "docs"), join(work, "was")];
@@ -192,9 +199,74 @@ test("the scope an agent has now holds for what it touched before", async () => 
   await writeFile(path, "x");
   touch(path);
   expect((await read(path)).text).toBe("x");
-  touched.scoped("ag1", { kind: "folders", folders: [join(work, "src")] });
+  touched.scoped("ag1", only(join(work, "src")));
   expect((await read(path)).refused).toBe("not_allowed");
-  // One of its sessions still at work under the scope it had widens nothing.
-  touch(path, "ag1", { kind: "folders", folders: [work] });
+  touch(path);
   expect((await read(path)).refused).toBe("not_allowed");
+});
+
+test("abuse case: a file touched before the agent's scope is known waits for it", async () => {
+  const path = join(work, "a.md");
+  await writeFile(path, "x");
+  // As when a node starts again and takes an older session back.
+  touch(path, "back");
+  expect((await read(path, "back")).refused).toBe("not_allowed");
+  touched.scoped("back", only(join(work, "src")));
+  expect((await read(path, "back")).refused).toBe("not_allowed");
+  touched.scoped("back", undefined);
+  expect((await read(path, "back")).text).toBe("x");
+  // Forgotten behind many others, it is not known again by a touch alone.
+  for (let i = 0; i < 64; i++) touched.scoped(`other${i}`, undefined);
+  touch(path, "back");
+  expect((await read(path, "back")).refused).toBe("not_allowed");
+});
+
+test("abuse case: a secret in a file's text is hidden, and files that often hold one do not open", async () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+  const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+  const key = `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;
+  const notes = join(work, "notes.md");
+  await writeFile(notes, `Deploy with ${token}\n${key}\nDone.\n`);
+  touch(notes);
+  const { text } = await read(notes);
+  expect(text).toStartWith("Deploy with [hidden]");
+  expect(text).toEndWith("Done.\n");
+  expect(text).not.toContain(body);
+  // One the limit cuts in two is left out whole.
+  const long = join(work, "long.log");
+  await writeFile(long, `${"word ".repeat(104_856)}${token} end`);
+  touch(long);
+  expect((await read(long)).text).not.toContain("ghp_");
+  const names = [
+    ".mcp.json",
+    "settings.local.json",
+    "local.settings.json",
+    "appsettings.Production.json",
+    "firebase-adminsdk-ab12.json",
+    "gcp-key.json",
+    "sftp.json",
+    "env.json",
+    "cookies.txt",
+    "recovery-codes.txt",
+  ];
+  for (const name of names) {
+    await writeFile(join(work, name), "{}");
+    touch(join(work, name));
+    expect([name, (await read(join(work, name))).refused]).toEqual([name, "sensitive"]);
+  }
+  for (const name of ["keyboard.md", "package.json", "monkey.txt", "report.csv"]) {
+    await writeFile(join(work, name), "{}");
+    touch(join(work, name));
+    expect([name, (await read(join(work, name))).text]).toEqual([name, "{}"]);
+  }
+});
+
+test("a file always gets an answer: too large once written out, or no text at all", async () => {
+  const [odd, binary] = [join(work, "odd.log"), join(work, "binary.log")];
+  await writeFile(odd, "\u0001 ".repeat(200_000));
+  await writeFile(binary, Buffer.from([0x61, 0, 0x62]));
+  for (const path of [odd, binary]) touch(path);
+  most = 1024 * 1024;
+  expect(await read(odd)).toMatchObject({ refused: "too_large" });
+  expect((await read(binary)).refused).toBe("not_supported");
 });

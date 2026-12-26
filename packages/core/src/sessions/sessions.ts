@@ -1770,7 +1770,9 @@ export class Sessions {
       return this.refuse(start, "exists", "A session with that id is running.");
     const asked = this.admissible(start);
     if ("code" in asked) return this.refuse(start, asked.code, asked.reason);
-    if (!asks.personId) this.options.touched?.scoped(asks.agentId, asks.scope);
+    // A learn session's scope is its target's folder, not its agent's.
+    if (!asks.personId && asks.purpose !== "learn")
+      this.options.touched?.scoped(asks.agentId, asks.scope);
 
     const dir = join(this.options.sessionsDir, start.sessionId);
     const name = `dp-${start.sessionId}`;
@@ -2868,11 +2870,11 @@ export class Sessions {
       if (!s.briefed) this.save(s);
     }
     if (event === "PostToolUse") {
-      const { agentId, scope, folder, worktreeOf, personId } = s.start;
+      const { agentId, folder, worktreeOf, personId } = s.start;
       // The chat asks for a file by its agent alone: one of a person's own session is not told.
       if (personId) return;
       const worktree = worktreeOf ? { folder: canonical(folder), of: worktreeOf } : undefined;
-      this.options.touched?.touch(agentId, scope, body, worktree);
+      this.options.touched?.touch(agentId, body, worktree);
       return;
     }
     // A subagent's calls go on: what was written is for the session itself.

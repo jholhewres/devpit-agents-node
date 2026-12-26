@@ -2229,8 +2229,9 @@ ADRs in `docs/adr/`. Newest last.
     nothing: the cloud's own prompt can put one there. Codex and OpenCode run no sessions
     here, so they have none.
   - The agent's scope is the one it has when the file is opened, not when it was read.
-    What was opened is then asked of the system by its handle: a folder on the way,
-    swapped for a link and back, would pass every check made by path.
+    A folder on the way, swapped for a link and back, passes every check made by path:
+    Linux says where the open file is, and a Mac opens none through a link. Elsewhere
+    the node does not announce it.
   - A session that may run any command could tell its own hook of a file it did not read.
     It could have read it as well: the checks at opening hold for both.
 - **Turns that wait, and turns the network ended (card #148).**

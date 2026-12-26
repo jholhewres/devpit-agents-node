@@ -746,10 +746,13 @@ Since 1.2:
   computer read or wrote it with Claude Code's own file tools (`Read`, `Write`, `Edit`,
   `MultiEdit`, `NotebookEdit`) and the call ended well, which the session's hook tells the
   node. A path in a text, in a tool's result, in a shell command or from the cloud never
-  counts, and neither does a person's own session. The list is in memory: a node that
-  starts again has none. When asked, the node checks again: inside the scope the agent has
+  counts, and neither does a person's own session. What a session's subagents opened does.
+  A command a session may run could tell its hook of a file no tool opened, one it could
+  have read itself: every check below holds for it too. The list is in memory: a node that
+  starts again has none, and one whose agent's scope is not known yet does not open. When asked, the node checks again: inside the scope the agent has
   now and the allow-list, a plain file with one name, no link on the way. It never reads a
-  file that may hold a secret (`sensitive`), and lists no folder. Otherwise `refused` says
+  file that may hold a secret by its name (`sensitive`), hides in a text what looks like one, and lists no
+  folder. Otherwise `refused` says
   why: `not_allowed`, `not_found`, `sensitive`, `too_large`, `not_supported` or
   `rate_limited`, when the cloud asks too often.
 - Text (`text/markdown`, `text/plain`, `application/json`) comes as UTF-8 up to 512

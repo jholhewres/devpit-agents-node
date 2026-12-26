@@ -573,7 +573,9 @@ export async function features(
 
   // The files the chat may show: only those an agent's sessions read or wrote.
   const touched = new TouchedFiles();
-  new ChatFiles({ node, touched, logger });
+  // Only where the system itself can say that no link was on the way.
+  if (process.platform === "linux" || process.platform === "darwin")
+    new ChatFiles({ node, touched, logger });
   const turns = new Turns({
     node,
     touched,
