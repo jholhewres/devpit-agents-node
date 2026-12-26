@@ -288,6 +288,8 @@ test("abuse case: a secret in a file's text is hidden, and files that often hold
     "chave de api.txt",
     "chave_secreta.md",
     "chaves.json",
+    "chave-da-api.txt",
+    "senhas2024.txt",
     "códigos de recuperação.txt",
     "codigos-de-recuperacao.txt",
   ];

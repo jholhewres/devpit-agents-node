@@ -52,7 +52,7 @@ const KEY_END = /(?:\r?\n|\\r|\\n){1,4}[-+ ]?-----END /y;
  * In Portuguese too: `senha`, `chave de API`; not in `desenha` or `resenha`.
  */
 const PORTUGUESE =
-  "(?:(?<!de|re)senha|segredo|credencia(?:l|is)|chaves?[-_ ]?(?:de[-_ ]?)?(?:api|acesso|secreta|privada))";
+  "(?:(?<!de|re)senha|segredo|credencia(?:l|is)|chaves?[-_ ]?(?:d[aeo]s?[-_ ]?)?(?:api|acesso|secreta|privada))";
 const NAME =
   "(?:password|passwd|passphrase|(?<![A-Za-z])(?:(?:ssh|db|pg|my|ftp|smtp|mail|user|admin|root|redis|rsync|svn)?pass(?!w|phrase|o|ed|age|ing|iv)|pwd)|secret|token|credential|cookie|(?:api|access|private|auth|signing|encryption)[-_]?key|" +
   PORTUGUESE +
@@ -75,11 +75,6 @@ const BEFORE_VALUE = [
   // A name and its value, in a shell, a JSON, an env or a settings file.
   new RegExp(
     `${NAME}(?:${QUOTE})?(?:[ \\t]{0,20}:[ \\t]{0,20}|[ \\t]{0,20}=(?!={1,2}[ \\t])(?:\\\\\\r?\\n)?[ \\t]{0,20})`,
-    "gi",
-  ),
-  // `senha do banco: x`, `chave de API para o site: x`.
-  new RegExp(
-    `${PORTUGUESE}s?(?:[ \\t]{1,3}(?:d[aeo]s?|n[ao]s?|para|pra)(?:[ \\t]{1,3}[\\wÀ-ÿ-]{1,30}){1,2}){1,2}[ \\t]{0,20}[:=][ \\t]{0,20}`,
     "gi",
   ),
   // A flag and its value.
@@ -137,6 +132,17 @@ const BEFORE_VALUE = [
   ),
   /\b(?:bearer[ \t]{1,20}(?=[a-z0-9._~+/=-]{8})|(?:basic|token)[ \t]{1,20}(?=[a-z._~+/=-]{0,100}\d[a-z0-9._~+/=-]{7}|[a-z._~+/=-]{24}))/gi,
 ];
+
+/**
+ * `senha do banco: x`, `chave de API (produção): x`. A sentence is often written so too:
+ * what stands there counts only when it is no plain word.
+ */
+const PORTUGUESE_PHRASE = new RegExp(
+  `${PORTUGUESE}s?(?:[ \\t]{1,3}(?:d[aeo]s?|n[ao]s?|para|pra)(?:[ \\t]{1,3}[\\wÀ-ÿ\\u0300-\\u036f-]{1,40}){1,2}){0,2}(?:[ \\t]{0,3}\\([^()\\n]{1,40}\\))?[ \\t]{0,20}[:=][ \\t]{0,20}`,
+  "gi",
+);
+/** The number of a Brazilian invoice, which is called an access key and is no secret. */
+const INVOICE = /^\d{44}(?!\d)/;
 
 const ADDRESS = /\b[a-z][a-z0-9+.-]{0,20}:\/\//gi;
 
@@ -338,14 +344,16 @@ function* secretsOf(text: string, code = false): Generator<Span> {
   for (const { index, 0: key } of text.matchAll(KNOWN)) yield [index, index + key.length];
   yield* linesOfKeys(text);
   yield* passwordsInAddresses(text);
-  for (const before of BEFORE_VALUE) {
+  for (const before of [...BEFORE_VALUE, PORTUGUESE_PHRASE]) {
     before.lastIndex = 0;
     for (let m = before.exec(text); m; m = before.exec(text)) {
       const at = m.index + m[0].length;
       const named =
         before === BEFORE_VALUE[0] &&
         ((names && nameInCode(text, m.index, at)) || isReference(text, m.index, at));
-      const found = named ? undefined : valueAt(text, at);
+      const value = named || INVOICE.test(text.slice(at, at + 45)) ? undefined : valueAt(text, at);
+      const said = before === PORTUGUESE_PHRASE && value && !suspect(text.slice(...value));
+      const found = said ? undefined : value;
       if (found) yield found;
       before.lastIndex = Math.max(at, found?.[1] ?? 0);
     }

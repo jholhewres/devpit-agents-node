@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { maskText } from "../src/mask-text.ts";
+import { secretName } from "../src/sessions/secret-names.ts";
 
 /** Put together here, so that no scanner takes this file for one that leaks. */
 const word = "hunter" + "2x";
@@ -104,6 +105,13 @@ test("a secret under a Portuguese name is hidden, however it is written down", (
     `{"senha":"${word}"}`,
     `Senha do Wi-Fi: ${word}`,
     `**Senha do usuário:** ${word}`,
+    `Senha do usuário: ${word}`.normalize("NFD"),
+    `Senha do banco (produção): ${word}`,
+    `Senha (produção): ${word}`,
+    `Chave da API: ${word}`,
+    `**Chave da API:** ${word}`,
+    `chave_da_api=${word}`,
+    `chaveDaApi: "${word}"`,
     `Segredo: ${word}`,
     `Chave de API: ${word}`,
     `**Chave de API**: ${word}`,
@@ -127,6 +135,10 @@ test("Portuguese text that only speaks of secrets stays as it is", () => {
     "A senha expira em 30 dias.",
     "A senha é obrigatória e a chave de API fica no cofre.",
     "Senha: obrigatória",
+    "fix: corrige a senha do login: agora valida",
+    "Alterar senha do usuário no sistema: tela pronta",
+    "Política para a senha do sistema: deve ter 8 caracteres",
+    `Chave de acesso: ${"35241234567890".repeat(4).slice(0, 44)}`,
     "Troque a senha do banco a cada 90 dias: é a regra da casa.",
     "O segredo do sucesso é a rotina.",
     "Ela desenha: linhas, curvas e cores.",
@@ -139,4 +151,10 @@ test("Portuguese text that only speaks of secrets stays as it is", () => {
     "| Etapa | Descrição | Prazo |\n|---|---|---|\n| Senha | Trocar no primeiro acesso | hoje |",
   ])
     expect(maskText(text)).toBe(text);
+});
+
+test("a project's folder about passwords is no folder of secrets, in Portuguese as in English", () => {
+  for (const folder of ["senha", "password"])
+    expect(secretName(`/w/${folder}/index.php`)).toBe(false);
+  expect(secretName("/w/senha/senhas.txt")).toBe(true);
 });

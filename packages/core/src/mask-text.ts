@@ -69,7 +69,10 @@ function maskTables(text: string): string {
 export function maskText(text: string, csv = false): string {
   const marked = text
     .replace(MARKED, (all, name: string, between: string, value: string) =>
-      named(name) && maskTold(`password: ${value}`).includes(HIDDEN)
+      // Without a mark it is a line as any other, for `maskTold` to judge.
+      /[*_`"']/.test(name.slice(-2) + between) &&
+      named(name) &&
+      maskTold(`password: ${value}`).includes(HIDDEN)
         ? name + between + HIDDEN
         : all,
     )
