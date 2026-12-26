@@ -4,8 +4,9 @@
 
 - A permission prompt that counts down to its own refusal keeps its id, and takes the operator's
   click while it counts.
-- A click on a permission prompt is no longer taken for the next one, when that shows the same
-  command for another folder and took its place at the terminal.
+- When a permission prompt told with its command is answered at the terminal, a click on it is no
+  longer taken for the next one, which shows the same command for another folder.
+- Two edits of files with one name, in folders called like `5m` and `15m`, are two prompts.
 
 ## 0.5.0
 

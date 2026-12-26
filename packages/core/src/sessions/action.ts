@@ -298,6 +298,8 @@ function between(body: string[]): string[] | undefined {
 }
 
 /** What Claude Code 2.1.346 draws before each line of a command that takes more than one, or is long. */
+/** What a dialog about an edit starts with. */
+const EDIT_HEADER = /^(?:Create|Edit|Overwrite|Write) file\b/i;
 const MARK = /^│(?: |$)/;
 /** A command of one line has no mark up to here. */
 const UNMARKED_MAX = 80;
@@ -402,9 +404,7 @@ export function renders(ask: ParsedAsk, request: ToolRequest): "exact" | "partly
       const shown = over.slice(-count).join("");
       return shown !== "" && (isAbsolute(shown) ? shown : join(request.cwd, shown)) === path;
     });
-    return /^(?:Create|Edit|Overwrite|Write) file\b/i.test(header) && path !== "" && shows
-      ? "exact"
-      : undefined;
+    return EDIT_HEADER.test(header) && path !== "" && shows ? "exact" : undefined;
   }
   if (shape(request.tool) === "read") {
     if (ask.cut) return undefined;
@@ -519,13 +519,28 @@ const WORKING = /^[·✢✳✶✻✽*] \S.{0,80}… \((?:\d+[hms] ?)+(?: ?· .{0
 function timeless({ body, cut, question, options }: ParsedAsk, alone: boolean): string {
   const first = body.findIndex((l) => SEPARATOR.test(l));
   const last = body.findLastIndex((l) => SEPARATOR.test(l));
+  // Over an edit is its path, which may hold what looks like a time.
+  const edit = EDIT_HEADER.test(body.find(Boolean) ?? "");
   const lines = body.map((line, i) => {
+    if (edit && i < first) return line;
     const apart = first >= 0 && (i > last || (!cut && i < first));
     if (MARK.test(line)) return line;
     if (apart) return line.replace(CLOCK, "0s");
     return alone && (first < 0 || i < first) && WORKING.test(line) ? "" : line;
   });
   return [cut, ...lines, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n");
+}
+
+/** A dialog's words, those that may be its call's apart from the CLI's: with no separators, only marks tell. */
+function wordsOf({ body, cut, question, options }: ParsedAsk): { call: string; cli: string } {
+  const first = body.findIndex((l) => SEPARATOR.test(l));
+  const last = body.findLastIndex((l) => SEPARATOR.test(l));
+  const calls = (line: string, i: number) => MARK.test(line) || (i <= last && (cut || i >= first));
+  const cli = body.filter((l, i) => !calls(l, i));
+  return {
+    call: body.filter(calls).join("\n"),
+    cli: [...cli, question, ...options.map((o) => `${o.index}.${o.text}`)].join("\n"),
+  };
 }
 
 /** What the CLI says on a prompt that nobody answers, broken over lines at any of its spaces. */
@@ -557,13 +572,13 @@ function secondsOf(time: string): { all: number; unit: number } | undefined {
  */
 function countedDown(now: ParsedAsk, was: ParsedAsk, elapsedMs: number): boolean {
   if (now.cut !== was.cut) return false;
-  const left = secondsOf(COUNTDOWN.exec(now.fingerprint)?.[1] ?? "");
-  const before = secondsOf(COUNTDOWN.exec(was.fingerprint)?.[1] ?? "");
-  if (!left || !before) return false;
-  const rest = ({ fingerprint }: ParsedAsk) => fingerprint.replace(COUNTDOWN, "\0");
+  const [shown, drawn] = [wordsOf(now), wordsOf(was)];
+  const left = secondsOf(COUNTDOWN.exec(shown.cli)?.[1] ?? "");
+  const before = secondsOf(COUNTDOWN.exec(drawn.cli)?.[1] ?? "");
+  if (!left || !before || shown.call !== drawn.call) return false;
   const slack = DRIFT_S + (left.unit > 1 || before.unit > 1 ? Math.max(left.unit, before.unit) : 0);
   return (
-    rest(now) === rest(was) &&
+    shown.cli.replace(COUNTDOWN, "\0") === drawn.cli.replace(COUNTDOWN, "\0") &&
     left.all <= before.all &&
     Math.abs(before.all - left.all - elapsedMs / 1000) <= slack
   );
@@ -689,12 +704,13 @@ export class PermissionRequests {
     // So can one made at once with it, that still waits.
     if (open.request && own !== "exact" && this.pending().length) return false;
     // A call reported since that shows the same words is another: maybe in another folder.
-    if (open.request && newer.some((report) => couldBe(now, report))) return false;
+    if (open.request && newer.some(({ request }) => !request || renders(now, request) === "exact"))
+      return false;
     if (now.fingerprint === open.parsed.fingerprint)
       // One that counts down shows the same time again only as another prompt's.
       return (
         open.drawnAt === undefined ||
-        !COUNTDOWN.test(now.fingerprint) ||
+        !COUNTDOWN.test(wordsOf(now).cli) ||
         countedDown(now, open.parsed, Date.now() - open.drawnAt)
       );
     // A clock beside the call runs on, and it is the same dialog.
@@ -726,7 +742,8 @@ export class PermissionRequests {
       !this.lost &&
       this.last === last &&
       this.whole(now, open) &&
-      flat(now) === flat(open.parsed) &&
+      (flat(now) === flat(open.parsed) ||
+        (open.drawnAt !== undefined && countedDown(now, open.parsed, Date.now() - open.drawnAt))) &&
       this.same(now, open) &&
       this.reports.filter((report) => couldBe(now, report)).length === 1
     );
