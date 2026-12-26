@@ -19,7 +19,7 @@ import {
   treeOf,
 } from "@devpit/node-core";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
-import { FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
 /**
@@ -210,6 +210,49 @@ test.if(enabled)(
       30_000,
     );
     expect(await tmux.list()).toEqual([]);
+  },
+  400_000,
+);
+
+test.if(enabled)(
+  "a real session stopped in the middle of its reply still has it once opened again",
+  async () => {
+    const start = (id: string, resume = false) =>
+      cloud.send({
+        v: 1,
+        type: "session.start",
+        id,
+        sessionId: "real2",
+        agentId: "tech1",
+        taskId: "task2",
+        folder: work,
+        cli: "claude",
+        model: "haiku",
+        purpose: "task",
+        brief:
+          "This is a test of long replies. Use no tool. Write 300 short numbered sentences about the sea, one per line.",
+        ...(resume ? { resume } : {}),
+        mcp: { servers: [], loadCliServers: false },
+      });
+    const screen = async () => (await tmux.capture("dp-real2", 400).catch(() => [])).join("\n");
+    start("req3");
+    await eventually(async () => /^\s*20\. /m.test(await screen()), 120_000);
+    // A draft hides on its screen that it works.
+    await tmux.paste("dp-real2", "half a thought");
+    await eventually(async () => (await screen()).includes("half a thought"));
+    cloud.send({ v: 1, type: "session.stop", sessionId: "real2", reason: "operator" });
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "real2", 30_000);
+    start("req4", true);
+    // What the CLI kept is what it shows of the conversation, and what its model reads.
+    await eventually(async () => {
+      const shown = await screen();
+      return /^\W*20\. /m.test(shown) && /interrupted/i.test(shown);
+    }, 60_000);
+    cloud.send({ v: 1, type: "session.stop", sessionId: "real2" });
+    await until(
+      () => cloud.messages("session.ended").filter((m) => m.sessionId === "real2").length === 2,
+      30_000,
+    );
   },
   400_000,
 );

@@ -224,6 +224,86 @@ async function allEnded() {
 const stop = (reason?: "done" | "idle" | "operator") =>
   cloud.send({ v: 1, type: "session.stop", sessionId: "s1", ...(reason ? { reason } : {}) });
 
+describe.if(hasTmux)("a session stopped in the middle of its turn", () => {
+  test("its CLI writes down what it had said before it ends, so opened again it goes on from there", async () => {
+    await open();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-work",
+    });
+    await took("please-work");
+    await until(() => lastState() === "busy");
+    stop("operator");
+    expect(await allEnded()).toMatchObject([{ sessionId: "s1", reason: "stopped" }]);
+    expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
+    expect(await tmux.list()).toEqual([]);
+  }, 40_000);
+
+  const works = async () => {
+    await open();
+    cloud.send({
+      v: 1,
+      type: "session.send",
+      sessionId: "s1",
+      kind: "operator",
+      text: "please-work",
+    });
+    await took("please-work");
+    await until(() => lastState() === "busy");
+  };
+
+  test("a draft in its input, which hides that it works, changes nothing of that", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_ANSWERS: "1" });
+    await works();
+    await tmux.paste("dp-s1", "half a thought");
+    await eventually(async () =>
+      (await tmux.screen("dp-s1")).some((l) => l.includes("half a thought")),
+    );
+    stop("operator");
+    await allEnded();
+    expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
+  }, 40_000);
+
+  test("an Esc that only closed a view of its own is pressed once more", async () => {
+    Object.assign(env, { FAKE_BOX: "1", FAKE_ANSWERS: "1", FAKE_VIEW: "1" });
+    await works();
+    await tmux.paste("dp-s1", "half a thought");
+    stop("operator");
+    await allEnded();
+    expect(await Bun.file(transcript).text()).toContain("[Request interrupted by user]");
+  }, 40_000);
+
+  test("one that takes a prompt it held once it is stopped is ended before that prompt runs", async () => {
+    env.FAKE_QUEUED = "and the lint";
+    await works();
+    const at = Date.now();
+    stop("operator");
+    await allEnded();
+    expect(await Bun.file(transcript).text()).toContain("and the lint");
+    expect(Date.now() - at).toBeLessThan(1500);
+  }, 40_000);
+
+  test("one at its prompt, and one that asks for a permission, get no Esc", async () => {
+    await open();
+    const keys = spyOn(tmux, "keys");
+    stop("operator");
+    await allEnded();
+    expect(keys.mock.calls.flat()).not.toContain("Escape");
+    cloud.send(start({ id: "req2", sessionId: "s2", brief: "please-permission" }));
+    await until(
+      () => cloud.messages("session.state").some((m) => m.sessionId === "s2" && m.ask),
+      15_000,
+    );
+    cloud.send({ v: 1, type: "session.stop", sessionId: "s2" });
+    await cloud.waitFor("session.ended", (m) => m.sessionId === "s2", 15_000);
+    expect(keys.mock.calls.flat()).not.toContain("Escape");
+    keys.mockRestore();
+  }, 40_000);
+});
+
 describe.if(hasTmux)("a session that waits for a place", () => {
   const of = (id: string) => cloud.messages("session.state").filter((m) => m.sessionId === id);
   /** A node that takes one session, taken by s1; s2 waits. */

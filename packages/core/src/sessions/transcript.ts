@@ -168,29 +168,52 @@ export async function wasPrompted(
 
 const INTERRUPTED = /^\[Request interrupted by user(?: for tool use)?\]\s*$/;
 
-/**
- * When the person stopped the last turn of a Claude Code transcript, if nothing
- * came after it: Esc, or a "No" to a permission prompt. The CLI fires no hook then.
- */
-export async function interruptedAt(path: string): Promise<number | undefined> {
+type Entry = Record<string, unknown>;
+
+/** The conversation's own entries, last first: not a subagent's, nor the CLI's own notes. */
+async function* entriesFromEnd(path: string): AsyncGenerator<Entry> {
   for await (const line of linesFromEnd(path)) {
     if (!/"type":\s*"(?:user|assistant)"/.test(line)) continue;
-    let entry: Record<string, unknown> | null;
+    let entry: Entry | null;
     try {
       entry = JSON.parse(line);
     } catch {
       continue;
     }
-    // A subagent's, or the CLI's own note: what the conversation ends in is before it.
     if (!entry || entry.isSidechain || entry.isMeta) continue;
-    if (entry.type !== "user" && entry.type !== "assistant") continue;
-    const content = (entry.message as { content?: unknown } | undefined)?.content;
-    const parts: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
-    const [only] = parts as ({ type?: unknown; text?: unknown } | null)[];
-    if (entry.type !== "user" || parts.length !== 1 || only?.type !== "text") return undefined;
-    if (typeof only.text !== "string" || !INTERRUPTED.test(only.text)) return undefined;
-    const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+    if (entry.type === "user" || entry.type === "assistant") yield entry;
+  }
+}
+
+const timeOf = (entry: Entry) =>
+  typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+
+/** Whether an entry is the CLI's word that the person stopped it. */
+function isInterruption(entry: Entry): boolean {
+  const content = (entry.message as { content?: unknown } | undefined)?.content;
+  const parts: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+  const [only] = parts as ({ type?: unknown; text?: unknown } | null)[];
+  if (entry.type !== "user" || parts.length !== 1 || only?.type !== "text") return false;
+  return typeof only.text === "string" && INTERRUPTED.test(only.text);
+}
+
+/**
+ * When the person stopped the last turn of a Claude Code transcript, if nothing
+ * came after it: Esc, or a "No" to a permission prompt. The CLI fires no hook then.
+ */
+export async function interruptedAt(path: string): Promise<number | undefined> {
+  for await (const entry of entriesFromEnd(path)) {
+    const at = isInterruption(entry) ? timeOf(entry) : Number.NaN;
     return Number.isFinite(at) ? at : undefined;
   }
   return undefined;
+}
+
+/** Whether a turn was stopped at `since` or later, whatever the CLI went on to after it. */
+export async function interruptedSince(path: string, since: number): Promise<boolean> {
+  for await (const entry of entriesFromEnd(path)) {
+    if (timeOf(entry) < since) return false;
+    if (isInterruption(entry)) return true;
+  }
+  return false;
 }

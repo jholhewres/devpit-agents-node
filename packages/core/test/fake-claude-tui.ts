@@ -30,6 +30,8 @@ import { join } from "node:path";
  * (`please-work-behind` leaves a command of its own running). And
  * `please-background` ends it with a task still running; `please-wake` too, and
  * that task asks for a permission once $FAKE_CLAUDE_LOG.wake is there.
+ * FAKE_ANSWERS=1 has an Esc in that box find an answer begun, and FAKE_QUEUED a prompt that is
+ * taken as soon as the turn is stopped. FAKE_VIEW=1 has the first Esc only close a view.
  * FAKE_BOX=1 always draws that input in its box; FAKE_FOLD=1 shows a paste of many
  * lines as Claude Code does, folded; FAKE_EXAMPLE=1 shows an example in its box until
  * its first prompt; FAKE_RECORD=1 writes each prompt in its transcript.
@@ -422,7 +424,7 @@ const example = () => process.env.FAKE_EXAMPLE === "1" && !sent ? 'Try "fix lint
 const draw = () =>
   process.stdout.write(
     boxed
-      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + (input || example()).replaceAll("\\n", "\\r\\n  "), rule, "  manual mode on" + (working ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
+      ? "\\x1b[2J\\x1b[H" + [rule, "\\u276f " + (input || example()).replaceAll("\\n", "\\r\\n  "), rule, "  manual mode on" + (working && !input ? " \\u00b7 esc to interrupt" : "")].join("\\r\\n")
       : "\\r\\x1b[K\\u276f " + input,
   );
 let sent = "";
@@ -476,7 +478,19 @@ process.stdin.on("data", (data) => {
       input += String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "").replaceAll("\\r", "\\n");
       return;
     }
-    if (working && String(data) === "\\x1b") return boxed ? takenBack() : interrupted();
+    if (working && String(data) === "\\x1b" && process.env.FAKE_VIEW === "1") {
+      process.env.FAKE_VIEW = "";
+      return;
+    }
+    if (working && String(data) === "\\x1b" && process.env.FAKE_QUEUED) {
+      // It held a prompt: its turn starts as soon as the one stopped is written down.
+      interrupted();
+      const entry = { type: "user", message: { role: "user", content: process.env.FAKE_QUEUED }, timestamp: new Date().toISOString() };
+      require("node:fs").appendFileSync(transcript, JSON.stringify(entry) + "\\n");
+      working = "alone";
+      return;
+    }
+    if (working && String(data) === "\\x1b") return boxed && process.env.FAKE_ANSWERS !== "1" ? takenBack() : interrupted();
     let typed = String(data).replaceAll("\\x1b[200~", "").replaceAll("\\x1b[201~", "");
     if (process.env.FAKE_FOLD === "1" && typed.split("\\n").length > 3) {
       folded = typed;
