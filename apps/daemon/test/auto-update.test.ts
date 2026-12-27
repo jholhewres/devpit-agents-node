@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, copyFile, mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { silentLogger } from "@devpit/node-core";
@@ -394,20 +394,32 @@ case "$*" in *node-dev.service*) echo '${runs("/opt/bun dir/bun")}' ;; *) echo '
 
     /** A node that runs until it is asked to end; as the one in use before, away from the cloud. */
     const held = (version: string, how: "stays" | "falls" = "stays") =>
-      `#!${dir}/root/versions/sh
-[ "$1" = --version ] && echo ${version} && exit 0
-if [ "$1" = run ]; then
-  echo ${version} >> '${dir}/ran'
-  echo '{"pid":'$$',"startedAt":"x","updatedAt":"x","connection":"online","version":"${version}","sessions":0,"turns":0}' > '${home()}/state.json'
-  chmod 600 '${home()}/state.json'
-  ${how === "falls" ? "exit 1" : ""}
-  trap 'exit 0' TERM
-  while :; do sleep 0.1; done
-fi
-pid=$(sed 's/[^0-9]*\\([0-9]*\\).*/\\1/' '${home()}/state.json')
-up=false
-[ "$(wc -l < '${dir}/ran')" -gt 1 ] && kill -0 "$pid" 2> /dev/null && up=true
-echo '{"paired":true,"running":'$up',"connected":'$up',"version":"${version}"}'
+      `#!${process.execPath}
+import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { askInstance, holdInstance } from "${join(import.meta.dir, "../src/instance.ts")}";
+const home = "${home()}";
+if (process.argv.includes("--version")) console.log("${version}");
+else if (process.argv[2] === "run") {
+  appendFileSync("${dir}/ran", "${version}\\n");
+  const state = (connection) => {
+    const all = { pid: process.pid, startedAt: "x", updatedAt: "x", connection, version: "${version}", sessions: 0, turns: 0 };
+    writeFileSync(home + "/state.json", JSON.stringify(all));
+    chmodSync(home + "/state.json", 0o600);
+  };
+  state("online");
+  if (${how === "falls"}) process.exit(1);
+  const held = await holdInstance(home, { pid: process.pid, root: "${layout().root}" });
+  setInterval(() => {}, 1000);
+  process.on("SIGTERM", async () => {
+    state("stopped");
+    await held.release();
+    process.exit(0);
+  });
+} else {
+  const first = readFileSync("${dir}/ran", "utf8").split("\\n").length < 3;
+  const up = !first && (await askInstance(home + "/node.sock")) !== undefined;
+  console.log(JSON.stringify({ paired: true, running: up, connected: up, version: "${version}" }));
+}
 `;
 
     beforeEach(async () => {
@@ -415,12 +427,10 @@ echo '{"paired":true,"running":'$up',"connected":'$up',"version":"${version}"}'
       await rm(join(dir, "config"), { recursive: true });
       await rm(join(versions, "1.0.0"), { recursive: true });
       await mkdir(join(versions, "1.0.0"));
-      await copyFile("/bin/sh", join(versions, "sh"));
-      await chmod(join(versions, "sh"), 0o755);
       await writeFile(join(versions, "1.0.0", "devpit-node"), held("1.0.0"), { mode: 0o755 });
       await mkdir(home(), { recursive: true, mode: 0o700 });
       await writeFile(join(home(), "app.json"), '{"env":{}}', { mode: 0o600 });
-      const loop = `while [ ! -e '${dir}/quit' ]; do '${installed}' run --app; sleep 0.2; done`;
+      const loop = `while [ ! -e '${dir}/quit' ]; do touch '${home()}/app.log'; '${installed}' run --app; sleep 0.2; done`;
       app = Bun.spawn(["/bin/sh", "-c", loop], { cwd: root });
       await eventually(async () => (await ran()).length === 1);
     });
@@ -448,6 +458,29 @@ echo '{"paired":true,"running":'$up',"connected":'$up',"version":"${version}"}'
       await eventually(async () => (await ran()).at(-1) === "1.0.0");
       expect((await updateCheck(ctx))?.detail).toContain(`${NEW} did not connect`);
     }, 180_000);
+
+    test("its app closed meanwhile: the version before stays, and the new one is not said to fail", async () => {
+      await release(NEW, held(NEW));
+      await writeFile(join(dir, "quit"), "");
+      expect(await updateAlone(ctx, layout(), NEW, keys)).toBe(1);
+      expect(await now()).toBe("versions/1.0.0");
+      expect(await updateCheck(ctx)).toBeUndefined();
+      expect(await Bun.file(join(layout().root, "updates.log")).text()).toContain("app closed");
+    }, 180_000);
+
+    test("abuse case: a process that only a file names is not ended", async () => {
+      await release(NEW, held(NEW));
+      const other = Bun.spawn(["sleep", "60"]);
+      process.kill((await Bun.file(join(home(), "state.json")).json()).pid);
+      await writeFile(join(dir, "quit"), "");
+      await app?.exited;
+      const state = { ...(await Bun.file(join(home(), "state.json")).json()), pid: other.pid };
+      await writeFile(join(home(), "state.json"), JSON.stringify(state));
+      await expect(updateAlone(ctx, layout(), NEW, keys)).rejects.toThrow("Neither a service");
+      expect(other.exitCode).toBeNull();
+      other.kill();
+      await writeFile(join(home(), "state.json"), JSON.stringify({ ...state, pid: 999_999_999 }));
+    }, 30_000);
   });
 
   test("abuse case: let out by the project but signed by another, or changed since, it installs nothing", async () => {

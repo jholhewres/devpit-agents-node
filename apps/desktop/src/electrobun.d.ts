@@ -39,6 +39,7 @@ declare module "electrobun/main" {
   export const Utils: {
     openExternal(url: string): boolean;
     quit(code?: number): boolean;
+    showNotification(options: { title: string; body?: string }): string;
     showMessageBox(options: {
       type?: "info" | "warning" | "error" | "question";
       title?: string;
