@@ -13,8 +13,6 @@ import {
   MEMORY_PLACES,
   type MemoryCaller,
   PLACEMENT_ARGS,
-  READ_ONLY_ARGS,
-  READ_ONLY_QUIET,
   STANDING_ARGS,
   STANDING_TOOLS,
   TOOLS,
@@ -48,8 +46,6 @@ export type ProcessIdentity = {
   workspaceId?: string;
   /** A direct status check may inspect existing work and answer, not start or change it. */
   checkOnly?: boolean;
-  /** A session that only reads, which may ask for other folders to read. */
-  onlyReads?: boolean;
 };
 
 const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
@@ -109,7 +105,6 @@ const STANDING: ReadonlySet<ToolName> = new Set<ToolName>(STANDING_TOOLS);
 const SINCE_ARGS: [string, Partial<Record<ToolName, readonly string[]>>][] = [
   [AGENTS_PLACEMENT, PLACEMENT_ARGS],
   [WORK_STANDING, STANDING_ARGS],
-  [READ_ONLY_QUIET, READ_ONLY_ARGS],
 ];
 /** A tool as the devpit MCP offers it. */
 export type OfferedTool = { name: string; description: string; inputSchema: unknown };
@@ -118,16 +113,12 @@ export type OfferedTool = { name: string; description: string; inputSchema: unkn
 export function processTools(
   category: ToolCategory,
   checkOnly = false,
-  onlyReads = false,
   /** Whether the cloud answers `chat_search`. */
   searchesChat = false,
 ): ToolName[] {
   const names = toolsFor(category).filter(
     (name) =>
-      (searchesChat || name !== "chat_search") &&
-      !OPTIONAL.has(name) &&
-      !STANDING.has(name) &&
-      (onlyReads || name !== "read_folders"),
+      (searchesChat || name !== "chat_search") && !OPTIONAL.has(name) && !STANDING.has(name),
   );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
@@ -389,17 +380,10 @@ export class McpServer {
     );
   }
 
-  private toolsOf(
-    identity: Pick<ProcessIdentity, "category" | "checkOnly" | "onlyReads">,
-  ): ToolName[] {
+  private toolsOf(identity: Pick<ProcessIdentity, "category" | "checkOnly">): ToolName[] {
     const optional = toolsFor(identity.category).filter((name) => this.installed.get(name)?.());
     return [
-      ...processTools(
-        identity.category,
-        identity.checkOnly,
-        identity.onlyReads,
-        this.options.cloudCan?.(CHAT_SEARCH),
-      ),
+      ...processTools(identity.category, identity.checkOnly, this.options.cloudCan?.(CHAT_SEARCH)),
       ...optional,
       ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
         ? toolsFor(identity.category).filter((name) => STANDING.has(name))
@@ -408,7 +392,7 @@ export class McpServer {
   }
 
   /** The devpit tools a process is offered, as it is told of them. */
-  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly" | "onlyReads">) {
+  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly">) {
     return this.toolsOf(identity).map((name) => ({
       name: name as string,
       description: TOOLS[name].description as string,
@@ -716,9 +700,7 @@ export class McpServer {
           ...(taskId ? { taskId } : {}),
           ...(sessionId ? { sessionId } : {}),
           ...(turnId ? { turnId } : {}),
-          ...(identity.category === "nanobot" || identity.checkOnly || identity.onlyReads
-            ? { onlyReads: true }
-            : {}),
+          ...(identity.category === "nanobot" || identity.checkOnly ? { onlyReads: true } : {}),
         },
         method,
         params,

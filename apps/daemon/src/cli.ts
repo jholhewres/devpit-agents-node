@@ -67,8 +67,8 @@ Commands:
                                      it up step by step, once
   terminal input [allow|deny]        Whether the web may type in live terminals (off by default)
   permissions [show|default LEVEL|ceiling LEVEL]
-                                     How far sessions may act without asking: read-only,
-                                     ask, default, auto or full (both default until changed)
+                                     How far sessions may act without asking: ask,
+                                     default, auto or full (both default until changed)
   permissions assistant-answers [deny|reads|chat]
                                      Whether the Assistant may answer permission prompts
                                      for you (deny by default)

@@ -171,7 +171,7 @@ A session's state reaches the web as it changes:
   your home. The home itself, hidden folders (`.ssh`, `.config`), `Library` on a
   Mac, the node's own and what is outside your home are refused, whatever the
   cloud asks. You can [choose the folders](#choose-the-folders) instead.
-- **Levels this computer sets.** Each session runs at a level from `read-only`
+- **Levels this computer sets.** Each session runs at a level from `ask`
   to `full`, never above the ceiling set here. At the levels that ask, a guard
   checks every call: a plain read in the session's folder goes
   on, and what it does not know asks you.

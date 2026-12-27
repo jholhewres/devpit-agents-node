@@ -9,7 +9,7 @@ import { mayOnWord } from "../../src/sessions/word.ts";
 import { programPath } from "../../src/windows/programs.ts";
 import { back, msys, type Place, place, windows } from "./place.ts";
 
-const LEVELS: PermissionLevel[] = ["read-only", "ask", "default", "auto", "full"];
+const LEVELS: PermissionLevel[] = ["ask", "default", "auto", "full"];
 
 describe.skipIf(!windows)("commands, on Windows", () => {
   let at: Place;
@@ -64,7 +64,7 @@ describe.skipIf(!windows)("commands, on Windows", () => {
       "ls.exe",
       "LS",
     ])
-      for (const level of ["read-only", "ask", "default"] as const) {
+      for (const level of ["ask", "default"] as const) {
         const said = on(level, "Bash", { command });
         if (said?.decision !== "ask") passed.push(`${level}: ${command}`);
       }

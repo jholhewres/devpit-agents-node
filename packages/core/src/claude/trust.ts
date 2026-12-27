@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { identity } from "../allowlist.ts";
 import { alone } from "../alone.ts";
@@ -32,15 +32,21 @@ type Stored = z.infer<typeof stored>;
  * or is not as expected, marks none.
  */
 async function marks(env: Env): Promise<(folder: string) => boolean> {
+  return (await marksOf(env)) ?? (() => false);
+}
+
+/** The same; undefined when the file is there and cannot be read: what it marks is not known. */
+async function marksOf(env: Env): Promise<((folder: string) => boolean) | undefined> {
   const dir = env.CLAUDE_CONFIG_DIR ? resolve(env.CLAUDE_CONFIG_DIR) : env.HOME || homedir();
+  const file = join(dir, ".claude.json");
   let projects: unknown;
   try {
-    const text = await textOf(join(dir, ".claude.json"), MAX_BYTES);
-    projects = (JSON.parse(text ?? "") as { projects?: unknown } | null)?.projects;
+    const text = await textOf(file, MAX_BYTES);
+    projects = (JSON.parse(text ?? "") as { projects?: unknown } | null)?.projects ?? {};
   } catch {
-    return () => false;
+    return lstatSync(file, { throwIfNoEntry: false }) ? undefined : () => false;
   }
-  if (typeof projects !== "object" || projects === null) return () => false;
+  if (typeof projects !== "object" || projects === null) return undefined;
   const trusted = new Set(
     Object.entries(projects)
       .filter(([, of]) => of?.hasTrustDialogAccepted === true)
@@ -59,14 +65,49 @@ function same(folder: string): (other: string) => boolean {
   return (other) => other === folder || (which !== undefined && known(other) === which);
 }
 
-/** Whether `main` has the repository at `root` as a worktree of its own. */
-async function ownsWorktree(main: string, root: string): Promise<boolean> {
-  const kept = join(main, ".git", "worktrees");
+/** Whether the repository kept in `common` has the one at `root` as a worktree of its own. */
+async function ownsWorktree(common: string, root: string): Promise<boolean> {
+  const kept = join(common, "worktrees");
   // Never read as it comes: the project chose the place, and a pipe there would never end.
   for (const name of await readdir(kept).catch(() => []))
     if ((await textOf(join(kept, name, "gitdir")))?.trim() === slashed(join(root, ".git")))
       return true;
   return false;
+}
+
+type Kept = {
+  /** Where git keeps the repository: its worktrees share one. */
+  common: string;
+  /** What Claude Code marks for all of them: what holds a `.git`, or that folder itself. */
+  marked: string;
+};
+
+/**
+ * Where the repository at `root` is kept, when not in its own `.git`: a worktree's, or a
+ * submodule's. The project wrote it, so it counts against trust alone, unless that
+ * repository names `root` too. Undefined when it is not as git writes it.
+ */
+async function keptApart(root: string): Promise<Kept | undefined> {
+  const told = /^gitdir: (.+?)\s*$/.exec((await textOf(join(root, ".git"))) ?? "")?.[1];
+  const dir = told && tryCanonical(resolve(root, told));
+  if (!dir) return undefined;
+  const shared = (await textOf(join(dir, "commondir")))?.trim();
+  const common = shared ? tryCanonical(resolve(dir, shared)) : dir;
+  if (!common || !existsSync(join(common, "HEAD"))) return undefined;
+  return { common, marked: basename(common) === ".git" ? dirname(common) : common };
+}
+
+/**
+ * Whether Claude Code run with `env` asks about no folder, or goes by marks elsewhere than
+ * in its usual file: as measured on 2.1.358.
+ */
+async function asksNothing(env: Env): Promise<boolean> {
+  if (env.CLAUDE_CODE_SANDBOXED) return true;
+  const dir = env.CLAUDE_CONFIG_DIR
+    ? resolve(env.CLAUDE_CONFIG_DIR)
+    : join(env.HOME || homedir(), ".claude");
+  if (lstatSync(join(dir, ".config.json"), { throwIfNoEntry: false })) return true;
+  return ((await textOf(join(dir, "settings.json"))) ?? "").includes("CLAUDE_CODE_SANDBOXED");
 }
 
 /**
@@ -120,17 +161,45 @@ export class FolderTrust {
       const marked = await marks(env);
       const said = await this.said(folder);
       if (said !== undefined) return said;
-      const { root } = await repositoryRoots(folder);
+      const { root, main } = await repositoryRoots(folder);
       const home = tryCanonical(this.home) ?? this.home;
       // Never the home nor what holds it: trusted, they would open every project. And
       // none above the project's repository: Claude Code asks for each repository.
       const above = new Set(upFrom(home));
       const last = existsSync(join(root, ".git")) ? root : undefined;
       for (const at of upFrom(folder, last)) {
-        if (above.has(at)) return false;
+        if (above.has(at)) break;
         if (marked(at)) return true;
       }
+      // A worktree brings what its repository does: Claude Code takes one for the other too.
+      const kept = last && lstatSync(join(root, ".git")).isFile() && (await keptApart(root));
+      if (!kept || !(await ownsWorktree(kept.common, root))) return false;
+      if (main !== root) return await this.has(main, env);
+      return (await this.said(kept.marked)) ?? marked(kept.marked);
+    } catch {
       return false;
+    }
+  }
+
+  /**
+   * Whether Claude Code is to ask about `folder` itself, as it does in a terminal: only
+   * where nothing was answered yet, or it would load the project with no question. Any
+   * mark it may go by counts, one on the home too.
+   */
+  async asks(folder: string, env: Env): Promise<boolean> {
+    try {
+      const marked = await marksOf(env);
+      if (!marked || (await asksNothing(env))) return false;
+      const { root, main } = await repositoryRoots(folder);
+      const git = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
+      const kept = git && !git.isDirectory() ? await keptApart(root) : undefined;
+      // Not as git writes it: which mark Claude Code goes by is not known.
+      if (git && !git.isDirectory() && !kept) return false;
+      const places = [folder, root, main, ...(kept ? [kept.common, kept.marked] : [])];
+      return (
+        (await this.said(folder)) === undefined &&
+        !places.some((at) => [...upFrom(at)].some(marked))
+      );
     } catch {
       return false;
     }
@@ -146,13 +215,17 @@ export class FolderTrust {
     const marked = await marks(env);
     // A mark on the home never counts, and one written here for it would undo all in it.
     const above = new Set(upFrom(tryCanonical(this.home) ?? this.home));
-    const more = [root, main].filter((at) => !marked(at) && !above.has(at));
-    await this.change((kept) => ({
-      ...kept,
-      answered: [...new Set([...kept.answered, folder, ...more])],
+    const kept = main === root ? await keptApart(root).catch(() => undefined) : undefined;
+    const more = [root, main, ...(kept ? [kept.marked] : [])].filter(
+      (at) => !marked(at) && !above.has(at),
+    );
+    await this.change((all) => ({
+      ...all,
+      answered: [...new Set([...all.answered, folder, ...more])],
     }));
     // The project itself says which its main checkout is: told only when that one agrees.
-    if (main !== root && more.includes(main) && (await ownsWorktree(main, root))) return main;
+    if (main !== root && more.includes(main) && (await ownsWorktree(join(main, ".git"), root)))
+      return main;
     return more.includes(root) ? root : folder;
   }
 
@@ -212,7 +285,7 @@ export const untrustedNotice = (
     noServers
       ? `your own MCP servers${tell ? "" : " were not loaded"}, as Claude Code cannot leave out only the project's`
       : ""
-  }. To trust it, run on this computer and open the session again: devpit-node config set trusted-folders.add ${shellQuote(folder)}`;
+  }. To trust it, say so on this computer, in the devpit Agents app under Access, or run there: devpit-node config set trusted-folders.add ${shellQuote(folder)}`;
 
 /** What a session says once the node answered Claude Code's question: it holds for the person's own use of it. */
 export const answeredNotice = (folder: string, marked: string): string =>

@@ -87,8 +87,12 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - run: uname -rm && bun -e 'const { canSeal } = await import("./packages/core/src/sessions/seal.ts"); if (!canSeal()) throw new Error("this kernel cannot")'
-      - run: bun test packages/core/test/seal.test.ts packages/core/test/read-only.test.ts
+      - run: bun test packages/core/test/seal.test.ts
+      - name: A program runs closed in
+        run: |
+          own=$(mktemp -d) && policy=$(mktemp)
+          echo "{\"own\":\"$own\",\"program\":\"/usr/bin/git\"}" > "$policy"
+          uname -rm && bun apps/daemon/src/main.ts closed-cli "$policy" --version
 
   build:
     runs-on: ubuntu-latest

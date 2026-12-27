@@ -12,6 +12,7 @@ import {
   computer,
   FolderTrust,
   isProfileName,
+  LEVELS,
   loadConfig,
   MAX_PROFILES,
   McpCommands,
@@ -208,7 +209,8 @@ const CHANGES: Record<string, Change> = {
       : consent(value, (on) => new OutsideFoldersConsent(paths.folderSuggestions).set(on)),
   "permissions.default": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
-    if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
+    if (!level.success || level.data === "read-only")
+      return no(`A level is one of ${LEVELS.join(", ")}.`);
     const policy = new PermissionPolicy(paths.permissions);
     const current = await policy.get();
     if (above(level.data, current.ceiling)) return no("The default cannot go past the ceiling.");
@@ -217,7 +219,8 @@ const CHANGES: Record<string, Change> = {
   },
   "permissions.ceiling": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
-    if (!level.success) return no(`A level is one of ${permissionLevel.options.join(", ")}.`);
+    if (!level.success || level.data === "read-only")
+      return no(`A level is one of ${LEVELS.join(", ")}.`);
     const policy = new PermissionPolicy(paths.permissions);
     const current = await policy.get();
     // Lowering it takes the default down too: a revoke is never refused.

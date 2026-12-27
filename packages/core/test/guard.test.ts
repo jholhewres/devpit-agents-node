@@ -46,7 +46,7 @@ describe("the level guard", () => {
       "Workflow",
       "BrandNewTool",
     ])
-      for (const level of ["read-only", "ask", "default"] as const)
+      for (const level of ["ask", "default"] as const)
         expect(call(tool, { command: "bun test" }, level)).toBe("ask");
     const odd = guard({
       level: "default",
@@ -61,7 +61,7 @@ describe("the level guard", () => {
   test("abuse case: a server of the operator's that begins like devpit's is asked about", () => {
     const tool = (name: string) =>
       guard({
-        level: "read-only",
+        level: "ask",
         folder,
         tool: name,
         toolInput: {},
@@ -89,7 +89,7 @@ describe("the level guard", () => {
       "Agent",
       "ToolSearch",
     ])
-      for (const level of ["read-only", "ask", "default"] as const)
+      for (const level of ["ask", "default"] as const)
         expect(call(quiet, {}, level)).toBeUndefined();
   });
 
@@ -389,9 +389,8 @@ describe("the level guard", () => {
     expect(call("WebSearch", { query: "x" })).toBe("ask");
   });
 
-  test("each level: read-only refuses edits, ask asks before them, auto and full are not guarded", () => {
+  test("each level: ask asks before them, auto and full are not guarded", () => {
     const file = { file_path: join(folder, "src", "a.ts") };
-    expect(call("Edit", file, "read-only")).toBe("deny");
     expect(call("Write", file, "ask")).toBe("ask");
     expect(call("Edit", file, "default")).toBeUndefined();
     for (const level of ["auto", "full"] as const) {

@@ -33,7 +33,7 @@ const refusal = (p: Promise<unknown>) =>
 describe("permission levels", () => {
   test("each level maps to the CLI's own permission mode", () => {
     expect(CLI_MODE).toEqual({
-      "read-only": "plan",
+      "read-only": "manual",
       ask: "manual",
       default: "acceptEdits",
       auto: "auto",
@@ -44,7 +44,7 @@ describe("permission levels", () => {
   test("the node's default and ceiling are both default until the operator changes them", async () => {
     expect(await policy.get()).toEqual({ default: "default", ceiling: "default" });
     expect(await policy.resolve(undefined, ALL)).toBe("default");
-    expect(await policy.resolve("read-only", ALL)).toBe("read-only");
+    expect(await policy.resolve("read-only", ALL)).toBe("ask");
     expect(await policy.resolve("ask", ALL)).toBe("ask");
   });
 
@@ -58,8 +58,21 @@ describe("permission levels", () => {
   test("abuse case: a level above the ceiling is refused, never lowered", async () => {
     expect(await refusal(policy.resolve("auto", ALL))).toBe("permission_mode_refused");
     expect(await refusal(policy.resolve("full", ALL))).toBe("permission_mode_refused");
-    await policy.set({ default: "read-only", ceiling: "ask" });
+    await policy.set({ default: "ask", ceiling: "ask" });
     expect(await refusal(policy.resolve("default", ALL))).toBe("permission_mode_refused");
+  });
+
+  test("a level kept as read-only asks, and its person is to choose another", async () => {
+    expect(await policy.outdated()).toBe(false);
+    await writeFile(
+      join(dir, "permissions.json"),
+      JSON.stringify({ default: "read-only", ceiling: "read-only" }),
+      { mode: 0o600 },
+    );
+    expect(await policy.get()).toEqual({ default: "ask", ceiling: "ask" });
+    expect(await policy.outdated()).toBe(true);
+    await policy.set({ default: "full", ceiling: "full" });
+    expect(await policy.outdated()).toBe(false);
   });
 
   test("abuse case: a default above the ceiling is refused when set", async () => {

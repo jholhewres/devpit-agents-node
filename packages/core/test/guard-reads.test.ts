@@ -87,12 +87,10 @@ describe("reads in the folders the node allows the agent", () => {
       expect({ command, decision: bash(command)?.decision }).toEqual({ command, decision: "ask" });
   });
 
-  test("abuse case: an edit, git and the read-only level get nothing from the other folders", () => {
+  test("abuse case: an edit and git get nothing from the other folders", () => {
     const file = { file_path: join(other, "README.md") };
     for (const level of ["ask", "default"] as const)
       expect(judge("Edit", file, { level })?.decision).toBe("ask");
-    expect(judge("Read", file, { level: "read-only" })?.decision).toBe("ask");
-    expect(bash(`cat ${other}/README.md`, { level: "read-only" })?.decision).toBe("ask");
     expect(bash("git status", { cwd: other })?.decision).toBe("ask");
     expect(bash("git status")).toBeUndefined();
   });
@@ -347,7 +345,7 @@ describe("a line of several commands", () => {
 
 describe("a file whose name says it holds a secret", () => {
   test("asks at every guarded level, in the session's own folder too", () => {
-    for (const level of ["read-only", "ask", "default"] as const) {
+    for (const level of ["ask", "default"] as const) {
       const on = { level };
       expect(judge("Read", { file_path: join(own, ".env") }, on)?.rule).toBe("secret");
       // By the name its link leads to.
@@ -554,7 +552,7 @@ describe("the guard's hook", () => {
     expect(await judged("ask", { level: "auto", ceiling: "default" }, sub)).toBe("ask cli");
     // It goes as far as the session itself.
     expect(await judged("ask", { level: "auto", ceiling: "auto" }, sub)).toBe("cli cli");
-    // An agent that only reads goes on only reading.
-    expect(await judged("read-only", { level: "auto", ceiling: "full" }, auto)).toBe("ask deny");
+    // One opened to only read, by a node from before, asks.
+    expect(await judged("read-only", { level: "read-only", ceiling: "full" }, {})).toBe("ask ask");
   });
 });

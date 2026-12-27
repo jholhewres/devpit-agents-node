@@ -28,8 +28,7 @@ export const above = (level: PermissionLevel, ceiling: PermissionLevel) =>
 
 /**
  * The level a session is at once its operator switched the CLI to `mode`, never
- * past the node's ceiling; undefined when that changes nothing. One that only
- * reads stays so: that is what its agent is for.
+ * past the node's ceiling; undefined when that changes nothing.
  */
 export function switched(
   level: PermissionLevel,
@@ -37,11 +36,17 @@ export function switched(
   ceiling: PermissionLevel,
 ): PermissionLevel | undefined {
   const asked = typeof mode === "string" && Object.hasOwn(SWITCHED, mode) ? SWITCHED[mode] : level;
-  if (!asked || level === "read-only") return undefined;
+  if (!asked) return undefined;
   const next = above(asked, ceiling) ? ceiling : asked;
   return next === level ? undefined : next;
 }
 
+/** No session only reads: one asked for that is a whole one that asks before it acts. */
+export const wholeLevel = (level: PermissionLevel): PermissionLevel =>
+  level === "read-only" ? "ask" : level;
+
 /** The level `value` names, if it is one. */
 export const asLevel = (value: unknown): PermissionLevel | undefined =>
-  typeof value === "string" && Object.hasOwn(RANK, value) ? (value as PermissionLevel) : undefined;
+  typeof value === "string" && Object.hasOwn(RANK, value)
+    ? wholeLevel(value as PermissionLevel)
+    : undefined;

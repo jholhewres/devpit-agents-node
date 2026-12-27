@@ -378,3 +378,21 @@ operator can, by its exact name, with a click on the web that the cloud signs.
 - **What it does not hold against.** Whoever has the cloud's key, as for every approval here.
   A tool that writes behind a name that does not say so: the name is all the node knows. And
   a server whose address changed since the click: a fingerprint of it is left for later.
+
+## Amendment (2026-12-27): every session is a whole one
+The sessions that only read, of 2026-12-20, are gone, and so is the level `read-only`: a session
+runs with all of Claude Code, at the level this computer allows. A level kept as `read-only`
+is `ask` until its person chooses another; nothing is raised by itself.
+
+**A new folder.** What a project brings (settings, hooks, MCP servers) loads in a folder the
+person listed or trusted, as before. In one that only opened by itself, Claude Code now asks its
+own question, as in a terminal, and only the person answers it: the node presses no key there, and
+no agent's yes is taken. Measured on 2.1.358 in `manual`, `auto` and `bypassPermissions`: before
+the answer no hook and no MCP server of the project ran, and each new server is asked about after.
+Answered from the web, it is by typing in the live terminal, which this computer allows or not.
+Where Claude Code would load it with no question (the node answered there before, a mark on the
+home, its file cannot be read), nothing of the project's is loaded and the session says so, as
+before; so it does always for the people of a team, who are never asked. A worktree goes with its
+repository, a bare one too.
+
+A project still picks no account and no address.

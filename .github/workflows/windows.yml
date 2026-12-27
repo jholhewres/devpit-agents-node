@@ -55,9 +55,9 @@ jobs:
       - name: What a project encrypts
         if: success() || failure()
         run: bun test packages/core/test/trust.test.ts -t "never kept as it is"
-      - name: A session that only reads asks about each command
+      - name: What a session does unasked
         if: success() || failure()
-        run: bun test packages/core/test/read-only.test.ts packages/core/test/seal.test.ts -t "edits nothing|unasked only where|nothing says that there is"
+        run: bun test packages/core/test/unasked.test.ts packages/core/test/seal.test.ts
       - name: A session's terminal
         if: success() || failure()
         run: bun test packages/core/test/hosted.test.ts

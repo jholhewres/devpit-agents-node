@@ -272,6 +272,13 @@ describe.if(enabled)("the node on native Windows", () => {
         permission: "default",
         mcp: { servers: [], loadCliServers: false },
       });
+      // A folder nobody listed: Claude Code asks about it, until its person trusts it here.
+      await eventually(
+        async () => since(0, "session.state").some((m) => m.state === "waiting"),
+        60_000,
+      );
+      expect(model.asked.some((a) => a.includes("please-brief"))).toBe(false);
+      expect(await cli("config", "set", "trusted-folders.add", work)).toMatchObject({ code: 0 });
       await idle();
       expect(model.asked.some((a) => a.includes("RESULT") && a.includes("please-brief"))).toBe(
         true,
