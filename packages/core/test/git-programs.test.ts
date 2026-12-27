@@ -313,13 +313,9 @@ describe("a git that reads, in a repository that may name a program", () => {
   test("`git -C` of a folder in the agent's scope is judged as a git that runs there", async () => {
     const session = join(root, "session");
     await repository(session);
-    const asked = (
-      command: string,
-      folders: string[] = [folder],
-      level: "ask" | "read-only" = "ask",
-    ) =>
+    const asked = (command: string, folders: string[] = [folder]) =>
       guard({
-        level,
+        level: "ask",
         folder: session,
         folders,
         tool: "Bash",
@@ -334,8 +330,8 @@ describe("a git that reads, in a repository that may name a program", () => {
           read,
           asked: "allow",
         });
-    expect(asked(`git -C ${session} status`, [], "ask")).toBe("allow");
-    expect(asked(`git -C ${folder} status`, [folder], "ask")).toBe("ask");
+    expect(asked(`git -C ${session} status`, [])).toBe("allow");
+    expect(asked(`git -C ${folder} status`, [])).toBe("ask");
 
     const link = join(session, "link");
     await symlink(join(folder, ".git/objects"), link);
