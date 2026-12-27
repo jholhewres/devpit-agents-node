@@ -414,7 +414,7 @@ const TEXTS = {
     trustTitle: "New folders", appLead: "How devpit Agents works on this computer.",
     upToDate: (v) => "Version " + v, updateLead: "Looks for a new version and installs it. Open sessions go on.", updateNow: "Look for updates",
     newVersion: (v) => "Version " + v + " is out", newLead: (v) => "You have " + v + ". Open sessions go on, and it goes back by itself if it fails.", newBusy: "An agent is working now, so this computer waits. You can update without waiting.", newByRoot: "This is a server: whoever installed the node there updates it.", news: "What changes",
-    installing: (v) => "Updating to version " + v, installingLead: "Downloading it, checking its signature and starting the node on it. Open sessions go on. You can close this window.", installed: (v) => "Updated to version " + v,
+    restarting: "Restarting", installing: (v) => "Updating to version " + v, installingLead: "Downloading it, checking its signature and starting the node on it. Open sessions go on. You can close this window.", installed: (v) => "Updated to version " + v,
     wentBack: (v) => "Version " + v + " did not work here", wentBackLead: (now) => "The node went back to version " + now + " and nothing was lost.", tryAgain: "Try again", keptVersion: (now) => "It could not update, and version " + now + " stays.",
     updateBusyAsk: "Update with an agent working?", updateBusyTell: "Open sessions go on. An answer half way may be cut: ask for it again after.",
     windowOld: "This window has a new version too", windowOldLead: "Download it and open the file to install it. Then quit devpit Agents and open it again.", windowGet: "Download",
@@ -574,7 +574,7 @@ const TEXTS = {
     trustTitle: "Pastas novas", appLead: "Como o devpit Agents funciona neste computador.",
     upToDate: (v) => "Versão " + v, updateLead: "Procura uma versão nova e instala. As sessões abertas seguem.", updateNow: "Procurar atualização",
     newVersion: (v) => "Versão " + v + " disponível", newLead: (v) => "Você tem a " + v + ". As sessões abertas continuam, e ele volta sozinho se algo falhar.", newBusy: "Há agente trabalhando agora, então este computador espera. Você pode atualizar sem esperar.", newByRoot: "Aqui é um servidor: quem instalou o nó nele faz a atualização.", news: "O que muda",
-    installing: (v) => "Atualizando para a versão " + v, installingLead: "Baixa a versão, confere a assinatura e inicia o nó com ela. As sessões abertas continuam. Você pode fechar esta janela.", installed: (v) => "Atualizado para a versão " + v,
+    restarting: "Reiniciando", installing: (v) => "Atualizando para a versão " + v, installingLead: "Baixa a versão, confere a assinatura e inicia o nó com ela. As sessões abertas continuam. Você pode fechar esta janela.", installed: (v) => "Atualizado para a versão " + v,
     wentBack: (v) => "A versão " + v + " não funcionou aqui", wentBackLead: (now) => "O nó voltou para a versão " + now + " e nada se perdeu.", tryAgain: "Tentar de novo", keptVersion: (now) => "Não deu para atualizar, e a versão " + now + " continua.",
     updateBusyAsk: "Atualizar com agente trabalhando?", updateBusyTell: "As sessões abertas continuam. Uma resposta pela metade pode ser cortada: peça de novo depois.",
     windowOld: "Esta janela também tem versão nova", windowOldLead: "Baixe e abra o arquivo para instalar. Depois saia do devpit Agents e abra de novo.", windowGet: "Baixar",
@@ -840,7 +840,9 @@ function codeCard(s) {
 }
 function computerCards(s) {
   const which = s.connected ? "online" : !s.running ? "stopped" : T.status[s.refused] ? s.refused : s.refused ? "refused" : "offline";
-  const [word, lead] = T.status[which];
+  // Stopped for a moment by the update shown above: nothing to start by hand.
+  const updating = which === "stopped" && s.update?.installing;
+  const [word, lead] = updating ? [T.restarting, ""] : T.status[which];
   const cloud = /^wss:\/\/([^/]+)/.exec(s.cloud || "");
   const settings = s.settings;
   const level = T.levels[settings["permissions.default"]];
@@ -862,11 +864,11 @@ function computerCards(s) {
   const detail = (title, value) => (value ? [h("dt", {}, title), h("dd", {}, h("code", {}, value))] : []);
   return [
     h("section", { class: "card" },
-      h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
-      which === "stopped" && (s.startable
+      h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": updating ? "warn" : { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
+      which === "stopped" && !updating && (s.startable
         ? h("div", { class: "actions" }, busyButton("start-node", "primary", T.startNode, startNode))
         : h("p", { class: "hint" }, s.start ? T.startByHand : T.startInApp)),
-      which === "stopped" && s.start && copyable(s.start, T.copy),
+      which === "stopped" && !updating && s.start && copyable(s.start, T.copy),
       ...missingAlerts(s),
       ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
       settings["access.unchosen"].length > 0 && h("div", { class: "alert" }, h("p", {}, T.chooseLead), h("div", { class: "actions" }, button("choose-now", "", T.chooseNow, () => go("access")))),
