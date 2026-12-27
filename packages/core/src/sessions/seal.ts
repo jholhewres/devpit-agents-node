@@ -272,15 +272,6 @@ const machine = () =>
     ? process.arch
     : undefined;
 
-/** Whether this kernel has all that `seal` asks of it; that it holds is proven by doing it. */
-export function canSeal(): boolean {
-  try {
-    return machine() !== undefined && call(libc(), CREATE_RULESET, 0, 0, ASK_VERSION) >= SEALS_FROM;
-  } catch {
-    return false;
-  }
-}
-
 /** Closes this thread in, leaving only `open`. Throws when any of it did not take. */
 export function seal(open: Iterable<Opening>, options: SealOptions = {}): void {
   const arch = machine();

@@ -1,7 +1,17 @@
 import { Database } from "bun:sqlite";
-import { appendFile, chmod, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
   defaultHome,
@@ -45,6 +55,8 @@ const HEALTH_MS = 60_000;
 const STEADY_MS = 10_000;
 /** The time the app gives its node to end, and a little more. */
 const END_MS = 65_000;
+/** The time one that did not come up well has to end before it is made to. */
+const STUCK_MS = 15_000;
 /** How often the app may start its node meanwhile: the one from before still counts as one. */
 const MAX_STARTS = 3;
 
@@ -75,6 +87,8 @@ const HELD: ServiceState = {
 async function appNode(layout: Layout, paths: NodePaths): Promise<AppNode | undefined> {
   // Only a word on its stdin ends it well there.
   if (process.platform === "win32") return undefined;
+  // Whoever has the home answers there: another account's word names no process to end.
+  if ((await stat(paths.home).catch(() => undefined))?.uid !== process.getuid?.()) return undefined;
   const socket = instanceSocket(paths.home);
   const app = socket ? (await askInstance(socket))?.app : undefined;
   return app?.root === layout.root ? app : undefined;
@@ -215,6 +229,47 @@ async function endHeld(layout: Layout, service: Running & { held: NodePaths }): 
   return true;
 }
 
+/** The app's nodes that run a version, as the system says, whether or not they answer. */
+async function heldOn(layout: Layout, version: string): Promise<number[]> {
+  if (process.platform !== "linux") return [];
+  const own = join(await realpath(layout.versions), version) + sep;
+  const found: number[] = [];
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      const args = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
+      const at = args.indexOf("run");
+      if (at < 1 || args[at + 1] !== "--app") continue;
+      const program =
+        at > 1 ? await realpath(args[at - 1] ?? "") : await readlink(`/proc/${pid}/exe`);
+      if (program.startsWith(own)) found.push(Number(pid));
+    } catch {
+      // It ended meanwhile, or is another account's.
+    }
+  }
+  return found;
+}
+
+/** Ends a version that hangs, which its app takes for one that runs: by force past its time. */
+async function endStuck(layout: Layout, version: string): Promise<void> {
+  const signal = (pids: number[], how: NodeJS.Signals) => {
+    for (const pid of pids)
+      try {
+        process.kill(pid, how);
+      } catch {
+        // It ended meanwhile.
+      }
+  };
+  let left = await heldOn(layout, version);
+  signal(left, "SIGTERM");
+  const waited = awake();
+  while (left.length && waited() < STUCK_MS) {
+    await Bun.sleep(200);
+    left = left.filter(isAlive);
+  }
+  signal(await heldOn(layout, version), "SIGKILL");
+}
+
 async function restartHeld(
   ctx: CommandContext,
   layout: Layout,
@@ -234,9 +289,10 @@ async function switchTo(
   layout: Layout,
   services: Running[],
   version: string,
-): Promise<{ bad: string[]; gone: boolean }> {
+): Promise<{ bad: string[]; gone: boolean; well: Running[] }> {
   await use(layout, version);
   const bad: string[] = [];
+  const well: Running[] = [];
   let gone = false;
   for (const service of services) {
     ctx.out(`Restarting ${service.state.unit}; its open sessions keep running...`);
@@ -253,8 +309,9 @@ async function switchTo(
       bad.push(`${service.state.unit} (${why})`);
       break;
     }
+    well.push(service);
   }
-  return { bad, gone };
+  return { bad, gone, well };
 }
 
 /** One line per attempt, beside the versions: what was installed, from where and how it went. */
@@ -302,7 +359,7 @@ async function putInUse(
   to: { version: string; before: string | undefined; what: string; rollback: boolean },
 ): Promise<boolean> {
   const { version, before, what } = to;
-  const { bad, gone } = await switchTo(ctx, layout, services, version);
+  const { bad, gone, well } = await switchTo(ctx, layout, services, version);
   if (!bad.length) {
     await prune(layout, [version, before]);
     await record(layout, `${what}: done`);
@@ -310,7 +367,8 @@ async function putInUse(
   }
   if (gone && before && to.rollback) {
     // Nobody saw it run, so it is not said to have failed: it is offered again.
-    await use(layout, before);
+    // One that came back on it goes back too: its sessions' helpers are of the version in use.
+    await switchTo(ctx, layout, well, before);
     await record(layout, `${what}: undone: the desktop app closed before it was seen to work`);
     ctx.err(`The desktop app closed meanwhile, so ${before} stays. Open it and update again.`);
     return false;
@@ -324,6 +382,7 @@ async function putInUse(
   // Before the node starts again: it tells the web. Root keeps no node's files.
   if (services.every((s) => s.state.scope === "user"))
     await noteFailed(ctx.paths, version).catch(() => {});
+  if (services.some(isHeld)) await endStuck(layout, version);
   const { bad: still } = await switchTo(ctx, layout, services, before);
   await rm(join(layout.versions, version), { recursive: true, force: true }).catch(() => {});
   await record(layout, `${what}: undone: ${bad.join(", ")}`);

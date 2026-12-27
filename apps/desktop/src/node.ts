@@ -15,6 +15,8 @@ type Env = Record<string, string | undefined>;
 /** What `devpit-node status --json` says, as far as the app shows it. */
 export type Status = {
   paired: boolean;
+  /** Whether it is paired is not known: its file cannot be read. */
+  unreadable?: boolean;
   running: boolean;
   connected: boolean;
   sessions?: number;

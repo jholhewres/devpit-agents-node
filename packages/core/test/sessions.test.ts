@@ -45,7 +45,6 @@ import { TouchedFiles } from "../src/chat-files.ts";
 import { ProjectAccounts } from "../src/claude/project-account.ts";
 import { FolderTrust } from "../src/claude/trust.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
-import { canSeal } from "../src/sessions/seal.ts";
 import { SettingSources } from "../src/sessions/sources.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
 import { eventually, FakeCloud, sleep, until } from "./fake-cloud.ts";
@@ -137,7 +136,6 @@ beforeEach(async () => {
     },
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
-    sealCommand: [process.execPath, daemonMain, "sealed-shell"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
@@ -188,7 +186,6 @@ function restarted(
     claudeBin: () => bin,
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
-    sealCommand: [process.execPath, daemonMain, "sealed-shell"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
