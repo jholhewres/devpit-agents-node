@@ -96,9 +96,14 @@ function wordOf({ command, args = [], file }: ClaudeCommand, home: string): stri
     : /^[A-Za-z0-9_][\w.+-]*$/.test(command)
       ? command
       : undefined;
-  // It would run what its arguments name, which only a whole path says for sure.
-  const runs = args.find((arg) => !/^-|^\w+=/.test(arg));
-  if (RUNS_ANOTHER.has(basename(path)) && !(runs && isAbsolute(runs))) return undefined;
+  // It would run what its arguments name, which only a file's whole path says for sure.
+  const name = basename(path);
+  const at = name === "env" ? args.findIndex((arg) => !/^\w+=/.test(arg)) : 0;
+  const runs = args[at] ?? "";
+  if (RUNS_ANOTHER.has(name) && !(isAbsolute(runs) && existsSync(runs))) {
+    // `env NAME=value claude`: that one the shim answers.
+    if (name !== "env" || runs !== "claude") return undefined;
+  }
   if (!word || [command, ...args].some((part) => /\p{Cc}/u.test(part))) return undefined;
   return [word, ...args.map(quoted)].join(" ");
 }
@@ -184,7 +189,7 @@ const lookAt = (name: string, shell: string) =>
   !/^\w/.test(name) || name === "claude"
     ? []
     : [
-        `case "$(${basename(shell) === "zsh" ? "whence -w" : "type -t"} ${name})" in *function|*alias) ;; *none|"") exit 127;; *) [ -n "\${DEVPIT_LOOK-}" ] && command -v ${name} >"$DEVPIT_LOOK" || echo "devpit Agents: this account's command is not as it was tested. Test it in the app." >&5; exit ${NOT_WHOLE};; esac`,
+        `case "$(${basename(shell) === "zsh" ? "builtin whence -w" : "builtin type -t"} ${name})" in *function|*alias) ;; *none|"") exit 127;; *) [ -n "\${DEVPIT_LOOK-}" ] && command -v ${name} >"$DEVPIT_LOOK" || echo "devpit Agents: this account's command is not as it was tested. Test it in the app." >&5; exit ${NOT_WHOLE};; esac`,
         '[ -z "${DEVPIT_LOOK-}" ] || exit 0',
       ];
 

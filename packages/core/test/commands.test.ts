@@ -102,6 +102,23 @@ exit 7`,
     expect(await probe("claude")).toMatchObject({ ok: true, dir: join(home, ".claude") });
   });
 
+  test("may be `env` with what it sets in front of claude", async () => {
+    const dir = join(home, ".claude-work");
+    const args = [
+      `CLAUDE_CONFIG_DIR=${dir}`,
+      "ANTHROPIC_BASE_URL=https://api.example.com",
+      "claude",
+    ];
+    const found = await probe("env", args);
+    expect(found).toMatchObject({ ok: true, dir });
+    const file = found.ok ? found.file : undefined;
+    const own = envOf("env", { command: "env", args, file }, ".claude-work");
+    await checkProgram(own.env);
+    expect((await exec([own.program, "-p", "x"], { env: own.env })).stdout).toBe(
+      `dir=${dir}\nurl=https://api.example.com\n<-p><x>\n`,
+    );
+  });
+
   test("may be a script with a space in its path, with arguments of its own", async () => {
     const script = join(home, ".my scripts", "open it");
     await mkdir(join(home, ".my scripts"));
@@ -252,6 +269,9 @@ exit 7`,
     // Nor named to a program that runs others.
     for (const each of ["env", "command", "exec", "sh"])
       expect(await probe(each, ["own"])).toEqual({ ok: false, why: "command" });
+    const text = `${join(home, "code/tools/own")} "$@"`;
+    expect(await probe("sh", ["-c", text, "sh"])).toEqual({ ok: false, why: "command" });
+    expect(await probe("env", ["-C", "/", "own"])).toEqual({ ok: false, why: "command" });
     // Nor from the folder a session is in, which an empty entry of PATH is.
     for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
       await writeFile(join(home, rc), 'set -u; PATH="$PATH:"\n');
