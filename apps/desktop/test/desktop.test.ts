@@ -317,6 +317,26 @@ describe("the node, through its command", () => {
     await expect(node().openPage()).rejects.toThrow("did not open");
   });
 
+  test("the page finds programs where the terminals do, or where the node does", async () => {
+    await fakeBin(
+      bin(),
+      "devpit-node",
+      `echo "$PATH" > ${home}/path; echo "This node's page: http://127.0.0.1:4321/#t"; exec sleep 5`,
+    );
+    const SHELL = await fakeBin(home, "shell", `PATH=/own/bin:/usr/bin:/bin; eval "$2"`);
+    const seen = async () => {
+      (await new LocalNode({ HOME: home, PATH: "/usr/bin:/bin", SHELL }).openPage()).close();
+      return (await readFile(join(home, "path"), "utf8")).trim();
+    };
+    expect(await seen()).toBe("/own/bin:/usr/bin:/bin");
+    await mkdir(join(home, ".devpit-node"), { recursive: true });
+    await writeFile(
+      join(home, ".devpit-node", "app.json"),
+      JSON.stringify({ env: { PATH: "/kept/bin:/usr/bin:/bin" } }),
+    );
+    expect(await seen()).toBe("/kept/bin:/usr/bin:/bin");
+  });
+
   test("a change of its state is told, and of nothing else", async () => {
     let changes = 0;
     expect(node().watch(() => changes++)).toBe(false);

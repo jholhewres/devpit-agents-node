@@ -97,9 +97,13 @@ export class LocalNode {
     return how;
   }
 
+  private terminalPath(): Promise<string | undefined> {
+    return shellPath(this.given).catch(() => undefined);
+  }
+
   /** Has the app run the node from here on, where no service did before. */
   async take(): Promise<void> {
-    const PATH = await shellPath(this.given).catch(() => undefined);
+    const PATH = await this.terminalPath();
     mkdirSync(this.paths.home, { recursive: true, mode: 0o700 });
     await holdByApp(this.paths, { env: PATH ? { PATH } : {} });
     await this.held();
@@ -184,10 +188,12 @@ export class LocalNode {
     start: () => void = () => {},
     outdated: () => void = () => {},
   ): Promise<Page> {
+    // The page looks for Claude Code and opens accounts too: where the node, or a terminal, finds it.
+    const PATH = (await this.held())?.env.PATH ?? (await this.terminalPath());
     const binary = this.binary();
     if (!binary) throw new Error("devpit-node is not installed");
     const ran = Bun.spawn([binary, "screen"], {
-      env: { ...this.env, DEVPIT_IN_APP: pkg.version },
+      env: { ...this.env, ...(PATH ? { PATH } : {}), DEVPIT_IN_APP: pkg.version },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
