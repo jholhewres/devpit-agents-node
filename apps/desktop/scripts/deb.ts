@@ -1,7 +1,7 @@
 // Packs the built app as a .deb, in dist/desktop: `bun run deb`, after `electrobun build --env=stable`.
 import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import pkg from "../package.json" with { type: "json" };
+import pkg from "../../daemon/package.json" with { type: "json" };
 
 const here = new URL("..", import.meta.url).pathname;
 const arch = process.arch === "arm64" ? "arm64" : "x64";
@@ -69,6 +69,7 @@ Description: devpit Agents on this computer
 `,
 );
 run("chmod", "-R", "u=rwX,go=rX", root);
-const deb = join(out, `devpit-agents_${pkg.version}_${debArch}.deb`);
+// One name in every release, so that a link to the latest one holds.
+const deb = join(out, `devpit-agents-linux-${arch}.deb`);
 run("dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, deb);
 console.log(deb);

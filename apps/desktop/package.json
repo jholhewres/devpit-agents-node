@@ -1,12 +1,13 @@
 {
   "name": "devpit-desktop",
-  "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "tools": "bun run scripts/tools.ts",
     "build": "electrobun build --env=stable",
-    "deb": "bun run scripts/deb.ts"
+    "deb": "bun run scripts/deb.ts",
+    "package": "bun run tools && DASH_RELEASE_OFFLINE=1 ELECTROBUN_HUTCH_BINARY=$HUTCH_HOME/command/bin/hutch bun run build && bun run deb"
   },
   "devDependencies": {
     "electrobun": "2.0.8"

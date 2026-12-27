@@ -68,8 +68,36 @@ jobs:
           key: ${{ steps.files.outputs.key }}
           path: dist/windows
           enableCrossOsArchive: true
+  # The app, apart: what builds it is brought from outside, and only the files known here run.
+  app:
+    needs: check
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.files.outputs.key }}
+      digest: ${{ steps.files.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run --cwd apps/desktop package
+        env:
+          HUTCH_HOME: ${{ runner.temp }}/hutch
+      - id: files
+        run: |
+          export LC_ALL=C
+          echo "key=app-$(openssl rand -hex 16)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(cd dist/desktop && sha256sum * | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ steps.files.outputs.key }}
+          path: dist/desktop
   build:
-    needs: [check, windows]
+    needs: [check, windows, app]
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.files.outputs.key }}
@@ -95,8 +123,17 @@ jobs:
         run: test "$(cd dist/windows && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
         env:
           DIGEST: ${{ needs.windows.outputs.digest }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ needs.app.outputs.key }}
+          path: dist/desktop
+          fail-on-cache-miss: true
+      - name: It is the app that was built
+        run: LC_ALL=C; test "$(cd dist/desktop && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
+        env:
+          DIGEST: ${{ needs.app.outputs.digest }}
       # Not `bun run release`: that would look for programs among the dependencies' first.
-      - run: bun apps/daemon/scripts/release.ts --with dist/windows --sums SHA256SUMS-early
+      - run: bun apps/daemon/scripts/release.ts --with dist/windows --with dist/desktop --sums SHA256SUMS-early
       - name: The changelog's section is the notes
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/release/notes.md
@@ -129,6 +166,12 @@ jobs:
           path: dist/release
           fail-on-cache-miss: true
       - run: test "v$(dist/release/devpit-node-linux-${{ matrix.arch }} --version)" = "$GITHUB_REF_NAME"
+      - name: The app's package installs
+        if: matrix.arch == 'x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/release/devpit-agents-linux-x64.deb
+          test "v$(dpkg-query -W -f '${Version}' devpit-agents)" = "$GITHUB_REF_NAME"
   publish:
     needs: [build, linux]
     runs-on: ubuntu-latest

@@ -2116,8 +2116,9 @@ ADRs in `docs/adr/`. Newest last.
     stays in the tray; where the desktop shows no tray icons, it ends.
   - It starts at a log in when the node does, in the tray with no window.
   - It installs the node with the installer of its own version, which checks signatures.
-  - Not in a release yet: the `.deb` is made by hand, and was tried on a virtual display
-    and a clean Ubuntu 24.04, never on a real GNOME or KDE desktop.
+  - Since 0.8.0 the `.deb` for Linux x64 is part of each release, by the node's version and
+    in the signed checksums. What Electrobun brings to build it, a Bun and its own files, is
+    held to digests in `apps/desktop/scripts/tools.ts`, as it comes from outside npm.
 
 - **2026-12-19 — On a Mac the node is a login agent.** This replaces "`service
   install` is Linux only" of 2026-12-11.

@@ -108,6 +108,17 @@ downloads (`devpit-agents-setup.exe`, from `install/windows/setup.iss` with Inno
 Setup 6). Both are in the signed `SHA256SUMS`. Neither has a certificate of
 Windows' own, so SmartScreen warns whoever opens the installer.
 
+## The app
+
+`release.yml` also builds the desktop app for Linux x64, `devpit-agents-linux-x64.deb`, under one
+name in every release: `releases/latest/download/devpit-agents-linux-x64.deb` is always the
+latest. It is in the signed checksums and has the node's version. An installed app does not
+update itself: it updates the node, and a newer package is installed over it.
+
+What builds it comes from outside npm. `apps/desktop/scripts/tools.ts` takes only files with the
+digests written there, and the build then runs with no network. A new version of Electrobun needs
+new digests: the script prints what it got, to be compared with a second computer's.
+
 ## Letting it out
 
 A new release reaches only who runs `devpit-node update` or installs it. The

@@ -14,6 +14,9 @@
   account and opens its login, takes another provider's address, key and models, and tests it;
   it says what Codex and OpenCode lack, takes their keys and updates them. A key stays on the
   computer and is never shown again.
+- For Ubuntu and Debian on x64 there is an app, `devpit-agents-linux-x64.deb`, with a window and
+  a tray icon. It installs the node, pairs the computer and holds all its settings. Closing the
+  window leaves it in the tray; Quit ends the node with it.
 - An account can be a command you already use to open Claude Code: a function or an alias of your
   terminal, a script or a program. It works wherever an account does, several may be of the same
   provider, and your command stays as it is. It must call `claude` by its name and pass on what

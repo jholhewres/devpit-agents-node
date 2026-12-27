@@ -1,4 +1,5 @@
-import pkg from "./package.json" with { type: "json" };
+// It goes out with the node, by its version.
+import pkg from "../daemon/package.json" with { type: "json" };
 
 export default {
   app: { name: "devpit-agents", identifier: "app.devpit.agents", version: pkg.version },
