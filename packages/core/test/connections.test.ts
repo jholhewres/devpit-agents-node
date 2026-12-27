@@ -933,7 +933,7 @@ describe.if(Bun.which("tmux") !== null)("a session with connections", () => {
     const dir = join(paths().sessions, "s1");
     const settings = await Bun.file(join(dir, "settings.json")).json();
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toEndWith(
-      ` '${work()}' '--folders=${join(dir, "folders.json")}' '--brought=' 'composio'`,
+      ` '${work()}' '--folders=${join(dir, "folders.json")}' '--brought=' 'composio'; } || exit 2`,
     );
     const decide = (tool: string, connections?: string[]) =>
       guardHook(

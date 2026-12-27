@@ -28,6 +28,8 @@
   wrong. Secrets and the programs of MCP servers can be added there too.
 - Another default account applies as soon as nothing is running, with no restart by hand.
 - The page starts the node when it is stopped, and says in its own words what is wrong.
+- On Linux and Mac, an action is refused when the node's check of it cannot run, as it already was
+  on Windows. Until now Claude Code went on by its own rules.
 - Nothing run inside a session can open more folders, raise the level or change accounts.
 - Before OpenCode goes from its version 1 to 2, the page says what that changes.
 - The page opens in the language of the computer.
@@ -35,8 +37,8 @@
   answer: with a new width the node draws the last 1000 lines again together with the screen, or
   as many as the page had asked for. "Older lines" brings the rest. A new height alone sends the
   screen, and the past stays as it was, unless a taller pane took lines back from it.
-- Text of more than about 5 KB pasted into a session's terminal is typed whole. Until now all of
-  it was refused.
+- Text of more than about 5 KB pasted into a session's terminal is typed whole, or of more than
+  about 1 KB with tmux 3.8. Until now all of it was refused.
 
 ## 0.7.0
 

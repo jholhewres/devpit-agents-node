@@ -1898,9 +1898,9 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, `--brought=${brought.join(",")}`, ...connected].map(shellQuote).join(" ")}`)}`,
-                  // Past `guarded`'s own limit: late counts as a yes here.
-                  timeout: windows ? 60 : 10,
+                  command: `{ cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, `--brought=${brought.join(",")}`, ...connected].map(shellQuote).join(" ")}`)}; } || exit 2`,
+                  // Late counts as a yes here: past `guarded`'s own limit, and long for a busy computer.
+                  timeout: 60,
                 },
               ],
             },
