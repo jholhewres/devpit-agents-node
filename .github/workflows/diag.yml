@@ -3,7 +3,7 @@ on: { push: { branches: ["diag/**"] } }
 permissions: { contents: read }
 jobs:
   paste:
-    strategy: { fail-fast: false, matrix: { runner: [macos-latest, macos-14] } }
+    strategy: { fail-fast: false, matrix: { runner: [macos-latest, macos-15] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
