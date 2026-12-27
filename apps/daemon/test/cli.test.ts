@@ -202,6 +202,26 @@ echo "$@" >> ${dir}/calls`,
       ).toBe(true);
     });
 
+    test("a service whose node lives elsewhere stays", async () => {
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      const r = cli(["service", "to-app"], { ...env(), DEVPIT_NODE_HOME: join(dir, "other") });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(home);
+      expect(await Bun.file(join(dir, "other", "app.json")).exists()).toBe(false);
+    });
+
+    test("a service that cannot be put back is not left half installed", async () => {
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      expect(cli(["service", "to-app"], env()).code).toBe(0);
+      const systemctl = await readFile(join(bin, "systemctl"), "utf8");
+      await fakeBin(bin, "systemctl", `[ "$2" = restart ] && exit 1\n${systemctl}`);
+      expect(cli(["service", "from-app"], env()).code).toBe(1);
+      expect(
+        await Bun.file(join(dir, "config", "systemd", "user", "devpit-node.service")).exists(),
+      ).toBe(false);
+      expect(await Bun.file(join(home, "app.json")).exists()).toBe(true);
+    });
+
     test("the app gives nothing back while its node runs", async () => {
       expect(cli(["service", "install"], env()).code).toBe(0);
       expect(cli(["service", "to-app"], env()).code).toBe(0);

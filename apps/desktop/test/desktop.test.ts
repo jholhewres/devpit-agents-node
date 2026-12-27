@@ -99,6 +99,13 @@ describe("held by the app", () => {
   const NODE = `while read -r ask; do echo "$ask" >> "$LOG"; [ "$ask" = quit ] && exit 3; done; echo eof >> "$LOG"`;
   const script = () => NODE.replaceAll("$LOG", `${home}/log`);
 
+  test("while something is done to it, only its window and the web open", () => {
+    const enabled = menuOf(up, words, hold, true).flatMap((item) =>
+      item.type !== "divider" && item.enabled !== false ? [item.label] : [],
+    );
+    expect(enabled).toEqual(["Open", "Open devpit Agents"]);
+  });
+
   test("quits with all it runs, or stops alone and starts again", async () => {
     const { node, told } = held(script());
     node.start();
@@ -135,6 +142,46 @@ describe("held by the app", () => {
     expect(node.on).toBe(false);
   });
 
+  test("started again while it still ends, there is one node, and it is the one that quits", async () => {
+    const lock = `mkdir ${home}/lock 2>/dev/null || { echo two >> ${home}/log; exit 1; }`;
+    const { node, told } = held(
+      `${lock}; read -r ask; sleep 0.3; echo "end $ask" >> ${home}/log; rmdir ${home}/lock; exit 3`,
+    );
+    node.start();
+    await eventually(async () => (await log()).length === 1);
+    const stopped = node.stop();
+    node.start();
+    await stopped;
+    await eventually(async () => (await log()).length === 3);
+    expect(await node.quit()).toBe(true);
+    expect(await log()).toEqual(["start", "end ", "start", "end quit"]);
+    expect(told.failing).toBe(0);
+  });
+
+  test("paused, quitting starts one to end what the last one left", async () => {
+    const { node } = held(script());
+    node.start();
+    await eventually(async () => (await log()).length === 1);
+    await node.stop();
+    expect(await node.quit()).toBe(true);
+    expect(await log()).toEqual(["start", "eof", "start", "quit"]);
+  });
+
+  test("one that cannot even start is said once too", async () => {
+    let tries = 0;
+    const { node, told } = held("", {
+      spawn: () => {
+        tries++;
+        throw new Error("no program");
+      },
+      waits: [5],
+    });
+    node.start();
+    await until(() => tries >= 6);
+    expect(told.failing).toBe(1);
+    expect(await node.quit()).toBe(false);
+  });
+
   test("one that does not end in time is killed, and said", async () => {
     const { node } = held("trap '' TERM; exec sleep 60", { endMs: 200 });
     node.start();
@@ -146,6 +193,11 @@ describe("held by the app", () => {
     const shell = await fakeBin(home, "shell", `PATH=/own/bin:rel:/usr/bin:/own/bin; eval "$2"`);
     expect(await shellPath({ SHELL: shell })).toBe("/own/bin:/usr/bin");
     expect(await shellPath({})).toBeUndefined();
+    // What its files leave running holds its output open.
+    const busy = await fakeBin(home, "busy", `sleep 5 & PATH=/own/bin; eval "$2"`);
+    const before = Date.now();
+    expect(await shellPath({ SHELL: busy })).toBe("/own/bin");
+    expect(Date.now() - before).toBeLessThan(3000);
     const env = { HOME: home, PATH: "/usr/bin:/bin", SHELL: shell };
     const node = new LocalNode(env);
     expect(await node.held()).toBeUndefined();
@@ -162,6 +214,15 @@ describe("held by the app", () => {
     await node.held();
     await node.spawn().exited;
     expect(await readFile(node.log, "utf8")).toBe("run --app /x/.claude-work\n");
+    // A service that named no account: the one this app was started with is not the node's.
+    const other = new LocalNode({ ...env, CLAUDE_CONFIG_DIR: "/y/.claude-mine" });
+    await writeFile(
+      join(home, ".devpit-node", "app.json"),
+      JSON.stringify({ env: {}, service: { autostart: true } }),
+    );
+    await other.held();
+    await other.spawn().exited;
+    expect(await readFile(node.log, "utf8")).toEndWith("run --app \n");
     expect((await stat(node.log)).mode & 0o777).toBe(0o600);
   });
 

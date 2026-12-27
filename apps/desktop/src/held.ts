@@ -40,6 +40,8 @@ export class HeldNode {
   private tries = 0;
   private told = false;
   private again: ReturnType<typeof setTimeout> | undefined;
+  /** The end of the one before, which the next waits for: one home takes one node. */
+  private ending: Promise<unknown> = Promise.resolve();
   /** Asked to end when its work does. */
   finishing = false;
 
@@ -62,7 +64,9 @@ export class HeldNode {
     this.wanted = true;
     this.tries = 0;
     this.told = false;
-    this.run();
+    void this.ending.then(() => {
+      if (this.wanted && !this.node) this.run();
+    });
   }
 
   /** Ends the node alone: its sessions wait for the next one. */
@@ -70,8 +74,12 @@ export class HeldNode {
     return this.end();
   }
 
-  /** Ends the node with all it runs. False when it had to be killed, and may have left some. */
-  quit(): Promise<boolean> {
+  /**
+   * Ends the node with all it runs: with none up, one is started to end what the
+   * last one left. False when that may not all have ended.
+   */
+  async quit(): Promise<boolean> {
+    await this.ending;
     return this.end("quit");
   }
 
@@ -87,6 +95,8 @@ export class HeldNode {
   }
 
   private run(): void {
+    clearTimeout(this.again);
+    this.startedAt = Date.now();
     let node: Running;
     try {
       node = this.options.spawn();
@@ -95,11 +105,11 @@ export class HeldNode {
       return;
     }
     this.node = node;
-    this.startedAt = Date.now();
     if (this.finishing) this.say("finish");
     this.options.changed();
     void node.exited.then((code) => {
-      if (this.node === node) this.node = undefined;
+      if (this.node !== node) return;
+      this.node = undefined;
       if (!this.wanted) return;
       if (code === EXIT_ENDED && this.finishing) {
         this.wanted = false;
@@ -117,6 +127,7 @@ export class HeldNode {
     const waits = this.options.waits ?? WAITS;
     const wait = code === 0 ? 200 : (waits[Math.min(this.tries, waits.length - 1)] ?? 0);
     if (code !== 0) this.tries++;
+    clearTimeout(this.again);
     this.again = setTimeout(() => this.run(), wait);
     if (!this.told && (code === EXIT_CONFIG || this.tries >= 3)) {
       this.told = true;
@@ -134,18 +145,33 @@ export class HeldNode {
     }
   }
 
-  private async end(ask?: "quit"): Promise<boolean> {
+  private end(ask?: "quit"): Promise<boolean> {
+    const done = this.endNow(ask);
+    this.ending = done.catch(() => {});
+    return done;
+  }
+
+  private async endNow(ask?: "quit"): Promise<boolean> {
     this.wanted = false;
     this.finishing = false;
     clearTimeout(this.again);
-    const { node } = this;
-    if (!node) return true;
+    let { node } = this;
+    if (!node) {
+      if (!ask) return true;
+      try {
+        node = this.options.spawn();
+      } catch {
+        return false;
+      }
+      this.node = node;
+    }
     if (ask) this.say(ask);
     // Without a word, the end of what it reads has it stop.
     else node.stdin.end();
     const late = setTimeout(() => node.kill("SIGKILL"), this.options.endMs ?? 60_000);
     const code = await node.exited;
     clearTimeout(late);
+    if (this.node === node) this.node = undefined;
     this.options.changed();
     // Not paired yet, it had nothing to end.
     return code === 0 || code === EXIT_ENDED;

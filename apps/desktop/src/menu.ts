@@ -35,13 +35,26 @@ export function told(status: Status | undefined, words: Words, hold?: Hold): str
 }
 
 /** The tray's menu; `status` is undefined with no node installed, `hold` while the app holds none. */
-export function menuOf(status: Status | undefined, words: Words, hold?: Hold): MenuItem[] {
-  const item = (action: Action, label: string): MenuItem => ({ type: "normal", label, action });
+export function menuOf(
+  status: Status | undefined,
+  words: Words,
+  hold?: Hold,
+  /** Something of the node's is under way: no other is asked for meanwhile. */
+  busy = false,
+): MenuItem[] {
+  const off = busy ? { enabled: false } : {};
+  const item = (action: Action, label: string): MenuItem => ({
+    type: "normal",
+    label,
+    action,
+    ...(action === "open" || action === "web" ? {} : off),
+  });
   const autostart = (checked: boolean): MenuItem => ({
     type: "checkbox",
     label: words.autostart,
     action: "autostart",
     checked,
+    ...off,
   });
   let node: MenuItem[] = [];
   if (hold)

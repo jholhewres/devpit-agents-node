@@ -137,7 +137,9 @@ export const runCommand: Command = async (args, ctx) => {
   process.once("SIGTERM", end);
   let all = false;
   let finishing: ReturnType<typeof setInterval> | undefined;
-  let working = () => false;
+  // Until it is known: a session taken back may be at work.
+  let working = () => true;
+  let ended = false;
   const endAll = () => {
     all = true;
     end();
@@ -161,7 +163,8 @@ export const runCommand: Command = async (args, ctx) => {
     : () => {};
   try {
     const code = await run();
-    return all && code === 0 ? EXIT_ENDED : code;
+    // Asked before there was a node, there was nothing to end.
+    return ended && code === 0 ? EXIT_ENDED : code;
   } finally {
     stay();
     deafen();
@@ -181,8 +184,10 @@ export const runCommand: Command = async (args, ctx) => {
       credentials = await pairing(ctx, logger, said);
       if (!credentials) {
         logger.info(`not paired yet; run: ${commandFor(ctx.nodeEnv)} pair`);
+        working = () => false;
         const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined, look);
         credentials = paired?.found;
+        working = () => true;
         if (!credentials) return 0;
       }
     } else credentials = await loadCredentials(ctx.paths, warnExposed(logger));
@@ -294,7 +299,13 @@ export const runCommand: Command = async (args, ctx) => {
     else if (kept) logger.info("the pairing changed, starting again");
     else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");
     over = true;
-    await (all && !gone ? running.end() : running.stop());
+    // The end wins over a new pairing: its app does not start another.
+    if (all && !gone) {
+      // Just started to end what was left, it tells the cloud too, where that is there.
+      for (let i = 0; i < 50 && !node.connection.online; i++) await Bun.sleep(100);
+      await running.end();
+      ended = true;
+    } else await running.stop();
     await revoking;
     await node.stop();
     if (instance !== "unsupported") await instance.release();

@@ -30,6 +30,8 @@ export type StatusReport = {
   problems?: Problem[];
   /** Whether the service of this account starts by itself, where there is one. */
   autostart?: boolean;
+  /** The service here is a server's, which no app takes the place of. */
+  system?: true;
   /** The desktop app can run this version itself. */
   app?: true;
 };
@@ -104,7 +106,11 @@ export const statusCommand: Command = async (args, ctx) => {
   if (values.json) {
     const service = await serviceState(ctx).catch(() => undefined);
     // A server's is root's to change.
-    const own = service?.scope === "user" ? { autostart: service.autostart } : {};
+    const own = !service
+      ? {}
+      : service.scope === "user"
+        ? { autostart: service.autostart }
+        : { system: true as const };
     // No disk here: an update waits for this answer, and a large folder takes long to count.
     ctx.out(JSON.stringify({ ...report, ...own, app: true } satisfies StatusReport));
     return credentials ? 0 : 1;

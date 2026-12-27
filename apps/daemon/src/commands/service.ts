@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   defaultHome,
@@ -677,6 +677,11 @@ async function toApp(ctx: CommandContext): Promise<number> {
     ctx.err("This is a server's service: it stays as it is.");
     return 1;
   }
+  const { home = ctx.paths.home } = await serviceFile(ctx, state, ctx.nodeEnv);
+  if (resolve(home) !== ctx.paths.home) {
+    ctx.err(`The service's node is in ${home}, which the app does not know: it stays a service.`);
+    return 1;
+  }
   // First: from here on, whatever happens, the app knows how the node is to run.
   await holdByApp(ctx.paths, { env: await keptEnv(ctx), service: { autostart: state.autostart } });
   const windows = managerOf(ctx) === "windows";
@@ -715,6 +720,8 @@ async function fromApp(ctx: CommandContext): Promise<number> {
         ? await installAgent(as, autostart)
         : await installUser(as, autostart);
   if (code === 0) await letGoByApp(ctx.paths);
+  // Half installed, it would fight the app for the node at the next log in.
+  else if (await serviceState(ctx)) await serviceCommand(["uninstall"], ctx);
   return code;
 }
 

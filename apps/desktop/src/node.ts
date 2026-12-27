@@ -22,6 +22,8 @@ export type Status = {
   idle?: boolean;
   /** Undefined with no service of this account. */
   autostart?: boolean;
+  /** A server's service, root's to change. */
+  system?: boolean;
   /** The app can run it: an older version only runs as a service. */
   app?: boolean;
 };
@@ -44,9 +46,19 @@ export async function shellPath(env: Env, ms = 5000): Promise<string | undefined
     stdout: "pipe",
     stderr: "ignore",
   });
-  const late = setTimeout(() => ran.kill("SIGKILL"), ms);
-  const said = await new Response(ran.stdout).text().finally(() => clearTimeout(late));
-  const path = /^<(.+)>$/m.exec(said)?.[1];
+  let path: string | undefined;
+  const read = async () => {
+    const decoder = new TextDecoder();
+    let said = "";
+    // Not to its end: what a shell's own files leave running holds it open.
+    for await (const chunk of ran.stdout) {
+      said += decoder.decode(chunk, { stream: true });
+      path = /^<(.+)>$/m.exec(said)?.[1];
+      if (path) return;
+    }
+  };
+  await Promise.race([read().catch(() => {}), Bun.sleep(ms)]);
+  ran.kill("SIGKILL");
   return path
     ?.split(":")
     .filter((dir, i, all) => dir.startsWith("/") && all.indexOf(dir) === i)
@@ -66,7 +78,11 @@ export class LocalNode {
   /** How the app runs the node; undefined while a service does, or nothing yet. */
   async held(): Promise<HeldByApp | undefined> {
     const how = await heldByApp(this.paths);
-    this.env = how ? { ...this.given, ...how.env } : this.given;
+    if (how) {
+      // What this app happened to be started with says nothing of the node.
+      const { CLAUDE_CONFIG_DIR: _, DEVPIT_NODE_CLOUD: cloud, ...rest } = this.given;
+      this.env = { ...rest, ...(how.service ? {} : { DEVPIT_NODE_CLOUD: cloud }), ...how.env };
+    } else this.env = this.given;
     return how;
   }
 

@@ -21,7 +21,10 @@ let tray: Tray | undefined;
 let watching = false;
 /** The app runs the node itself, and has the service it took the place of to go back to. */
 let holds: { back: boolean } | undefined;
-let moving = false;
+/** One thing is done to the node at a time: the rest is not taken meanwhile. */
+let busy = false;
+/** Sessions the node had when it last said. */
+let lastOpen = 0;
 let leaving = false;
 
 const held = new HeldNode({
@@ -30,20 +33,21 @@ const held = new HeldNode({
   ended: () => quit(),
   // What moves it tells itself, and undoes it.
   failing: () => {
-    if (!moving) void failed(`${words.failing}\n${node.log}`);
+    if (!busy) void failed(`${words.failing}\n${node.log}`);
   },
 });
 
-const failed = (why: string) =>
-  Utils.showMessageBox({
+const failed = async (why: string): Promise<void> =>
+  void (await Utils.showMessageBox({
     type: "error",
     title: "devpit Agents",
     message: words.failed,
     detail: why,
-  });
+  }));
 
 async function refresh(): Promise<void> {
   status = node.binary() ? await node.status() : undefined;
+  if (status?.running) lastOpen = status.sessions ?? 0;
   if (!watching) watching = node.watch(() => void refresh());
   tray?.setImage(join(RESOURCES, "assets", status?.connected ? "tray-on.png" : "tray-off.png"));
   const hold: Hold | undefined = holds && {
@@ -52,8 +56,23 @@ async function refresh(): Promise<void> {
     autostart: startsAtLogin(env),
     back: holds.back,
   };
-  tray?.setMenu(menuOf(status, words, hold));
-  if (!holds && !moving && status?.autostart !== undefined) startAtLogin(env, status.autostart);
+  tray?.setMenu(menuOf(status, words, hold, busy));
+  if (tray && !holds && !busy && status?.autostart !== undefined)
+    startAtLogin(env, status.autostart);
+}
+
+async function alone(work: () => Promise<unknown>): Promise<void> {
+  if (busy || leaving) return;
+  busy = true;
+  try {
+    await refresh();
+    await work();
+  } catch (error) {
+    await failed((error as Error).message);
+  } finally {
+    busy = false;
+    if (!leaving) await refresh();
+  }
 }
 
 /**
@@ -62,9 +81,10 @@ async function refresh(): Promise<void> {
  */
 async function hold(): Promise<void> {
   if (holds || !node.binary()) return;
+  // Unreadable, it is not known how the node is to run.
   let how = await node.held();
   await refresh();
-  if (status?.autostart !== undefined || (status?.running && !how)) return;
+  if (status?.autostart !== undefined || status?.system || (status?.running && !how)) return;
   if (!status?.app) {
     if (await install()) await refresh();
     if (!status?.app) return void (await failed(words.old));
@@ -107,7 +127,7 @@ async function show(small = false): Promise<void> {
   opening = true;
   try {
     if (!node.binary() && !(await install())) return closed();
-    await hold();
+    await alone(hold);
     // Opened by itself, so the page's own try right after is the same one.
     let last = { link: "", at: 0 };
     const browse = (detail: unknown) => {
@@ -158,9 +178,10 @@ function quit(): void {
 
 /** Ends the node with all it runs, and the app. Work in the middle is asked about first. */
 async function leave(always = false): Promise<void> {
-  if (leaving) return;
+  if (leaving || busy) return;
   await refresh();
-  const open = status?.running ? (status.sessions ?? 0) : 0;
+  // Paused, those it had go on without it.
+  const open = lastOpen;
   const working = status?.running === true && status.idle === false;
   if (always || open || working) {
     const work = open > 0 || working;
@@ -207,7 +228,7 @@ async function askToQuit(): Promise<void> {
       cancelId: 2,
     });
     if (response !== 0 && response !== 1) return;
-    if (response === 1) await service("service", "stop");
+    if (response === 1) await alone(() => service("service", "stop"));
   }
   quit();
 }
@@ -215,7 +236,6 @@ async function askToQuit(): Promise<void> {
 async function service(...args: string[]): Promise<void> {
   const done = await node.run(...args);
   if (!done.ok) await failed(done.err);
-  await refresh();
 }
 
 /** Whether the node the app started stays up, and reaches the cloud where the one before did. */
@@ -243,7 +263,7 @@ async function giveBack(): Promise<string | undefined> {
 
 /** From the service to the app. What does not come up well is undone. */
 async function move(): Promise<void> {
-  if (holds || moving) return;
+  if (holds) return;
   const { response } = await Utils.showMessageBox({
     type: "question",
     title: "devpit Agents",
@@ -253,30 +273,28 @@ async function move(): Promise<void> {
     cancelId: 1,
   });
   if (response !== 0) return;
-  moving = true;
-  try {
-    const before = status;
-    if (!before?.app) {
-      // It restarts the service, and goes back by itself.
-      const updated = await node.run("update");
-      await refresh();
-      if (!status?.app) return void (await failed(updated.err || words.old));
-    }
-    const done = await node.run("service", "to-app");
-    if (!done.ok) return void (await failed(done.err));
-    await node.held();
-    holds = { back: true };
-    held.start();
-    if (await cameUp(before?.connected === true)) startAtLogin(env, before?.autostart === true);
-    else await failed(`${words.moveFailed}. ${(await giveBack()) ?? words.moveUndone}`);
-  } finally {
-    moving = false;
+  const before = status;
+  if (!before?.app) {
+    // It restarts the service, and goes back by itself.
+    const updated = await node.run("update");
     await refresh();
+    if (!status?.app) return failed(updated.err || words.old);
   }
+  const done = await node.run("service", "to-app");
+  if (!done.ok) {
+    await failed(done.err);
+    // With the service gone half way, the app is what runs the node.
+    return hold();
+  }
+  await node.held();
+  holds = { back: true };
+  held.start();
+  if (await cameUp(before?.connected === true)) startAtLogin(env, before?.autostart === true);
+  else await failed(`${words.moveFailed}. ${(await giveBack()) ?? words.moveUndone}`);
 }
 
 async function back(): Promise<void> {
-  if (!holds || moving) return;
+  if (!holds) return;
   const { response } = await Utils.showMessageBox({
     type: "question",
     title: "devpit Agents",
@@ -286,31 +304,24 @@ async function back(): Promise<void> {
     cancelId: 1,
   });
   if (response !== 0) return;
-  moving = true;
-  try {
-    const why = await giveBack();
-    if (why !== undefined) await failed(why);
-  } finally {
-    moving = false;
-    await refresh();
-  }
+  const why = await giveBack();
+  if (why !== undefined) await failed(why);
 }
 
 async function autostart(): Promise<void> {
   if (!holds) return service("config", "set", "autostart", status?.autostart ? "off" : "on");
   startAtLogin(env, !startsAtLogin(env));
-  await refresh();
 }
 
 const actions: Record<Action, () => unknown> = {
   open: () => show(),
   web: () => Utils.openExternal(WEB),
-  start: () => (holds ? held.start() : service("service", "start")),
-  stop: () => (holds ? held.stop() : service("service", "stop")),
-  restart: () => service("service", "restart"),
-  autostart,
-  move,
-  back,
+  start: () => alone(async () => (holds ? held.start() : service("service", "start"))),
+  stop: () => alone(() => (holds ? held.stop() : service("service", "stop"))),
+  restart: () => alone(() => service("service", "restart")),
+  autostart: () => alone(autostart),
+  move: () => alone(move),
+  back: () => alone(back),
   quit: askToQuit,
 };
 
@@ -322,9 +333,9 @@ else {
       if (Object.hasOwn(actions, data.action)) void actions[data.action as Action]();
     });
   }
-  await hold();
-  await refresh();
+  await alone(hold);
   // With no tray icon, a window out of the way is all there is to come back to.
   if (!env[IN_TRAY]) await show();
-  else if (!tray) await show(true);
+  else if (!tray && holds) await show(true);
+  else if (!tray) quit();
 }

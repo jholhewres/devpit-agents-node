@@ -343,6 +343,22 @@ describe.if(tmuxBin !== null && process.platform === "linux")("a computer", () =
     expect(sessions()).toContain("dp-s1");
   }, 90_000);
 
+  test("whose node was paused ends what it left when the app quits", async () => {
+    const app = start("--app");
+    await cloud.waitFor("settings.state", () => true, 30_000);
+    await session();
+    app.stdin.end();
+    expect(await app.exited).toBe(0);
+    cloud.received.length = 0;
+    const last = start("--app");
+    last.stdin.write("quit\n");
+    last.stdin.flush();
+    expect(await last.exited).toBe(EXIT_ENDED);
+    expect(sessions()).toBe("");
+    expect(cloud.received.map(({ message }) => message.type)).toContain("session.ended");
+    await keptOpenable();
+  }, 90_000);
+
   test("whose app waits for the work to finish goes on while a turn runs, and ends with the last", async () => {
     const app = start("--app");
     await cloud.waitFor("settings.state", () => true, 30_000);
