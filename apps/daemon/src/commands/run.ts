@@ -188,7 +188,10 @@ export const runCommand: Command = async (args, ctx) => {
         const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined, look);
         credentials = paired?.found;
         working = () => true;
-        if (!credentials) return 0;
+        if (!credentials) {
+          ended = all;
+          return 0;
+        }
       }
     } else credentials = await loadCredentials(ctx.paths, warnExposed(logger));
     if (!credentials) {
@@ -305,7 +308,11 @@ export const runCommand: Command = async (args, ctx) => {
       for (let i = 0; i < 50 && !node.connection.online; i++) await Bun.sleep(100);
       await running.end();
       ended = true;
-    } else await running.stop();
+    } else {
+      await running.stop();
+      // Revoked, all its work had ended already.
+      ended = all && (gone || revoking !== undefined);
+    }
     await revoking;
     await node.stop();
     if (instance !== "unsupported") await instance.release();

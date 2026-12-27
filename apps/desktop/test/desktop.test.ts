@@ -167,6 +167,18 @@ describe("held by the app", () => {
     expect(await log()).toEqual(["start", "eof", "start", "quit"]);
   });
 
+  test("paused, quitting when they finish starts one to see to it", async () => {
+    const { node, told } = held(script());
+    node.start();
+    await eventually(async () => (await log()).length === 1);
+    await node.stop();
+    node.finish();
+    await eventually(async () => (await log()).length === 4);
+    expect(await log()).toEqual(["start", "eof", "start", "finish"]);
+    expect(told.failing).toBe(0);
+    await node.stop();
+  });
+
   test("one that cannot even start is said once too", async () => {
     let tries = 0;
     const { node, told } = held("", {

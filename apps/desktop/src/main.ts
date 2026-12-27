@@ -59,6 +59,7 @@ async function ask(
 async function refresh(): Promise<void> {
   status = node.binary() ? await node.status() : undefined;
   if (status?.running) lastOpen = status.sessions ?? 0;
+  else if (status?.paired === false) lastOpen = 0;
   if (!watching) watching = node.watch(() => void refresh());
   tray?.setImage(join(RESOURCES, "assets", status?.connected ? "tray-on.png" : "tray-off.png"));
   const hold: Hold | undefined = holds && {
@@ -151,7 +152,7 @@ async function show(small = false): Promise<void> {
     shown.on("close", () => {
       mine?.close();
       page = window = undefined;
-      closed();
+      void closed();
     });
     if (!node.binary() && !(await install())) return shown.close();
     // The page does not wait for the node to be up.
@@ -175,16 +176,18 @@ async function show(small = false): Promise<void> {
   } catch (error) {
     await failed((error as Error).message);
     if (window && !page) window.close();
-    else closed();
+    else void closed();
   } finally {
     opening = false;
   }
 }
 
 /** With no tray there would be no way back to the app: it says so, and stays if asked to. */
-function closed(): void {
-  if (tray || leaving) void refresh();
-  else if (holds) void leave(true);
+async function closed(): Promise<void> {
+  if (tray || leaving) return refresh();
+  while (busy) await Bun.sleep(200);
+  if (window || leaving) return;
+  if (holds) await leave(true);
   else quit();
 }
 
@@ -195,9 +198,9 @@ function quit(): void {
 }
 
 /** Ends the node with all it runs, and the app. Work in the middle is asked about first. */
-async function leave(always = false): Promise<void> {
-  if (leaving || busy) return;
-  await refresh();
+const leave = (always = false): Promise<void> => alone(() => askAndLeave(always));
+
+async function askAndLeave(always: boolean): Promise<void> {
   // Paused, those it had go on without it.
   const open = lastOpen;
   const working = status?.running === true && status.idle === false;
@@ -213,14 +216,11 @@ async function leave(always = false): Promise<void> {
         : [words.leave, words.cancel],
       cancelId: work ? 2 : 1,
     });
-    if (work && response === 1) {
-      held.finish();
-      return refresh();
-    }
+    if (work && response === 1) return held.finish();
     if (response !== 0) {
       if (held.finishing) held.stay();
       if (!tray && !window) await show();
-      return refresh();
+      return;
     }
   }
   leaving = true;

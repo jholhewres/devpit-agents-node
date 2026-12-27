@@ -359,6 +359,14 @@ describe.if(tmuxBin !== null && process.platform === "linux")("a computer", () =
     await keptOpenable();
   }, 90_000);
 
+  test("not paired has nothing to finish: its app quits at once", async () => {
+    await rm(paths.credentials, { force: true });
+    const app = start("--app");
+    app.stdin.write("finish\n");
+    app.stdin.flush();
+    expect(await app.exited).toBe(EXIT_ENDED);
+  }, 30_000);
+
   test("whose app waits for the work to finish goes on while a turn runs, and ends with the last", async () => {
     const app = start("--app");
     await cloud.waitFor("settings.state", () => true, 30_000);

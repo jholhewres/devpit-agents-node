@@ -86,7 +86,9 @@ export class HeldNode {
   /** Has it end with all it runs as soon as nothing works. */
   finish(): void {
     this.finishing = true;
-    this.say("finish");
+    // Paused, one is started to end what the last one left.
+    if (this.wanted) this.say("finish");
+    else this.start();
   }
 
   stay(): void {
