@@ -176,7 +176,10 @@ done; sleep 60`,
     active.getLine(y)?.translateToString(true),
   );
   const lines = shown.flatMap((line) => /^line (\d{3}) /.exec(line ?? "")?.[1] ?? []);
-  expect(lines).toEqual([...new Set(lines)]);
+  // Each once, in order and with none missing, from the first kept to the last.
+  const first = Number(lines[0]);
+  expect(lines.map(Number)).toEqual(Array.from({ length: lines.length }, (_, i) => first + i));
+  expect(lines.at(-1)).toBe("400");
   expect(lines.length).toBeGreaterThan(280);
   page.dispose();
 }, 20_000);
