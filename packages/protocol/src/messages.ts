@@ -281,11 +281,7 @@ export const cliServer = z.object({
 export const CLI_CONNECTORS = "cli_connectors";
 /** Announced by a node that takes `session.start.worktreeOf` (since 1.2). */
 export const WORKTREES = "worktrees";
-/**
- * Since 1.2. From a node: a session with `readOnly` asks for no permission, what it may not do
- * is refused; where the system cannot close its commands in, it opens and runs none. From a
- * cloud: it takes `reads_only` and `refusals` in `session.state`.
- */
+/** @deprecated Announced by a node that still opened sessions that only read. */
 export const READ_ONLY_QUIET = "session.read_only.quiet";
 /** The most servers of a CLI's own the other side takes when it does not announce `CLI_CONNECTORS`. */
 export const CLI_SERVERS_BEFORE = 64;
@@ -730,19 +726,9 @@ export const sessionStart = message("session.start", {
    * sitting idle never closes it, and after that it is as if `keepOpen` were false.
    */
   keepOpenUntil: instant.optional(),
-  /**
-   * Since 1.2, to a node that announces `session.read_only`: the session only
-   * reads. Its edits are refused, and its commands run closed in by the system,
-   * so they go unasked. It only takes access away: the level, the folders and the
-   * ceiling hold as ever. Where the computer cannot close them in, the session
-   * opens asking about each command; `session.state` says which it is.
-   */
+  /** @deprecated Taken and ignored: no session only reads. */
   readOnly: z.literal(true).optional(),
-  /**
-   * Since 1.2, with `readOnly`: the folders the task reads besides its own. Those
-   * the computer does not read unasked are asked about together, once, as the
-   * session's call of `read_folders`; a yes holds for this session alone.
-   */
+  /** @deprecated As `readOnly`. */
   readFolders: z.array(absolutePath).max(20).optional(),
   /** Since 1.2: `agent` when absent. */
   priority: workPriority.optional(),
@@ -993,14 +979,9 @@ export const sessionState = message("session.state", {
   error: errorInfo.optional(),
   /** Since 1.2: the level the session runs at, which the operator may change while it runs. */
   permission: permissionLevel.optional(),
-  /**
-   * Since 1.2, for one started with `readOnly`: whether the system closes its
-   * commands in (`enforced`), it runs none (`reads_only`, to a cloud that announces
-   * `session.read_only.quiet`), or `unavailable`: either, by the node's version.
-   * Absent until the node knows; the last one told holds.
-   */
+  /** @deprecated Told by a node that still opened sessions that only read. */
   readOnly: z.enum(["enforced", "reads_only", "unavailable"]).optional(),
-  /** Since 1.2, of one started with `readOnly`: how many calls were refused, by the guard's rule. */
+  /** @deprecated As `readOnly`. */
   refusals: z
     .array(z.object({ rule: z.string().regex(/^[a-z_]{1,40}$/), count: z.number().int().min(1) }))
     .max(20)

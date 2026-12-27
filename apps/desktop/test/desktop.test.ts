@@ -86,6 +86,7 @@ describe("held by the app", () => {
       ended: () => told.ended++,
       failing: () => told.failing++,
       waits: [20],
+      most: 3,
       ...more,
     });
     return { node, told };
@@ -165,6 +166,21 @@ describe("held by the app", () => {
     await node.stop();
     expect(await node.quit()).toBe(true);
     expect(await log()).toEqual(["start", "eof", "start", "quit"]);
+  });
+
+  test("paused, quitting when they finish starts one to see to it", async () => {
+    const { node, told } = held(script());
+    node.start();
+    await eventually(async () => (await log()).length === 1);
+    await node.stop();
+    node.finish();
+    await eventually(async () => (await log()).length === 4);
+    expect(await log()).toEqual(["start", "eof", "start", "finish"]);
+    expect(told.failing).toBe(0);
+    // Asked to stay after all, it is paused as it was.
+    node.stay();
+    await until(() => !node.on);
+    await eventually(async () => (await log()).at(-1) === "eof");
   });
 
   test("one that cannot even start is said once too", async () => {
@@ -248,7 +264,7 @@ describe("the node, through its command", () => {
     );
     expect(await node().status()).toEqual({ paired: false, running: true, connected: false });
     await fakeBin(bin(), "devpit-node", "echo broken");
-    expect(await node().status()).toEqual({ paired: false, running: false, connected: false });
+    expect(await node().status()).toBeUndefined();
   });
 
   test("its page is served for the window alone, and ends with it", async () => {

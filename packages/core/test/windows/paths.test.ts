@@ -83,7 +83,7 @@ describe.skipIf(!windows)("the folders allowed, on Windows", () => {
   test("abuse case: a read, an edit or a command by any of them is asked about", () => {
     const passed: string[] = [];
     for (const [way, path] of Object.entries(ways(at)))
-      for (const level of ["read-only", "ask", "default"] as const) {
+      for (const level of ["ask", "default"] as const) {
         const on = (tool: string, toolInput: Record<string, unknown>) => {
           const said = guard({ level, folder: at.work, cwd: at.work, tool, toolInput });
           if (!said || said.decision === "allow") passed.push(`${level} ${tool} ${way}`);

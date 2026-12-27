@@ -350,11 +350,11 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     );
     expect(idle.permission).toBe("default");
     expect(await modeOf()).toBe("acceptEdits");
-    await policy.set({ default: "read-only", ceiling: "full" });
+    await policy.set({ default: "ask", ceiling: "full" });
     cloud.send(start({ id: "req2", sessionId: "s2" }));
     idle = await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle");
-    expect(idle.permission).toBe("read-only");
-    expect(await modeOf()).toBe("plan");
+    expect(idle.permission).toBe("ask");
+    expect(await modeOf()).toBe("manual");
     cloud.send(start({ id: "req3", sessionId: "s3", permission: "full" }));
     idle = await cloud.waitFor("session.state", (m) => m.sessionId === "s3" && m.state === "idle");
     expect(idle.permission).toBe("full");
@@ -435,8 +435,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     const { level: _level, ...old } = await Bun.file(path).json();
     await Bun.write(path, JSON.stringify(old));
     await new PermissionPolicy(nodePaths(join(root, "node")).permissions).set({
-      default: "read-only",
-      ceiling: "read-only",
+      default: "ask",
+      ceiling: "ask",
     });
     const again = restarted();
     await again.restore();
@@ -946,7 +946,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       test("keeps its id, and the operator's answer is taken", async () => {
         sessionEnv.FAKE_NO_REQUEST = "1";
         sessionEnv.FAKE_COMMAND = command;
-        cloud.send(start({ brief: "please-permission", readOnly: true }));
+        cloud.send(start({ brief: "please-permission", permission: "ask" }));
         const ask = await asked();
         await fight();
         expect([...new Set(ids())]).toEqual([ask.id]);
@@ -958,7 +958,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       test("after a restart that never had its report, too", async () => {
         sessionEnv.FAKE_NO_REQUEST = "1";
         sessionEnv.FAKE_COMMAND = command;
-        cloud.send(start({ brief: "please-permission", readOnly: true }));
+        cloud.send(start({ brief: "please-permission", permission: "ask" }));
         await asked();
         await sessions.detach();
         const count = cloud.messages("session.state").length;
@@ -2127,10 +2127,30 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);
   }, 40_000);
 
+  test("a new folder that opened by itself: Claude Code asks its person, and loads the project on their yes", async () => {
+    await node.allowList.remove(work);
+    await node.allowList.setAutomatic(true);
+    sessionEnv.FAKE_TRUST = "2.1.353";
+    cloud.send(start());
+    const asked = await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    expect(asked.question).toContain("trust this folder");
+    const args = (await Bun.file(join(root, "claude.argv")).text()).split("\n");
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("user,project,local");
+    // Nobody but the person answers it, and nothing is typed in it.
+    await sleep(1500);
+    expect(await screen("dp-s1")).toContain("Trust this");
+    // Their word on this computer answers the menu that is open.
+    await new FolderTrust(nodePaths(join(root, "node")).trustedFolders, root).add(work);
+    await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+    expect(await screen("dp-s1")).toContain("GOT<<");
+  }, 40_000);
+
   test("abuse case: what a project brings runs in no folder that only opened by itself", async () => {
     await node.allowList.remove(work);
     await node.allowList.setAutomatic(true);
     const trust = new FolderTrust(nodePaths(join(root, "node")).trustedFolders, root);
+    // A node from before answered for it: Claude Code would load the project and ask nobody.
+    await trust.answering(work, { HOME: root });
     const opened = async (sessionId: string) => {
       cloud.send(start({ sessionId }));
       await cloud.waitFor(
@@ -2824,93 +2844,23 @@ describe.if(hasTmux)("abuse cases", () => {
     expect(answer.result.content[0]?.text).toContain('source="devpit:project-profile"');
   }, 30_000);
 
-  describe("one that only reads", () => {
-    const meta = () => Bun.file(join(root, "node", "sessions", "s1", "meta.json")).json();
-    const kept = () => Bun.file(join(root, "node", "sessions", "s1", "folders.json")).json();
-    const post = async (path: string, body: object) =>
-      fetch(`http://localhost/${path}`, {
-        unix: sessions.channel.path,
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${(await meta()).token}`,
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify(body),
-      });
-    const readFolders = async (folders: string[]) => {
-      const params = { name: "read_folders", arguments: { folders } };
-      const body = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
-      const answer = await (await post("mcp", body)).json();
-      return answer as { error?: object; result?: { isError: boolean } };
-    };
-    const permit = () => new PermissionPolicy(nodePaths(join(root, "node")).permissions);
-
-    test("is closed in or says that it is not, at no more than ask, and reads the folders its scope names", async () => {
-      node.cloudCan = (one) => one === READ_ONLY_QUIET;
-      await node.allowList.setAutomatic(true);
-      await permit().set({ default: "full", ceiling: "full" });
-      const [docs, notes] = [join(root, "docs"), join(root, "notes")];
-      const more = join(root, "more");
-      for (const path of [docs, notes, more]) await mkdir(path);
-      cloud.send(
-        start({
-          readOnly: true,
-          readFolders: [docs, notes, join(work, "src")],
-          scope: { kind: "folders", folders: [work, docs, more] },
-        }),
-      );
-      const told = await cloud.waitFor("session.state", (m) => m.sessionId === "s1");
-      expect(told).toMatchObject({
-        readOnly: canSeal() ? "enforced" : "reads_only",
-        permission: "ask",
-      });
-      await eventually(() => Bun.file(join(root, "claude.suggestion")).exists());
-      const argv = await Bun.file(join(root, "claude.argv")).text();
-      expect(argv).toContain("--permission-mode\nmanual");
-      expect(argv).toContain(`not open to this agent: ${JSON.stringify([notes])}`);
-      const names = await Bun.file(join(root, "claude.env")).text();
-      expect(names.includes("CLAUDE_CODE_SHELL")).toBe(canSeal());
-      expect(names).toContain("CLAUDE_CODE_TMPDIR");
-
-      // What was refused is counted, by rule, for a cloud that takes it.
-      const barred = { tool: "WebFetch", rule: "web", decision: "deny" };
-      for (let i = 0; i < 2; i++) await post("hooks/s1/PreToolUse", barred);
-      await post("hooks/s1/PreToolUse", { ...barred, decision: "ask" });
-      await post("hooks/s1/UserPromptSubmit", {});
-      await cloud.waitFor("session.state", (m) =>
-        Bun.deepEquals(m.refusals, [{ rule: "web", count: 2 }]),
-      );
-      // Those the task named are open from the start; another in the scope opens when asked for.
-      expect((await kept()).folders).toEqual([docs]);
-      expect((await readFolders([notes])).result?.isError).toBe(true);
-      expect((await readFolders([join(root, "node")])).result?.isError).toBe(true);
-      expect((await readFolders([more])).result?.isError).toBe(false);
-      expect((await kept()).folders).toEqual([docs, more]);
-      // The next node knows it, and closes what this computer no longer opens.
-      await sessions.detach();
-      await restarted().restore();
-      expect((await kept()).folders).toEqual([docs, more]);
-      expect((await kept()).seal).toEqual((await meta()).seal);
-      await node.allowList.setAutomatic(false);
-      await eventually(async () => !(await kept()).folders.includes(docs));
-    }, 40_000);
-
-    test("abuse case: a scope keeps its folders closed whatever is answered, and any other session has no such tool", async () => {
-      await node.allowList.setAutomatic(true);
-      const docs = join(root, "docs");
-      await mkdir(docs);
-      cloud.send(start({ readOnly: true, scope: { kind: "folders", folders: [work] } }));
-      await cloud.waitFor("session.state", (m) => m.sessionId === "s1");
-      expect((await readFolders([docs])).result?.isError).toBe(true);
-      cloud.send({ v: 1, type: "session.stop", id: "x1", sessionId: "s1" });
-      await cloud.waitFor("session.ended", (m) => m.sessionId === "s1", 10_000);
-      cloud.send(start({ id: "req2" }));
-      await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 15_000);
-      expect((await meta()).start.readOnly).toBeUndefined();
-      expect((await readFolders([docs])).error).toBeDefined();
-    }, 40_000);
-  });
+  test("one an older cloud asks to only read is a whole one, at the level of any other", async () => {
+    cloud.send(start({ readOnly: true, readFolders: [root], permission: "read-only" }));
+    const idle = await cloud.waitFor(
+      "session.state",
+      (m) => m.sessionId === "s1" && m.state === "idle",
+    );
+    expect(idle.permission).toBe("ask");
+    expect(idle.readOnly).toBeUndefined();
+    const argv = await Bun.file(join(root, "claude.argv")).text();
+    expect(argv).toContain("--permission-mode\nmanual");
+    expect(argv).not.toMatch(/only reads|read-only session/);
+    const settings = await Bun.file(join(root, "node", "sessions", "s1", "settings.json")).text();
+    expect(settings).not.toContain("--only-reads");
+    // Another in the same folder is refused by nobody.
+    cloud.send(start({ id: "req2", sessionId: "s2" }));
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s2" && m.state === "idle");
+  }, 30_000);
 
   test("a session gets a stdio MCP server only once the operator allowed its command", async () => {
     const server = {

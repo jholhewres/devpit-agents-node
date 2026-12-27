@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Every session is now a whole Claude Code, at the level this computer allows. Sessions that only
+  read, and the level `read-only`, are gone. If you had chosen that level, sessions ask before
+  each action until you choose another.
+- The first time a session opens in a folder you have not listed, Claude Code asks whether you
+  trust it, in the session's terminal, as it does when you open it yourself. On your yes it loads
+  the project's settings, hooks and MCP servers. A project still cannot change the account or the
+  address used.
+- A worktree of a repository you trust is trusted too.
+
 ## 0.7.0
 
 - A session paused or stopped in the middle of a reply keeps what it had written so far, and

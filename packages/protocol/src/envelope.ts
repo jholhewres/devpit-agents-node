@@ -32,7 +32,8 @@ export const protocolVersion = z.string().regex(/^\d{1,3}\.\d{1,3}$/);
 
 /**
  * Since 1.2: how far a session may act without asking, lowest first. The node
- * maps each to the CLI's own permission mode and refuses one above its ceiling.
+ * maps each to the CLI's own permission mode and refuses one above its ceiling. `read-only` is no level of its own any more: a
+ * node takes it as `ask`, and the cloud is not to send it.
  */
 export const permissionLevel = z.enum(["read-only", "ask", "default", "auto", "full"]);
 export type PermissionLevel = z.infer<typeof permissionLevel>;

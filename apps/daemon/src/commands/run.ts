@@ -20,6 +20,7 @@ import {
 import type { Command, CommandContext } from "../context.ts";
 import { warnExposed } from "../exposed.ts";
 import { features } from "../features.ts";
+import { isCompiled, layoutOf } from "../install.ts";
 import { holdInstance } from "../instance.ts";
 import { logPath, trimLog } from "../launchd.ts";
 import { profileProblem } from "../local-settings.ts";
@@ -188,7 +189,10 @@ export const runCommand: Command = async (args, ctx) => {
         const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined, look);
         credentials = paired?.found;
         working = () => true;
-        if (!credentials) return 0;
+        if (!credentials) {
+          ended = all;
+          return 0;
+        }
       }
     } else credentials = await loadCredentials(ctx.paths, warnExposed(logger));
     if (!credentials) {
@@ -216,7 +220,11 @@ export const runCommand: Command = async (args, ctx) => {
       );
       return unusable();
     }
-    const instance = await holdInstance(ctx.paths.home);
+    const root = values.app && isCompiled() ? layoutOf(process.execPath)?.root : undefined;
+    const instance = await holdInstance(
+      ctx.paths.home,
+      root ? { pid: process.pid, root } : undefined,
+    );
     if (instance === "held") {
       ctx.err(`A node is already running for ${ctx.paths.home}.`);
       return 1;
@@ -252,11 +260,11 @@ export const runCommand: Command = async (args, ctx) => {
       ctx,
       logger,
       instance === "unsupported" ? undefined : instance.tells,
-      values.service && !gone,
+      kept && !gone,
       gone,
     );
     working = running.working;
-    let revoking: Promise<void> | undefined;
+    let revoking: Promise<boolean> | undefined;
     let over = false;
     const revoke = async () => {
       // Paired again in its place, only the pairing before was revoked: the node starts anew with
@@ -269,7 +277,7 @@ export const runCommand: Command = async (args, ctx) => {
         );
         if (!now) await Bun.sleep(500);
       }
-      if (!now || (now.token && now.token !== token)) return;
+      if (!now || (now.token && now.token !== token)) return false;
       logger.warn(
         `this computer was revoked: its work ends here. To use it again, run: ${commandFor(ctx.nodeEnv)} pair --force`,
       );
@@ -279,13 +287,15 @@ export const runCommand: Command = async (args, ctx) => {
       );
       await running.revoke();
       logger.info("all its work ended");
+      return true;
     };
     node.onRefused((reason) => {
       // Any other refusal, or a cloud that is away, ends nobody's work.
       if (reason !== "revoked") return;
-      revoking ??= revoke().catch((error: Error) =>
-        logger.error("could not end all its work", { error: error.message }),
-      );
+      revoking ??= revoke().catch((error: Error) => {
+        logger.error("could not end all its work", { error: error.message });
+        return false;
+      });
     });
     if (gone) node.connection.refuse("revoked");
     else {
@@ -305,7 +315,12 @@ export const runCommand: Command = async (args, ctx) => {
       for (let i = 0; i < 50 && !node.connection.online; i++) await Bun.sleep(100);
       await running.end();
       ended = true;
-    } else await running.stop();
+    } else {
+      // Revoked, its work ends whole before it stops, so that its app may quit.
+      const revoked = all && (await revoking) === true;
+      await running.stop();
+      ended = all && (gone || revoked);
+    }
     await revoking;
     await node.stop();
     if (instance !== "unsupported") await instance.release();

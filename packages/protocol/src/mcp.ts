@@ -431,7 +431,7 @@ export const TOOLS = {
   }),
   agent_create: tool({
     description:
-      "Create a normal or technical agent with a name; optionally its prompt (left out, its type's), role, canDo, cannotDo, rules, model, avatar, CLI, effort, permission level (read-only, ask or default; only the operator sets auto or full, in the web), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group). When offered: nodeId, the computer it works on (yours when absent; with more than one and none named by the person, ask which), and cliProfile, the CLI profile by name (nodes_list shows each computer's).",
+      "Create a normal or technical agent with a name; optionally its prompt (left out, its type's), role, canDo, cannotDo, rules, model, avatar, CLI, effort, permission level (ask or default; only the operator sets auto or full, in the web; left out, the computer's own), limits, projects, scope (free, or only some projects and folders) and group (the name of a group of agents; a new name makes the group). When offered: nodeId, the computer it works on (yours when absent; with more than one and none named by the person, ask which), and cliProfile, the CLI profile by name (nodes_list shows each computer's).",
     args: z.object({
       type: z.enum(["normal", "technical"]),
       name: label(128).pipe(z.string().min(1)),
@@ -484,12 +484,6 @@ export const TOOLS = {
       agentId: entityId,
       request: z.string().min(1).max(32_000),
       projectId: entityId.optional(),
-      mode: z
-        .enum(["work", "read"])
-        .optional()
-        .describe(
-          "read: every session of the task only reads, takes no folder and asks for no permission. Use it when all the work is looking: a diagnosis, a review, a survey. Its agent cannot raise it. Default work.",
-        ),
       /**
        * Since 1.2: the kinds of permission prompt the Assistant may answer for this
        * task's sessions, from the operator's message; the node still holds its own limits
@@ -652,19 +646,6 @@ export const TOOLS = {
             "true keeps the session open once its work is done or it sits idle, for a follow-up you expect; it still closes after 4 hours idle, and can be opened again. Close it sooner with session_stop. Default false.",
           ),
         keepOpenHours,
-        readOnly: z
-          .literal(true)
-          .optional()
-          .describe(
-            "The session only reads: no edit, and its commands can write nowhere and reach no network. Set it only when all of the work is reading: its commands go without a question each. Never for an attack, tests, a build or a fetch.",
-          ),
-        readFolders: z
-          .array(absolutePath)
-          .max(20)
-          .optional()
-          .describe(
-            "With readOnly: the other folders the task reads, all of them. Those in the agent's scope open at once, and no other does.",
-          ),
         card: outsideCard.optional(),
       })
       .refine((a) => (a.purpose === "learn" ? a.projectId !== undefined : a.brief !== undefined), {
@@ -782,14 +763,6 @@ export const TOOLS = {
     categories: ["session"],
     local: true,
     data: true,
-  }),
-  read_folders: tool({
-    description:
-      "Only in a read-only session: ask the operator to let it read other folders of this computer, all of them in one call. They answer once, for this session. Give real, absolute paths.",
-    args: z.object({ folders: z.array(absolutePath).min(1).max(20) }),
-    categories: ["session"],
-    local: true,
-    data: false,
   }),
   report: tool({
     description: "Close this session's part (done, blocked or question) with a summary.",
@@ -925,11 +898,6 @@ export const STANDING_ARGS = {
   agent_send: ["answerMinutes"],
   session_start: ["keepOpenHours"],
   session_message: ["keepOpenHours", "deliverNow"],
-} as const satisfies Partial<Record<ToolName, readonly string[]>>;
-
-/** The arguments a node offers only to a cloud that announces `READ_ONLY_QUIET`. */
-export const READ_ONLY_ARGS = {
-  delegate: ["mode"],
 } as const satisfies Partial<Record<ToolName, readonly string[]>>;
 
 /** The arguments a node offers only to a cloud that announces `agents.placement`. */

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -32,15 +32,21 @@ type Stored = z.infer<typeof stored>;
  * or is not as expected, marks none.
  */
 async function marks(env: Env): Promise<(folder: string) => boolean> {
+  return (await marksOf(env)) ?? (() => false);
+}
+
+/** The same; undefined when the file is there and cannot be read: what it marks is not known. */
+async function marksOf(env: Env): Promise<((folder: string) => boolean) | undefined> {
   const dir = env.CLAUDE_CONFIG_DIR ? resolve(env.CLAUDE_CONFIG_DIR) : env.HOME || homedir();
+  const file = join(dir, ".claude.json");
   let projects: unknown;
   try {
-    const text = await textOf(join(dir, ".claude.json"), MAX_BYTES);
-    projects = (JSON.parse(text ?? "") as { projects?: unknown } | null)?.projects;
+    const text = await textOf(file, MAX_BYTES);
+    projects = (JSON.parse(text ?? "") as { projects?: unknown } | null)?.projects ?? {};
   } catch {
-    return () => false;
+    return lstatSync(file, { throwIfNoEntry: false }) ? undefined : () => false;
   }
-  if (typeof projects !== "object" || projects === null) return () => false;
+  if (typeof projects !== "object" || projects === null) return undefined;
   const trusted = new Set(
     Object.entries(projects)
       .filter(([, of]) => of?.hasTrustDialogAccepted === true)
@@ -120,17 +126,37 @@ export class FolderTrust {
       const marked = await marks(env);
       const said = await this.said(folder);
       if (said !== undefined) return said;
-      const { root } = await repositoryRoots(folder);
+      const { root, main } = await repositoryRoots(folder);
       const home = tryCanonical(this.home) ?? this.home;
       // Never the home nor what holds it: trusted, they would open every project. And
       // none above the project's repository: Claude Code asks for each repository.
       const above = new Set(upFrom(home));
       const last = existsSync(join(root, ".git")) ? root : undefined;
       for (const at of upFrom(folder, last)) {
-        if (above.has(at)) return false;
+        if (above.has(at)) break;
         if (marked(at)) return true;
       }
+      // A worktree brings what its repository does: Claude Code takes one for the other too.
+      return main !== root && (await ownsWorktree(main, root)) && (await this.has(main, env));
+    } catch {
       return false;
+    }
+  }
+
+  /**
+   * Whether Claude Code is to ask about `folder` itself, as it does in a terminal: only
+   * where nothing was answered yet, or it would load the project with no question. Any
+   * mark it may go by counts, one on the home too.
+   */
+  async asks(folder: string, env: Env): Promise<boolean> {
+    try {
+      const marked = await marksOf(env);
+      if (!marked) return false;
+      const { root, main } = await repositoryRoots(folder);
+      return (
+        (await this.said(folder)) === undefined &&
+        ![folder, root, main].some((at) => [...upFrom(at)].some(marked))
+      );
     } catch {
       return false;
     }

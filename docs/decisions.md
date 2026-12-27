@@ -2427,4 +2427,14 @@ ADRs in `docs/adr/`. Newest last.
     up. `service from-app` puts it back. The home, and with it the pairing, never moves.
   - Two nodes never run: the home is held by one process, as ever.
   - Without a service nothing runs after a log out, nor before a log in.
-  - Not yet: a node the app runs does not update itself.
+  - Its node updates itself as a service's does: let out little by little, only while nothing
+    works, undone when the new version does not connect. The update ends the node, and the app
+    starts it again from the version in use.
+
+- **2026-12-27 — Every session is a whole Claude Code.** Sessions that only read are gone, with
+  the shell that closed their commands in, `read_folders` and the level `read-only`.
+  - An older cloud may still ask for one: `readOnly` and `readFolders` are taken and ignored, and
+    `read-only` is `ask`. The fields stay in the protocol, marked as deprecated.
+  - A level kept as `read-only` is `ask` until its person chooses, never a higher one by itself.
+  - A new folder is asked about by Claude Code itself, in the session's terminal (ADR-0003).
+  - One opened to only read before the update goes on: its guard asks, and its shell is a plain one.

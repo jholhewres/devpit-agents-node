@@ -1189,12 +1189,12 @@ exec sleep 30`,
     expect(await runs()).toBe(5);
   });
 
-  test("an agent ends its turn to wait, and asks for a read-only session only to read", () => {
+  test("an agent ends its turn to wait, and knows that its sessions are whole", () => {
     const agent = { ...start().agent, type: "technical" as const };
     const technical = turnSystemPrompt(start({ agent }));
     expect(technical).toContain("Once a session has its work, end your turn");
-    expect(technical).toContain("Set readOnly only when all of the work is reading");
-    expect(turnSystemPrompt(start())).toContain("instead of asking for a read-only session");
+    expect(technical).toContain("Every session is a whole Claude Code");
+    expect(turnSystemPrompt(start())).toContain("every session is a whole Claude Code");
   });
 
   test("a cancelled turn is not run again, even when its conversation was missing", async () => {

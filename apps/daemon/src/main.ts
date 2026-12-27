@@ -45,16 +45,12 @@ async function main(args: string[]): Promise<number> {
     return 0;
   }
   if (command === "sealed-shell") {
-    // The shell of a session that only reads. Closed in or not at all.
-    const { sealedShell } = await import("@devpit/node-core/sealed");
-    try {
-      sealedShell(event ?? "", rest);
-    } catch (error) {
-      process.stderr.write(
-        `devpit Agents: this command did not run: ${(error as Error).message}\n`,
-      );
-      return 126;
-    }
+    // The shell of a session opened as one that only read, by a node from before: its guard asks now.
+    const shell = Bun.spawnSync(["/bin/bash", "--noprofile", "--norc", ...rest], {
+      cwd: process.env.DEVPIT_SEALED_AT ?? process.cwd(),
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+    return shell.exitCode ?? 126;
   }
   if (command === "closed-cli") {
     // A CLI that works for an agent, other than those the node knows whole. Closed in or not at all.

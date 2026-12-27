@@ -51,7 +51,7 @@ A session's context gets the project and company memory of its folder.
 | `agent_update` | Change an agent's name, prompt, model or, since 1.2, any setting `agent_create` takes; a project on another computer than the agent's is refused. See "Changing an agent". Data. |
 | `agent_archive` | Archive an agent (never delete its history). |
 | `agent_restore` | Since 1.2: bring an archived agent back as it was, within the account's limit of agents. It gets the level, the approvals given beforehand and the access it had, and no more; its schedules and NanoBots stay paused. Data. |
-| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. `card {ref, title, column, text}` is the task of another system the work is for, copied from there; the cloud hands it down word for word. `mode: read` makes every session of the task read-only, and its agent cannot raise it. `again: true` hands on a request like one the agent already has a session at work on. |
+| `delegate` | Hand a request to an agent. Creates a child task; the answer comes back as a report. The node refuses a `projectId` outside the caller's scope (`outside_scope`); the target agent works in its own scope. Since 1.2 `preapprove {kinds}` (read, edit) lets the Assistant answer those prompts in the task's sessions, from the operator's message; the node takes `read` only, and sends an edit to the operator. `card {ref, title, column, text}` is the task of another system the work is for, copied from there; the cloud hands it down word for word. `again: true` hands on a request like one the agent already has a session at work on. |
 | `tasks_list` | Open tasks and where each stands in the chain. |
 | `sessions_list` | The open sessions of the work it handed out, with where each stands in its own words. |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
@@ -107,7 +107,7 @@ A session's context gets the project and company memory of its folder.
 | `nodes_list` | Nodes this agent may use. |
 | `projects_list` | Projects and companies, with their folders. |
 | `folders_list` | Folders the node opens sessions in, cut down to the caller's scope; in automatic, the home, whose common folders open. (local) |
-| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. `keepOpen: true` asks that it stay open once its work is done or it sits idle; the cloud decides, and passes it on. `readOnly: true` opens it as one that only reads, and `readFolders` names the other folders it reads (`docs/protocol.md`, Read-only sessions). |
+| `session_start` | Open a session in an allowed folder: `purpose` `task` with a brief, or `learn` for a project (`projectId`, and `companyId` when it belongs to a company). The node refuses a folder outside its allow-list, or outside the caller's scope (`outside_scope`), before forwarding. `keepOpen: true` asks that it stay open once its work is done or it sits idle; the cloud decides, and passes it on. |
 | `sessions_list` | This agent's sessions: state, where the work stands in the session's own words, and what was written to each and not read. |
 | `session_screen` | Last lines of a session's pane and the question it waits on. (local) |
 | `session_transcript` | The session's latest replies, read from the CLI transcript. (local) |
@@ -167,7 +167,6 @@ what it read cannot become a memory, a message or an order.
 | Tool | What it does |
 |---|---|
 | `brief` | The task, its context and how to report, with what the operator and the agent wrote to the session since, dated, the latest holding. (local) |
-| `read_folders` | Since 1.2, only in a read-only session: open other folders to read, all in one call: those listed on this computer or named in the agent's scope open at once, and no other does. Nobody is asked. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
 | `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). The answer is typed at the session's next idle prompt. |
 | `progress` | Since 1.2: where the work stands, in place of what was said before (`text`, and `step` of `total`, `next`, `blocker`). Everyone above reads it; it wakes no one, but for a `blocker` where there was none, once. `effect: true` says that it changed something real outside this computer: the cloud tells it up the chain at once. |
