@@ -71,7 +71,7 @@ jobs:
   # The app, apart: what builds it is brought from outside, and only the files known here run.
   app:
     needs: check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       key: ${{ steps.files.outputs.key }}
       digest: ${{ steps.files.outputs.digest }}
@@ -128,6 +128,11 @@ jobs:
           key: ${{ needs.app.outputs.key }}
           path: dist/desktop
           fail-on-cache-miss: true
+      - name: Each made its own files and no other
+        run: |
+          export LC_ALL=C
+          test "$(ls -A dist/windows | tr '\n' ' ')" = "devpit-agents-setup.exe devpit-node-windows-x64.exe "
+          test "$(ls -A dist/desktop)" = "devpit-agents-linux-x64.deb"
       - name: It is the app that was built
         run: LC_ALL=C; test "$(cd dist/desktop && sha256sum * | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
         env:

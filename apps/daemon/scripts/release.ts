@@ -82,6 +82,9 @@ for (const [from, file] of [
 }
 for (const folder of values.with)
   for (const file of await readdir(folder)) {
+    // Made apart, it may only add: in the place of another, it would be signed as that one.
+    if ([...files, "devpit-protocol.tgz", "VERSION", values.sums].includes(file))
+      throw new Error(`${folder} has a ${file} of its own`);
     await copyFile(join(folder, file), join(out, file));
     files.push(file);
   }

@@ -2,7 +2,7 @@
 // $HUTCH_HOME: `bun run tools`. After it, the build asks nothing of the network.
 // With another version of Electrobun, set both digests to what this says it got.
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
@@ -49,9 +49,12 @@ if (!sync.success) throw new Error("Electrobun's files did not come");
 const files: string[] = [];
 for (const part of ["releases", "toolchains"])
   for (const entry of await readdir(join(home, part), { recursive: true, withFileTypes: true })) {
-    if (entry.isDirectory() || entry.name.endsWith(".lock")) continue;
+    if (entry.isDirectory()) continue;
     if (!entry.isFile()) throw new Error(`${entry.name} is no plain file`);
-    files.push(join(entry.parentPath, entry.name));
+    const file = join(entry.parentPath, entry.name);
+    // Its locks are empty files, not always there.
+    if (entry.name.endsWith(".lock") && (await stat(file)).size === 0) continue;
+    files.push(file);
   }
 const lines: string[] = [];
 for (const file of files.sort())

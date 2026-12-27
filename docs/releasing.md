@@ -112,12 +112,16 @@ Windows' own, so SmartScreen warns whoever opens the installer.
 
 `release.yml` also builds the desktop app for Linux x64, `devpit-agents-linux-x64.deb`, under one
 name in every release: `releases/latest/download/devpit-agents-linux-x64.deb` is always the
-latest. It is in the signed checksums and has the node's version. An installed app does not
+latest, from when `whole` has passed: until then the link gives the release before, or nothing
+if that one had no app. It is in the signed checksums and has the node's version. An installed app does not
 update itself: it updates the node, and a newer package is installed over it.
 
 What builds it comes from outside npm. `apps/desktop/scripts/tools.ts` takes only files with the
 digests written there, and the build then runs with no network. A new version of Electrobun needs
 new digests: the script prints what it got, to be compared with a second computer's.
+
+A release waits for its app. If only the app cannot be built, and the node cannot wait, take out
+in a commit the job `app`, what `build` and `linux` do with it, and `--with dist/desktop`.
 
 ## Letting it out
 
