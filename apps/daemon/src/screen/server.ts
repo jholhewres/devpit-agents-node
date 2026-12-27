@@ -5,6 +5,7 @@ import {
   type DiskUse,
   detect,
   gitBash,
+  heldByApp,
   httpOrigin,
   launcherOfClaude,
   type PairFailure,
@@ -263,7 +264,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         connected: status.report.connected,
         // While it runs: what a stopped node wrote last may be of another pairing.
         ...(status.report.running ? { refused: status.state?.refusedReason } : {}),
-        start: startCommand(ctx),
+        // The desktop app starts its own.
+        ...((await heldByApp(ctx.paths).catch(() => undefined))
+          ? {}
+          : { start: startCommand(ctx) }),
         isolated: process.platform !== "win32",
         missing: missing(),
         sessions: status.report.sessions,

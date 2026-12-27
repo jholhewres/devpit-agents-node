@@ -1,7 +1,14 @@
-import { existsSync, watch } from "node:fs";
+import { closeSync, existsSync, mkdirSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { defaultHome, nodeEnv, nodePaths } from "../../../packages/core/src/paths.ts";
+import { type HeldByApp, heldByApp, holdByApp } from "../../../packages/core/src/app.ts";
+import {
+  defaultHome,
+  type NodePaths,
+  nodeEnv,
+  nodePaths,
+} from "../../../packages/core/src/paths.ts";
+import { openLog } from "./held.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -11,8 +18,12 @@ export type Status = {
   running: boolean;
   connected: boolean;
   sessions?: number;
+  /** It runs nothing, and nothing waits or is asked in a session. */
+  idle?: boolean;
   /** Undefined with no service of this account. */
   autostart?: boolean;
+  /** The app can run it: an older version only runs as a service. */
+  app?: boolean;
 };
 const NOTHING: Status = { paired: false, running: false, connected: false };
 
@@ -20,9 +31,74 @@ export type Page = { url: string; close(): void };
 
 const PAGE_MS = 20_000;
 
+/**
+ * The PATH of this account's terminals, where Claude Code and tmux are found: a
+ * desktop starts its programs with a shorter one.
+ */
+export async function shellPath(env: Env, ms = 5000): Promise<string | undefined> {
+  const shell = env.SHELL;
+  if (!shell || !existsSync(shell)) return undefined;
+  const ran = Bun.spawn([shell, "-lic", 'printf "\\n<%s>\\n" "$PATH"'], {
+    env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const late = setTimeout(() => ran.kill("SIGKILL"), ms);
+  const said = await new Response(ran.stdout).text().finally(() => clearTimeout(late));
+  const path = /^<(.+)>$/m.exec(said)?.[1];
+  return path
+    ?.split(":")
+    .filter((dir, i, all) => dir.startsWith("/") && all.indexOf(dir) === i)
+    .join(":");
+}
+
 /** The node of this computer, asked only through its own command. */
 export class LocalNode {
-  constructor(private readonly env: Env = process.env) {}
+  private env: Env;
+  private readonly paths: NodePaths;
+
+  constructor(private readonly given: Env = process.env) {
+    this.env = given;
+    this.paths = nodePaths(defaultHome(given, nodeEnv(given.DEVPIT_AGENTS_ENV)));
+  }
+
+  /** How the app runs the node; undefined while a service does, or nothing yet. */
+  async held(): Promise<HeldByApp | undefined> {
+    const how = await heldByApp(this.paths);
+    this.env = how ? { ...this.given, ...how.env } : this.given;
+    return how;
+  }
+
+  /** Has the app run the node from here on, where no service did before. */
+  async take(): Promise<void> {
+    const PATH = await shellPath(this.given).catch(() => undefined);
+    mkdirSync(this.paths.home, { recursive: true, mode: 0o700 });
+    await holdByApp(this.paths, { env: PATH ? { PATH } : {} });
+    await this.held();
+  }
+
+  /** The node itself, which the app holds by its stdin. */
+  spawn() {
+    const binary = this.binary();
+    if (!binary) throw new Error("devpit-node is not installed");
+    const log = openLog(this.log);
+    try {
+      return Bun.spawn([binary, "run", "--app"], {
+        env: this.env,
+        cwd: homedir(),
+        stdin: "pipe",
+        stdout: "ignore",
+        stderr: log,
+      });
+    } finally {
+      closeSync(log);
+    }
+  }
+
+  get log(): string {
+    return join(this.paths.home, "app.log");
+  }
 
   /** Where the installer puts it first: a desktop's own PATH seldom has that folder. */
   binary(): string | undefined {
@@ -93,9 +169,8 @@ export class LocalNode {
 
   /** Calls `changed` when the node's state or pairing is written; false while it has no home. */
   watch(changed: () => void): boolean {
-    const home = defaultHome(this.env, nodeEnv(this.env.DEVPIT_AGENTS_ENV));
+    const { home, state, credentials } = this.paths;
     if (!existsSync(home)) return false;
-    const { state, credentials } = nodePaths(home);
     const names = [state, credentials].map((path) => basename(path));
     let soon: ReturnType<typeof setTimeout> | undefined;
     watch(home, (_event, name) => {

@@ -155,6 +155,67 @@ echo "$@" >> ${dir}/calls`,
       expect(cli(["config", "set", "autostart", "maybe"], env()).code).toBe(1);
     });
 
+    test("moved to the app, the service goes and what it ran with is kept; moved back, it is as before", async () => {
+      const profile = join(dir, '.claude "50%" work');
+      const unit = join(dir, "config", "systemd", "user", "devpit-node.service");
+      const app = join(home, "app.json");
+      const mine = { ...env(), CLAUDE_CONFIG_DIR: profile };
+      await mkdir(profile, { recursive: true, mode: 0o700 });
+      expect(cli(["service", "from-app"], env()).code).toBe(1);
+      expect(cli(["service", "to-app"], env()).code).toBe(1);
+      expect(cli(["service", "install", "--no-autostart"], mine).code).toBe(0);
+      const before = await readFile(unit, "utf8");
+      await rm(join(dir, "calls"));
+
+      expect(cli(["service", "to-app"], env())).toMatchObject({ code: 0, err: "" });
+      expect((await asked()).slice(0, 2)).toEqual([
+        "--user stop devpit-node.service",
+        "--user disable --now devpit-node.service",
+      ]);
+      expect(await Bun.file(unit).exists()).toBe(false);
+      expect(await Bun.file(app).json()).toEqual({
+        env: { PATH: `${bin}:/usr/bin:/bin`, CLAUDE_CONFIG_DIR: profile, DEVPIT_NODE_HOME: home },
+        service: { autostart: false },
+      });
+      expect((await stat(app)).mode & 0o777).toBe(0o600);
+
+      // Installed by hand meanwhile, there would be two.
+      const other = cli(["service", "install"], env());
+      expect(other.code).toBe(1);
+      expect(other.err).toContain("choose it in the app");
+      expect(await Bun.file(unit).exists()).toBe(false);
+
+      expect(cli(["service", "from-app"], env()).code).toBe(0);
+      expect(await readFile(unit, "utf8")).toBe(before);
+      expect(await readFile(join(dir, "file"), "utf8")).toBe("disabled\n");
+      expect(await Bun.file(app).exists()).toBe(false);
+    });
+
+    test("a service that does not stop stays, and the app does not take the node", async () => {
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      const systemctl = await readFile(join(bin, "systemctl"), "utf8");
+      await fakeBin(bin, "systemctl", `[ "$2" = stop ] && exit 1\n${systemctl}`);
+      expect(cli(["service", "to-app"], env()).code).toBe(1);
+      expect(await Bun.file(join(home, "app.json")).exists()).toBe(false);
+      expect(
+        await Bun.file(join(dir, "config", "systemd", "user", "devpit-node.service")).exists(),
+      ).toBe(true);
+    });
+
+    test("the app gives nothing back while its node runs", async () => {
+      expect(cli(["service", "install"], env()).code).toBe(0);
+      expect(cli(["service", "to-app"], env()).code).toBe(0);
+      const node = await holdInstance(home);
+      // Not `cli`: this process must answer on the node's socket meanwhile.
+      const proc = Bun.spawn([process.execPath, main, "service", "from-app"], {
+        env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...env() },
+        stderr: "pipe",
+      });
+      expect(await new Response(proc.stderr).text()).toContain("close it in the app first");
+      expect(await proc.exited).toBe(1);
+      if (typeof node === "object") await node.release();
+    });
+
     test("installed with --no-autostart it starts now, and installing it again keeps the choice", async () => {
       for (const args of [["--no-autostart"], []]) {
         const r = cli(["service", "install", ...args], env());

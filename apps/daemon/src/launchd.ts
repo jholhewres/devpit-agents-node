@@ -23,6 +23,20 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 const text = (value: string): string =>
   `<string>${value.replace(/[&<>]/g, (c) => ESCAPES[c] ?? c)}</string>`;
 
+const PLAIN: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+
+/** The environment a login agent's file gives its node, as `launchAgent` wrote it. */
+export function agentEnv(file: string): Record<string, string> {
+  const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(file)?.[1] ?? "";
+  const pairs = dict.matchAll(/<key>([^<]+)<\/key>\s*<string>([^<]*)<\/string>/g);
+  return Object.fromEntries(
+    [...pairs].map(([, key = "", value = ""]) => [
+      key,
+      value.replace(/&(?:amp|lt|gt);/g, (c) => PLAIN[c] ?? c),
+    ]),
+  );
+}
+
 /**
  * The login agent. `AbandonProcessGroup`: a stop ends the node alone, never
  * its tmux server, so sessions outlive a restart. It is always started again.

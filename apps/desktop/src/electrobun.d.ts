@@ -31,6 +31,7 @@ declare module "electrobun/main" {
     };
     on(name: "close", handler: () => void): void;
     activate(): void;
+    minimize(): void;
     close(): void;
   }
   export const Utils: {

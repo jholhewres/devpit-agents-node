@@ -347,6 +347,10 @@ export type Features = {
   stop: () => Promise<void>;
   /** Ends the sessions too, for a computer its cloud revoked; a `stop` meanwhile cuts it short. */
   revoke: () => Promise<void>;
+  /** Ends the sessions too, still in the cloud, which hears of each. */
+  end: () => Promise<void>;
+  /** Whether an agent works, or is about to. A session that waits for its person does not. */
+  working: () => boolean;
 };
 
 export async function features(
@@ -803,6 +807,15 @@ export async function features(
       // First: what runs reaches the cloud's connections through it.
       mcp.stop();
       await Promise.all([quiet(), stopRuns(true), sessions.endAll()]);
+    },
+    end: async () => {
+      await Promise.all([quiet(), stopRuns(), sessions.endAll()]);
+      clock.stop();
+      mcp.stop();
+    },
+    working: () => {
+      const { starting, busy } = sessions.byState();
+      return !supervisor.resting || starting + busy > 0;
     },
   };
 }

@@ -3,6 +3,7 @@ export * from "./acp/engine.ts";
 export * from "./acp/manifest.ts";
 export * from "./allowlist.ts";
 export * from "./alone.ts";
+export * from "./app.ts";
 export * from "./approvals.ts";
 export { canonical } from "./canonical.ts";
 export * from "./ceilings.ts";

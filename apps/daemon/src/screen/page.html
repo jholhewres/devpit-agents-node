@@ -641,7 +641,7 @@ function computerCards(s) {
   return [
     h("section", { class: "card" },
       h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
-      which === "stopped" && copyable(s.start, T.copy),
+      which === "stopped" && s.start && copyable(s.start, T.copy),
       ...missingAlerts(s),
       ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
       which === "online" && cloud && h("div", { class: "actions" }, h("a", { id: "open", class: "btn primary", href: "https://" + cloud[1] + "/", target: "_blank", rel: "noreferrer" }, T.open, icon("out")))),

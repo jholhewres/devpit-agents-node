@@ -2407,3 +2407,24 @@ ADRs in `docs/adr/`. Newest last.
 - **2026-12-26 — An attempt with approved tools is kept on disk too.** After a start of the
   node, the same attempt with a new grant would have run again: only its grant was used up.
   `ran-attempts.json` now has every attempt whose mission names a tool that is not a `read`.
+
+- **2026-12-27 — On a desktop the app runs the node, with no service.** This replaces "the node
+  stays a service apart" of 2026-12-19 for the app. A server, or a computer without a desktop,
+  keeps its service as it is.
+  - The app starts `run --app` and holds it by its stdin. A line there asks it to `quit`, to
+    `finish` once nothing works, or to `stay`; its end, however the app ended, stops the node
+    alone, and the next one takes the open sessions back.
+  - Quitting ends everything: turns, NanoBots and sessions, whose conversations can be opened
+    again. It asks first when a session is open or an agent works. "When they finish" does not
+    wait for a session that waits for its person.
+  - Closing the window leaves the app in the tray. Where the desktop shows no tray icons, it
+    says that closing quits, and stays open if asked to.
+  - `app.json` in the node's home says that the app runs it, with the environment its service
+    had (`PATH`, `CLAUDE_CONFIG_DIR` and the like) or, with none before, the `PATH` of the
+    account's terminals. While it is there, `service install` refuses.
+  - A service is moved to the app only when its person asks. `service to-app` stops it, waits
+    until it let go of the home, and removes it; the app undoes it when its node does not come
+    up. `service from-app` puts it back. The home, and with it the pairing, never moves.
+  - Two nodes never run: the home is held by one process, as ever.
+  - Without a service nothing runs after a log out, nor before a log in.
+  - Not yet: a node the app runs does not update itself.

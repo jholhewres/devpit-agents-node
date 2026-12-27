@@ -19,6 +19,8 @@ export type NodePaths = {
   folderSuggestions: string;
   /** The tools of other MCP servers sessions call without asking, as the operator said. */
   mcpReads: string;
+  /** How the desktop app runs this node, where it does in place of a service. */
+  app: string;
   /** Until when the operator wants a closer log. */
   diagnosis: string;
   state: string;
@@ -100,6 +102,7 @@ export function nodePaths(home: string): NodePaths {
     terminal: join(home, "terminal.json"),
     folderSuggestions: join(home, "folder-suggestions.json"),
     mcpReads: join(home, "mcp-reads.json"),
+    app: join(home, "app.json"),
     diagnosis: join(home, "diagnosis.json"),
     state: join(home, "state.json"),
     agents: join(home, "agents"),

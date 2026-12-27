@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import {
   AllowList,
   type Credentials,
+  EXIT_ENDED,
   isRevoked,
   markRevoked,
   nodePaths,
@@ -141,9 +142,10 @@ afterEach(async () => {
   await home.cleanup();
 });
 
-function start() {
-  const proc = Bun.spawn([process.execPath, join(dir, "entry.ts"), "run", "--service"], {
+function start(how: "--service" | "--app" = "--service") {
+  const proc = Bun.spawn([process.execPath, join(dir, "entry.ts"), "run", how], {
     env,
+    stdin: "pipe",
     stdout: "ignore",
     stderr: "pipe",
   });
@@ -206,8 +208,8 @@ const turn = (turnId: string) =>
     mcp: { servers: [], loadCliServers: false },
   });
 /** One of each kind, all going on. */
-async function everything() {
-  start();
+async function everything(how?: "--app") {
+  const node = start(how);
   await cloud.waitFor("settings.state", () => true, 30_000);
   turn("t1");
   cloud.send({
@@ -227,6 +229,7 @@ async function everything() {
   await until(() => headless() === 3, 30_000).catch(() => {
     throw new Error(`not all started: ${JSON.stringify(running())}\n${log}`);
   });
+  return node;
 }
 
 /** The closed conversation can be opened again. */
@@ -307,6 +310,54 @@ describe.if(tmuxBin !== null && process.platform === "linux")("a computer", () =
     expect(cloud.connections).toBe(seen);
     // Not taken back first: what waited in it would be typed.
     expect(log).toContain("session is of a pairing the cloud revoked; ended");
+    await keptOpenable();
+  }, 90_000);
+
+  test("whose app quits ends all its work, tells the cloud, and can open the conversation again", async () => {
+    const app = await everything("--app");
+    app.stdin.write("quit\n");
+    app.stdin.flush();
+    expect(await app.exited).toBe(EXIT_ENDED);
+    expect(running()).toEqual([]);
+    expect(sessions()).toBe("");
+    const ended = await cloud.waitFor("session.ended", (m) => m.sessionId === "s1");
+    expect(ended).toMatchObject({ reason: "stopped" });
+    expect(await isRevoked(paths, TOKEN)).toBe(false);
+    expect(await Bun.file(transcript).text()).toBe('{"type":"user"}\n');
+    await keptOpenable();
+  }, 90_000);
+
+  test("whose app dies ends its node, and the next one takes the session back", async () => {
+    const app = start("--app");
+    await cloud.waitFor("settings.state", () => true, 30_000);
+    await session();
+    app.stdin.end();
+    expect(await app.exited).toBe(0);
+    expect(sessions()).toContain("dp-s1");
+    cloud.received.length = 0;
+    const next = start("--app");
+    await cloud.waitFor("session.state", (m) => m.sessionId === "s1", 30_000);
+    // Paired again it ends by itself, though the app still holds what it reads.
+    await saveCredentials(paths, credentials("other-node-token-0123456789abcdefghijklmnop"));
+    expect(await next.exited).toBe(0);
+    expect(sessions()).toContain("dp-s1");
+  }, 90_000);
+
+  test("whose app waits for the work to finish goes on while a turn runs, and ends with the last", async () => {
+    const app = start("--app");
+    await cloud.waitFor("settings.state", () => true, 30_000);
+    await session();
+    turn("t1");
+    await until(() => headless() === 1, 30_000);
+    app.stdin.write("finish\n");
+    app.stdin.flush();
+    await sleep(5000);
+    expect(app.exitCode).toBeNull();
+    expect(headless()).toBe(1);
+    cloud.send({ v: 1, type: "turn.cancel", turnId: "t1" });
+    // The session at rest does not hold it.
+    expect(await app.exited).toBe(EXIT_ENDED);
+    expect(sessions()).toBe("");
     await keptOpenable();
   }, 90_000);
 

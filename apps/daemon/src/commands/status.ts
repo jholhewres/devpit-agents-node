@@ -30,6 +30,8 @@ export type StatusReport = {
   problems?: Problem[];
   /** Whether the service of this account starts by itself, where there is one. */
   autostart?: boolean;
+  /** The desktop app can run this version itself. */
+  app?: true;
 };
 
 /** What the node takes on this disk, for `status` and the local page. */
@@ -104,7 +106,7 @@ export const statusCommand: Command = async (args, ctx) => {
     // A server's is root's to change.
     const own = service?.scope === "user" ? { autostart: service.autostart } : {};
     // No disk here: an update waits for this answer, and a large folder takes long to count.
-    ctx.out(JSON.stringify({ ...report, ...own }));
+    ctx.out(JSON.stringify({ ...report, ...own, app: true } satisfies StatusReport));
     return credentials ? 0 : 1;
   }
   ctx.out(`Env:        ${ctx.nodeEnv}`);

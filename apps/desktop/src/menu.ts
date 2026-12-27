@@ -2,11 +2,30 @@ import type { MenuItem } from "electrobun/main";
 import type { Status } from "./node.ts";
 import type { Words } from "./words.ts";
 
-export type Action = "open" | "web" | "start" | "stop" | "restart" | "autostart" | "quit";
+export type Action =
+  | "open"
+  | "web"
+  | "start"
+  | "stop"
+  | "restart"
+  | "autostart"
+  | "move"
+  | "back"
+  | "quit";
+
+/** How the app has the node: held by itself, and whether it starts with the computer. */
+export type Hold = {
+  on: boolean;
+  finishing: boolean;
+  autostart: boolean;
+  /** There was a service, to go back to. */
+  back: boolean;
+};
 
 /** How the node is, in a few words. */
-export function told(status: Status | undefined, words: Words): string {
+export function told(status: Status | undefined, words: Words, hold?: Hold): string {
   if (!status) return words.missing;
+  if (hold?.finishing) return words.finishing;
   if (!status.running) return status.paired ? words.stopped : words.unpaired;
   if (!status.paired) return words.unpaired;
   if (!status.connected) return words.offline;
@@ -15,30 +34,38 @@ export function told(status: Status | undefined, words: Words): string {
     : words.connected;
 }
 
-/** The tray's menu; `status` is undefined with no node installed. */
-export function menuOf(status: Status | undefined, words: Words): MenuItem[] {
+/** The tray's menu; `status` is undefined with no node installed, `hold` while the app holds none. */
+export function menuOf(status: Status | undefined, words: Words, hold?: Hold): MenuItem[] {
   const item = (action: Action, label: string): MenuItem => ({ type: "normal", label, action });
-  const service: MenuItem[] =
-    status?.autostart === undefined
-      ? []
-      : [
-          status.running ? item("stop", words.stop) : item("start", words.start),
-          ...(status.running ? [item("restart", words.restart)] : []),
-          {
-            type: "checkbox",
-            label: words.autostart,
-            action: "autostart",
-            checked: status.autostart,
-          },
-          { type: "divider" },
-        ];
+  const autostart = (checked: boolean): MenuItem => ({
+    type: "checkbox",
+    label: words.autostart,
+    action: "autostart",
+    checked,
+  });
+  let node: MenuItem[] = [];
+  if (hold)
+    node = [
+      hold.on ? item("stop", words.stop) : item("start", words.start),
+      autostart(hold.autostart),
+      ...(hold.back ? [item("back", words.back)] : []),
+      { type: "divider" },
+    ];
+  else if (status?.autostart !== undefined)
+    node = [
+      status.running ? item("stop", words.stop) : item("start", words.start),
+      ...(status.running ? [item("restart", words.restart)] : []),
+      autostart(status.autostart),
+      item("move", words.move),
+      { type: "divider" },
+    ];
   return [
-    { type: "normal", label: told(status, words), enabled: false },
+    { type: "normal", label: told(status, words, hold), enabled: false },
     { type: "divider" },
     item("open", words.open),
     item("web", words.web),
     { type: "divider" },
-    ...service,
+    ...node,
     item("quit", words.quit),
   ];
 }
