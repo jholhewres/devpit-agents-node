@@ -30,6 +30,16 @@ const LOGIN_ENV =
 export const isProfileName = (name: string): boolean =>
   name !== DEFAULT_PROFILE && cliProfileName.safeParse(name).success;
 
+/** `env` with Claude Code run as the profile in `dir`, with no login but that profile's. */
+export function profileEnv(env: Env, dir: string): Env {
+  const kept = Object.entries(env).filter(([name]) => !LOGIN_ENV.test(name));
+  return {
+    ...underConfigDir(Object.fromEntries(kept), dir),
+    // With no login in `dir`, the CLI would take the account active in ~/.config/anthropic.
+    ANTHROPIC_CONFIG_DIR: join(dir, "anthropic"),
+  };
+}
+
 /**
  * The Claude Code profiles the operator named on this computer: each a config
  * dir with its own login. The one the node itself runs with is `default`. Read
@@ -59,7 +69,7 @@ export class ClaudeProfiles {
     const found = await Promise.all(
       Object.entries(await this.named()).map(async ([name, dir]) => {
         if (!(await this.usable(name, dir))) return [];
-        const loggedIn = await this.loggedIn(this.envOf(dir));
+        const loggedIn = await this.loggedIn(profileEnv(this.options.env, dir));
         return [{ cli: "claude" as const, name, ...(loggedIn === undefined ? {} : { loggedIn }) }];
       }),
     );
@@ -76,7 +86,7 @@ export class ClaudeProfiles {
       if (!own && !dir) why.push(`${name} is not on this computer`);
       else if (dir && !(await this.usable(name, dir))) why.push(`${name} cannot be used`);
       else {
-        const env = dir ? this.envOf(dir) : this.options.env;
+        const env = dir ? profileEnv(this.options.env, dir) : this.options.env;
         // Unknown is not refused: the CLI then says what is wrong itself.
         if ((await this.loggedIn(env)) === false) why.push(`${name} is not logged in`);
         else {
@@ -95,15 +105,6 @@ export class ClaudeProfiles {
 
   private async named(): Promise<Record<string, string>> {
     return (await loadConfig(this.options.path)).claudeProfiles ?? {};
-  }
-
-  private envOf(dir: string): Env {
-    const kept = Object.entries(this.options.env).filter(([name]) => !LOGIN_ENV.test(name));
-    return {
-      ...underConfigDir(Object.fromEntries(kept), dir),
-      // With no login in `dir`, the CLI would take the account active in ~/.config/anthropic.
-      ANTHROPIC_CONFIG_DIR: join(dir, "anthropic"),
-    };
   }
 
   /** Claude Code runs the hooks a profile names: one another account could change is not used. */
@@ -146,7 +147,7 @@ export class ClaudeProfiles {
     const { bin, logger, exec } = this.options;
     const made = new CliServers({
       bin,
-      env: this.envOf(dir),
+      env: profileEnv(this.options.env, dir),
       ...(logger ? { logger } : {}),
       ...(exec ? { exec } : {}),
     });
