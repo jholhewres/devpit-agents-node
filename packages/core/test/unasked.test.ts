@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { McpReads } from "../src/mcp/reads.ts";
 import { type GuardInput, guard, guardHook } from "../src/sessions/guard.ts";
 import { refusedRead, serversOf } from "../src/sessions/mcp-reads.ts";
+import { slashed } from "../src/windows/path.ts";
 import { eventually } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -42,7 +43,7 @@ const of = (tool: string, toolInput: Record<string, unknown>, more: Partial<Guar
   });
 
 test("a session's own temporary folder is read unasked at every guarded level", () => {
-  const temp = join(root, "tmp");
+  const temp = slashed(join(root, "tmp"));
   for (const level of ["ask", "default"] as const) {
     const said = (more: Partial<GuardInput>) =>
       of("Read", { file_path: join(temp, "out.txt") }, { level, ...more });
