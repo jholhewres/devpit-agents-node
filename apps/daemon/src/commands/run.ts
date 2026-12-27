@@ -286,8 +286,8 @@ export const runCommand: Command = async (args, ctx) => {
         logger.error("could not write down that it was revoked", { error: error.message }),
       );
       await running.revoke();
-      return true;
       logger.info("all its work ended");
+      return true;
     };
     node.onRefused((reason) => {
       // Any other refusal, or a cloud that is away, ends nobody's work.
