@@ -396,7 +396,8 @@ exit 7`,
     });
   });
 
-  test.skipIf(!Bun.which("tmux"))("in a terminal it has the keyboard and the size", async () => {
+  const tmuxBin = Bun.which("tmux");
+  test.skipIf(!tmuxBin)("in a terminal it has the keyboard and the size", async () => {
     await fakeBin(
       join(home, "bin"),
       "claude",
@@ -404,7 +405,8 @@ exit 7`,
     );
     const work = envOf("work", { command: "work" }, ".claude-work");
     const socket = join(home, "tmux");
-    const tmux = (...args: string[]) => exec(["tmux", "-S", socket, ...args], { env: work.env });
+    const tmux = (...args: string[]) =>
+      exec([tmuxBin ?? "", "-S", socket, ...args], { env: work.env });
     try {
       await tmux("-f", "/dev/null", "new-session", "-d", "-x", "90", "-y", "20", work.program);
       const screen = async () => (await tmux("capture-pane", "-p")).stdout;
