@@ -1,4 +1,4 @@
-import { statSync, watch } from "node:fs";
+import { readdirSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { absolutePath } from "@devpit/protocol";
@@ -20,8 +20,19 @@ const stored = z.object({
   folders: z.array(z.string()).max(MAX_FOLDERS),
   /** The person's common folders are open too, with no list of them. */
   automatic: z.boolean().optional(),
+  /** Any folder of the computer is open. Kept with `automatic`, which is all an older node reads. */
+  free: z.boolean().optional(),
 });
-type Stored = { folders: string[]; automatic: boolean };
+type Stored = { folders: string[]; automatic: boolean; free: boolean };
+
+/** What opens besides the folders a person listed: nothing, their common ones, or any of the computer. */
+export const FOLDER_MODES = ["list", "auto", "free"] as const;
+export type FolderMode = (typeof FOLDER_MODES)[number];
+
+/** In a person's home, where other CLIs keep their logins and programs keep keys. */
+const LOGINS = [".codex", ".local/share/opencode", ".ssh", ".gnupg"];
+/** At the top of a disk, what is no folder of files. */
+const NOT_FILES = new Set(["proc", "sys", "dev", "run", "lost+found"]);
 
 /** The folder itself, whatever it is called; undefined when it is not there. */
 export const identity = (path: string): string | undefined => {
@@ -96,7 +107,8 @@ class Conflict extends Error {}
 /**
  * The folders this node may open (ADR-0003). Set on the node itself; the cloud
  * cannot change it. Automatic, as with no file, it opens the common folders of
- * the person's home and those listed; otherwise those listed alone, so an empty
+ * the person's home and those listed; free, any of the computer but what holds
+ * the node's own folder or a login; otherwise those listed alone, so an empty
  * list opens none. Each listed folder is stored resolved, and checks compare
  * against that stored path, never a fresh resolution of it.
  *
@@ -106,6 +118,7 @@ class Conflict extends Error {}
 export class AllowList {
   private folders: string[] = [];
   private open = false;
+  private any = false;
   /** The stored entries as last read, to notice a write by another process. */
   private base = "";
 
@@ -121,6 +134,15 @@ export class AllowList {
   /** Whether the person's common folders are open without being listed. */
   get automatic(): boolean {
     return this.open;
+  }
+
+  /** Whether any folder of the computer is open, but the few that never are. */
+  get free(): boolean {
+    return this.any;
+  }
+
+  get mode(): FolderMode {
+    return this.any ? "free" : this.open ? "auto" : "list";
   }
 
   /** Reads the file; returns the entries it refused (written by hand, not by `folders add`). */
@@ -147,6 +169,7 @@ export class AllowList {
     const entries = now.folders;
     this.base = JSON.stringify(now);
     this.open = now.automatic;
+    this.any = now.free;
     // An entry written by hand gets the same refusals as `folders add`, minus existence.
     this.folders = entries.filter((f) => this.refusal(f) === undefined);
     return entries.filter((f) => !this.folders.includes(f));
@@ -155,10 +178,11 @@ export class AllowList {
   private async readStored(kept = false): Promise<Stored> {
     const data = await readJson(this.path);
     if (data === undefined && kept) throw new Error(`The allow-list is gone: ${this.path}`);
-    if (data === undefined) return { folders: [], automatic: true };
+    if (data === undefined) return { folders: [], automatic: true, free: false };
     const parsed = stored.safeParse(data);
     if (!parsed.success) throw new Error(`Invalid allow-list at ${this.path}`);
-    return { folders: parsed.data.folders, automatic: parsed.data.automatic ?? false };
+    const { folders, automatic = false, free = false } = parsed.data;
+    return { folders, automatic, free: automatic && free };
   }
 
   /** The folders a person listed. */
@@ -168,11 +192,28 @@ export class AllowList {
 
   /**
    * The folders sessions open in, or inside of: what the web is told. Automatic,
-   * the home stands for the common folders in it; `check` still refuses the rest.
+   * the home stands for the common folders in it, and free, so do those at the top
+   * of the disk; `check` still refuses the rest.
    */
   list(): string[] {
     const home = this.open ? this.root() : undefined;
-    return home ? [home, ...this.folders.filter((f) => !within(f, home))] : this.listed();
+    if (!home) return this.listed();
+    const roots = [home, ...(this.any ? this.tops(home) : [])];
+    return [...roots, ...this.folders.filter((f) => !roots.some((root) => within(f, root)))];
+  }
+
+  /** The folders at the top of the home's disk, but the one the home is in. */
+  private tops(home: string): string[] {
+    const disk = windows ? home.slice(0, 3) : "/";
+    try {
+      return readdirSync(disk, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !NOT_FILES.has(entry.name))
+        .map((entry) => join(disk, entry.name).replaceAll("\\", "/"))
+        .filter((path) => !within(home, path) && absolutePath.safeParse(path).success)
+        .slice(0, 64);
+    } catch {
+      return [];
+    }
   }
 
   /** Each folder listed and, automatic, the home: one listed in it may be one that does not open by itself. */
@@ -237,7 +278,7 @@ export class AllowList {
       if (this.folders.includes(check.path)) return check;
       if (this.folders.length >= MAX_FOLDERS)
         return { ok: false, reason: `The allow-list is full (${MAX_FOLDERS} folders).` };
-      await this.save({ folders: [...this.folders, check.path], automatic: this.open });
+      await this.save({ ...this.kept(), folders: [...this.folders, check.path] });
       return check;
     });
   }
@@ -253,17 +294,26 @@ export class AllowList {
           f !== target && f !== resolve(folder) && (which === undefined || identity(f) !== which),
       );
       if (next.length === this.folders.length) return false;
-      await this.save({ folders: next, automatic: this.open });
+      await this.save({ ...this.kept(), folders: next });
       return true;
     });
   }
 
   /** Opens the person's common folders, or only those listed; the list stays as it is. */
   async setAutomatic(automatic: boolean): Promise<void> {
+    await this.setMode(automatic ? "auto" : "list");
+  }
+
+  async setMode(mode: FolderMode): Promise<void> {
     await this.retrying(async () => {
       await this.load();
-      await this.save({ folders: this.folders, automatic });
+      const [automatic, free] = [mode !== "list", mode === "free"];
+      await this.save({ folders: this.folders, automatic, free });
     });
+  }
+
+  private kept(): Stored {
+    return { folders: this.folders, automatic: this.open, free: this.any };
   }
 
   /**
@@ -290,6 +340,7 @@ export class AllowList {
     await writePrivateFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
     this.folders = next.folders;
     this.open = next.automatic;
+    this.any = next.free;
     this.base = JSON.stringify(next);
   }
 
@@ -305,7 +356,9 @@ export class AllowList {
     // The reason names the path as asked, never where its links lead.
     const refused = {
       ok: false as const,
-      reason: this.open
+      reason: this.any
+        ? `This computer never opens this folder, as it is the whole disk or home, or holds keys or logins: ${path}`
+        : this.open
         ? `This computer does not open this folder by itself, as it is the home folder, hidden, the system's or outside the home: ${path}`
         : `Not in the node's allow-list: ${path}`,
     };
@@ -324,6 +377,13 @@ export class AllowList {
       return refused;
     }
     const nodeHome = tryCanonical(this.nodeHome) ?? this.nodeHome;
+    if (this.any) {
+      // A session reads and edits its own folder unasked: none has a key or a login inside.
+      const kept = [nodeHome, ...own, ...LOGINS.map((name) => join(home, name))];
+      const never =
+        isRoot(real) || holds(real, home) || kept.some((at) => holds(at, real) || holds(real, at));
+      return never || !absolutePath.safeParse(real).success ? refused : { ok: true, path: real };
+    }
     return closed(real, { home, nodeHome, platform: this.platform, profiles: own, git })
       ? refused
       : { ok: true, path: real };
@@ -339,6 +399,7 @@ export class AllowList {
   ceiling(folder: string): string {
     const home = this.open ? this.root() : undefined;
     if (home && within(folder, home)) return home;
+    if (this.any) return windows ? folder.slice(0, 3) : "/";
     const [highest = folder] = this.folders
       .filter((allowed) => within(folder, allowed))
       .sort((a, b) => a.length - b.length);
@@ -386,7 +447,7 @@ export class AllowList {
             gone = kept;
             // Only a failed read empties the list; a failing callback below does not.
             this.folders = [];
-            this.open = false;
+            this.open = this.any = false;
             onError(error as Error, "unreadable");
           }
           try {

@@ -1,0 +1,190 @@
+import {
+  type AcpFound,
+  CODEX_KEY,
+  detect,
+  exec,
+  keepsCodexKey,
+  OPENCODE,
+  SecretStore,
+} from "@devpit/node-core";
+import type { Done } from "./accounts.ts";
+import type { CommandContext } from "./context.ts";
+import { openCodeOf } from "./opencode.ts";
+
+/** What of an engine is missing for agents to run on it; none when they may. */
+export type Missing = "program" | "version" | "isolation" | "key";
+export type Engine = {
+  version?: string;
+  path?: string;
+  missing: Missing[];
+  /** The oldest version agents run on. */
+  min: string;
+};
+export type Engines = {
+  claude: { version?: string; path?: string };
+  codex: Engine & { checked: boolean };
+  opencode: Engine & { providers: string[] };
+};
+export type Updatable = "claude" | "codex" | "opencode";
+
+/** Each CLI's own way to update itself: the node never replaces one. */
+const UPDATE: Record<Updatable, string[]> = {
+  claude: ["update"],
+  codex: ["update"],
+  opencode: ["upgrade"],
+};
+const UPDATE_MS = 4 * 60_000;
+const FRESH_MS = 30_000;
+const MODELS = "https://api.openai.com/v1/models";
+const PROVIDER = /^[a-z0-9][a-z0-9-]{0,40}$/;
+
+const no = (reason: string): Done => ({ ok: false, reason });
+const wrongKey = (key: string) =>
+  !key ? "The key is missing." : /[\s\p{C}]/u.test(key) || key.length > 4096 ? BAD_KEY : undefined;
+const BAD_KEY = "The key has a space or a line break in it.";
+
+/**
+ * The programs agents run on in this computer, and the keys of those that need one.
+ * A key goes from the page to this computer's secrets, and is never told back.
+ */
+export class EngineStore {
+  private seen: { at: number; engines: Promise<Engines> } | undefined;
+  private readonly openCode;
+  /** Whether OpenAI took the key that is kept, asked since this page started. */
+  private checked = false;
+
+  constructor(
+    private readonly ctx: CommandContext,
+    private readonly options: { minCodex: string; models?: string },
+  ) {
+    this.openCode = openCodeOf(ctx);
+  }
+
+  private get secrets(): SecretStore {
+    return new SecretStore(this.ctx.paths.secrets);
+  }
+
+  list(): Promise<Engines> {
+    if (this.seen && Date.now() - this.seen.at < FRESH_MS) return this.seen.engines;
+    const engines = this.look();
+    this.seen = { at: Date.now(), engines };
+    engines.catch(() => {
+      this.seen = undefined;
+    });
+    return engines;
+  }
+
+  private async look(): Promise<Engines> {
+    const { env, paths, config } = this.ctx;
+    const [{ clis }, key, names, own] = await Promise.all([
+      detect({ env, codexKey: () => keepsCodexKey(paths), claudeBin: config.claude }),
+      keepsCodexKey(paths),
+      this.secrets.names().catch((): string[] => []),
+      this.openCode.look().catch((): AcpFound | undefined => undefined),
+    ]);
+    const of = (name: string) => {
+      const found = clis.find((cli) => cli.name === name && cli.installed);
+      return found && { version: found.version, path: found.path };
+    };
+    const codex = of("codex");
+    const old =
+      codex !== undefined &&
+      (!codex.version || Bun.semver.order(codex.version, this.options.minCodex) < 0);
+    const providers = names
+      .filter(OPENCODE.isKey)
+      .map((name) => name.slice("OPENCODE_".length, -"_KEY".length).toLowerCase())
+      .map((name) => name.replaceAll("_", "-"));
+    const isolated = own?.why === "unsealed" ? ["isolation" as const] : [];
+    return plain({
+      claude: of("claude") ?? {},
+      codex: {
+        ...codex,
+        min: this.options.minCodex,
+        checked: key && this.checked,
+        missing: [
+          ...(codex ? (old ? ["version" as const] : []) : ["program" as const]),
+          ...(key ? [] : ["key" as const]),
+        ],
+      },
+      opencode: {
+        ...(own && { version: own.version, path: own.path }),
+        min: OPENCODE.min,
+        providers,
+        missing: [
+          ...(own ? (own.why === "old" ? ["version" as const] : isolated) : ["program" as const]),
+          ...(providers.length ? [] : ["key" as const]),
+        ],
+      },
+    });
+  }
+
+  /** Keeps the person's OpenAI key; one that OpenAI refuses is not kept. */
+  async setCodexKey(typed: string): Promise<Done> {
+    const key = typed.trim();
+    const wrong = wrongKey(key);
+    if (wrong) return no(wrong);
+    // Only lists the models: it is asked without a charge.
+    const answer = await fetch(this.options.models ?? MODELS, {
+      headers: { authorization: `Bearer ${key}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    }).then(
+      async (said) => {
+        await said.body?.cancel();
+        return said.status;
+      },
+      () => undefined,
+    );
+    if (answer === 401) return no("OpenAI does not take this key.");
+    await this.secrets.set(CODEX_KEY, key);
+    this.checked = answer === 200;
+    this.seen = undefined;
+    return this.checked
+      ? { ok: true }
+      : { ok: true, note: "Saved, but OpenAI did not say whether the key works." };
+  }
+
+  async setOpenCodeKey(provider: string, typed: string): Promise<Done> {
+    const name = provider.trim().toLowerCase();
+    if (!PROVIDER.test(name)) return no("Write the provider as OpenCode names it.");
+    const key = typed.trim();
+    const wrong = wrongKey(key);
+    if (wrong) return no(wrong);
+    await this.secrets.set(OPENCODE.keyOf(name), key);
+    this.seen = undefined;
+    return { ok: true };
+  }
+
+  /** Forgets a key; agents on that engine stop until there is another. */
+  async removeKey(engine: string, provider: string): Promise<Done> {
+    const name = engine === "codex" ? CODEX_KEY : OPENCODE.keyOf(provider);
+    if (engine !== "codex" && !OPENCODE.isKey(name)) return no("There is no such key.");
+    this.seen = undefined;
+    return (await this.secrets.remove(name)) ? { ok: true } : no("There is no such key.");
+  }
+
+  /** Has a CLI update itself, as its own command does in a terminal. */
+  async update(which: string): Promise<Done> {
+    const args = Object.hasOwn(UPDATE, which) ? UPDATE[which as Updatable] : undefined;
+    if (!args) return no("There is no such program.");
+    const before = (await this.list())[which as Updatable];
+    if (!before.path) return no("It is not installed.");
+    const ran = await exec([before.path, ...args], {
+      env: this.ctx.env,
+      timeoutMs: UPDATE_MS,
+    }).catch(() => undefined);
+    this.seen = undefined;
+    if (!ran) return no("The update did not end in time.");
+    if (ran.code !== 0) {
+      const why = (ran.stderr.trim() || ran.stdout.trim()).split("\n").slice(-3).join(" ");
+      return no(`The update did not work: ${Bun.stripANSI(why).slice(0, 300)}`);
+    }
+    const { version } = (await this.list())[which as Updatable];
+    return version === before.version
+      ? { ok: true, note: "It is still the same version." }
+      : { ok: true };
+  }
+}
+
+/** With no key whose value is undefined, as the page reads it. */
+const plain = (engines: Engines): Engines => JSON.parse(JSON.stringify(engines));

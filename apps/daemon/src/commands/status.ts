@@ -149,7 +149,7 @@ export const statusCommand: Command = async (args, ctx) => {
   }
   for (const problem of report.problems ?? []) ctx.out(`Problem:    ${PROBLEM_WORDS[problem]}`);
   ctx.out(
-    `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.automatic ? "your common folders, by themselves" : local.folders}`,
+    `Folders:    ${local.foldersError ? `none allowed: ${local.foldersError}` : local.free ? "any of this computer" : local.automatic ? "your common folders, by themselves" : local.folders}`,
   );
   const disk = await diskOf(ctx);
   ctx.out(

@@ -12,6 +12,7 @@ import {
   keepsCodexKey,
   type Logger,
   listenToApp,
+  loadConfig,
   loadCredentials,
   markRevoked,
   readRuntimeState,
@@ -304,8 +305,18 @@ export const runCommand: Command = async (args, ctx) => {
     }
 
     // Unpaired or paired again, the node never goes on with a token that is no longer its own.
-    const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token, look);
+    // Another default account is another folder for all the node does: it starts anew with it.
+    let moved = false;
+    const lookAll = async () => {
+      await look();
+      if (!kept || running.working()) return;
+      const now = await loadConfig(ctx.paths.config).catch(() => undefined);
+      moved = now !== undefined && now.claudeConfigDir !== ctx.config.claudeConfigDir;
+    };
+    const until = (found: Credentials | undefined) => moved || found?.token !== token;
+    const changed = await watchPairing(ctx, logger, ending.signal, until, lookAll);
     if (!changed) logger.info("stopping");
+    else if (moved) logger.info("agents have another default account, starting again");
     else if (kept) logger.info("the pairing changed, starting again");
     else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");
     over = true;

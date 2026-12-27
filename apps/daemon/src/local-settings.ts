@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -10,6 +11,8 @@ import {
   claudeConfigDir,
   commandLine,
   computer,
+  FOLDER_MODES,
+  type FolderMode,
   FolderTrust,
   isProfileName,
   LEVELS,
@@ -48,10 +51,14 @@ export type LocalSettings = {
   folders: string[];
   /** The person's common folders are open too; off, only `folders` are. */
   "folders.automatic": boolean;
+  /** What opens besides `folders`: nothing, the common ones, or any of the computer. */
+  "folders.mode": FolderMode;
   /** The web is told the paths of used folders that are not open, not only how many. */
   "folders.suggest-outside": boolean;
   "permissions.default": PermissionLevel;
   "permissions.ceiling": PermissionLevel;
+  /** What is still to be chosen here: never chosen, or a level that is gone. */
+  "access.unchosen": ("folders" | "permissions")[];
   "assistant-answers": AssistantLevel;
   "terminal-input": boolean;
   "setting-sources": "user" | "all";
@@ -95,6 +102,17 @@ export const READERS: {
     await list.load();
     return list.automatic;
   },
+  "folders.mode": async ({ paths }) => {
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    return list.mode;
+  },
+  "access.unchosen": async ({ paths }) => [
+    ...(existsSync(paths.allowlist) ? [] : ["folders" as const]),
+    ...(existsSync(paths.permissions) && !(await new PermissionPolicy(paths.permissions).outdated())
+      ? []
+      : ["permissions" as const]),
+  ],
   "folders.suggest-outside": ({ paths }) =>
     new OutsideFoldersConsent(paths.folderSuggestions).allowed(),
   "permissions.default": async ({ paths }) =>
@@ -203,6 +221,13 @@ const CHANGES: Record<string, Change> = {
     env.DEVPIT_SESSION_ID && value === "allow"
       ? no(IN_SESSION)
       : consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
+  "folders.mode": async ({ paths, env }, value) => {
+    const mode = FOLDER_MODES.find((each) => each === value);
+    if (!mode) return no(`The value is one of ${FOLDER_MODES.join(", ")}.`);
+    if (env.DEVPIT_SESSION_ID && mode !== "list") return no(IN_SESSION);
+    await new AllowList(paths.allowlist, paths.home).setMode(mode);
+    return { ok: true };
+  },
   "folders.suggest-outside": async ({ paths, env }, value) =>
     env.DEVPIT_SESSION_ID && value === "allow"
       ? no(IN_SESSION)
@@ -230,6 +255,15 @@ const CHANGES: Record<string, Change> = {
       ok: true,
       ...(lowers ? { note: `The default is ${level.data} too, as it cannot go past it.` } : {}),
     };
+  },
+  // What a session has when nobody chose, and the most it may have: one choice for both.
+  "permissions.level": async ({ paths, env }, value) => {
+    const level = LEVELS.find((each) => each === value);
+    if (!level) return no(`A level is one of ${LEVELS.join(", ")}.`);
+    const policy = new PermissionPolicy(paths.permissions);
+    if (env.DEVPIT_SESSION_ID && above(level, (await policy.get()).ceiling)) return no(IN_SESSION);
+    await policy.set({ default: level, ceiling: level });
+    return { ok: true };
   },
   "assistant-answers": async ({ paths }, value) => {
     const level = answersLevel(value);

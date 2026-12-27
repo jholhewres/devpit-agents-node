@@ -127,7 +127,7 @@ export function registerNodeTools(
     const free = !identity.scope || identity.scope.kind === "free";
     if (node.allowList.automatic && free)
       return textOutcome(
-        `${folders.join("\n")}\nA session opens in any folder inside these, but not in the home folder itself, a hidden folder or the system's.`,
+        `${folders.join("\n")}\nA session opens in any folder inside these, but not in the home folder itself${node.allowList.free ? " or where keys and logins are kept" : ", a hidden folder or the system's"}.`,
       );
     return textOutcome(
       folders.length ? folders.join("\n") : "No folders are allowed on this node yet.",
