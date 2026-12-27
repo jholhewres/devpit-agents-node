@@ -81,13 +81,11 @@ export async function createContext(
   const chosen = config.claudeConfigDir || env.CLAUDE_CONFIG_DIR;
   // Made absolute here: a CLI starts in a project's folder, where a relative name is another place.
   const profile = chosen ? resolve(chosen) : undefined;
-  const standard = config.claudeDefault;
-  const byCommand = commandAccounts(config);
-  const opened = standard && Object.hasOwn(byCommand, standard) ? byCommand[standard] : undefined;
+  const opened = defaultCommand(paths.home, config);
   return {
     // One set to nothing is none: the CLI gets its default, the profile that is checked.
     env: opened
-      ? profileEnv(env, opened.dir, commandProgram(paths.home, standard ?? "", opened))
+      ? profileEnv(env, opened.dir, opened.program)
       : profile
         ? underConfigDir(env, profile)
         : { ...env, CLAUDE_CONFIG_DIR: undefined },
@@ -97,6 +95,16 @@ export async function createContext(
     out,
     err,
   };
+}
+
+/** What opens the default account, when that is a command of the person's. */
+export function defaultCommand(home: string, config: NodeConfig) {
+  const name = config.claudeDefault;
+  const accounts = commandAccounts(config);
+  const account = name && Object.hasOwn(accounts, name) ? accounts[name] : undefined;
+  return name && account
+    ? { dir: account.dir, program: commandProgram(home, name, account) }
+    : undefined;
 }
 
 export type Command = (args: string[], ctx: CommandContext) => Promise<number>;

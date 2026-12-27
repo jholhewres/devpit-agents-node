@@ -18,7 +18,7 @@ import {
   nanobotArgs,
   turnEnv,
 } from "./args.ts";
-import { killRun, programIn } from "./commands.ts";
+import { checkProgram, killRun, programIn } from "./commands.ts";
 import { Connectors } from "./connectors.ts";
 import { loginRefused } from "./login-refused.ts";
 import { withoutMentions } from "./mentions.ts";
@@ -130,6 +130,7 @@ export class ClaudeEngine implements Engine {
     if (!bin) throw new CliMissing(this.missing());
     const turn = launch.kind === "turn";
     const env = launch.kind === "bare" ? this.options.env?.() : launch.env;
+    await checkProgram(env);
     const proc = await spawn(commandOf(programIn(env, bin), launch), {
       ...(turn
         ? { ...turnEnv(launch.env), ...(launch.ownServers ? NO_WAIT : {}) }

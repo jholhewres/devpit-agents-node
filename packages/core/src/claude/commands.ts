@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -24,6 +32,8 @@ type Env = Record<string, string | undefined>;
 export type ClaudeCommand = {
   command: string;
   args?: string[] | undefined;
+  /** The file its name was found to be, in the person's shell; none for a function or an alias. */
+  file?: string | undefined;
   /** It asks for no permission by itself, which is left out: the level is the node's. */
   skips?: boolean | undefined;
 };
@@ -72,8 +82,9 @@ export function shellOf(env: Env): string | undefined {
 }
 
 /** Why a command cannot be one, or how the shell is given it. Its name is never quoted: an alias would be lost. */
-function wordOf({ command, args = [] }: ClaudeCommand, home: string): string | undefined {
-  const path = command.replace(/^~(?=\/)/, home);
+function wordOf({ command, args = [], file }: ClaudeCommand, home: string): string | undefined {
+  // Run as the file it was, so that another of its name does not take its place.
+  const path = file ?? command.replace(/^~(?=\/)/, home);
   const word = isAbsolute(path)
     ? quoted(path)
     : /^[A-Za-z0-9_][\w.+-]*$/.test(command)
@@ -91,7 +102,8 @@ function wordOf({ command, args = [] }: ClaudeCommand, home: string): string | u
 const shim = (dir: string | undefined, real: string | undefined) => `#!/bin/sh
 # Written by devpit Agents.
 own=$DEVPIT_SHIM; probe=$DEVPIT_PROBE; names=$DEVPIT_PROBE_NAMES; alone=$DEVPIT_ALONE
-unset DEVPIT_SHIM DEVPIT_PROBE DEVPIT_PROBE_NAMES DEVPIT_ALONE CLAUDE_CODE_SANDBOXED CDPATH
+ends=\${DEVPIT_PROBE_ENDS:-${SEEN}}
+unset DEVPIT_PROBE_ENDS DEVPIT_SHIM DEVPIT_PROBE DEVPIT_PROBE_NAMES DEVPIT_ALONE CLAUDE_CODE_SANDBOXED CDPATH
 case ":$PATH:" in *":$own:"*) PATH=":$PATH:"; PATH="\${PATH%%":$own:"*}:\${PATH#*":$own:"}"; PATH="\${PATH#:}"; PATH="\${PATH%:}";; esac
 export PATH
 dir=\${CLAUDE_CONFIG_DIR:-$HOME/.claude}
@@ -133,7 +145,7 @@ while [ "$left" -gt 0 ]; do
 done
 case "$dir" in /*) ;; *) other=\${other:-relative};; esac
 if [ -n "$probe" ]; then
-  if [ -e "$probe" ]; then : > "$probe.again"; exit ${SEEN}; fi
+  if [ -e "$probe" ]; then : > "$probe.again"; exit "$ends"; fi
   {
     printf '%s\\0' "\${whole:-0}" "\${skips:-0}" "\${other:-none}" "$dir"
     # An address is told, as it is held against a project's; of the rest, only that it is set.
@@ -144,7 +156,7 @@ if [ -n "$probe" ]; then
       awk 'BEGIN { for (name in ENVIRON) if (ENVIRON[name] != "" && name ~ /^(ANTHROPIC|AWS|CLAUDE)_/) printf "%s=set%c", name, 0 }'
     fi
   } > "$probe"
-  exit ${SEEN}
+  exit "$ends"
 fi
 if [ -z "$whole" ] || [ -n "$other" ]; then
   echo "devpit Agents: this account's command is not as it was tested. Test it in the app." >&2; exit ${NOT_WHOLE}
@@ -165,6 +177,12 @@ function runner(word: string, shell: string, shimDir: string): string {
     "set +mxv 2>/dev/null",
     "trap - TERM",
     'export PATH="$DEVPIT_SHIM:$PATH"',
+    // While it is looked at: which file a name is. Of a function or an alias nothing is told.
+    ...(/^\w/.test(word)
+      ? [
+          `[ -z "$DEVPIT_PROBE" ] || case "$(command -v ${word.split(" ", 1)[0]})" in /*) command -v ${word.split(" ", 1)[0]} >"$DEVPIT_PROBE.file";; esac`,
+        ]
+      : []),
     `eval ${quoted(`${word} "${FROM}$#" "$@" ${TO}`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
   ].join("; ");
   // A Mac's terminals open a login shell; Linux's do not.
@@ -202,9 +220,9 @@ const programsOf = (home: string) => join(home, "commands");
  * changes, so that what runs with the one before never opens as the new one.
  */
 export function commandProgram(home: string, name: string, account: CommandAccount): string {
-  const { command, args = [], dir } = account;
+  const { command, args = [], dir, file } = account;
   const mark = createHash("sha256")
-    .update(JSON.stringify([command, args, dir]))
+    .update(JSON.stringify([command, args, dir, file]))
     .digest("hex");
   return join(programsOf(home), name, mark.slice(0, 16), "run");
 }
@@ -228,7 +246,32 @@ export function putCommand(
   const word = wordOf(account, env.HOME || homedir());
   const shell = shellOf(env);
   if (process.platform === "win32" || !word || !shell) return undefined;
-  return putRunner(dirname(commandProgram(home, name, account)), word, shell, account.dir, real);
+  const at = dirname(commandProgram(home, name, account));
+  // What it opens, for `checkProgram` to look at before each run.
+  putProgram(join(at, OPENS), JSON.stringify({ home, account }));
+  return putRunner(at, word, shell, account.dir, real);
+}
+
+const OPENS = "opens.json";
+
+/**
+ * Refuses a run whose command is by now a file somebody else may change. Asked before each,
+ * the default account's too, which is in the node's environment since it started.
+ */
+export async function checkProgram(env: Env | undefined): Promise<void> {
+  const run = env?.[ACCOUNT_VAR];
+  if (!env || !run) return;
+  const opens = await readFile(join(dirname(run), OPENS), "utf8")
+    .then((text) => JSON.parse(text) as { home: string; account: CommandAccount })
+    .catch(() => undefined);
+  if (!opens)
+    throw new ProfileUnavailable(
+      "This account's command is not in place. Test it on this computer.",
+    );
+  if (await fileTrouble(opens.home, env, opens.account))
+    throw new ProfileUnavailable(
+      "This account's command is a file that agents or other accounts may change. Move it, and save the account again on this computer.",
+    );
 }
 
 export type CommandTrouble =
@@ -248,44 +291,88 @@ export type CommandTrouble =
   | "others"
   | "agents";
 export type Probed =
-  | { ok: true; dir: string; skips: boolean }
+  | { ok: true; dir: string; skips: boolean; file?: string }
   /** `option` is the one of Claude Code's that cannot go along. */
   | { ok: false; why: CommandTrouble; option?: string };
 
+/** Every place a path goes through to its file: each link on the way, and where it ends. */
+function linksOf(path: string): string[] {
+  const all = [path];
+  for (let at = path; all.length < 40; ) {
+    let next: string;
+    try {
+      next = resolve(tryCanonical(dirname(at)) ?? dirname(at), readlinkSync(at));
+    } catch {
+      break;
+    }
+    all.push(next);
+    at = next;
+  }
+  const real = tryCanonical(path);
+  return real ? [...all, real] : all;
+}
+
+/** Whose folders Homebrew's are on a Mac. Who is in it may become root. */
+const MAC_ADMINS = 80;
+
 /**
- * Whether the command is a file somebody else may change: another account, or an agent, in a
- * folder it edits unasked. Where the person opened the whole computer, that is their choice.
+ * Whether the command, or a file it is given, may be changed by somebody else: another account,
+ * or an agent, in a folder it edits unasked. Where the person opened the whole computer, what
+ * agents may change is their choice.
  */
 export async function fileTrouble(
   home: string,
   env: Env,
-  { command }: ClaudeCommand,
+  { command, args = [], file }: ClaudeCommand,
 ): Promise<"others" | "agents" | undefined> {
-  // The one the node runs anyway.
-  if (command === "claude") return undefined;
   const own = env.HOME || homedir();
-  const named = command.replace(/^~(?=\/)/, own);
-  const path = isAbsolute(named) ? named : Bun.which(named, { PATH: env.PATH ?? "" });
-  const real = path ? tryCanonical(path) : undefined;
-  if (!path || !real) return undefined;
-  try {
-    await ownEntry(path);
-  } catch {
-    return "others";
-  }
+  const named = file ?? command.replace(/^~(?=\/)/, own);
+  const files = [named, ...args].filter((path) => isAbsolute(path) && existsSync(path));
+  if (!files.length) return undefined;
   const list = new AllowList(nodePaths(home).allowlist, home, own);
   await list.load();
-  return !list.free && list.check(dirname(real)).ok ? "agents" : undefined;
+  for (const path of files) {
+    try {
+      await ownEntry(path, process.platform === "darwin" ? MAC_ADMINS : undefined);
+    } catch {
+      return "others";
+    }
+    if (list.free) continue;
+    // A folder that opens is open with all in it, a hidden one too.
+    for (const each of linksOf(path))
+      for (let at = each; at !== dirname(at); at = dirname(at))
+        if (list.check(at).ok) return "agents";
+  }
+  return undefined;
 }
 
+type Asking = { exec?: Exec; timeoutMs?: number };
+
 /** Has the program say what it would open, and opens nothing. */
-async function ask(run: string, env: Env, exec: Exec, timeoutMs: number, names: boolean) {
+async function ask(
+  run: string,
+  env: Env,
+  {
+    exec = defaultExec,
+    timeoutMs = PROBE_MS,
+    names = false,
+    ends = SEEN,
+  }: Asking & {
+    names?: boolean;
+    ends?: number;
+  },
+) {
   const at = await mkdtemp(join(await privateDir(dirname(run)), ".said-"));
   try {
     const said = join(at, "said");
     const args = ["-p", "two words", "", 'it\'s "$HOME" *', "last"];
     const ran = await exec([run, ...args], {
-      env: { ...childEnv(env), DEVPIT_PROBE: said, ...(names ? { DEVPIT_PROBE_NAMES: "1" } : {}) },
+      env: {
+        ...childEnv(env),
+        DEVPIT_PROBE: said,
+        DEVPIT_PROBE_ENDS: `${ends}`,
+        ...(names ? { DEVPIT_PROBE_NAMES: "1" } : {}),
+      },
       cwd: at,
       timeoutMs,
     }).catch(() => undefined);
@@ -297,10 +384,11 @@ async function ask(run: string, env: Env, exec: Exec, timeoutMs: number, names: 
     if (whole !== "1") return no("whole");
     if (other === "settings" || other === "conversation" || other === "relative") return no(other);
     if (other !== "none") return no("option", other.startsWith("--") ? other : "");
-    if (ran?.code !== SEEN || existsSync(`${said}.again`)) return no("last");
+    if (ran?.code !== ends || existsSync(`${said}.again`)) return no("last");
     // It would stand in the way of Claude Code's answer, and may be a key.
     if (ran.stdout.trim() || ran.stderr.trim()) return no("says");
-    return { ok: true, dir: resolve(dir), skips: skips === "1", set } as const;
+    const file = (await readFile(`${said}.file`, "utf8").catch(() => "")).trim();
+    return { ok: true, dir: resolve(dir), skips: skips === "1", set, file } as const;
   } finally {
     await rm(at, { recursive: true, force: true });
   }
@@ -314,7 +402,7 @@ export async function probeCommand(
   home: string,
   env: Env,
   command: ClaudeCommand,
-  { exec = defaultExec, timeoutMs = PROBE_MS }: { exec?: Exec; timeoutMs?: number } = {},
+  asking: Asking = {},
 ): Promise<Probed> {
   if (process.platform === "win32") return { ok: false, why: "windows" };
   const word = wordOf(command, env.HOME || homedir());
@@ -325,8 +413,16 @@ export async function probeCommand(
   if (trouble) return { ok: false, why: trouble };
   const at = await mkdtemp(join(await privateDir(programsOf(home)), ".probe-"));
   try {
-    const found = await ask(putRunner(at, word, shell), env, exec, timeoutMs, false);
-    return found.ok ? { ok: true, dir: found.dir, skips: found.skips } : found;
+    const run = putRunner(at, word, shell);
+    const found = await ask(run, env, asking);
+    if (!found.ok) return found;
+    const { dir, skips } = found;
+    const file = command.file ?? (command.command === "claude" ? "" : found.file);
+    const itself = file ? await fileTrouble(home, env, { ...command, file }) : undefined;
+    if (itself) return { ok: false, why: itself };
+    // Once more, as a run that ends well: something may follow only then.
+    const well = await ask(run, env, { ...asking, ends: 0 });
+    return well.ok ? { ok: true, dir, skips, ...(file ? { file } : {}) } : well;
   } finally {
     await rm(at, { recursive: true, force: true });
   }
@@ -336,13 +432,10 @@ export async function probeCommand(
  * What the account's command sets of where requests go, and which keys, by name alone:
  * a session holds them against its project's settings. Kept by nobody but the session.
  */
-export async function setByCommand(
-  env: Env,
-  { exec = defaultExec, timeoutMs = PROBE_MS }: { exec?: Exec; timeoutMs?: number } = {},
-): Promise<Env> {
+export async function setByCommand(env: Env, asking: Asking = {}): Promise<Env> {
   const run = env[ACCOUNT_VAR];
   if (!run) return {};
-  const found = await ask(run, env, exec, timeoutMs, true);
+  const found = await ask(run, env, { ...asking, names: true });
   if (!found.ok)
     throw new ProfileUnavailable(
       "This account's command did not open Claude Code. Test the account on this computer.",

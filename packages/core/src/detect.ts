@@ -1,5 +1,5 @@
 import { type CliInfo, cliInfo, type TmuxInfo, tmuxInfo } from "@devpit/protocol";
-import { programIn } from "./claude/commands.ts";
+import { checkProgram, programIn } from "./claude/commands.ts";
 import { MIN_CODEX } from "./codex/config.ts";
 import { exec as defaultExec, type Exec } from "./exec.ts";
 import { namedClaude, windowsClaude } from "./windows/claude.ts";
@@ -75,6 +75,7 @@ async function lookAtClaude(
     const version = await run([path, "--version"], { env, timeoutMs: 10_000 });
     const match = version.code === 0 ? VERSION.exec(firstLine(version.stdout)) : null;
     if (match) info.version = match[0];
+    await checkProgram(env);
     const status = await run([programIn(env, path), "auth", "status", "--json"], {
       env,
       timeoutMs: 15_000,

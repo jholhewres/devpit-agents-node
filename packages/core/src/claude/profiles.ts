@@ -6,7 +6,7 @@ import { type EngineLogin as ClaudeLogin, ProfileUnavailable } from "../engine.t
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { ownProfile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { ACCOUNT_VAR, fileTrouble, programIn, putCommand } from "./commands.ts";
+import { ACCOUNT_VAR, checkProgram, fileTrouble, programIn, putCommand } from "./commands.ts";
 import { claudeConfigDir, underConfigDir } from "./config-dir.ts";
 import { CliServers } from "./servers.ts";
 
@@ -89,12 +89,24 @@ export class ClaudeProfiles {
     const why: string[] = [];
     for (const name of names) {
       const own = name === DEFAULT_PROFILE;
+      if (own && !byCommand && this.options.env[ACCOUNT_VAR]) {
+        why.push(`${name} is opened by a command, which this cannot`);
+        continue;
+      }
       const { dir, program } = (!own && Object.hasOwn(named, name) && named[name]) || {};
       if (!own && !dir) why.push(`${name} is not on this computer`);
       else if (program && !byCommand) why.push(`${name} is opened by a command, which this cannot`);
       else if (dir && !(await this.usable(name, dir))) why.push(`${name} cannot be used`);
       else {
         const env = dir ? profileEnv(this.options.env, dir, program) : this.options.env;
+        const wrong = await checkProgram(env).then(
+          () => undefined,
+          (error: Error) => error.message,
+        );
+        if (wrong) {
+          why.push(`${name}: ${wrong}`);
+          continue;
+        }
         // Unknown is not refused: the CLI then says what is wrong itself.
         if ((await this.loggedIn(env)) === false) why.push(`${name} is not logged in`);
         else {
@@ -215,5 +227,6 @@ export async function loginFor(
     };
   }
   const env = node.env ?? process.env;
+  await checkProgram(env);
   return { configDir: claudeConfigDir(env), env, ...own };
 }

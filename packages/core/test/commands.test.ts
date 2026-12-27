@@ -7,6 +7,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ import {
   putCommand,
   setByCommand,
 } from "../src/claude/commands.ts";
-import { ClaudeProfiles, profileEnv } from "../src/claude/profiles.ts";
+import { ClaudeProfiles, loginFor, profileEnv } from "../src/claude/profiles.ts";
 import { changeConfig } from "../src/config.ts";
 import { exec } from "../src/exec.ts";
 import { nodePaths } from "../src/paths.ts";
@@ -43,6 +44,7 @@ says() { echo "Using it"; claude "$@"; }
 traced() { set -x; ANTHROPIC_AUTH_TOKEN=${KEY} claude "$@"; }
 after() { claude "$@"; true; }
 twice() { claude "$@"; claude "$@"; }
+ending() { claude "$@" && echo done; }
 near() { CLAUDE_CONFIG_DIR=.claude-glm claude "$@"; }
 round() { CLAUDE_CONFIG_DIR="$HOME/bin/../.claude-glm//" claude "$@"; }
 mode() { claude --permission-mode bypassPermissions --allowedTools Bash Edit --verbose "$@"; }
@@ -117,7 +119,7 @@ exit 7`,
     expect(await probe("glm", ["--add-dir=/"])).toMatchObject({ option: "--add-dir" });
     expect(await probe("glm", ["do this"])).toEqual({ ok: false, why: "option" });
     expect(await probe("glm", ["--effort", "--tools"])).toMatchObject({ ok: true });
-    for (const each of ["says", "traced"])
+    for (const each of ["says", "traced", "ending"])
       expect(await probe(each)).toEqual({ ok: false, why: "says" });
     for (const each of ["after", "twice"])
       expect(await probe(each)).toEqual({ ok: false, why: "last" });
@@ -157,6 +159,52 @@ exit 7`,
     await list.remove(at);
     await chmod(script, 0o777);
     expect(await probe(script)).toEqual({ ok: false, why: "others" });
+  });
+
+  test("abuse case: nor one reached through a folder agents edit, whichever way", async () => {
+    const put = async (...at: string[]) => {
+      const path = join(home, ...at);
+      await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+      await writeFile(path, '#!/bin/sh\nexec claude "$@"\n', { mode: 0o700 });
+      return path;
+    };
+    const kept = await put(".kept", "own");
+    expect(await probe(kept)).toMatchObject({ ok: true });
+    // The person's common folders are open here: `code` is one.
+    const hidden = await put("code", ".bin", "inside");
+    const link = join(home, "code", "link");
+    await symlink(kept, link);
+    for (const path of [hidden, link])
+      expect(await probe(path)).toEqual({ ok: false, why: "agents" });
+    expect(await probe("sh", [hidden])).toEqual({ ok: false, why: "agents" });
+    expect(await probe("sh", [kept])).toMatchObject({ ok: true });
+    // Found by name where only the person's shell looks.
+    for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+      await writeFile(join(home, rc), `PATH="$HOME/code/.bin:$HOME/.kept:$PATH"\n`);
+    expect(await probe("inside")).toEqual({ ok: false, why: "agents" });
+    expect(await probe("own")).toMatchObject({ ok: true, file: kept });
+  });
+
+  test("abuse case: the default account's command is looked at before each run too", async () => {
+    const script = join(home, ".kept", "own");
+    await mkdir(join(home, ".kept"), { mode: 0o700 });
+    await writeFile(script, '#!/bin/sh\nexec claude "$@"\n', { mode: 0o700 });
+    const own = envOf("own", { command: script }, ".claude");
+    const path = join(node, "config.json");
+    const profiles = new ClaudeProfiles({
+      path,
+      bin: () => join(home, "bin/claude"),
+      env: own.env,
+    });
+    await loginFor(undefined, { profiles, env: own.env });
+    expect(profiles.choose(["default"], { byCommand: false })).rejects.toThrow(
+      "opened by a command",
+    );
+    const list = new AllowList(nodePaths(node).allowlist, node, home);
+    await list.load();
+    await list.add(join(home, ".kept"));
+    expect(loginFor(undefined, { profiles, env: own.env })).rejects.toThrow("may change");
+    expect(profiles.choose(["default"])).rejects.toThrow("may change");
   });
 
   test("abuse case: what runs with an account goes on with its command, whatever it becomes", async () => {

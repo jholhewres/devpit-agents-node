@@ -37,6 +37,7 @@ export const nodeConfig = z.object({
       z.object({
         command: z.string().min(1).max(4096),
         args: z.array(z.string().max(4096)).max(32).optional(),
+        file: z.string().max(4096).optional(),
         skips: z.boolean().optional(),
       }),
     )

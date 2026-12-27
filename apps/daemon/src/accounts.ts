@@ -112,9 +112,9 @@ const TROUBLE: Record<CommandTrouble, string> = {
 
 /** The test of an account a command opens is kept by its name: its folder may be another's too. */
 const testOf = (name: string) => `command:${name}`;
-const markOf = ({ command, args = [], dir }: CommandAccount): string =>
+const markOf = ({ command, args = [], dir, file }: CommandAccount): string =>
   createHash("sha256")
-    .update(JSON.stringify([command, args, dir]))
+    .update(JSON.stringify([command, args, dir, file]))
     .digest("hex")
     .slice(0, 32);
 const shownWord = (word: string) =>
@@ -446,7 +446,11 @@ export class Accounts {
     } catch (error) {
       return no((error as Error).message);
     }
-    const command = { ...typedCommand, ...(found.skips ? { skips: true } : {}) };
+    const command = {
+      ...typedCommand,
+      ...(found.file ? { file: found.file } : {}),
+      ...(found.skips ? { skips: true } : {}),
+    };
     putCommand(this.ctx.paths.home, this.ctx.env, name, { ...command, dir: found.dir }, this.bin());
     await this.keep(
       { ...named, [name]: found.dir },
