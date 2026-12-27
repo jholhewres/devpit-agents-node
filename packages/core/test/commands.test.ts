@@ -249,6 +249,15 @@ exit 7`,
     expect((await exec([asName.program, "-p", "x"], { env: asName.env })).code).toBe(96);
     const moved = envOf("own", { command: "own", file: join(home, ".v1/own") }, ".claude");
     await expect(checkProgram(moved.env)).rejects.toThrow("may change");
+    // Nor named to a program that runs others.
+    for (const each of ["env", "command", "exec", "sh"])
+      expect(await probe(each, ["own"])).toEqual({ ok: false, why: "command" });
+    // Nor from the folder a session is in, which an empty entry of PATH is.
+    for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+      await writeFile(join(home, rc), 'set -u; PATH="$PATH:"\n');
+    const cwd = join(home, "code/tools");
+    const here = await exec([asName.program, "-p", "x"], { env: asName.env, cwd });
+    expect(here.code).not.toBe(0);
     // Found again in a folder that is opened to agents afterwards.
     await put(".v2");
     await checkProgram(moved.env);

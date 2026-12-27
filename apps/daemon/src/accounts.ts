@@ -93,7 +93,7 @@ const TROUBLE: Record<CommandTrouble, string> = {
   windows: "On Windows a command cannot be an account yet.",
   shell: "A command needs zsh or bash as the shell of this account.",
   command:
-    "Write only the command's name, or its whole path, and what goes with it in the other field.",
+    "Write only the command's name, or its whole path, and what goes with it in the other field. One that runs another program, such as env or sh, needs that one's whole path.",
   slow: "The command did not open in time. See in a terminal what it waits for.",
   missing: "No command of that name was found. It has to work in a new terminal.",
   path: "The command did not call Claude Code by its name. In it, write claude, and not its whole path.",

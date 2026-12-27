@@ -81,6 +81,12 @@ export function shellOf(env: Env): string | undefined {
   );
 }
 
+const RUNS_ANOTHER = new Set(
+  "bash builtin command dash doas env eval exec ionice nice nohup setsid sh stdbuf sudo time timeout xargs zsh".split(
+    " ",
+  ),
+);
+
 /** Why a command cannot be one, or how the shell is given it. Its name is never quoted: an alias would be lost. */
 function wordOf({ command, args = [], file }: ClaudeCommand, home: string): string | undefined {
   // Run as the file it was, so that another of its name does not take its place.
@@ -90,6 +96,9 @@ function wordOf({ command, args = [], file }: ClaudeCommand, home: string): stri
     : /^[A-Za-z0-9_][\w.+-]*$/.test(command)
       ? command
       : undefined;
+  // It would run what its arguments name, which only a whole path says for sure.
+  const runs = args.find((arg) => !/^-|^\w+=/.test(arg));
+  if (RUNS_ANOTHER.has(basename(path)) && !(runs && isAbsolute(runs))) return undefined;
   if (!word || [command, ...args].some((part) => /\p{Cc}/u.test(part))) return undefined;
   return [word, ...args.map(quoted)].join(" ");
 }
@@ -168,15 +177,15 @@ exec ${real ? quoted(real) : "claude"} "$@"
 `;
 
 /**
- * A name that is a file is never run by its name, as nobody looked at that file: asked to look,
- * it says which it is, and runs nothing. Of a function or an alias nothing is told.
+ * Only a function or an alias is run by its name. Of a file nobody looked at that file: asked to
+ * look, it says which it is, and runs nothing.
  */
-const lookAt = (name: string) =>
+const lookAt = (name: string, shell: string) =>
   !/^\w/.test(name) || name === "claude"
     ? []
     : [
-        `case "$(command -v ${name})" in alias\\ *) ;; */*) [ -n "$DEVPIT_LOOK" ] && command -v ${name} >"$DEVPIT_LOOK" || echo "devpit Agents: this account's command is not as it was tested. Test it in the app." >&5; exit ${NOT_WHOLE};; esac`,
-        '[ -z "$DEVPIT_LOOK" ] || exit 0',
+        `case "$(${basename(shell) === "zsh" ? "whence -w" : "type -t"} ${name})" in *function|*alias) ;; *none|"") exit 127;; *) [ -n "\${DEVPIT_LOOK-}" ] && command -v ${name} >"$DEVPIT_LOOK" || echo "devpit Agents: this account's command is not as it was tested. Test it in the app." >&5; exit ${NOT_WHOLE};; esac`,
+        '[ -z "${DEVPIT_LOOK-}" ] || exit 0',
       ];
 
 /**
@@ -189,7 +198,7 @@ function runner(word: string, shell: string, shimDir: string): string {
     "set +mxv 2>/dev/null",
     "trap - TERM",
     'export PATH="$DEVPIT_SHIM:$PATH"',
-    ...lookAt(word.split(" ", 1)[0] ?? ""),
+    ...lookAt(word.split(" ", 1)[0] ?? "", shell),
     `eval ${quoted(`${word} "${FROM}$#" "$@" ${TO}`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
   ].join("; ");
   // A Mac's terminals open a login shell; Linux's do not.
