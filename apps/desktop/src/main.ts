@@ -60,7 +60,7 @@ async function ask(
 async function refresh(): Promise<void> {
   status = node.binary() ? await node.status() : undefined;
   if (status?.running) lastOpen = status.sessions ?? 0;
-  else if (status?.paired === false) lastOpen = 0;
+  else if (status?.paired === false && !status.unreadable) lastOpen = 0;
   if (!watching) watching = node.watch(() => void refresh());
   tray?.setImage(join(RESOURCES, "assets", status?.connected ? "tray-on.png" : "tray-off.png"));
   const hold: Hold | undefined = holds && {
