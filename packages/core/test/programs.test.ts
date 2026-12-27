@@ -15,6 +15,7 @@ const KNOWN: Record<string, string[]> = {
     '["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"]',
     '["/bin/ps", "-o", "ucomm=", "-p", `${pid}`]',
   ],
+  "apps/daemon/src/main.ts": ['["/bin/bash", "--noprofile", "--norc", ...rest]'],
   "packages/core/src/people/probe.ts": ["[attempts.windows]"],
   "apps/daemon/src/commands/team.ts": ["cmd"],
   // The node itself, or a file it has just written.

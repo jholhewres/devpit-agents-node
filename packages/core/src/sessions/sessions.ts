@@ -84,7 +84,7 @@ import type { Ask, Waiting } from "../queue.ts";
 import { inScope, outsideScope, scopeWithLink, unaskedFolders } from "../scope.ts";
 import type { SecretStore } from "../secrets.ts";
 import { namesOf, Supervisor, type Work } from "../supervisor.ts";
-import { windows } from "../windows/path.ts";
+import { slashed, windows } from "../windows/path.ts";
 import { isWorktreeOf } from "../worktree.ts";
 import {
   bothReads,
@@ -1629,7 +1629,7 @@ export class Sessions {
           folders: unaskedFolders(s.start.scope, this.options.node.allowList),
           level: s.level,
           ceiling,
-          ...(s.start.personId ? {} : { temp: tempOf(canonical(dir)) }),
+          ...(s.start.personId ? {} : { temp: slashed(tempOf(canonical(dir))) }),
           ...(this.options.mcpReads ? { mcpReads: this.options.mcpReads.path } : {}),
         };
         await writePrivateFile(path, JSON.stringify(told));
