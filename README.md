@@ -213,9 +213,56 @@ the project's, or that changed since.
 
 ## Install
 
-One command, on Linux, on a Mac and inside WSL2. It takes the build for your computer from
+On Windows, a program with a double click. On Linux and on a Mac, one command: it takes the build for your computer from
 the latest release and installs it only when it matches the release's checksum.
 Run it again to repair an install.
+
+### Windows
+
+Download
+[`devpit-agents-setup.exe`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-setup.exe)
+and open it with a double click, not as administrator. It offers Git for Windows
+and Claude Code where they are missing, then Claude Code's login and the pairing.
+The node starts when you log on. The installer has no Windows certificate yet, so
+SmartScreen warns about it.
+
+Nothing isolates the commands agents run there: they can do what your account can.
+The guard still asks at the levels that ask. Sessions have no PowerShell tool.
+
+#### If you already work inside WSL2
+
+The installer above is the way on Windows. The Linux node also runs inside WSL2, for projects
+kept there: sessions work on the files of the WSL distribution; a Windows folder is `/mnt/c/...` there, outside your home: see
+[Choose the folders](#choose-the-folders).
+
+1. In a PowerShell, not as administrator:
+
+   ```
+   mkdir devpit-node-release; cd devpit-node-release
+   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/windows.ps1 -OutFile windows.ps1 -UseBasicParsing
+   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/node.sh -OutFile node.sh -UseBasicParsing
+   powershell -ExecutionPolicy Bypass -File windows.ps1
+   ```
+
+   It turns systemd on in the distribution, installs tmux, git, the node and
+   its service there, and registers the scheduled task "devpit Agents node
+   (WSL)". Windows stops a distribution nothing is using, services or not, so
+   the task holds it open from the moment you log on.
+2. In Ubuntu (`wsl -d Ubuntu`), install Claude Code and log in, then pair:
+
+   ```
+   curl -fsSL https://claude.ai/install.sh | bash
+   claude auth login
+   devpit-node pair
+   devpit-node doctor
+   ```
+
+The node starts when you log on to Windows, not before. The script was checked
+for syntax only, never run on a real Windows yet. To do it by hand: add
+`[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
+the Linux command inside WSL, and have Task Scheduler run
+`wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
+`windows.ps1 -Uninstall` removes the service and the task.
 
 ### Linux desktop
 
@@ -264,60 +311,6 @@ cannot use `sudo`.
 
 Pairing needs no browser on the server: open the link on any device and check
 the code.
-
-### Windows
-
-Download
-[`devpit-agents-setup.exe`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-setup.exe)
-and open it with a double click, not as administrator. It offers Git for Windows
-and Claude Code where they are missing, then Claude Code's login and the pairing.
-The node starts when you log on. The installer has no Windows certificate yet, so
-SmartScreen warns about it.
-
-Nothing isolates the commands agents run there: they can do what your account can.
-The guard still asks at the levels that ask. Sessions have no PowerShell tool.
-
-### Windows (WSL2)
-
-The Linux node, inside WSL2. Sessions work on the
-files of the WSL distribution; a Windows folder is `/mnt/c/...` there, outside your home: see
-[Choose the folders](#choose-the-folders).
-
-1. In an administrator PowerShell, then restart the computer:
-
-   ```
-   wsl --install -d Ubuntu
-   ```
-
-2. Open Ubuntu once, to create your account in it.
-3. In a normal PowerShell:
-
-   ```
-   mkdir devpit-node-release; cd devpit-node-release
-   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/windows.ps1 -OutFile windows.ps1 -UseBasicParsing
-   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/node.sh -OutFile node.sh -UseBasicParsing
-   powershell -ExecutionPolicy Bypass -File windows.ps1
-   ```
-
-   It turns systemd on in the distribution, installs tmux, git, the node and
-   its service there, and registers the scheduled task "devpit Agents node
-   (WSL)". Windows stops a distribution nothing is using, services or not, so
-   the task holds it open from the moment you log on.
-4. In Ubuntu (`wsl -d Ubuntu`), install Claude Code and log in, then pair:
-
-   ```
-   curl -fsSL https://claude.ai/install.sh | bash
-   claude auth login
-   devpit-node pair
-   devpit-node doctor
-   ```
-
-The node starts when you log on to Windows, not before. The script was checked
-for syntax only, never run on a real Windows yet. To do it by hand: add
-`[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
-the Linux command inside WSL, and have Task Scheduler run
-`wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
-`windows.ps1 -Uninstall` removes the service and the task.
 
 ### Choose the folders
 

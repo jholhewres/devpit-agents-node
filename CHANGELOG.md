@@ -18,7 +18,8 @@
   terminal, a script or a program. It works wherever an account does, several may be of the same
   provider, and your command stays as it is. It must call `claude` by its name and pass on what
   it is given: the page tests that and says what to change. If it skips permissions, the level
-  in Access counts instead. On Linux and Mac, for Claude Code.
+  in Access counts instead. On Linux and Mac, for Claude Code. On a Mac it was tested only with
+  a stand-in for Claude Code.
 - **Access** has two choices: any folder of the computer or only those you list, and the most
   your agents may do, up to full access. Nothing opens by itself with this version: what you had
   stays until you choose. In a terminal, `devpit-node folders free` and
