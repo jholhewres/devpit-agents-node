@@ -3,7 +3,9 @@
 ## Unreleased
 
 - A session's terminal no longer shows lines twice when its size changes in the middle of an
-  answer: the node sends the past it had sent again, up to 1000 lines, together with the screen.
+  answer: with a new width the node draws the last 1000 lines again together with the screen, or
+  as many as the page had asked for. "Older lines" brings the rest. A new height alone sends the
+  screen, and the past stays as it was.
 
 ## 0.7.0
 

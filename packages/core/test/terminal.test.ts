@@ -181,6 +181,64 @@ done; sleep 60`,
   page.dispose();
 }, 20_000);
 
+/** What a web terminal of this size shows of all that was sent, its past too. */
+async function pageOf(cols: number, rows: number) {
+  const page = new xterm.Terminal({ cols, rows, scrollback: 10_000, allowProposedApi: true });
+  let at = 0;
+  const read = async () => {
+    const chunks = sent.filter((m) => m.type === "terminal.output").slice(at);
+    at += chunks.length;
+    for (const { data } of chunks) page.write(Buffer.from(String(data), "base64"));
+    await new Promise<void>((done) => page.write("", done));
+    const { active } = page.buffer;
+    return Array.from({ length: active.length }, (_, y) => active.getLine(y))
+      .filter((line) => !line?.isWrapped)
+      .flatMap((line) => /^row (\d+) /.exec(line?.translateToString(true) ?? "")?.[1] ?? []);
+  };
+  return { page, read };
+}
+
+test("a new height leaves the past the web has, and sends none of it again", async () => {
+  await run('i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo "row $i of it"; done; sleep 60');
+  await shows("row 3000 ");
+  const { page, read } = await pageOf(80, 24);
+  await open({ cols: 80, rows: 24, history: 2500 });
+  await eventually(async () => output().includes("row 3000 "));
+  const before = await read();
+  expect(before.length).toBeGreaterThan(2400);
+  const bytes = output().length;
+  for (const rows of [12, 30]) {
+    page.resize(80, rows);
+    const from = output().length;
+    deliver({ type: "terminal.resize", streamId: "st1", cols: 80, rows });
+    await eventually(async () => output().length > from);
+    await Bun.sleep(100);
+    expect(await read()).toEqual(before);
+  }
+  expect(output().length - bytes).toBeLessThan(4000);
+  page.dispose();
+});
+
+test("a narrower pane keeps the past it had, in more rows; a burst does not make it longer", async () => {
+  const text = "of a line that takes more than one row once the pane is narrow, said here";
+  await run(`i=0; while [ $i -lt 4000 ]; do i=$((i+1)); echo "row $i ${text}"; done; sleep 60`);
+  await shows("row 4000 ");
+  const { page, read } = await pageOf(100, 24);
+  await open({ cols: 100, rows: 24, history: 900 });
+  await eventually(async () => output().includes("row 4000 "));
+  const first = Number((await read())[0]);
+  page.resize(50, 24);
+  const from = output().length;
+  deliver({ type: "terminal.resize", streamId: "st1", cols: 50, rows: 24 });
+  await eventually(async () => output().length > from);
+  await Bun.sleep(200);
+  const after = await read();
+  expect(Number(after[0])).toBeLessThanOrEqual(first);
+  expect(after.length).toBeLessThan(1100);
+  expect(after).toEqual([...new Set(after)]);
+  page.dispose();
+});
+
 test("a size asked while the stream opens is the one it opens with", async () => {
   await run("echo hi; sleep 60");
   const opening = open({ cols: 120, rows: 30 });

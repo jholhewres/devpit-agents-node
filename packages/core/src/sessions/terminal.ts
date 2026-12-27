@@ -1,6 +1,6 @@
 import { open, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { PROTOCOL_MAJOR, type TerminalOpen } from "@devpit/protocol";
+import { MAX_TERMINAL_HISTORY, PROTOCOL_MAJOR, type TerminalOpen } from "@devpit/protocol";
 import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
@@ -17,8 +17,12 @@ const MAX_STREAM_BYTES = 64 * 1024 * 1024;
 const READ_BYTES = 1024 * 1024;
 /** Lines of scrollback in a new stream's snapshot, unless its open asks for others. */
 const SNAPSHOT_LINES = 200;
-/** Lines a stream sent since are drawn again with it, up to this many in all. */
+/** Lines of its past drawn again when it changes its width, unless its open asked for more. */
 const REDRAWN_LINES = 1000;
+/** Most bytes of one drawing: past it the oldest lines are left out, or a slow link would break. */
+const DRAWN_BYTES = 1024 * 1024;
+/** Longest a drawing waits for the cloud to take what was sent before it. */
+const DRAWN_WAITS_MS = 5000;
 /** Output is told by the system as it comes; this finds what an event did not. */
 const POLL_MS = 1000;
 const BEHIND_MS = 100;
@@ -28,14 +32,20 @@ const DROPPED_MS = 1000;
 const MAX_QUEUED = 256;
 
 /**
- * What draws a pane on a terminal of its size and leaves the cursor where the pane has it. What
- * the terminal kept of before goes: it was laid out for another size, and would be there twice.
+ * What draws a pane on a terminal of its size and leaves the cursor where the pane has it. With
+ * its `past`, what the terminal kept goes: it was laid out for another width, and would be there
+ * twice.
  */
-function drawn({ lines, cursor }: Snapshot): string {
+function drawn({ lines, cursor }: Snapshot, past = true): string {
+  let from = lines.length;
+  for (let bytes = 0; from > 0; from--) {
+    bytes += Buffer.byteLength(lines[from - 1] ?? "") + 2;
+    if (bytes > DRAWN_BYTES) break;
+  }
   // Counted from the last row: the scrollback above may have moved the first.
   const up = cursor.up ? `\x1b[${cursor.up}A` : "";
   const right = cursor.column ? `\x1b[${cursor.column}C` : "";
-  return `\x1b[2J\x1b[3J\x1b[H${lines.join("\r\n")}\x1b[m\r${up}${right}\x1b[?25${cursor.hidden ? "l" : "h"}`;
+  return `\x1b[2J${past ? "\x1b[3J" : ""}\x1b[H${lines.slice(from).join("\r\n")}\x1b[m\r${up}${right}\x1b[?25${cursor.hidden ? "l" : "h"}`;
 }
 
 type CloseReason = "closed" | "session_ended" | "error";
@@ -45,8 +55,11 @@ type Stream = {
   sessionId: string;
   name: string;
   file: string;
-  /** Lines of its past it is drawn with. */
+  /** Lines of its past it opened with. */
   history: number;
+  /** The width it was last given, and the widest: a narrower one takes more rows for the same past. */
+  cols: number;
+  widest: number;
   offset: number;
   seq: number;
   /** Set once the snapshot is out, so no piped byte goes before it. */
@@ -203,6 +216,8 @@ export class Terminals {
 
   /** Gives a pane a size and looks at the one it has; asked once more when it is another. */
   private async sized(stream: Stream, { cols, rows }: Size): Promise<void> {
+    stream.cols = cols;
+    stream.widest = Math.max(stream.widest, cols);
     let has: Size | undefined;
     for (let tries = 0; tries < 2 && !stream.closed; tries++) {
       has = await this.options.tmux.resize(stream.name, cols, rows);
@@ -222,13 +237,19 @@ export class Terminals {
     if (stream.fitting || !stream.timer || !stream.size) return;
     stream.fitting = true;
     try {
+      const { cols } = stream;
       while (stream.size && !stream.closed) {
         const { size } = stream;
         stream.size = undefined;
         await this.sized(stream, size);
       }
-      // The web and the pane wrap old lines each its own way: both start from one screen again.
-      if (!stream.closed && this.queued < MAX_QUEUED) await this.inOrder(() => this.redraw(stream));
+      for (let ms = 0; ms < DRAWN_WAITS_MS && !stream.closed; ms += BEHIND_MS) {
+        if (!this.options.node.connection?.behind) break;
+        await Bun.sleep(BEHIND_MS);
+      }
+      // The web and the pane wrap old lines each its own way: both start from one drawing again.
+      if (!stream.closed && this.queued < MAX_QUEUED)
+        await this.inOrder(() => this.redraw(stream, stream.cols !== cols));
     } catch (error) {
       this.log.warn("a terminal could not be drawn again", {
         streamId: stream.streamId,
@@ -240,8 +261,11 @@ export class Terminals {
     void this.fit(stream);
   }
 
-  /** Sends the screen and its past as they are now, and what comes after it from a new file. */
-  private async redraw(stream: Stream): Promise<void> {
+  /**
+   * Sends the screen as it is now, and what comes after it from a new file. Its past goes with it
+   * when the `width` changed, or when some of it was not sent yet; else the web has it already.
+   */
+  private async redraw(stream: Stream, width: boolean): Promise<void> {
     if (stream.closed) return;
     const before = stream.file;
     const file = join(this.options.dir, `term-${stream.streamId}-${++stream.files}.out`);
@@ -249,10 +273,19 @@ export class Terminals {
     stream.moving = true;
     try {
       while (stream.reading) await Bun.sleep(1);
-      const snapshot = await this.options.tmux.pipeToFile(stream.name, file, stream.history);
+      const past = width || (await stat(before)).size > stream.offset;
+      const rows =
+        Math.max(stream.history, REDRAWN_LINES) * Math.max(1, stream.widest / (stream.cols || 1));
+      const snapshot = await this.options.tmux.pipeToFile(
+        stream.name,
+        file,
+        past ? Math.min(Math.ceil(rows), MAX_TERMINAL_HISTORY) : 0,
+      );
+      // What the pane said between that look and the new file.
+      if (!past) this.output(stream, await Bun.file(before).slice(stream.offset).bytes());
       stream.file = file;
       stream.offset = 0;
-      this.output(stream, new TextEncoder().encode(drawn(snapshot)));
+      this.output(stream, new TextEncoder().encode(drawn(snapshot, past)));
     } finally {
       stream.moving = false;
       await rm(stream.file === file ? before : file, { force: true }).catch(() => {});
@@ -431,6 +464,8 @@ export class Terminals {
       name,
       file,
       history: message.history ?? SNAPSHOT_LINES,
+      cols: 0,
+      widest: 0,
       offset: 0,
       seq: 0,
       reading: false,
@@ -515,10 +550,7 @@ export class Terminals {
         const { bytesRead } = await handle.read(buffer, 0, length, stream.offset);
         stream.offset += bytesRead;
         if (stream.offset < size) stream.more = true;
-        const read = buffer.subarray(0, bytesRead);
-        if (stream.history < REDRAWN_LINES)
-          for (const byte of read) if (byte === 10) stream.history++;
-        this.output(stream, read);
+        this.output(stream, buffer.subarray(0, bytesRead));
       } finally {
         await handle.close();
       }
