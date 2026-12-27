@@ -40,7 +40,7 @@ async function repository(at: string): Promise<void> {
   await put(join(at, "a.txt"), "two\n");
 }
 const decided = (command: string) =>
-  guard({ level: "read-only", folder, tool: "Bash", toolInput: { command }, cwd: folder });
+  guard({ level: "ask", folder, tool: "Bash", toolInput: { command }, cwd: folder });
 const READS = ["git status", "git diff", "git log -p", "git show"];
 const asks = (rows = READS) => rows.map((command) => decided(command)?.decision);
 
@@ -136,7 +136,7 @@ describe("a git that reads, in a repository that may name a program", () => {
     const asked = (at: string) =>
       READS.map(
         (command) =>
-          guard({ level: "read-only", folder: at, tool: "Bash", toolInput: { command }, cwd: at })
+          guard({ level: "ask", folder: at, tool: "Bash", toolInput: { command }, cwd: at })
             ?.decision,
       );
     const none = READS.map(() => undefined);
@@ -222,7 +222,7 @@ describe("a git that reads, in a repository that may name a program", () => {
     git(other, "worktree", "add", "-q", join(root, "tree"));
     const asked = (at: string) =>
       guard({
-        level: "read-only",
+        level: "ask",
         folder: at,
         tool: "Bash",
         toolInput: { command: "git log -p" },
@@ -313,13 +313,9 @@ describe("a git that reads, in a repository that may name a program", () => {
   test("`git -C` of a folder in the agent's scope is judged as a git that runs there", async () => {
     const session = join(root, "session");
     await repository(session);
-    const asked = (
-      command: string,
-      folders: string[] = [folder],
-      level: "ask" | "read-only" = "ask",
-    ) =>
+    const asked = (command: string, folders: string[] = [folder]) =>
       guard({
-        level,
+        level: "ask",
         folder: session,
         folders,
         tool: "Bash",
@@ -334,8 +330,8 @@ describe("a git that reads, in a repository that may name a program", () => {
           read,
           asked: "allow",
         });
-    expect(asked(`git -C ${session} status`, [], "read-only")).toBe("allow");
-    expect(asked(`git -C ${folder} status`, [folder], "read-only")).toBe("ask");
+    expect(asked(`git -C ${session} status`, [])).toBe("allow");
+    expect(asked(`git -C ${folder} status`, [])).toBe("ask");
 
     const link = join(session, "link");
     await symlink(join(folder, ".git/objects"), link);
