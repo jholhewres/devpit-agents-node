@@ -6,10 +6,12 @@ import {
   DevpitNode,
   Diagnosis,
   detect,
+  EXIT_ENDED,
   isAlive,
   isRevoked,
   keepsCodexKey,
   type Logger,
+  listenToApp,
   loadCredentials,
   markRevoked,
   readRuntimeState,
@@ -18,6 +20,7 @@ import {
 import type { Command, CommandContext } from "../context.ts";
 import { warnExposed } from "../exposed.ts";
 import { features } from "../features.ts";
+import { isCompiled, layoutOf } from "../install.ts";
 import { holdInstance } from "../instance.ts";
 import { logPath, trimLog } from "../launchd.ts";
 import { profileProblem } from "../local-settings.ts";
@@ -29,6 +32,8 @@ import { commandFor, EXIT_CONFIG, managerOf } from "./service.ts";
 const PAIRING_POLL_MS = 2000;
 /** How long a Mac waits to start a node whose settings are wrong again. */
 const RETRY_MS = 5 * 60_000;
+/** How long nothing must have worked for a node that is to end when its work does. */
+const FINISHED_MS = 3000;
 
 /** The stored pairing; a file the node refuses counts as none, said once. */
 async function pairing(
@@ -117,8 +122,11 @@ export const runCommand: Command = async (args, ctx) => {
       debug: { type: "boolean", default: false },
       // Under systemd: waits to be paired, and ends when the pairing changes, to be started again.
       service: { type: "boolean", default: false },
+      // The same under the desktop app, which asks on stdin (`listenToApp`) and whose end ends it.
+      app: { type: "boolean", default: false },
     },
   });
+  const kept = values.service || values.app;
   if (values.service && process.platform === "darwin") await trimLog(logPath(ctx, ctx.nodeEnv));
   const level = new LogLevel(ctx.paths.diagnosis, values.debug);
   const logger = streamLogger(undefined, level.get);
@@ -128,128 +136,197 @@ export const runCommand: Command = async (args, ctx) => {
   const end = () => ending.abort();
   process.once("SIGINT", end);
   process.once("SIGTERM", end);
-  let credentials: Credentials | undefined;
-  if (values.service) {
-    logger.info("devpit-node starting", { version: VERSION, env: ctx.nodeEnv });
-    const said = {};
-    credentials = await pairing(ctx, logger, said);
-    if (!credentials) {
-      logger.info(`not paired yet; run: ${commandFor(ctx.nodeEnv)} pair`);
-      const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined, look);
-      credentials = paired?.found;
-      if (!credentials) return 0;
-    }
-  } else credentials = await loadCredentials(ctx.paths, warnExposed(logger));
-  if (!credentials) {
-    ctx.err(`This node is not paired yet. Run \`${commandFor(ctx.nodeEnv)} pair\` first.`);
-    return 1;
-  }
-  const { token } = credentials;
-  // Nothing is sent or run for it any more: what is checked below does not matter to it.
-  const gone = await isRevoked(ctx.paths, token);
-  // Of a pairing this one took the place of.
-  if (!gone) await rm(ctx.paths.revoked, { force: true });
-  // The token goes only to the cloud it was paired with; another named cloud means pairing again.
-  const named = ctx.env.DEVPIT_NODE_CLOUD || ctx.config.cloud;
-  if (!gone && named && cloudEndpoint(named).ws !== credentials.cloud) {
-    ctx.err(
-      `This node is paired with ${credentials.cloud}, not ${cloudEndpoint(named).ws}. To move it, run: devpit-node pair --cloud ${named} --force`,
-    );
-    return values.service ? misconfigured(ctx, ending.signal) : 1;
-  }
-  // Checked at each start, wherever it was named: the CLI runs the hooks its settings name.
-  const problem = gone ? undefined : await profileProblem(ctx);
-  if (problem) {
-    ctx.err(
-      `The Claude Code profile cannot be used: ${problem} Fix it, or choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
-    );
-    return values.service ? misconfigured(ctx, ending.signal) : 1;
-  }
-  const instance = await holdInstance(ctx.paths.home);
-  if (instance === "held") {
-    ctx.err(`A node is already running for ${ctx.paths.home}.`);
-    return 1;
-  }
-  if (instance === "unsupported") {
-    // A home path too long for a socket: the state file's pid is the only sign.
-    const previous = await readRuntimeState(ctx.paths.state);
-    if (
-      previous &&
-      previous.pid !== process.pid &&
-      previous.connection !== "stopped" &&
-      isAlive(previous.pid)
-    ) {
-      ctx.err(`A node may already be running for ${ctx.paths.home} (pid ${previous.pid}).`);
-      return 1;
-    }
-  }
-  const endpoint = cloudEndpoint(credentials.cloud);
-  const node = new DevpitNode({
-    paths: ctx.paths,
-    credentials,
-    url: endpoint.ws,
-    version: VERSION,
-    os: nodeOs(),
-    arch: nodeArch(),
-    defaultName: ctx.config.name ?? defaultName(),
-    logger,
-    env: ctx.env,
-    detect: () => detect({ env: ctx.env, codexKey: () => keepsCodexKey(ctx.paths) }),
-  });
-  const running = await features(
-    node,
-    ctx,
-    logger,
-    instance === "unsupported" ? undefined : instance.tells,
-    values.service && !gone,
-    gone,
-  );
-  let revoking: Promise<void> | undefined;
-  let over = false;
-  const revoke = async () => {
-    // Paired again in its place, only the pairing before was revoked: the node starts anew with
-    // the other. One that cannot be read may be that other: it is read again until this node ends.
-    let now: { token?: string | undefined } | undefined;
-    while (!now && !over) {
-      now = await loadCredentials(ctx.paths).then(
-        (found) => ({ token: found?.token }),
-        () => undefined,
-      );
-      if (!now) await Bun.sleep(500);
-    }
-    if (!now || (now.token && now.token !== token)) return;
-    logger.warn(
-      `this computer was revoked: its work ends here. To use it again, run: ${commandFor(ctx.nodeEnv)} pair --force`,
-    );
-    // Before anything ends: a node that starts in the middle of it goes on with it.
-    await markRevoked(ctx.paths, token).catch((error: Error) =>
-      logger.error("could not write down that it was revoked", { error: error.message }),
-    );
-    await running.revoke();
-    logger.info("all its work ended");
+  let all = false;
+  let finishing: ReturnType<typeof setInterval> | undefined;
+  // Until it is known: a session taken back may be at work.
+  let working = () => true;
+  let ended = false;
+  const endAll = () => {
+    all = true;
+    end();
   };
-  node.onRefused((reason) => {
-    // Any other refusal, or a cloud that is away, ends nobody's work.
-    if (reason !== "revoked") return;
-    revoking ??= revoke().catch((error: Error) =>
-      logger.error("could not end all its work", { error: error.message }),
-    );
-  });
-  if (gone) node.connection.refuse("revoked");
-  else {
-    await node.start();
-    logger.info("devpit-node running", { cloud: endpoint.ws, home: ctx.paths.home });
+  const finish = () => {
+    let quietAt = Date.now();
+    finishing ??= setInterval(() => {
+      if (working()) quietAt = Date.now();
+      else if (Date.now() - quietAt >= FINISHED_MS) endAll();
+    }, 500);
+  };
+  const stay = () => {
+    clearInterval(finishing);
+    finishing = undefined;
+  };
+  const deafen = values.app
+    ? listenToApp(Bun.stdin.stream(), {
+        asked: (ask) => ({ quit: endAll, finish, stay })[ask](),
+        gone: end,
+      })
+    : () => {};
+  try {
+    const code = await run();
+    // Asked before there was a node, there was nothing to end.
+    return ended && code === 0 ? EXIT_ENDED : code;
+  } finally {
+    stay();
+    deafen();
   }
 
-  // Unpaired or paired again, the node never goes on with a token that is no longer its own.
-  const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token, look);
-  if (!changed) logger.info("stopping");
-  else if (values.service) logger.info("the pairing changed, starting again");
-  else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");
-  over = true;
-  await running.stop();
-  await revoking;
-  await node.stop();
-  if (instance !== "unsupported") await instance.release();
-  return 0;
+  /** Only the operator can fix it. The app that holds the node shows it at once. */
+  async function unusable(): Promise<number> {
+    if (values.app) return EXIT_CONFIG;
+    return values.service ? misconfigured(ctx, ending.signal) : 1;
+  }
+
+  async function run(): Promise<number> {
+    let credentials: Credentials | undefined;
+    if (kept) {
+      logger.info("devpit-node starting", { version: VERSION, env: ctx.nodeEnv });
+      const said = {};
+      credentials = await pairing(ctx, logger, said);
+      if (!credentials) {
+        logger.info(`not paired yet; run: ${commandFor(ctx.nodeEnv)} pair`);
+        working = () => false;
+        const paired = await watchPairing(ctx, logger, ending.signal, (c) => c !== undefined, look);
+        credentials = paired?.found;
+        working = () => true;
+        if (!credentials) {
+          // One that cannot be read may still have sessions open.
+          const last: { error?: string } = {};
+          await pairing(ctx, logger, last);
+          ended = all && !last.error;
+          return 0;
+        }
+      }
+    } else credentials = await loadCredentials(ctx.paths, warnExposed(logger));
+    if (!credentials) {
+      ctx.err(`This node is not paired yet. Run \`${commandFor(ctx.nodeEnv)} pair\` first.`);
+      return 1;
+    }
+    const { token } = credentials;
+    // Nothing is sent or run for it any more: what is checked below does not matter to it.
+    const gone = await isRevoked(ctx.paths, token);
+    // Of a pairing this one took the place of.
+    if (!gone) await rm(ctx.paths.revoked, { force: true });
+    // The token goes only to the cloud it was paired with; another named cloud means pairing again.
+    const named = ctx.env.DEVPIT_NODE_CLOUD || ctx.config.cloud;
+    if (!gone && named && cloudEndpoint(named).ws !== credentials.cloud) {
+      ctx.err(
+        `This node is paired with ${credentials.cloud}, not ${cloudEndpoint(named).ws}. To move it, run: devpit-node pair --cloud ${named} --force`,
+      );
+      return unusable();
+    }
+    // Checked at each start, wherever it was named: the CLI runs the hooks its settings name.
+    const problem = gone ? undefined : await profileProblem(ctx);
+    if (problem) {
+      ctx.err(
+        `The Claude Code profile cannot be used: ${problem} Fix it, or choose another with: ${commandFor(ctx.nodeEnv)} config set claude-profile FOLDER`,
+      );
+      return unusable();
+    }
+    const root = values.app && isCompiled() ? layoutOf(process.execPath)?.root : undefined;
+    const instance = await holdInstance(
+      ctx.paths.home,
+      root ? { pid: process.pid, root } : undefined,
+    );
+    if (instance === "held") {
+      ctx.err(`A node is already running for ${ctx.paths.home}.`);
+      return 1;
+    }
+    if (instance === "unsupported") {
+      // A home path too long for a socket: the state file's pid is the only sign.
+      const previous = await readRuntimeState(ctx.paths.state);
+      if (
+        previous &&
+        previous.pid !== process.pid &&
+        previous.connection !== "stopped" &&
+        isAlive(previous.pid)
+      ) {
+        ctx.err(`A node may already be running for ${ctx.paths.home} (pid ${previous.pid}).`);
+        return 1;
+      }
+    }
+    const endpoint = cloudEndpoint(credentials.cloud);
+    const node = new DevpitNode({
+      paths: ctx.paths,
+      credentials,
+      url: endpoint.ws,
+      version: VERSION,
+      os: nodeOs(),
+      arch: nodeArch(),
+      defaultName: ctx.config.name ?? defaultName(),
+      logger,
+      env: ctx.env,
+      detect: () => detect({ env: ctx.env, codexKey: () => keepsCodexKey(ctx.paths) }),
+    });
+    const running = await features(
+      node,
+      ctx,
+      logger,
+      instance === "unsupported" ? undefined : instance.tells,
+      kept && !gone,
+      gone,
+    );
+    working = running.working;
+    let revoking: Promise<boolean> | undefined;
+    let over = false;
+    const revoke = async () => {
+      // Paired again in its place, only the pairing before was revoked: the node starts anew with
+      // the other. One that cannot be read may be that other: it is read again until this node ends.
+      let now: { token?: string | undefined } | undefined;
+      while (!now && !over) {
+        now = await loadCredentials(ctx.paths).then(
+          (found) => ({ token: found?.token }),
+          () => undefined,
+        );
+        if (!now) await Bun.sleep(500);
+      }
+      if (!now || (now.token && now.token !== token)) return false;
+      logger.warn(
+        `this computer was revoked: its work ends here. To use it again, run: ${commandFor(ctx.nodeEnv)} pair --force`,
+      );
+      // Before anything ends: a node that starts in the middle of it goes on with it.
+      await markRevoked(ctx.paths, token).catch((error: Error) =>
+        logger.error("could not write down that it was revoked", { error: error.message }),
+      );
+      await running.revoke();
+      logger.info("all its work ended");
+      return true;
+    };
+    node.onRefused((reason) => {
+      // Any other refusal, or a cloud that is away, ends nobody's work.
+      if (reason !== "revoked") return;
+      revoking ??= revoke().catch((error: Error) => {
+        logger.error("could not end all its work", { error: error.message });
+        return false;
+      });
+    });
+    if (gone) node.connection.refuse("revoked");
+    else {
+      await node.start();
+      logger.info("devpit-node running", { cloud: endpoint.ws, home: ctx.paths.home });
+    }
+
+    // Unpaired or paired again, the node never goes on with a token that is no longer its own.
+    const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token, look);
+    if (!changed) logger.info("stopping");
+    else if (kept) logger.info("the pairing changed, starting again");
+    else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");
+    over = true;
+    // The end wins over a new pairing: its app does not start another.
+    if (all && !gone) {
+      // Just started to end what was left, it tells the cloud too, where that is there.
+      for (let i = 0; i < 50 && !node.connection.online; i++) await Bun.sleep(100);
+      await running.end();
+      ended = true;
+    } else {
+      // Revoked, its work ends whole before it stops, so that its app may quit.
+      const revoked = all && (await revoking) === true;
+      await running.stop();
+      ended = revoked;
+    }
+    await revoking;
+    await node.stop();
+    if (instance !== "unsupported") await instance.release();
+    return 0;
+  }
 };

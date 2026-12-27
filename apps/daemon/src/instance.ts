@@ -33,7 +33,9 @@ export const PROBLEMS = ["turns_not_recorded"] as const;
 export type Problem = (typeof PROBLEMS)[number];
 /** Told beside them by a node that has nothing to do, which an update waits for. */
 export const IDLE = "idle";
-export type Told = { problems: Problem[]; idle: boolean };
+/** The node the desktop app runs: its process, and the folder it is installed in. */
+export type AppNode = { pid: number; root: string };
+export type Told = { problems: Problem[]; idle: boolean; app?: AppNode };
 /** How long `status` waits for a node to say; one of an older version never does. */
 const TELL_MS = 500;
 const MAX_TOLD = 4096;
@@ -76,7 +78,21 @@ function toldIn(told: string): Told {
     // Cut short, or a version that says nothing.
   }
   const codes: unknown[] = Array.isArray(said) ? said : [];
-  return { problems: PROBLEMS.filter((p) => codes.includes(p)), idle: codes.includes(IDLE) };
+  return {
+    problems: PROBLEMS.filter((p) => codes.includes(p)),
+    idle: codes.includes(IDLE),
+    ...appIn(codes),
+  };
+}
+
+/** As an older `status` takes it: one more code it does not know. */
+const appCode = ({ pid, root }: AppNode) => `app:${pid}:${root}`;
+
+function appIn(codes: unknown[]): { app?: AppNode } {
+  const found = codes.map((c) => (typeof c === "string" ? /^app:(\d+):(.+)$/s.exec(c) : null));
+  const [, pid, root] = found.find(Boolean) ?? [];
+  // Never a group of processes, nor the system's first.
+  return root && Number(pid) > 1 ? { app: { pid: Number(pid), root } } : {};
 }
 
 function listen(
@@ -116,11 +132,14 @@ export type Instance = {
  * process ends, however it ends, so a stale state file or a reused pid never
  * blocks the next start. "held" when a live node already listens.
  */
-export async function holdInstance(home: string): Promise<Instance | "held" | "unsupported"> {
+export async function holdInstance(
+  home: string,
+  app?: AppNode,
+): Promise<Instance | "held" | "unsupported"> {
   const path = instanceSocket(home);
   if (!path) return "unsupported";
   let problems: () => readonly string[] = () => [];
-  const tell = () => problems();
+  const tell = () => [...problems(), ...(app ? [appCode(app)] : [])];
   let letGo: (() => void) | undefined;
   if (process.platform === "win32") {
     // There a dead node's socket may still answer, held open by what it started: a name tells instead.

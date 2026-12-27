@@ -210,6 +210,14 @@ case ":$PATH:" in
 esac
 [ "$env_name" = prod ] || node="$node --env $env_name"
 
+app_home=.devpit-node
+[ "$env_name" = prod ] || app_home=.devpit-node-$env_name
+if [ -n "$service" ] && [ "$(id -u)" != 0 ] && [ -e "${DEVPIT_NODE_HOME:-$HOME/$app_home}/app.json" ] &&
+  [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/${app_home#.}.service" ] &&
+  [ ! -e "$HOME/Library/LaunchAgents/app.devpit.agents-node$([ "$env_name" = prod ] || echo ".$env_name").plist" ]; then
+  say "The devpit Agents app runs this node: open it again to use this version."
+  service=
+fi
 if [ -n "$service" ]; then
   # The service looks for tmux, git and claude on the PATH it is installed with.
   PATH="$bin:$PATH" "$bin/devpit-node" --env "$env_name" service install

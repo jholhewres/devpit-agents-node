@@ -15,6 +15,9 @@ const entry = (env: Env) =>
     "devpit-agents.desktop",
   );
 
+/** Whether the desktop starts the app at a log in. */
+export const startsAtLogin = (env: Env): boolean => existsSync(entry(env));
+
 /** Has the desktop start the app at a log in, as the node itself starts, or not. */
 export function startAtLogin(env: Env, on: boolean, command = "devpit-agents"): void {
   const file = entry(env);

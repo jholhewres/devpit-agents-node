@@ -758,6 +758,8 @@ export class Sessions {
   private readonly peopleChannel: SessionChannel | undefined;
   /** Nothing is taken back any more: what is found of the node before this one ends. */
   private revoked: boolean;
+  /** Everything ends here: a session that would start now does not. */
+  private over = false;
   /** Sessions being closed, which takes the CLI some seconds. */
   private readonly closing = new Set<Promise<void>>();
   /** The secrets a session's text may hold: the node's own, as last read, and its environment's. */
@@ -1772,6 +1774,7 @@ export class Sessions {
     }
     if ([this.live, this.leaving, this.unsettled].some((ids) => ids.has(start.sessionId)))
       return this.refuse(start, "exists", "A session with that id is running.");
+    if (this.over) return this.refuse(start, "stopping", "The node is closing.");
     const asked = this.admissible(start);
     if ("code" in asked) return this.refuse(start, asked.code, asked.reason);
     // A learn session's scope is its target's folder, not its agent's.
@@ -4423,6 +4426,7 @@ export class Sessions {
   /** Ends every session as a stop from the web does: its conversation and its files stay. */
   async endAll(): Promise<void> {
     this.revoked = true;
+    this.over = true;
     await this.restoring;
     // Those tmux has not told of yet: each is closed until it does.
     if (this.unsettled.size) await this.restore();

@@ -1,12 +1,23 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { defaultHome, exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
+import {
+  defaultHome,
+  exec,
+  heldByApp,
+  holdByApp,
+  KEPT_ENV,
+  letGoByApp,
+  NODE_ENVS,
+  type NodeEnv,
+} from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { inUse, isCompiled, layoutOf, selfCommand, use } from "../install.ts";
+import { instanceAlive, instanceSocket } from "../instance.ts";
 import {
+  agentEnv,
   agentState,
   brew,
   labelOf,
@@ -182,6 +193,21 @@ export async function serviceFile(
     binary: /^ExecStart="([^"]+)"/m.exec(file)?.[1],
     home: /^Environment="DEVPIT_NODE_HOME=([^"\\%]+)"$/m.exec(file)?.[1],
   };
+}
+
+/** The environment an installed service of this account was given, as `serviceEnv` made it. */
+async function keptEnv(ctx: CommandContext): Promise<Record<string, string>> {
+  const manager = managerOf(ctx);
+  let found: Record<string, string> = {};
+  if (manager === "windows") found = (await installedAt(ctx.paths.home))?.env ?? {};
+  else {
+    const file = readFileSync(unitPath(ctx, "user", ctx.nodeEnv), "utf8");
+    if (manager === "launchd") found = agentEnv(file);
+    else
+      for (const [, key = "", value = ""] of file.matchAll(/^Environment="(\w+)=(.*)"$/gm))
+        found[key] = value.replace(/\\(["\\])/g, "$1").replace(/%%/g, "%");
+  }
+  return Object.fromEntries(KEPT_ENV.flatMap((key) => (found[key] ? [[key, found[key]]] : [])));
 }
 
 /** `systemctl` on the scope's own manager. */
@@ -622,12 +648,101 @@ async function windowsService(args: string[], ctx: CommandContext): Promise<numb
   return 2;
 }
 
+/** How long a service that was told to stop has to let go of the node's home. */
+const LET_GO_MS = 60_000;
+
+/** Whether nothing holds the node's home any more. */
+async function letGo(ctx: CommandContext): Promise<boolean> {
+  const socket = instanceSocket(ctx.paths.home);
+  const until = Date.now() + LET_GO_MS;
+  while (socket && (await instanceAlive(socket))) {
+    if (Date.now() > until) return false;
+    await Bun.sleep(200);
+  }
+  return true;
+}
+
+/**
+ * Takes this account's service away for the desktop app to run the node in its
+ * place, from the same environment. Its pairing, settings and open sessions
+ * stay. What does not work leaves the service as it was.
+ */
+async function toApp(ctx: CommandContext): Promise<number> {
+  const state = await serviceState(ctx);
+  if (!state) {
+    ctx.err("No service is installed.");
+    return 1;
+  }
+  if (state.scope === "system") {
+    ctx.err("This is a server's service: it stays as it is.");
+    return 1;
+  }
+  const { home = ctx.paths.home } = await serviceFile(ctx, state, ctx.nodeEnv);
+  if (resolve(home) !== ctx.paths.home) {
+    ctx.err(`The service's node is in ${home}, which the app does not know: it stays a service.`);
+    return 1;
+  }
+  // First: from here on, whatever happens, the app knows how the node is to run.
+  await holdByApp(ctx.paths, { env: await keptEnv(ctx), service: { autostart: state.autostart } });
+  const windows = managerOf(ctx) === "windows";
+  const stopped = windows || (await control(ctx, "stop", state)) === 0;
+  if (stopped && (windows || (await letGo(ctx)))) {
+    const left = await serviceCommand(["uninstall"], ctx);
+    if (left === 0 && !(await serviceState(ctx)) && (await letGo(ctx))) return 0;
+  }
+  if (await serviceState(ctx)) {
+    if (!windows) await control(ctx, "start", state);
+    await letGoByApp(ctx.paths);
+  }
+  ctx.err("The service did not let go of the node.");
+  return 1;
+}
+
+/** Puts back the service the app took the place of; the app must have ended its node. */
+async function fromApp(ctx: CommandContext): Promise<number> {
+  const how = await heldByApp(ctx.paths);
+  if (!how) {
+    ctx.err("The desktop app does not run this node.");
+    return 1;
+  }
+  const socket = instanceSocket(ctx.paths.home);
+  if (socket && (await instanceAlive(socket))) {
+    ctx.err("The node still runs: close it in the app first.");
+    return 1;
+  }
+  const autostart = how.service?.autostart ?? true;
+  const as = { ...ctx, env: { ...ctx.env, ...how.env } };
+  const manager = managerOf(ctx);
+  const code =
+    manager === "windows"
+      ? await installWindows(as)
+      : manager === "launchd"
+        ? await installAgent(as, autostart)
+        : await installUser(as, autostart);
+  if (code === 0) await letGoByApp(ctx.paths);
+  // Half installed, it would fight the app for the node at the next log in.
+  else if (await serviceState(ctx)) await serviceCommand(["uninstall"], ctx);
+  return code;
+}
+
 const USAGE =
   "Usage: devpit-node service <install [--system] [--user NAME] [--no-autostart] | start | stop | restart | uninstall | status>";
 
 export const serviceCommand: Command = async (args, ctx) => {
   const [action, ...rest] = args;
   const manager = managerOf(ctx);
+  // What the desktop app runs, when the person moves the node to it or back.
+  if (manager && action === "to-app") return toApp(ctx);
+  if (manager && action === "from-app") return fromApp(ctx);
+  // Two would only take turns at failing to hold the node.
+  if (action === "install" && !isRoot() && (await heldByApp(ctx.paths))) {
+    if (!(await serviceState(ctx))) {
+      ctx.err(
+        "The devpit Agents app runs this node, with no service. To go back to one, choose it in the app.",
+      );
+      return 1;
+    }
+  }
   if (manager === "windows") return windowsService(args, ctx);
   if (!manager) {
     ctx.err("A service is installed on Linux, macOS and Windows only; use `devpit-node run`.");

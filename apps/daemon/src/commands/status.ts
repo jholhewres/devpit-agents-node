@@ -18,6 +18,8 @@ import { serviceState } from "./service.ts";
 /** What `status --json` prints, for scripts and for `update`. */
 export type StatusReport = {
   paired: boolean;
+  /** The pairing cannot be read, so it is not known. */
+  unreadable?: true;
   running: boolean;
   connected: boolean;
   version?: string;
@@ -30,6 +32,10 @@ export type StatusReport = {
   problems?: Problem[];
   /** Whether the service of this account starts by itself, where there is one. */
   autostart?: boolean;
+  /** The service here is a server's, which no app takes the place of. */
+  system?: true;
+  /** The desktop app can run this version itself. */
+  app?: true;
 };
 
 /** What the node takes on this disk, for `status` and the local page. */
@@ -84,6 +90,7 @@ export async function readStatus(ctx: CommandContext) {
 
   const report: StatusReport = {
     paired: credentials !== undefined,
+    ...(local.credentialsError ? { unreadable: true as const } : {}),
     running,
     connected: running && state?.connection === "online",
     ...(running && state?.version ? { version: state.version } : {}),
@@ -102,9 +109,13 @@ export const statusCommand: Command = async (args, ctx) => {
   if (values.json) {
     const service = await serviceState(ctx).catch(() => undefined);
     // A server's is root's to change.
-    const own = service?.scope === "user" ? { autostart: service.autostart } : {};
+    const own = !service
+      ? {}
+      : service.scope === "user"
+        ? { autostart: service.autostart }
+        : { system: true as const };
     // No disk here: an update waits for this answer, and a large folder takes long to count.
-    ctx.out(JSON.stringify({ ...report, ...own }));
+    ctx.out(JSON.stringify({ ...report, ...own, app: true } satisfies StatusReport));
     return credentials ? 0 : 1;
   }
   ctx.out(`Env:        ${ctx.nodeEnv}`);
