@@ -404,7 +404,9 @@ if [ "$1" = run ]; then
   trap 'exit 0' TERM
   while :; do sleep 0.1; done
 fi
-[ "$(wc -l < '${dir}/ran')" -gt 1 ] && up=true || up=false
+pid=$(sed 's/[^0-9]*\\([0-9]*\\).*/\\1/' '${home()}/state.json')
+up=false
+[ "$(wc -l < '${dir}/ran')" -gt 1 ] && kill -0 "$pid" 2> /dev/null && up=true
 echo '{"paired":true,"running":'$up',"connected":'$up',"version":"${version}"}'
 `;
 
