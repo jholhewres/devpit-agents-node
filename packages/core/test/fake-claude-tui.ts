@@ -253,8 +253,9 @@ async function permission() {
   process.stdin.setRawMode(false);
   dialog = false;
   if (process.env.FAKE_CLAUDE_LOG) {
-    await Bun.write(process.env.FAKE_CLAUDE_LOG + ".chose", String(chose));
+    // The choice last: a test waits for it, then reads the keys.
     if (typed) await Bun.write(process.env.FAKE_CLAUDE_LOG + ".typed", typed);
+    await Bun.write(process.env.FAKE_CLAUDE_LOG + ".chose", String(chose));
   }
   process.stdout.write("\\x1b[2J\\x1b[H");
   console.log("CHOSE<<" + chose + ">>");
