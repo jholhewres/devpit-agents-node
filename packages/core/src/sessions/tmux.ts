@@ -393,7 +393,8 @@ export class Tmux implements Panes {
       "#{cursor_y} #{pane_height}",
     ]);
     const [row = 0, height = 0] = stdout.trim().split(" ").map(Number);
-    return !(row < height - 1);
+    // No answer counts as no: the past is only drawn once more.
+    return height > 0 && row >= height - 1;
   }
 
   async resize(name: string, cols: number, rows: number): Promise<Size | undefined> {
