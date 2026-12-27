@@ -274,6 +274,7 @@ esac`,
     // Agents then run with that profile, whatever the shell or the service carries.
     expect((await context()).env.CLAUDE_CONFIG_DIR).toBe(join(dir, "profile"));
     expect(await set("permissions.ceiling", "read-only")).toMatchObject({ ok: false });
+    expect(await set("permissions.default", "auto")).toEqual({ ok: true });
     expect(await set("permissions.ceiling", "ask")).toMatchObject({
       ok: true,
       note: expect.any(String),

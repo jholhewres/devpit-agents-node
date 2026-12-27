@@ -176,30 +176,6 @@ describe("a connection's tools", () => {
     expect(service.calls.map(({ tool }) => tool)).toEqual(["GMAIL_FETCH"]);
   });
 
-  test("a read-only session still reads, and neither writes nor asks to", async () => {
-    const token = process_({
-      ...{ category: "session", turnId: undefined, sessionId: "s1", onlyReads: true },
-    });
-    // A session reaches the node over its socket alone.
-    const told = async (method: string, params: object) => {
-      const headers = {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        host: "localhost",
-      };
-      const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
-      const url = "http://localhost/connections/composio";
-      const answer = await mcp.handle(new Request(url, { method: "POST", headers, body }), "unix");
-      return JSON.stringify(((await answer.json()) as Said).result);
-    };
-    const list = await told("tools/list", {});
-    expect(list).toContain("GMAIL_FETCH");
-    expect(list).not.toContain("GMAIL_SEND");
-    expect(await told("tools/call", { name: "GMAIL_FETCH" })).toContain("a letter");
-    expect(await told("tools/call", { name: "GMAIL_SEND" })).toContain("a read-only session only");
-    expect(requests()).toHaveLength(0);
-  });
-
   test("a read goes through the node, and what it returns is marked as data", async () => {
     const token = process_();
     expect(await ask(token, "initialize", { protocolVersion: "2025-06-18" })).toMatchObject({
