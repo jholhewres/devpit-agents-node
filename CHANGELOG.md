@@ -10,6 +10,12 @@
   the project's settings, hooks and MCP servers. A project still cannot change the account or the
   address used.
 - A worktree of a repository you trust is trusted too.
+- A session's terminal no longer shows lines twice when its size changes in the middle of an
+  answer: with a new width the node draws the last 1000 lines again together with the screen, or
+  as many as the page had asked for. "Older lines" brings the rest. A new height alone sends the
+  screen, and the past stays as it was, unless a taller pane took lines back from it.
+- Text of more than about 5 KB pasted into a session's terminal is typed whole. Until now all of
+  it was refused.
 
 ## 0.7.0
 

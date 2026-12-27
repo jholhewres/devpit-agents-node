@@ -11,6 +11,7 @@ import {
   tmuxSocketFor,
 } from "@devpit/node-core";
 import { terminalOpen } from "@devpit/protocol";
+import xterm from "@xterm/headless";
 import { eventually } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -134,6 +135,153 @@ test("a burst of sizes gives the pane the last one, draws its screen again, and 
   expect(output(before).split("GOT<<after>>")).toHaveLength(2);
   const seqs = sent.filter((m) => m.type === "terminal.output").map((m) => m.seq);
   expect(seqs).toEqual(seqs.map((_, i) => i));
+});
+
+test("a new size in the middle of an answer leaves no line twice, and keeps the past that was sent", async () => {
+  // As an Ink app: each line goes in above a prompt box as wide as the pane, drawn again under it.
+  const app = join(home.home, "app.sh");
+  await Bun.write(
+    app,
+    `rule() { printf '%*s' "$(stty size | cut -d' ' -f2)" '' | tr ' ' '-'; }
+printf '%s\\r\\n> ' "$(rule)"
+i=0; while [ $i -lt 400 ]; do i=$((i+1))
+printf '\\r\\033[2K\\033[1A\\033[2Kline %03d of the answer\\r\\n%s\\r\\n> ' $i "$(rule)"
+done; sleep 60`,
+  );
+  await run(`sh ${app}`);
+  await shows("line 100 ");
+  const page = new xterm.Terminal({ cols: 90, rows: 20, scrollback: 5000, allowProposedApi: true });
+  let drawn = 0;
+  const draw = async () => {
+    const chunks = sent.filter((m) => m.type === "terminal.output").slice(drawn);
+    drawn += chunks.length;
+    for (const { data } of chunks) page.write(Buffer.from(String(data), "base64"));
+    await new Promise<void>((done) => page.write("", done));
+  };
+  await open({ cols: 90, rows: 20 });
+  for (const cols of [60, 42, 70, 50]) {
+    for (let n = 0; n < 12; n++) {
+      await Bun.sleep(10);
+      await draw();
+    }
+    // The page takes its size at once, and what comes before the pane does is laid out for another.
+    page.resize(cols, 20);
+    deliver({ type: "terminal.resize", streamId: "st1", cols, rows: 20 });
+  }
+  await eventually(async () => output().includes("line 400 "), 10_000);
+  await Bun.sleep(300);
+  await draw();
+  const { active } = page.buffer;
+  const shown = Array.from({ length: active.length }, (_, y) =>
+    active.getLine(y)?.translateToString(true),
+  );
+  const lines = shown.flatMap((line) => /^line (\d{3}) /.exec(line ?? "")?.[1] ?? []);
+  // Each once, in order and with none missing, from the first kept to the last.
+  const first = Number(lines[0]);
+  expect(lines.map(Number)).toEqual(Array.from({ length: lines.length }, (_, i) => first + i));
+  expect(lines.at(-1)).toBe("400");
+  expect(lines.length).toBeGreaterThan(280);
+  page.dispose();
+}, 20_000);
+
+/** What a web terminal of this size shows of all that was sent, its past too. */
+async function pageOf(cols: number, rows: number) {
+  const page = new xterm.Terminal({ cols, rows, scrollback: 10_000, allowProposedApi: true });
+  let at = 0;
+  const read = async () => {
+    const chunks = sent.filter((m) => m.type === "terminal.output").slice(at);
+    at += chunks.length;
+    for (const { data } of chunks) page.write(Buffer.from(String(data), "base64"));
+    await new Promise<void>((done) => page.write("", done));
+    const { active } = page.buffer;
+    return Array.from({ length: active.length }, (_, y) => active.getLine(y))
+      .filter((line) => !line?.isWrapped)
+      .flatMap((line) => /^row (\d+) /.exec(line?.translateToString(true) ?? "")?.[1] ?? []);
+  };
+  return { page, read };
+}
+
+test("a new height leaves the past the web has, and sends none of it again", async () => {
+  await run('i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo "row $i of it"; done; sleep 60');
+  await shows("row 3000 ");
+  const { page, read } = await pageOf(80, 24);
+  await open({ cols: 80, rows: 24, history: 2500 });
+  await eventually(async () => output().includes("row 3000 "));
+  const before = await read();
+  expect(before.length).toBeGreaterThan(2400);
+  const bytes = output().length;
+  for (const rows of [12, 30]) {
+    page.resize(80, rows);
+    const from = output().length;
+    deliver({ type: "terminal.resize", streamId: "st1", cols: 80, rows });
+    await eventually(async () => output().length > from);
+    await Bun.sleep(100);
+    expect(await read()).toEqual(before);
+  }
+  expect(output().length - bytes).toBeLessThan(4000);
+  page.dispose();
+});
+
+test("a long paste is typed whole, in its order", async () => {
+  allowed = true;
+  const text = Array.from({ length: 700 }, (_, i) => `linha ${i} é ✅`).join("\n");
+  const size = Buffer.byteLength(text);
+  const into = join(home.home, "typed");
+  await run(`stty raw -echo; echo ready; head -c ${size} > '${into}'; echo done; sleep 60`);
+  await shows("ready");
+  await open();
+  await eventually(async () => output().includes("ready"));
+  deliver({ type: "terminal.input", streamId: "st1", data: Buffer.from(text).toString("base64") });
+  await shows("done");
+  expect(await Bun.file(into).text()).toBe(text);
+});
+
+test("a taller pane shows no line twice, with a status line under the cursor", async () => {
+  await run(
+    'sleep 1; i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo "row $i of it"; done; printf "\\nstatus\\033[2A"; sleep 60',
+  );
+  const { page, read } = await pageOf(80, 24);
+  await open({ cols: 80, rows: 24, history: 500 });
+  await eventually(async () => output().includes("status"));
+  await Bun.sleep(100);
+  const before = await read();
+  for (const rows of [34, 20, 30]) {
+    page.resize(80, rows);
+    const from = output().length;
+    deliver({ type: "terminal.resize", streamId: "st1", cols: 80, rows });
+    await eventually(async () => output().length > from);
+    await Bun.sleep(100);
+    expect(await read()).toEqual(before);
+  }
+  page.dispose();
+});
+
+test("one line longer than a drawing may be still shows its end", async () => {
+  await run('head -c 1500000 /dev/zero | tr "\\0" x; printf THE-END; sleep 60');
+  await shows("THE-END");
+  await open({ cols: 80, rows: 24, history: 5000 });
+  await eventually(async () => output().includes("THE-END"));
+  expect(output().length).toBeLessThan(1_200_000);
+});
+
+test("a narrower pane keeps the past it had, in more rows; a burst does not make it longer", async () => {
+  const text = "of a line that takes more than one row once the pane is narrow, said here";
+  await run(`i=0; while [ $i -lt 4000 ]; do i=$((i+1)); echo "row $i ${text}"; done; sleep 60`);
+  await shows("row 4000 ");
+  const { page, read } = await pageOf(100, 24);
+  await open({ cols: 100, rows: 24, history: 900 });
+  await eventually(async () => output().includes("row 4000 "));
+  const first = Number((await read())[0]);
+  page.resize(50, 24);
+  const from = output().length;
+  deliver({ type: "terminal.resize", streamId: "st1", cols: 50, rows: 24 });
+  await eventually(async () => output().length > from);
+  await Bun.sleep(200);
+  const after = await read();
+  expect(Number(after[0])).toBeLessThanOrEqual(first);
+  expect(after.length).toBeLessThan(1100);
+  expect(after).toEqual([...new Set(after)]);
+  page.dispose();
 });
 
 test("a size asked while the stream opens is the one it opens with", async () => {
