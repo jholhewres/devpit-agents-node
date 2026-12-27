@@ -89,8 +89,8 @@ const answered = (result: ExecResult) =>
 /** tmux did not answer. Asked to type, it still may once it wakes up, unless `untouched`. */
 const silence = (untouched: boolean) => new PaneSilent(untouched, "tmux");
 
-/** Bytes typed by one command: tmux takes 16 KB of words, and each byte is three of them. */
-const KEYS_BYTES = 4096;
+/** Bytes typed by one command: each is a word of it, and tmux 3.8 refuses one of 1000 words. */
+const KEYS_BYTES = 512;
 
 /**
  * tmux on the node's own server (`-L`), always called with an argument list,
