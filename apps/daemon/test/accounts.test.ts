@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AllowList, loadConfig, PermissionPolicy, SecretStore } from "@devpit/node-core";
@@ -9,6 +9,7 @@ import { Accounts } from "../src/accounts.ts";
 import { commandOf } from "../src/command-words.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
 import { EngineStore } from "../src/engines.ts";
+import { commandOpensMore } from "../src/in-session.ts";
 import { changeSetting, readSettings } from "../src/local-settings.ts";
 import { type Screen, startScreen } from "../src/screen/server.ts";
 
@@ -32,7 +33,7 @@ case "$*" in
   "auth status --json") [ -e "$at/in" ] && echo '{"loggedIn":true}' || echo '{"loggedIn":false}' ;;
   "auth login") [ -e "$HOME/slow" ] && exec sleep 60; touch "$at/in" ;;
   -p*) echo "$*" >> "$HOME/asked"
-    if [ -e "$HOME/broken" ]; then echo '{"is_error":true,"result":"401 bad key ${KEY}"}'; else echo '{"is_error":false,"result":"OK"}'; fi ;;
+    if [ -e "$HOME/broken" ]; then echo '{"is_error":true,"result":"${"long ".repeat(54)}401 bad key ${KEY}"}'; else echo '{"is_error":false,"result":"OK"}'; fi ;;
 esac`,
   );
   ctx = await createContext(
@@ -98,6 +99,7 @@ describe("the accounts of this computer", () => {
     expect(theme).toBe("x");
     expect(env).toEqual({
       A: "1",
+      ANTHROPIC_API_KEY: "",
       ANTHROPIC_BASE_URL: GLM.url,
       ANTHROPIC_AUTH_TOKEN: KEY,
       ANTHROPIC_MODEL: GLM.model,
@@ -110,6 +112,32 @@ describe("the accounts of this computer", () => {
     expect(await accounts.setProvider("GLM", GLM)).toMatchObject({ ok: true });
     const elsewhere = { ...GLM, url: "https://other.example.com" };
     expect(await accounts.setProvider("GLM", elsewhere)).toMatchObject({ ok: false });
+    // Nor does anything else that was given for the first.
+    const file = join(dir, ".claude-glm", "settings.json");
+    const old = await settingsOf(".claude-glm");
+    old.env.ANTHROPIC_CUSTOM_HEADERS = `x-api-key: ${KEY}`;
+    await writeFile(file, JSON.stringify({ ...old, apiKeyHelper: "echo old" }));
+    expect(await accounts.setProvider("GLM", { ...elsewhere, key: "new" })).toMatchObject({
+      ok: true,
+    });
+    expect(await readFile(file, "utf8")).not.toMatch(/SECRET|apiKeyHelper|CUSTOM_HEADERS/);
+  });
+
+  test("abuse case: a settings.json that is a link, or no settings, is left as it is", async () => {
+    await accounts.add("Work");
+    const file = join(dir, ".claude-work", "settings.json");
+    for (const text of ["[1]", `{"env": ${KEY}}`]) {
+      await writeFile(file, text);
+      const refused = await accounts.setProvider("Work", { ...GLM, key: "new" });
+      expect(refused).toEqual({ ok: false, reason: "Its settings.json cannot be read." });
+      expect(JSON.stringify(await accounts.test("Work"))).not.toContain(KEY);
+      expect(await readFile(file, "utf8")).toBe(text);
+    }
+    await rm(file);
+    await writeFile(join(dir, "shared.json"), "{}");
+    await symlink(join(dir, "shared.json"), file);
+    expect(await accounts.setProvider("Work", { ...GLM, key: KEY })).toMatchObject({ ok: false });
+    expect(await readFile(join(dir, "shared.json"), "utf8")).toBe("{}");
   });
 
   test("abuse case: a key is never told, not even when the provider says it", async () => {
@@ -117,7 +145,7 @@ describe("the accounts of this computer", () => {
     await writeFile(join(dir, "broken"), "");
     const failed = await accounts.test("GLM");
     expect(failed).toMatchObject({ ok: false });
-    expect(JSON.stringify([failed, await accounts.list()])).not.toContain(KEY);
+    expect(JSON.stringify([failed, await accounts.list()])).not.toContain(KEY.slice(0, 8));
     expect(await readFile(join(ctx.paths.home, "account-tests.json"), "utf8")).not.toContain(KEY);
     expect((await accounts.list())[1]).toMatchObject({ state: "failed" });
     await rm(join(dir, "broken"));
@@ -237,7 +265,33 @@ describe("what agents may do here", () => {
   test("abuse case: what runs in a session opens nothing more by itself", async () => {
     const inside = { ...ctx, env: { ...ctx.env, DEVPIT_SESSION_ID: "s1" } };
     expect(await changeSetting(inside, "folders.mode", "free")).toMatchObject({ ok: false });
-    expect(await changeSetting(inside, "permissions.level", "full")).toMatchObject({ ok: false });
+    for (const [key, value] of [
+      ["permissions.level", "full"],
+      ["permissions.ceiling", "full"],
+      ["permissions.default", "auto"],
+      ["assistant-answers", "chat"],
+      ["terminal-input", "allow"],
+      ["setting-sources", "all"],
+      ["mcp.cli-servers", "allow"],
+      ["mcp.origins.add", "https://mcp.example.com"],
+      ["claude-profile", dir],
+    ] as const)
+      expect(await changeSetting(inside, key, value)).toMatchObject({ ok: false });
+    for (const line of [
+      "permissions ceiling full",
+      "mcp allow -- npx x",
+      "mcp cli-servers allow",
+      "secrets set X",
+      "terminal input allow",
+      "settings sources all",
+      "screen",
+      "pair --screen",
+    ])
+      expect(await commandOpensMore(inside, line.split(" "))).toBe(true);
+    // To take something back is never refused.
+    expect(await changeSetting(inside, "permissions.level", "ask")).toEqual({ ok: true });
+    expect(await commandOpensMore(inside, ["permissions", "ceiling", "ask"])).toBe(false);
+    await changeSetting(ctx, "permissions.level", "default");
     const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
     await list.load();
     expect(list.free).toBe(false);

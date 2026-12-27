@@ -1,4 +1,4 @@
-import { readdirSync, statSync, watch } from "node:fs";
+import { existsSync, readdirSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { absolutePath } from "@devpit/protocol";
@@ -29,10 +29,30 @@ type Stored = { folders: string[]; automatic: boolean; free: boolean };
 export const FOLDER_MODES = ["list", "auto", "free"] as const;
 export type FolderMode = (typeof FOLDER_MODES)[number];
 
-/** In a person's home, where other CLIs keep their logins and programs keep keys. */
-const LOGINS = [".codex", ".local/share/opencode", ".ssh", ".gnupg"];
+/** In a person's home, where CLIs, browsers and the system keep logins and keys. */
+const LOGINS = [
+  ...[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".codex"],
+  ...[".mozilla", ".thunderbird", ".config/gh", ".config/gcloud", ".config/opencode", ".config/op"],
+  ...[".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/anthropic"],
+  ...[".config/microsoft-edge", ".local/share/opencode", ".local/share/keyrings", "snap"],
+  ...["Library/Keychains", "Library/Cookies", "Library/Application Support", "AppData"],
+];
 /** At the top of a disk, what is no folder of files. */
 const NOT_FILES = new Set(["proc", "sys", "dev", "run", "lost+found"]);
+/** What Claude Code keeps in the folder of an account, whether it is one here or not. */
+const ACCOUNT_FILES = [".credentials.json", ".claude.json"];
+
+/** Whether a folder is, or is in, one that Claude Code keeps an account in. */
+function inAccount(real: string, home: string): boolean {
+  if (within(real, home) && /^\.claude/i.test(relative(home, real).split(sep)[0] ?? ""))
+    return true;
+  for (let at = real; at !== home && at !== dirname(at); at = dirname(at))
+    if (ACCOUNT_FILES.some((name) => existsSync(join(at, name)))) return true;
+  return false;
+}
+/** Whether a folder is one of the system's own views, not of files; disks are mounted under `/run/media`. */
+const notFiles = (real: string) =>
+  !windows && NOT_FILES.has(real.split("/")[1] ?? "") && !/^\/run\/media\/./.test(real);
 
 /** The folder itself, whatever it is called; undefined when it is not there. */
 export const identity = (path: string): string | undefined => {
@@ -381,7 +401,11 @@ export class AllowList {
       // A session reads and edits its own folder unasked: none has a key or a login inside.
       const kept = [nodeHome, ...own, ...LOGINS.map((name) => join(home, name))];
       const never =
-        isRoot(real) || holds(real, home) || kept.some((at) => holds(at, real) || holds(real, at));
+        isRoot(real) ||
+        notFiles(real) ||
+        holds(real, home) ||
+        inAccount(real, home) ||
+        kept.some((at) => holds(at, real) || holds(real, at));
       return never || !absolutePath.safeParse(real).success ? refused : { ok: true, path: real };
     }
     return closed(real, { home, nodeHome, platform: this.platform, profiles: own, git })

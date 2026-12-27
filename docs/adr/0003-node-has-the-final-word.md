@@ -403,15 +403,16 @@ The node has a third answer to where sessions open, besides the common folders a
 again before it, or `devpit-node folders free`); never the cloud, nor what runs in a session.
 Nobody is moved to it by an update, and a new computer is asked with nothing chosen beforehand.
 
-**What stays closed.** The disk itself, the home and what holds it, the node's own folder, the
-Claude Code profiles it knows, `~/.codex`, `~/.local/share/opencode`, `~/.ssh` and `~/.gnupg`,
-judged on the real path. This is about where a session opens. At `full` its commands run as the
+**What stays closed.** The disk itself, the home and what holds it, the node's own folder, any
+folder of Claude Code's with an account in it, known here or not, and the places known to keep
+keys and logins (`allowlist.ts`, `LOGINS`), judged on the real path. That list is of known names:
+a key kept elsewhere is not found by it. This is about where a session opens. At `full` its commands run as the
 person's account and read what that account reads, those places included; the page says so where
 the level is chosen. Keeping them from it takes a session closed in by the system, which no
 session is today.
 
-**What the cloud is told.** `allowList.mode` stays `auto` and `folders` names the home and the
-folders at the top of the disk, which an older cloud understands. A free node kept by an older
+**What the cloud is told.** `allowList.free`, new and optional. `allowList.mode` stays `auto` and
+`folders` names the home and the folders at the top of the disk, which an older cloud understands. A free node kept by an older
 version opens the common folders alone.
 
 **One level.** The page sets one level, both the one sessions have and the most they may have. The

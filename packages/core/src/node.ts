@@ -317,6 +317,7 @@ export class DevpitNode {
       detected: this.detected,
       folders: this.allowList.list(),
       automatic: this.allowList.automatic,
+      free: this.allowList.free,
       local: this.local,
     });
   }

@@ -61,12 +61,15 @@ const DISK_MS = 60_000;
 /** The most a slow answer takes, in seconds: a test of an account, an update. */
 const SLOW_S = 255;
 const UPDATE_MS = 4 * 60_000;
+/** An update that says nothing for this long is not going to end. */
+const UPDATE_END_MS = 60 * 60_000;
 /** What may take longer than the page's other requests. */
 const SLOW = new Set([
   "GET /api/check",
   "POST /api/accounts/test",
   "POST /api/engines/update",
   "POST /api/update",
+  "POST /api/start",
 ]);
 
 /** Compares in the same time whatever differs. */
@@ -188,6 +191,8 @@ export type ScreenOptions = {
   peer?: typeof peerUid;
   onCode?: (code: string, uri: string) => void;
   onPaired?: (nodeId: string) => void;
+  /** Given by the desktop app, which starts the node itself. */
+  onStart?: () => void;
   onPairError?: (message: string) => void;
   /** Told of each change made from the page and of requests turned away; never the token. */
   log?: (line: string) => void;
@@ -212,6 +217,21 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   const accounts = new Accounts(ctx);
   const engines = new EngineStore(ctx);
   const held = () => heldByApp(ctx.paths).catch(() => undefined);
+  /** How a stopped node is started: from this page, from the app, or by a command where there is neither. */
+  const starting = async () => {
+    const inApp = options.onStart !== undefined;
+    if (inApp || (await held())) return { app: true, startable: inApp };
+    return (await startsAlone()) === undefined ? { start: startCommand(ctx) } : { startable: true };
+  };
+  let updating: Promise<{ ok: boolean; note?: string; reason?: string }> | undefined;
+  const update = async () => {
+    const ran = await exec([...selfCommand(), "update"], {
+      env: ctx.env,
+      timeoutMs: UPDATE_END_MS,
+    });
+    const said = `${ran.stdout}\n${ran.stderr}`.trim().split("\n").at(-1) ?? "";
+    return ran.code === 0 ? { ok: true, note: said } : { ok: false, reason: said };
+  };
   const diagnosis = new Diagnosis(ctx.paths.diagnosis);
   let lastSeen = Date.now();
   let resolveClosed: () => void = () => {};
@@ -374,9 +394,23 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       return { ok: true };
     },
     "POST /api/update": async () => {
-      const ran = await exec([...selfCommand(), "update"], { env: ctx.env, timeoutMs: UPDATE_MS });
-      const said = `${ran.stdout}\n${ran.stderr}`.trim().split("\n").at(-1) ?? "";
-      return ran.code === 0 ? { ok: true, note: said } : { ok: false, reason: said };
+      updating ??= update().finally(() => {
+        updating = undefined;
+      });
+      // Never ended half way: it may be putting the version before back.
+      const late = Bun.sleep(UPDATE_MS).then(() => ({ ok: true, note: "The update goes on." }));
+      return Promise.race([updating, late]);
+    },
+    "POST /api/start": async () => {
+      if (options.onStart) options.onStart();
+      else {
+        const ran = await exec([...selfCommand(), "service", "start"], {
+          env: ctx.env,
+          timeoutMs: 60_000,
+        });
+        if (ran.code !== 0) return { ok: false, reason: ran.stderr.trim().slice(-300) };
+      }
+      return { ok: true };
     },
     "GET /api/state": async () => {
       const local = await readLocalState(ctx);
@@ -394,8 +428,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         connected: status.report.connected,
         // While it runs: what a stopped node wrote last may be of another pairing.
         ...(status.report.running ? { refused: status.state?.refusedReason } : {}),
-        // The desktop app starts its own.
-        ...((await held()) ? { app: true } : { start: startCommand(ctx) }),
+        ...(await starting()),
         diagnosing: (await diagnosis.until().catch(() => undefined)) !== undefined,
         isolated: process.platform !== "win32",
         missing: missing(),

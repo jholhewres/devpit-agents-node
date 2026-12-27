@@ -263,7 +263,8 @@ legend.title { margin-bottom: 6px; }
   .select { max-width: none; }
   .where, .two { grid-template-columns: minmax(0, 1fr); }
   .acc { grid-template-columns: 36px minmax(0, 1fr); }
-  .acc > .actions { grid-column: 2; }
+  .acc:has(.actions > .btn) > .actions { grid-column: 2; }
+  .acc:not(:has(.actions > .btn)) { grid-template-columns: 36px minmax(0, 1fr) auto; }
   .dlg { padding: 20px 16px; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .facts dd { margin-bottom: 8px; }
@@ -325,9 +326,9 @@ const TEXTS = {
       online: ["Online", "Your agents can work on this computer."],
       offline: ["Offline", "This computer cannot reach devpit Agents. It keeps trying by itself, and open sessions go on."],
       revoked: ["Removed", "This computer was removed in devpit Agents. Disconnect it here to connect it again."],
-      outdated: ["Outdated", "devpit Agents no longer takes this version of the node. Update it in a terminal with devpit-node update."],
+      outdated: ["Outdated", "devpit Agents no longer takes this version of the node. Look for updates in This app."],
       refused: ["Refused", "devpit Agents does not take this computer's pairing any more. Disconnect it here to connect it again."],
-      stopped: ["Stopped", "The node is not running, so your agents cannot use this computer. Start it in a terminal:"],
+      stopped: ["Stopped", "The node is not running, so your agents cannot use this computer."],
     },
     allows: "What your agents may do here", change: "Change",
     missing: {
@@ -353,10 +354,12 @@ const TEXTS = {
     disconnect: "Disconnect this computer", disconnectAsk: "Its open sessions end, and its key is deleted from this computer. To use it again, you connect it again.", disconnectYes: "Disconnect",
     gone: "Disconnected.", notRevoked: "devpit Agents was not told. Remove this computer there too.",
     stillRunning: "A node still runs with the old connection. Stop it, because it can still open sessions.",
-    maybeOpen: "Some sessions may not have ended. Run devpit-node unpair in a terminal to end them and see why.",
+    maybeOpen: "Some sessions may not have ended. Quitting the app, or restarting the computer, ends them.",
     permissions: "Permissions", advanced: "Advanced", advancedLead: "Finer choices, MCP addresses and programs, secrets and limits. Most people never change these.",
     claude: "Claude Code", mcp: "MCP servers and secrets", limits: "Limits of this computer",
     accountsLead: "Which account and which program your agents work with on this computer.",
+    startNode: "Start", startTold: "Starting.", startByHand: "On this computer it is started in a terminal:", startInApp: "Start it from the icon beside the clock.",
+    remedies: { "claude login": "Log in, in Accounts and engines.", paired: "Connect it, in Home.", folders: "Choose them, in Access.", service: "Start it, in Home.", version: "Close the app and open it again.", boot: "Turn it on, in This app." },
     addAccount: "Add account", standard: "Default", mine: "Claude Code",
     states: { ready: ["ok", "Logged in"], tested: ["ok", "Tested"], failed: ["bad", "Not working"], untested: ["", "Not tested"], login: ["warn", "Not logged in"], unusable: ["bad", "Cannot be used"] },
     noKey: "No key", testedAt: (when) => "Tested " + when,
@@ -387,14 +390,14 @@ const TEXTS = {
     loggingIn: "Log in in the browser", loggingInLead: "Claude's login page opened in your browser. This page notices when you finish.", loggedIn: "Logged in.", loginFailed: "The login did not finish.",
     renameTell: "Agents that chose this account by its old name need to choose it again.",
     removeAsk: (name) => "Remove the account " + name + "?", removeTell: "Agents can no longer use it. Its folder stays on this computer, with its login and conversations.",
-    defaultAsk: (name) => "Make " + name + " the default account?", defaultTell: "Agents that choose no account use it. It applies as soon as nothing is running, and they begin new conversations.",
+    defaultAsk: (name) => "Make " + name + " the default account?", defaultTell: "Agents that choose no account use it. It applies as soon as nothing is running, and they begin new conversations. Closed sessions of the account before open again only as new ones.",
     codexKey: "Your OpenAI key", codexTell: "OpenAI charges this key. A ChatGPT login does not work here.", openTell: "Write the provider as OpenCode names it, for example openrouter.",
     removeKeyAsk: "Remove this key?", removeKeyTell: "Agents on this engine stop until there is another key.",
     accessLead: "What your agents may reach and do on this computer. Only here can you open more.",
     unchosen: "Still to be chosen", unchosenFolders: "Until you choose, agents open sessions only in your common folders.", unchosenLevel: "Until you choose, agents edit files in their folder and ask before each command.", outdatedLevel: "The level you had, read only, is gone. Until you choose another, everything waits for you.",
     chooseNow: "Choose now", chooseLead: "Say which folders your agents may open and how much they do without asking.",
     folderModes: { free: ["Free", "Agents may open any folder of this computer, hidden ones and other disks too. On the web you can still limit each agent."], list: ["Only these folders", "Agents open sessions only in the folders you add, and in those inside them."], auto: ["My common folders", "What you have today: any common folder of yours, but no hidden one nor the system's."] },
-    freeNever: "Your whole home folder, and the places that keep keys and logins, never open as a session's folder.",
+    freeNever: "Your whole home folder, and the places known to keep keys and logins, never open as a session's folder.",
     levelTitle: "Most your agents may do", levelLead: "A session runs at this level unless you choose a lower one.",
     usualNow: (name) => "When nobody chooses, a session runs at a lower level: " + name + ". You change it in This app, Advanced.",
     fullTruth: "With full access a session can read and change any file your user can, also the ones that keep keys and logins.",
@@ -402,7 +405,7 @@ const TEXTS = {
     trustTitle: "New folders", appLead: "How devpit Agents works on this computer.",
     upToDate: (v) => "Version " + v, updateLead: "Looks for a new version and installs it. Open sessions go on.", updateNow: "Look for updates",
     check: "Check this computer", checkLead: "Looks at everything devpit Agents needs, and says how to put it right.", checkNow: "Check", checksDone: "Checked",
-    checkNames: { version: "Version in use", tmux: "tmux, for the terminals", terminal: "Terminals", git: "Git", claude: "Claude Code", "claude login": "Claude Code login", paired: "Connected to your account", folders: "Folders", cloud: "devpit Agents", service: "Background service", codex: "Codex", opencode: "OpenCode", team: "Team" }, toFix: "To put it right:",
+    checkNames: { version: "Version in use", tmux: "tmux, for the terminals", terminal: "Terminals", git: "Git", claude: "Claude Code", "claude login": "Claude Code login", paired: "Connected to your account", folders: "Folders", cloud: "devpit Agents", service: "Running on this computer", boot: "Starts with the computer", isolation: "Isolation of commands", "claude's place": "Where Claude Code is", codex: "Codex", opencode: "OpenCode", team: "Team" }, toFix: "To put it right:",
     diagnose: ["Detailed log", "For 30 minutes, to find a problem. It never keeps what was typed."],
     trayTell: "Pausing the agents, going back to the background service and quitting are in the icon beside the clock.",
     placesLead_: "What never leaves this computer, and what goes to devpit Agents.", see: "See",
@@ -453,7 +456,7 @@ const TEXTS = {
       live_terminal: "The live terminal", repository: "A repository's branch, latest commits and pull requests, when you open its project", session_screen: "A session's screen when someone asks for it, except the last lines kept when it ends",
       folder_suggestions: "The folders you use in Claude Code and Codex, by the folder and date of each session and nothing else of it: those your agents may open, and how many others. The paths of the others only when you allow it in the settings",
     },
-    shut: "This page is closed", shutLead: "To open it again, run this in a terminal:",
+    shut: "This page is closed", shutLead: "To open it again:", shutApp: "Close this window and open it again from the icon.",
     broken: "The settings cannot be read", brokenLead: "The node refuses one of its own files, so this page shows nothing until it is put right.",
   },
   "pt-BR": {
@@ -475,9 +478,9 @@ const TEXTS = {
       online: ["Online", "Seus agentes podem trabalhar neste computador."],
       offline: ["Offline", "Este computador não consegue falar com o devpit Agents. Ele continua tentando sozinho, e as sessões abertas seguem."],
       revoked: ["Removido", "Este computador foi removido no devpit Agents. Desconecte aqui para conectar de novo."],
-      outdated: ["Desatualizado", "O devpit Agents não aceita mais esta versão do nó. Atualize em um terminal com devpit-node update."],
+      outdated: ["Desatualizado", "O devpit Agents não aceita mais esta versão do nó. Procure a atualização em Este app."],
       refused: ["Recusado", "O devpit Agents não aceita mais o pareamento deste computador. Desconecte aqui para conectar de novo."],
-      stopped: ["Parado", "O nó não está rodando, então seus agentes não conseguem usar este computador. Inicie em um terminal:"],
+      stopped: ["Parado", "O nó não está rodando, então seus agentes não conseguem usar este computador."],
     },
     allows: "O que seus agentes podem fazer aqui", change: "Alterar",
     missing: {
@@ -503,10 +506,12 @@ const TEXTS = {
     disconnect: "Desconectar este computador", disconnectAsk: "As sessões abertas nele terminam e a chave dele é apagada daqui. Para usar de novo, você conecta outra vez.", disconnectYes: "Desconectar",
     gone: "Desconectado.", notRevoked: "O devpit Agents não foi avisado. Remova este computador lá também.",
     stillRunning: "Um nó ainda roda com a conexão antiga. Pare esse nó, porque ele ainda pode abrir sessões.",
-    maybeOpen: "Algumas sessões podem não ter terminado. Rode devpit-node unpair em um terminal para encerrar e ver o motivo.",
+    maybeOpen: "Algumas sessões podem não ter terminado. Sair do app, ou reiniciar o computador, encerra todas.",
     permissions: "Permissões", advanced: "Avançado", advancedLead: "Escolhas mais finas, endereços e programas de MCP, segredos e limites. Quase ninguém precisa mudar.",
     claude: "Claude Code", mcp: "Servidores MCP e segredos", limits: "Limites deste computador",
     accountsLead: "Com que conta e com que programa os seus agentes trabalham neste computador.",
+    startNode: "Iniciar", startTold: "Iniciando.", startByHand: "Neste computador, ele é iniciado em um terminal:", startInApp: "Inicie pelo ícone ao lado do relógio.",
+    remedies: { "claude login": "Entre, em Contas e motores.", paired: "Conecte, no Início.", folders: "Escolha, em Acesso.", service: "Inicie, no Início.", version: "Feche o app e abra de novo.", boot: "Ligue, em Este app." },
     addAccount: "Adicionar conta", standard: "Padrão", mine: "Claude Code",
     states: { ready: ["ok", "Conectada"], tested: ["ok", "Testada"], failed: ["bad", "Não funciona"], untested: ["", "Não testada"], login: ["warn", "Falta entrar"], unusable: ["bad", "Não dá para usar"] },
     noKey: "Falta a chave", testedAt: (when) => "Testada " + when,
@@ -537,14 +542,14 @@ const TEXTS = {
     loggingIn: "Entre pelo navegador", loggingInLead: "A página de login do Claude abriu no seu navegador. Esta tela percebe quando você terminar.", loggedIn: "Conectada.", loginFailed: "O login não terminou.",
     renameTell: "Os agentes que escolheram esta conta pelo nome antigo precisam escolher de novo.",
     removeAsk: (name) => "Remover a conta " + name + "?", removeTell: "Os agentes não usam mais esta conta. A pasta dela fica neste computador, com o login e as conversas.",
-    defaultAsk: (name) => "Tornar " + name + " a conta padrão?", defaultTell: "Os agentes que não escolhem conta usam esta. Vale assim que nada estiver rodando, e eles começam conversas novas.",
+    defaultAsk: (name) => "Tornar " + name + " a conta padrão?", defaultTell: "Os agentes que não escolhem conta usam esta. Vale assim que nada estiver rodando, e eles começam conversas novas. Sessões fechadas da conta anterior só abrem de novo como novas.",
     codexKey: "Sua chave da OpenAI", codexTell: "A OpenAI cobra o uso nesta chave. O login do ChatGPT não serve aqui.", openTell: "Escreva o provedor como o OpenCode o chama, por exemplo openrouter.",
     removeKeyAsk: "Remover esta chave?", removeKeyTell: "Os agentes neste motor param até haver outra chave.",
     accessLead: "O que os seus agentes alcançam e fazem neste computador. Só aqui dá para liberar mais.",
     unchosen: "Falta escolher", unchosenFolders: "Até você escolher, os agentes só abrem sessões nas suas pastas comuns.", unchosenLevel: "Até você escolher, os agentes editam arquivos na pasta deles e perguntam antes de cada comando.", outdatedLevel: "O nível que você tinha, só leitura, não existe mais. Até você escolher outro, tudo espera por você.",
     chooseNow: "Escolher agora", chooseLead: "Diga em que pastas os seus agentes podem abrir e quanto fazem sem perguntar.",
     folderModes: { free: ["Livre", "Os agentes podem abrir qualquer pasta deste computador, também as ocultas e as de outros discos. Na web você ainda pode limitar cada agente."], list: ["Só estas pastas", "Os agentes só abrem sessões nas pastas que você adicionar, e nas que ficam dentro delas."], auto: ["Minhas pastas comuns", "O que você tem hoje: qualquer pasta comum sua, menos as ocultas e as do sistema."] },
-    freeNever: "A sua pasta pessoal inteira, e os lugares que guardam chaves e logins, nunca abrem como pasta de uma sessão.",
+    freeNever: "A sua pasta pessoal inteira, e os lugares conhecidos que guardam chaves e logins, nunca abrem como pasta de uma sessão.",
     levelTitle: "O máximo que os agentes podem fazer", levelLead: "Uma sessão roda neste nível, a não ser que você escolha um menor.",
     usualNow: (name) => "Quando ninguém escolhe, a sessão roda em um nível menor: " + name + ". Você muda em Este app, Avançado.",
     fullTruth: "Com acesso total, uma sessão pode ler e mudar qualquer arquivo que o seu usuário pode, também os que guardam chaves e logins.",
@@ -552,7 +557,7 @@ const TEXTS = {
     trustTitle: "Pastas novas", appLead: "Como o devpit Agents funciona neste computador.",
     upToDate: (v) => "Versão " + v, updateLead: "Procura uma versão nova e instala. As sessões abertas seguem.", updateNow: "Procurar atualização",
     check: "Verificar este computador", checkLead: "Confere tudo de que o devpit Agents precisa e mostra como corrigir.", checkNow: "Verificar", checksDone: "Verificado",
-    checkNames: { version: "Versão em uso", tmux: "tmux, para os terminais", terminal: "Terminais", git: "Git", claude: "Claude Code", "claude login": "Login do Claude Code", paired: "Conectado à sua conta", folders: "Pastas", cloud: "devpit Agents", service: "Serviço em segundo plano", codex: "Codex", opencode: "OpenCode", team: "Equipe" }, toFix: "Para corrigir:",
+    checkNames: { version: "Versão em uso", tmux: "tmux, para os terminais", terminal: "Terminais", git: "Git", claude: "Claude Code", "claude login": "Login do Claude Code", paired: "Conectado à sua conta", folders: "Pastas", cloud: "devpit Agents", service: "Rodando neste computador", boot: "Inicia com o computador", isolation: "Isolamento dos comandos", "claude's place": "Onde está o Claude Code", codex: "Codex", opencode: "OpenCode", team: "Equipe" }, toFix: "Para corrigir:",
     diagnose: ["Registro detalhado", "Por 30 minutos, para achar um problema. Nunca guarda o que foi digitado."],
     trayTell: "Pausar os agentes, voltar ao serviço em segundo plano e sair ficam no ícone ao lado do relógio.",
     placesLead_: "O que nunca sai deste computador, e o que vai para o devpit Agents.", see: "Ver",
@@ -603,7 +608,7 @@ const TEXTS = {
       live_terminal: "O terminal ao vivo", repository: "O branch, os últimos commits e os pull requests de um repositório, quando você abre o projeto dele", session_screen: "A tela de uma sessão quando alguém pede, menos as últimas linhas guardadas quando ela termina",
       folder_suggestions: "As pastas que você usa no Claude Code e no Codex, pela pasta e pela data de cada sessão e nada mais dela: as que os agentes podem abrir e quantas são as outras. Os caminhos das outras só quando você permite nas configurações",
     },
-    shut: "Esta página foi encerrada", shutLead: "Para abrir de novo, rode isto em um terminal:",
+    shut: "Esta página foi encerrada", shutLead: "Para abrir de novo:", shutApp: "Feche esta janela e abra de novo pelo ícone.",
     broken: "Não dá para ler as configurações", brokenLead: "O nó recusa um dos próprios arquivos, então esta página não mostra nada até isso ser corrigido.",
   },
 };
@@ -653,6 +658,8 @@ for (const [starts, en, pt, rest] of [
   ["The update did not end in time.", "The update did not end in time.", "A atualização não terminou a tempo."],
   ["The update did not work: ", "The update did not work: ", "A atualização não funcionou: ", true],
   ["It is still the same version.", "It is still the same version.", "Continua na mesma versão."],
+  ["Its settings.json is a link.", "Its settings.json is a link to another place. Use an account with a file of its own.", "O settings.json dela é um atalho para outro lugar. Use uma conta com um arquivo próprio."],
+  ["Run this in a terminal of your own", "This page was opened inside a session. Open it from the app.", "Esta página foi aberta dentro de uma sessão. Abra pelo app."],
   ["The value is missing.", "The value is missing.", "Falta o valor."],
   ["A secret name is A-Z", "A name has only capital letters, numbers and _, and starts with a letter.", "O nome só tem letras maiúsculas, números e _, e começa com letra."],
   ["That is not a whole command.", "That is not a whole command: is a quote missing?", "O comando está incompleto: falta fechar aspas?"],
@@ -814,6 +821,9 @@ function computerCards(s) {
   return [
     h("section", { class: "card" },
       h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
+      which === "stopped" && (s.startable
+        ? h("div", { class: "actions" }, busyButton("start-node", "primary", T.startNode, startNode))
+        : h("p", { class: "hint" }, s.start ? T.startByHand : T.startInApp)),
       which === "stopped" && s.start && copyable(s.start, T.copy),
       ...missingAlerts(s),
       ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
@@ -1169,6 +1179,61 @@ function accessCards({ settings }) {
 }
 
 let checks;
+/** What the checks say, in Portuguese; what is a name, a path or a number stays. */
+const CHECKED = [
+  [/^(.+), but (.+) is running$/, "$1, mas a $2 está rodando"],
+  ["the node's own", "o do próprio nó"], ["not found on PATH", "não encontrado"],
+  ["Git for Windows is not installed", "o Git for Windows não está instalado"],
+  [/^(.+): other accounts can change it there$/, "$1: outras contas podem mudar"],
+  [/^other accounts of this computer can change (.+)$/, "outras contas deste computador podem mudar $1"],
+  [/^(.+), named in the node's config, is not a program it can run$/, "$1, que está na configuração do nó, não é um programa que ele consegue rodar"],
+  ["logged in", "conectado"], ["not logged in", "falta entrar"], ["unknown", "não foi possível saber"],
+  [/^node (\S+)$/, "nó $1"], ["not paired yet", "ainda não conectado"],
+  ["any of this computer", "qualquer uma deste computador"], ["your common folders, by themselves", "suas pastas comuns"],
+  [/^only the (\d+) you listed$/, "só as que você listou: $1"], ["none: no session can open", "nenhuma, então nenhuma sessão abre"],
+  ["the desktop app runs the node", "pelo próprio app"],
+  ["not installed: the node runs only while `run` does", "não está instalado para rodar sozinho"], ["not installed", "não está instalado"],
+  ["no systemd here", "este sistema não tem systemd"], [/^(.+) active, restarted (\d+) times$/, "$1 ativo, reiniciou $2 vezes"],
+  [/^(.+) (inactive|failed|activating|deactivating), restarted (\d+) times$/, "$1 parado, reiniciou $3 vezes"],
+  ["yes", "sim"], ["no", "não"], ["when you log in to this Mac", "quando você entra neste Mac"],
+  ["no: it stops when you log out", "não: ele para quando você sai da sua conta"], ["no: turned off", "não: está desligado"],
+  [/^(.+), newer than (.+), the last one tested$/, "$1, mais nova que a $2, a última testada"],
+  ["commands run with your own account: native Windows does not isolate them", "os comandos rodam com a sua conta: o Windows não os isola"],
+  [/^connected to (.+)$/, "conectado a $1"], [/^(.+) refused this node.*$/, "$1 recusou este nó"],
+  [/^(.+): no answer in 5 s$/, "$1 não respondeu em 5 s"], [/^(.+): cannot connect$/, "$1: sem conexão"],
+  [/^(.+) answers, but the node is not connected$/, "$1 responde, mas o nó não está conectado"],
+  [/^(.+) answers, but the node is not running$/, "$1 responde, mas o nó está parado"],
+  ["start the node", "inicie, no Início"], ["restart the node", "feche o app e abra de novo"],
+  ["check the network; the node connects again by itself", "confira a rede; o nó se conecta de novo sozinho"],
+  ["wait a minute; it connects again by itself", "espere um minuto; ele se conecta de novo sozinho"],
+  [/^agents need (.+) or newer: update it$/, "os agentes precisam do $1 ou mais novo: atualize em Contas e motores"],
+  [/^agents still run on it; if one fails, install (.+)$/, "os agentes rodam nele assim mesmo; se um falhar, instale o $1"],
+  [/^agents do not run on it here.*$/, "aqui os agentes não rodam nele: isso precisa do Linux 6.12 ou mais novo"],
+  [/^install (\S+) with your package manager$/, "instale o $1 com o gerenciador de pacotes do seu sistema"],
+  [/^install Claude Code for your own account.*$/, "instale o Claude Code para a sua conta"],
+];
+function checked(text) {
+  const found = look.lang === "pt-BR" && CHECKED.find(([is]) => (typeof is === "string" ? is === text : is.test(text)));
+  return found ? text.replace(...found) : text;
+}
+function checkRow({ id, name, ok, detail, fix = "" }) {
+  // What the page itself puts right is said by where; only a program of the system's is a command.
+  const remedy = T.remedies[name] || T.remedies[id];
+  const told = checked(fix);
+  const command = /^(?:sudo|brew|curl|apt|in PowerShell)\b/.test(fix);
+  return h("li", { "data-ok": ok }, icon(ok ? "check" : "alert"), h("span", {}, T.checkNames[name] || T.checkNames[id] || name), h("p", { class: "hint" }, checked(detail)),
+    !ok && (remedy || fix) && !(name === "cloud" && fix.includes("devpit-node")) && h("p", { class: "hint" }, T.toFix + " ", command ? h("code", {}, fix) : remedy || told));
+}
+async function startNode() {
+  const answer = await ask("/api/start", {});
+  if (!answer) return;
+  if (!answer.ok) return toast(answer.reason);
+  toast(T.startTold);
+  for (let i = 0; i < 15 && !state.running; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await refresh();
+  }
+}
 function appCards(s) {
   const settings = { ...s.settings, autostart: s.autostart };
   const rows = (...keys) => h("div", { class: "rows" }, ...keys.map((key) => option(key, settings)));
@@ -1187,7 +1252,7 @@ function appCards(s) {
         checks = (await ask("/api/check"))?.checks;
         $("live").textContent = T.checksDone;
       })),
-      checks && h("div", { class: "row" }, h("ul", { class: "checks wide" }, ...checks.map((c) => h("li", { "data-ok": c.ok }, icon(c.ok ? "check" : "alert"), h("span", {}, T.checkNames[c.name] || c.name), h("p", { class: "hint" }, c.detail), !c.ok && c.fix && h("p", { class: "hint" }, T.toFix + " ", h("code", {}, c.fix)))))),
+      checks && h("div", { class: "row" }, h("ul", { class: "checks wide" }, ...checks.map((c) => checkRow(c)))),
       line("diagnose", T.diagnose[0], T.diagnose[1], h("input", { type: "checkbox", role: "switch", class: "switch", id: "s-diagnose", "aria-labelledby": "diagnose-title", checked: s.diagnosing, onchange: (e) => act("/api/diagnose", { value: e.target.checked ? "allow" : "deny" }) })),
       line("places", T.places, T.placesLead_, button("go-places", "ghost", T.see, () => go("places"))))),
     fold("advanced", T.advanced, T.advancedLead,
@@ -1338,7 +1403,7 @@ function shut() {
   sessionStorage.removeItem("token");
   for (const id of ["brand", "tabs", "prefs"]) $(id).replaceChildren();
   $("app").toggleAttribute("data-alone", true);
-  $("app").replaceChildren(h("section", { class: "card sign" }, figure(), heading(T.shut), h("p", { class: "lead" }, T.shutLead), copyable("devpit-node " + (state?.env === "dev" ? "--env dev " : "") + "screen --open", T.copy)));
+  $("app").replaceChildren(h("section", { class: "card sign" }, figure(), heading(T.shut), h("p", { class: "lead" }, state?.app ? T.shutApp : T.shutLead), !state?.app && copyable("devpit-node " + (state?.env === "dev" ? "--env dev " : "") + "screen --open", T.copy)));
   $("live").textContent = T.shut;
 }
 async function ask(path, body) {

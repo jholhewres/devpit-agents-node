@@ -39,22 +39,34 @@ describe("allow-list", () => {
   test("free opens any folder of the computer, but none with a key or a login in it", async () => {
     const home = join(root, "user-home");
     const claude = join(home, ".claude-work");
-    for (const at of [".hidden/app", "code/app", ".claude-work/projects", ".ssh", ".codex"])
+    for (const at of [
+      ...[".hidden/app", "code/app", ".claude-work/projects", ".claude-old", ".ssh", ".codex"],
+      ...[".aws", ".config/gh", ".config/editor", "logins/acme"],
+    ])
       await mkdir(join(home, at), { recursive: true });
     const path = join(nodeHome, "allowlist.json");
     const free = new AllowList(path, nodeHome, home, process.platform, () => [claude]);
     await free.setMode("free");
     await symlink(claude, join(root, "work", "login"));
+    await writeFile(join(home, ".claude.json"), "{}");
+    await writeFile(join(home, "logins", "acme", ".credentials.json"), "{}");
     const open = (at: string) => free.check(at).ok;
-    for (const at of ["work/app", "secret", "user-home/code/app", "user-home/.hidden/app"])
+    for (const at of [
+      "work/app",
+      "secret",
+      "user-home/code/app",
+      "user-home/.hidden/app",
+      "user-home/.config/editor",
+    ])
       expect(open(join(root, at))).toBe(true);
     for (const at of ["", "node-home", "node-home/x", "user-home", "work/login"].concat(
-      [".claude-work", ".claude-work/projects", ".ssh", ".codex"].map(
-        (name) => `user-home/${name}`,
-      ),
+      [
+        ...[".claude-work", ".claude-work/projects", ".claude-old", ".ssh", ".codex", ".aws"],
+        ...[".config", ".config/gh", "logins/acme"],
+      ].map((name) => `user-home/${name}`),
     ))
       expect(open(join(root, at))).toBe(false);
-    expect(open("/")).toBe(false);
+    for (const at of ["/", "/proc", "/run/user"]) expect(open(at)).toBe(false);
     // The web is told folders it takes, and an older node reads the common ones alone.
     for (const at of free.list()) expect(absolutePath.safeParse(at).success).toBe(true);
     expect(free.list()).toContain(home);

@@ -18,6 +18,7 @@ import { teamCommand } from "./commands/team.ts";
 import { terminalCommand } from "./commands/terminal.ts";
 import { updateCommand } from "./commands/update.ts";
 import { type Command, createContext, takeEnvFlag } from "./context.ts";
+import { commandOpensMore, IN_SESSION } from "./in-session.ts";
 import { VERSION } from "./version.ts";
 
 const USAGE = `Usage: devpit-node [--env prod|dev] <command> [options]
@@ -157,6 +158,10 @@ export async function cli(args: string[]): Promise<number> {
       ctx.err(
         "The node does not run as root. Install its service (devpit-node service install), or use an account of its own.",
       );
+      return 1;
+    }
+    if (await commandOpensMore(ctx, argv)) {
+      ctx.err(IN_SESSION);
       return 1;
     }
     return await run(rest, ctx);

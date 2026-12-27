@@ -118,6 +118,11 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
       },
     ];
   const state = await serviceState(ctx);
+  // Opened by the app, which runs the node itself: no service is missed.
+  if (!state && ctx.env.DEVPIT_IN_APP)
+    return [
+      { name: "service", ok: true, detail: "the desktop app runs the node", required: false },
+    ];
   if (manager === "launchd") {
     // Typed in a Terminal, whose PATH on a new Mac has no ~/.local/bin.
     const there = existsSync(join(ctx.env.HOME || homedir(), ".local/bin/devpit-node"));

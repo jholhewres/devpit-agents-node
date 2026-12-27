@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
+  alone,
   changeConfig,
   claudeConfigDir,
   exec,
   isProfileName,
+  LOGIN_ENV,
   loadConfig,
   MAX_PROFILES,
   ownProfile,
@@ -27,8 +29,14 @@ async function readSettings(path: string): Promise<Record<string, unknown>> {
     if (error.code !== "ENOENT") throw error;
   });
   if (!info) return {};
-  if (!info.isFile()) throw new Error("not a file");
-  return record(JSON.parse(await readFile(path, "utf8")));
+  try {
+    const settings: unknown = info.isFile() && JSON.parse(await readFile(path, "utf8"));
+    if (settings && typeof settings === "object" && !Array.isArray(settings))
+      return settings as Record<string, unknown>;
+  } catch {
+    // What the parser says has a piece of the file, which may be a key.
+  }
+  throw new Error("Its settings.json cannot be read.");
 }
 
 /** What an account of Claude Code's takes to be used, as the page says it. */
@@ -113,6 +121,11 @@ export class Accounts {
       ctx.config.claude ?? Bun.which("claude", { PATH: ctx.env.PATH ?? "" }) ?? undefined,
   ) {}
 
+  /** One change at a time: each reads what is there, changes it and writes it whole. */
+  private alone<T>(work: () => Promise<T>): Promise<T> {
+    return alone(join(this.ctx.paths.home, "accounts"), work);
+  }
+
   private get home(): string {
     return this.ctx.env.HOME || homedir();
   }
@@ -189,7 +202,10 @@ export class Accounts {
       .update(JSON.stringify([url, key, model, haiku, env[VARS.opus], env[VARS.sonnet]]))
       .digest("hex")
       .slice(0, 32);
-    return { url, key, model, haiku, mark };
+    const keys = Object.entries(env).flatMap(([name, value]) =>
+      LOGIN_ENV.test(name) && name !== VARS.url && text(value) ? [value as string] : [],
+    );
+    return { url, key, keys, model, haiku, mark };
   }
 
   private envOf(folder: string, isDefault: boolean): Env {
@@ -234,7 +250,11 @@ export class Accounts {
   }
 
   /** Makes an account: in a folder of its own, or in one that is there already. */
-  async add(typed: string, folder?: string): Promise<Done> {
+  add(typed: string, folder?: string): Promise<Done> {
+    return this.alone(() => this.addNow(typed, folder));
+  }
+
+  private async addNow(typed: string, folder?: string): Promise<Done> {
     const name = accountName(typed);
     const wrong = await this.nameProblem(name);
     if (wrong) return no(wrong);
@@ -282,7 +302,11 @@ export class Accounts {
   }
 
   /** Has an account ask another provider, with a key that stays in its folder. */
-  async setProvider(name: string, choice: ProviderChoice): Promise<Done> {
+  setProvider(name: string, choice: ProviderChoice): Promise<Done> {
+    return this.alone(() => this.setProviderNow(name, choice));
+  }
+
+  private async setProviderNow(name: string, choice: ProviderChoice): Promise<Done> {
     const at = await this.folderOf(name);
     if (!at) return no("There is no account of that name.");
     const url = providerUrl(choice.url);
@@ -292,23 +316,31 @@ export class Accounts {
     if (![model, fast].every((each) => /^[\w.:/[\]-]{1,200}$/.test(each)))
       return no("Write the model as the provider names it.");
     const file = join(at.dir, "settings.json");
+    // Followed, a key could land in a folder that is shared or versioned.
+    if ((await lstat(file).catch(() => undefined))?.isSymbolicLink())
+      return no("Its settings.json is a link. Use an account with a file of its own.");
     const settings = await readSettings(file).catch(() => undefined);
     if (!settings) return no("Its settings.json cannot be read.");
-    const env = record(settings.env);
-    // Another address never gets the key that was given for the one before.
-    const kept =
-      text(env[VARS.url]) === url ? (text(env[VARS.key]) ?? text(env[API_KEY])) : undefined;
+    const { apiKeyHelper: _helper, ...other } = settings;
+    const before = record(settings.env);
+    // Another address never gets what was given for the one before.
+    const same = text(before[VARS.url]) === url;
+    const env = same
+      ? before
+      : Object.fromEntries(Object.entries(before).filter(([name]) => !LOGIN_ENV.test(name)));
+    const kept = same ? (text(before[VARS.key]) ?? text(before[API_KEY])) : undefined;
     const key = choice.key?.trim() || kept;
     if (!key) return no("The key is missing.");
     if (/[\s\p{C}]/u.test(key)) return no("The key has a space or a line break in it.");
-    const { [API_KEY]: _, ...rest } = env;
     await writePrivateFile(
       file,
       `${JSON.stringify(
         {
-          ...settings,
+          ...other,
           env: {
-            ...rest,
+            ...env,
+            // Empty, so that one of this computer's environment does not go along.
+            [API_KEY]: "",
             [VARS.url]: url,
             [VARS.key]: key,
             [VARS.model]: model,
@@ -348,15 +380,16 @@ export class Accounts {
     const bin = this.bin();
     if (!at) return no("There is no account of that name.");
     if (!bin) return no("Claude Code is not installed.");
-    const { url, key, model, haiku, mark } = await this.settingsOf(at.dir);
+    const settings = await this.settingsOf(at.dir).catch(() => undefined);
+    if (!settings) return no("Its settings.json cannot be read.");
+    const { url, keys, model, haiku, mark } = settings;
     const models = url ? [...new Set([model, haiku])] : ["haiku"];
     const empty = await mkdtemp(join(tmpdir(), "devpit-account-"));
     let why: string | undefined;
     try {
       for (const each of models) {
-        why = await this.asked(bin, this.envOf(at.dir, at.isDefault), empty, each);
+        why = await this.asked(bin, this.envOf(at.dir, at.isDefault), empty, each, keys);
         if (why === undefined) continue;
-        if (key) why = why.replaceAll(key, "***");
         if (each && url) why = `${each}: ${why}`;
         break;
       }
@@ -376,6 +409,7 @@ export class Accounts {
     env: Env,
     cwd: string,
     model: string | undefined,
+    keys: string[],
   ): Promise<string | undefined> {
     const said = await exec(
       [
@@ -385,7 +419,7 @@ export class Accounts {
       ],
       { env, cwd, timeoutMs: TEST_MS },
     ).catch(() => undefined);
-    if (!said) return "It did not answer in time.";
+    if (!said || said.timedOut) return "It did not answer in time.";
     let answer: Record<string, unknown> = {};
     try {
       answer = record(JSON.parse(said.stdout));
@@ -393,7 +427,11 @@ export class Accounts {
       // It failed before it could answer in its format.
     }
     if (said.code === 0 && answer.is_error === false) return undefined;
-    const why = text(answer.result) ?? said.stderr.trim();
+    // The provider may repeat what it was given: taken out whole, before anything is cut.
+    const why = keys.reduce(
+      (left, key) => left.replaceAll(key, "***"),
+      text(answer.result) ?? said.stderr.trim(),
+    );
     return why.replaceAll(/\s+/g, " ").slice(0, 300) || "It did not answer.";
   }
 
@@ -442,7 +480,11 @@ export class Accounts {
   }
 
   /** Agents that chose it by the old name do not find it any more: the page says so first. */
-  async rename(name: string, typed: string): Promise<Done> {
+  rename(name: string, typed: string): Promise<Done> {
+    return this.alone(() => this.renameNow(name, typed));
+  }
+
+  private async renameNow(name: string, typed: string): Promise<Done> {
     const at = await this.folderOf(name);
     if (!at) return no("There is no account of that name.");
     const next = accountName(typed);
@@ -458,7 +500,11 @@ export class Accounts {
   }
 
   /** Forgets an account; its folder, with its login and conversations, stays. */
-  async remove(name: string): Promise<Done> {
+  remove(name: string): Promise<Done> {
+    return this.alone(() => this.removeNow(name));
+  }
+
+  private async removeNow(name: string): Promise<Done> {
     const { named, standard } = await this.folders();
     const { [name]: dir, ...left } = named;
     if (dir === undefined) return no("There is no account of that name.");
@@ -469,7 +515,11 @@ export class Accounts {
   }
 
   /** Has agents that choose no account use this one. The one before stays, under a name. */
-  async setDefault(name: string): Promise<Done> {
+  setDefault(name: string): Promise<Done> {
+    return this.alone(() => this.setDefaultNow(name));
+  }
+
+  private async setDefaultNow(name: string): Promise<Done> {
     const { named, standard } = await this.folders();
     const dir = Object.hasOwn(named, name) ? named[name] : undefined;
     if (!dir) return no("There is no account of that name.");

@@ -42,6 +42,7 @@ import {
 import { AutoUpdateConsent } from "./auto-update.ts";
 import type { CommandContext } from "./context.ts";
 import { sayExposed } from "./exposed.ts";
+import { IN_SESSION, opensMore } from "./in-session.ts";
 
 /**
  * The settings only this computer changes (ADR-0003): `config` and the local
@@ -195,14 +196,10 @@ async function ceiling(
     : { ok: true };
 }
 
-/** What opens or trusts more is for the person at this computer, not for what runs in a session. */
-const IN_SESSION = "Run this in a terminal of your own, not in a session.";
-
 type Change = (ctx: CommandContext, value: string) => Promise<Changed>;
 
 const CHANGES: Record<string, Change> = {
-  "folders.add": async ({ paths, env }, value) => {
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "folders.add": async ({ paths }, value) => {
     // The screen has no folder of its own to be relative to.
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const list = new AllowList(paths.allowlist, paths.home);
@@ -219,21 +216,16 @@ const CHANGES: Record<string, Change> = {
     await new FolderTrust(paths.trustedFolders).distrust(tryCanonical(value) ?? value);
     return { ok: true };
   },
-  "folders.automatic": async ({ paths, env }, value) =>
-    env.DEVPIT_SESSION_ID && value === "allow"
-      ? no(IN_SESSION)
-      : consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
-  "folders.mode": async ({ paths, env }, value) => {
+  "folders.automatic": ({ paths }, value) =>
+    consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
+  "folders.mode": async ({ paths }, value) => {
     const mode = FOLDER_MODES.find((each) => each === value);
     if (!mode) return no(`The value is one of ${FOLDER_MODES.join(", ")}.`);
-    if (env.DEVPIT_SESSION_ID && mode !== "list") return no(IN_SESSION);
     await new AllowList(paths.allowlist, paths.home).setMode(mode);
     return { ok: true };
   },
-  "folders.suggest-outside": async ({ paths, env }, value) =>
-    env.DEVPIT_SESSION_ID && value === "allow"
-      ? no(IN_SESSION)
-      : consent(value, (on) => new OutsideFoldersConsent(paths.folderSuggestions).set(on)),
+  "folders.suggest-outside": ({ paths }, value) =>
+    consent(value, (on) => new OutsideFoldersConsent(paths.folderSuggestions).set(on)),
   "permissions.default": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
     if (!level.success || level.data === "read-only")
@@ -259,11 +251,10 @@ const CHANGES: Record<string, Change> = {
     };
   },
   // What a session has when nobody chose, and the most it may have: one choice for both.
-  "permissions.level": async ({ paths, env }, value) => {
+  "permissions.level": async ({ paths }, value) => {
     const level = LEVELS.find((each) => each === value);
     if (!level) return no(`A level is one of ${LEVELS.join(", ")}.`);
     const policy = new PermissionPolicy(paths.permissions);
-    if (env.DEVPIT_SESSION_ID && above(level, (await policy.get()).ceiling)) return no(IN_SESSION);
     await policy.set({ default: level, ceiling: level });
     return { ok: true };
   },
@@ -281,9 +272,7 @@ const CHANGES: Record<string, Change> = {
     await new SettingSources(paths.sources).set(choice.data);
     return { ok: true };
   },
-  "project-accounts.add": async ({ paths, env }, value) => {
-    // The person at this computer accepts it, not what runs in a session.
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "project-accounts.add": async ({ paths }, value) => {
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const folder = tryCanonical(value);
     if (!folder) return no(`The folder does not exist: ${value}`);
@@ -299,9 +288,7 @@ const CHANGES: Record<string, Change> = {
     (await new ProjectAccounts(paths.projectAccounts).remove(value))
       ? { ok: true, note: "A session that is open goes on until it ends." }
       : no("That folder was not accepted."),
-  "trusted-folders.add": async ({ paths, env }, value) => {
-    // The person at this computer says it, not what runs in a session.
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "trusted-folders.add": async ({ paths }, value) => {
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const folder = tryCanonical(value);
     if (!folder) return no(`The folder does not exist: ${value}`);
@@ -377,8 +364,7 @@ const CHANGES: Record<string, Change> = {
     (await new McpCommands(paths.mcpCommands).removeOrigin(value))
       ? { ok: true }
       : no("That origin is not in the list."),
-  "mcp.reads.add": async ({ paths, env }, value) => {
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "mcp.reads.add": async ({ paths }, value) => {
     const refused = await new McpReads(paths.mcpReads).add(value);
     if (refused === "name") return no("A tool is its whole name: mcp__SERVER__TOOL.");
     if (refused === "changes")
@@ -408,5 +394,6 @@ export async function changeSetting(
 ): Promise<Changed> {
   const change = Object.hasOwn(CHANGES, key) ? CHANGES[key] : undefined;
   if (!change) return no(`No such setting. They are: ${SETTING_KEYS.join(", ")}.`);
+  if (await opensMore(ctx, key, value)) return no(IN_SESSION);
   return change(ctx, value);
 }

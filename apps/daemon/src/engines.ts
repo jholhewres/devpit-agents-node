@@ -174,7 +174,7 @@ export class EngineStore {
       timeoutMs: UPDATE_MS,
     }).catch(() => undefined);
     this.seen = undefined;
-    if (!ran) return no("The update did not end in time.");
+    if (!ran || ran.timedOut) return no("The update did not end in time.");
     if (ran.code !== 0) {
       const why = (ran.stderr.trim() || ran.stdout.trim()).split("\n").slice(-3).join(" ");
       return no(`The update did not work: ${Bun.stripANSI(why).slice(0, 300)}`);

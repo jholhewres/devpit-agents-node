@@ -24,7 +24,7 @@ export const MAX_PROFILES = 16;
  * over a profile's own login, so a named one runs without the node's: of `ANTHROPIC_*`
  * only those that name a model are kept, so one not known here does not get through.
  */
-const LOGIN_ENV =
+export const LOGIN_ENV =
   /^(ANTHROPIC_(?!\w*MODEL)|CLAUDE_SECURESTORAGE_|CLAUDE_CODE_(OAUTH|USE|API|SKIP|HOST|PROVIDER)_|CLAUDE_\w*(AUTH|CRED|TOKEN(?!S)))/;
 
 export const isProfileName = (name: string): boolean =>
