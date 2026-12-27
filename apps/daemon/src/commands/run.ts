@@ -190,7 +190,10 @@ export const runCommand: Command = async (args, ctx) => {
         credentials = paired?.found;
         working = () => true;
         if (!credentials) {
-          ended = all;
+          // One that cannot be read may still have sessions open.
+          const last: { error?: string } = {};
+          await pairing(ctx, logger, last);
+          ended = all && !last.error;
           return 0;
         }
       }
@@ -319,7 +322,7 @@ export const runCommand: Command = async (args, ctx) => {
       // Revoked, its work ends whole before it stops, so that its app may quit.
       const revoked = all && (await revoking) === true;
       await running.stop();
-      ended = all && (gone || revoked);
+      ended = revoked;
     }
     await revoking;
     await node.stop();

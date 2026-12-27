@@ -18,6 +18,8 @@ import { serviceState } from "./service.ts";
 /** What `status --json` prints, for scripts and for `update`. */
 export type StatusReport = {
   paired: boolean;
+  /** The pairing cannot be read, so it is not known. */
+  unreadable?: true;
   running: boolean;
   connected: boolean;
   version?: string;
@@ -88,6 +90,7 @@ export async function readStatus(ctx: CommandContext) {
 
   const report: StatusReport = {
     paired: credentials !== undefined,
+    ...(local.credentialsError ? { unreadable: true as const } : {}),
     running,
     connected: running && state?.connection === "online",
     ...(running && state?.version ? { version: state.version } : {}),

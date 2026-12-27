@@ -393,7 +393,7 @@ case "$*" in *node-dev.service*) echo '${runs("/opt/bun dir/bun")}' ;; *) echo '
     });
 
     /** A node that runs until it is asked to end; as the one in use before, away from the cloud. */
-    const held = (version: string, how: "stays" | "falls" = "stays") =>
+    const held = (version: string, how: "stays" | "falls" | "hangs" = "stays") =>
       `#!${process.execPath}
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { askInstance, holdInstance } from "${join(import.meta.dir, "../src/instance.ts")}";
@@ -408,6 +408,10 @@ else if (process.argv[2] === "run") {
   };
   state("online");
   if (${how === "falls"}) process.exit(1);
+  if (${how === "hangs"}) {
+    process.on("SIGTERM", () => {});
+    for (;;) await Bun.sleep(1000);
+  }
   const held = await holdInstance(home, { pid: process.pid, root: "${layout().root}" });
   setInterval(() => {}, 1000);
   process.on("SIGTERM", async () => {
@@ -458,6 +462,17 @@ else if (process.argv[2] === "run") {
       await eventually(async () => (await ran()).at(-1) === "1.0.0");
       expect((await updateCheck(ctx))?.detail).toContain(`${NEW} did not connect`);
     }, 180_000);
+
+    test.skipIf(process.platform !== "linux")(
+      "one that hangs is ended by force, and the app has the version before again",
+      async () => {
+        await release(NEW, held(NEW, "hangs"));
+        expect(await updateAlone(ctx, layout(), NEW, keys)).toBe(1);
+        expect(await now()).toBe("versions/1.0.0");
+        await eventually(async () => (await ran()).at(-1) === "1.0.0");
+      },
+      180_000,
+    );
 
     test("its app closed meanwhile: the version before stays, and the new one is not said to fail", async () => {
       await release(NEW, held(NEW));
