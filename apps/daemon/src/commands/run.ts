@@ -255,7 +255,7 @@ export const runCommand: Command = async (args, ctx) => {
       ctx,
       logger,
       instance === "unsupported" ? undefined : instance.tells,
-      values.service && !gone,
+      kept && !gone,
       gone,
     );
     working = running.working;

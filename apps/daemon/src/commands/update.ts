@@ -1,9 +1,19 @@
 import { Database } from "bun:sqlite";
-import { appendFile, chmod, mkdtemp, readdir, rm } from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { exec, NODE_ENVS, type NodeEnv } from "@devpit/node-core";
+import {
+  defaultHome,
+  exec,
+  heldByApp,
+  isAlive,
+  NODE_ENVS,
+  type NodeEnv,
+  type NodePaths,
+  nodePaths,
+  readRuntimeState,
+} from "@devpit/node-core";
 import { AutoUpdateConsent, autoSource, NOTHING, noteFailed, offered } from "../auto-update.ts";
 import { awake } from "../awake.ts";
 import type { Command, CommandContext } from "../context.ts";
@@ -33,8 +43,42 @@ import type { StatusReport } from "./status.ts";
 const HEALTH_MS = 60_000;
 /** A node that was not connected only has to stay up this long. */
 const STEADY_MS = 10_000;
+/** How often the app may start its node meanwhile: the one from before still counts as one. */
+const MAX_STARTS = 3;
 
-type Running = { which: NodeEnv; state: ServiceState; before: StatusReport | undefined };
+type Running = {
+  which: NodeEnv;
+  state: ServiceState;
+  before: StatusReport | undefined;
+  /** The desktop app's: its home, for it has no service. The app starts it again when it ends. */
+  held?: NodePaths;
+};
+
+/** The app's node, in the words of a service. */
+const HELD: ServiceState = {
+  scope: "user",
+  unit: "the desktop app's node",
+  active: "active",
+  autostart: false,
+  atBoot: false,
+  restarts: 0,
+};
+
+/** The process of the app's node, while it runs: away from the cloud to be updated too. */
+async function heldPid(paths: NodePaths): Promise<number | undefined> {
+  const state = await readRuntimeState(paths.state);
+  return state && isAlive(state.pid) ? state.pid : undefined;
+}
+
+/** Whether what runs under a pid is one of this installation's versions, and not a reused one. */
+const runsFrom = (layout: Layout, pid: number): Promise<boolean> =>
+  process.platform !== "linux"
+    ? Promise.resolve(true)
+    : readlink(`/proc/${pid}/exe`).then(
+        // Its version may have been removed since.
+        (exe) => exe.startsWith(`${layout.versions}/`),
+        () => false,
+      );
 
 /** The node's own `status --json`, asked as the account and home its service has. */
 async function report(
@@ -42,8 +86,9 @@ async function report(
   layout: Layout,
   which: NodeEnv,
   state: ServiceState,
+  held?: NodePaths,
 ): Promise<StatusReport | undefined> {
-  const { home } = await serviceFile(ctx, state, which);
+  const { home } = held ?? (await serviceFile(ctx, state, which));
   let env: Record<string, string | undefined> = {
     ...ctx.env,
     DEVPIT_AGENTS_ENV: undefined,
@@ -72,7 +117,21 @@ async function running(ctx: CommandContext, layout: Layout): Promise<Running[]> 
   const found: Running[] = [];
   for (const which of NODE_ENVS) {
     const state = await serviceState(ctx, which);
-    if (!state || (state.active !== "active" && state.active !== "activating")) continue;
+    if (!state) {
+      const held = which === ctx.nodeEnv ? ctx.paths : nodePaths(defaultHome(ctx.env, which));
+      // One home named for both environments is one node.
+      if (found.some((other) => other.held?.home === held.home)) continue;
+      const pid = (await heldByApp(held).catch(() => undefined)) && (await heldPid(held));
+      if (pid && (await runsFrom(layout, pid)))
+        found.push({
+          which,
+          state: HELD,
+          held,
+          before: await report(ctx, layout, which, HELD, held),
+        });
+      continue;
+    }
+    if (state.active !== "active" && state.active !== "activating") continue;
     if ((await serviceBinary(ctx, state, which)) !== layout.binary) continue;
     found.push({ which, state, before: await report(ctx, layout, which, state) });
   }
@@ -87,6 +146,27 @@ async function healthy(
   version: string,
 ): Promise<boolean> {
   const waited = awake();
+  if (service.held) {
+    let since: number | undefined;
+    let pid: number | undefined;
+    let starts = 0;
+    while (waited() < HEALTH_MS) {
+      await Bun.sleep(1000);
+      const now = await report(ctx, layout, service.which, service.state, service.held);
+      const same = (await readRuntimeState(service.held.state))?.pid;
+      if (same !== pid) {
+        since = undefined;
+        pid = same;
+        // The app starts it over and over: it does not stay up.
+        if (++starts > MAX_STARTS) return false;
+      }
+      if (!now?.running || now.version !== version) continue;
+      if (service.before?.connected && !now.connected) continue;
+      since ??= waited();
+      if (service.before?.connected || waited() - since >= STEADY_MS) return true;
+    }
+    return false;
+  }
   const first = (await serviceState(ctx, service.which))?.restarts ?? 0;
   while (waited() < HEALTH_MS) {
     await Bun.sleep(1000);
@@ -98,6 +178,19 @@ async function healthy(
     if (service.before?.connected) {
       if (up && now?.running && now.connected) return true;
     } else if (up && waited() >= STEADY_MS) return true;
+  }
+  return false;
+}
+
+/** Ends the app's node alone, for the app to start it again from the version in use. */
+async function endHeld(layout: Layout, paths: NodePaths): Promise<boolean> {
+  const pid = await heldPid(paths);
+  // None: it does not stay up, and the app tries again by itself.
+  if (!pid || !(await runsFrom(layout, pid))) return true;
+  process.kill(pid, "SIGTERM");
+  for (let i = 0; i < 300; i++) {
+    if (!isAlive(pid)) return true;
+    await Bun.sleep(100);
   }
   return false;
 }
@@ -114,10 +207,15 @@ async function switchTo(
   for (const service of services) {
     ctx.out(`Restarting ${service.state.unit}; its open sessions keep running...`);
     const ok =
-      (await restartService(ctx, service.state, service.which)) &&
+      (await (service.held
+        ? endHeld(layout, service.held)
+        : restartService(ctx, service.state, service.which))) &&
       (await healthy(ctx, layout, service, version));
     if (!ok) {
-      bad.push(`${service.state.unit} (${await lastEnd(ctx, service.state, service.which)})`);
+      const why = service.held
+        ? "see app.log in its home"
+        : await lastEnd(ctx, service.state, service.which);
+      bad.push(`${service.state.unit} (${why})`);
       break;
     }
   }
@@ -228,7 +326,7 @@ export async function updateAlone(
     }
     const services = await running(ctx, layout);
     const own = services.find((s) => s.which === ctx.nodeEnv);
-    if (!own) throw new Error("No service runs this node.");
+    if (!own) throw new Error("Neither a service nor the app runs this node.");
     // Away from the cloud it does not count as running: back in it, work may have come since.
     if (own.before?.running !== false) throw new Error("The node went back to its work.");
     const busy = services.find((s) => s !== own && s.before?.running !== false && !s.before?.idle);

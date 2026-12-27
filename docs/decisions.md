@@ -2427,4 +2427,6 @@ ADRs in `docs/adr/`. Newest last.
     up. `service from-app` puts it back. The home, and with it the pairing, never moves.
   - Two nodes never run: the home is held by one process, as ever.
   - Without a service nothing runs after a log out, nor before a log in.
-  - Not yet: a node the app runs does not update itself.
+  - Its node updates itself as a service's does: let out little by little, only while nothing
+    works, undone when the new version does not connect. The update ends the node, and the app
+    starts it again from the version in use.

@@ -358,7 +358,7 @@ export async function features(
   ctx: CommandContext,
   logger: Logger,
   tells?: Instance["tells"],
-  /** As a service, which starts again by itself, it may update itself. */
+  /** As a service or the app's, which starts again by itself, it may update itself. */
   service = false,
   /** Its cloud revoked it: nothing the node before this one left is taken back. */
   revoked = false,

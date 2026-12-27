@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { silentLogger } from "@devpit/node-core";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
+import { eventually } from "../../../packages/core/test/fake-cloud.ts";
 import {
   AutoUpdate,
   AutoUpdateConsent,
@@ -376,6 +377,76 @@ case "$*" in *node-dev.service*) echo '${runs("/opt/bun dir/bun")}' ;; *) echo '
     const asked = await Bun.file(join(dir, "systemctl")).text();
     expect(asked.match(/.*restart .*/g)).toEqual(["--user restart devpit-node.service"]);
   }, 40_000);
+
+  describe("of the node the desktop app runs", () => {
+    const home = () => join(dir, "node");
+    let app: ReturnType<typeof Bun.spawn> | undefined;
+    afterEach(async () => {
+      await writeFile(join(dir, "quit"), "");
+      const pid = (await Bun.file(join(home(), "state.json")).json()).pid as number;
+      try {
+        process.kill(pid);
+      } catch {
+        // It had ended.
+      }
+      await app?.exited;
+    });
+
+    /** A node that runs until it is asked to end; as the one in use before, away from the cloud. */
+    const held = (version: string, how: "stays" | "falls" = "stays") =>
+      `#!${dir}/root/versions/sh
+[ "$1" = --version ] && echo ${version} && exit 0
+if [ "$1" = run ]; then
+  echo ${version} >> '${dir}/ran'
+  echo '{"pid":'$$',"startedAt":"x","updatedAt":"x","connection":"online","version":"${version}","sessions":0,"turns":0}' > '${home()}/state.json'
+  chmod 600 '${home()}/state.json'
+  ${how === "falls" ? "exit 1" : ""}
+  trap 'exit 0' TERM
+  while :; do sleep 0.1; done
+fi
+[ "$(wc -l < '${dir}/ran')" -gt 1 ] && up=true || up=false
+echo '{"paired":true,"running":'$up',"connected":'$up',"version":"${version}"}'
+`;
+
+    beforeEach(async () => {
+      const { root, versions, binary: installed } = layout();
+      await rm(join(dir, "config"), { recursive: true });
+      await rm(join(versions, "1.0.0"), { recursive: true });
+      await mkdir(join(versions, "1.0.0"));
+      await copyFile("/bin/sh", join(versions, "sh"));
+      await chmod(join(versions, "sh"), 0o755);
+      await writeFile(join(versions, "1.0.0", "devpit-node"), held("1.0.0"), { mode: 0o755 });
+      await mkdir(home(), { recursive: true, mode: 0o700 });
+      await writeFile(join(home(), "app.json"), '{"env":{}}', { mode: 0o600 });
+      const loop = `while [ ! -e '${dir}/quit' ]; do '${installed}' run --app; sleep 0.2; done`;
+      app = Bun.spawn(["/bin/sh", "-c", loop], { cwd: root });
+      await eventually(async () => (await ran()).length === 1);
+    });
+    const ran = async () =>
+      (
+        await Bun.file(join(dir, "ran"))
+          .text()
+          .catch(() => "")
+      )
+        .split("\n")
+        .slice(0, -1);
+
+    test("the app starts the new version, and no service is needed", async () => {
+      await release(NEW, held(NEW));
+      expect(await updateAlone(ctx, layout(), NEW, keys)).toBe(0);
+      expect(await now()).toBe(`versions/${NEW}`);
+      expect(await ran()).toEqual(["1.0.0", NEW]);
+      expect(await restarts()).toBe(0);
+    }, 30_000);
+
+    test("one that does not stay up is undone, and the app has the version before again", async () => {
+      await release(NEW, held(NEW, "falls"));
+      expect(await updateAlone(ctx, layout(), NEW, keys)).toBe(1);
+      expect(await now()).toBe("versions/1.0.0");
+      await eventually(async () => (await ran()).at(-1) === "1.0.0");
+      expect((await updateCheck(ctx))?.detail).toContain(`${NEW} did not connect`);
+    }, 180_000);
+  });
 
   test("abuse case: let out by the project but signed by another, or changed since, it installs nothing", async () => {
     const other = await newKey(dir, "other");
