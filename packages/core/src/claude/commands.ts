@@ -247,28 +247,62 @@ export function putCommand(
   const shell = shellOf(env);
   if (process.platform === "win32" || !word || !shell) return undefined;
   const at = dirname(commandProgram(home, name, account));
-  // What it opens, for `checkProgram` to look at before each run.
-  putProgram(join(at, OPENS), JSON.stringify({ home, account }));
-  return putRunner(at, word, shell, account.dir, real);
+  // Its file moved and was found again since: that one stays.
+  if (gone(account)) {
+    const before = opensAt(at);
+    if (before?.account.file && !gone(before.account)) return join(at, "run");
+  }
+  return putOpens(at, { home, account, real }, word, shell);
 }
 
 const OPENS = "opens.json";
+/** What a program opens, for `checkProgram` to look at before each run. */
+type Opens = { home: string; account: CommandAccount; real?: string | undefined };
+
+function opensAt(at: string): Opens | undefined {
+  try {
+    return JSON.parse(readFileSync(join(at, OPENS), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function putOpens(at: string, opens: Opens, word: string, shell: string): string {
+  putProgram(join(at, OPENS), JSON.stringify(opens));
+  return putRunner(at, word, shell, opens.account.dir, opens.real);
+}
+
+/** The file its name was is no longer there: a version manager moves them. */
+const gone = ({ file }: ClaudeCommand) => !!file && !existsSync(file);
 
 /**
  * Refuses a run whose command is by now a file somebody else may change. Asked before each,
  * the default account's too, which is in the node's environment since it started.
  */
-export async function checkProgram(env: Env | undefined): Promise<void> {
+export async function checkProgram(env: Env | undefined, asking: Asking = {}): Promise<void> {
   const run = env?.[ACCOUNT_VAR];
   if (!env || !run) return;
-  const opens = await readFile(join(dirname(run), OPENS), "utf8")
-    .then((text) => JSON.parse(text) as { home: string; account: CommandAccount })
-    .catch(() => undefined);
+  const at = dirname(run);
+  const opens = opensAt(at);
   if (!opens)
     throw new ProfileUnavailable(
       "This account's command is not in place. Test it on this computer.",
     );
-  if (await fileTrouble(opens.home, env, opens.account))
+  let trouble = await fileTrouble(opens.home, env, opens.account);
+  if (gone(opens.account)) {
+    // Looked for by its name again, and held to all it was when it was saved.
+    const found = await probeCommand(opens.home, env, opens.account, asking);
+    const account = { ...opens.account, file: found.ok ? found.file : undefined };
+    const word = wordOf(account, env.HOME || homedir());
+    const shell = shellOf(env);
+    if (!found.ok && (found.why === "agents" || found.why === "others")) trouble = found.why;
+    else if (!found.ok || found.dir !== opens.account.dir || !word || !shell)
+      throw new ProfileUnavailable(
+        "This account's command is no longer where it was. Test the account on this computer.",
+      );
+    else putOpens(at, { ...opens, account }, word, shell);
+  }
+  if (trouble)
     throw new ProfileUnavailable(
       "This account's command is a file that agents or other accounts may change. Move it, and save the account again on this computer.",
     );
@@ -401,9 +435,10 @@ async function ask(
 export async function probeCommand(
   home: string,
   env: Env,
-  command: ClaudeCommand,
+  given: ClaudeCommand,
   asking: Asking = {},
 ): Promise<Probed> {
+  const command = gone(given) ? { ...given, file: undefined } : given;
   if (process.platform === "win32") return { ok: false, why: "windows" };
   const word = wordOf(command, env.HOME || homedir());
   if (!word) return { ok: false, why: "command" };

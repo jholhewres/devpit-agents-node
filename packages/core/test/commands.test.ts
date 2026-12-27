@@ -16,6 +16,7 @@ import { AllowList } from "../src/allowlist.ts";
 import {
   ACCOUNT_VAR,
   type ClaudeCommand,
+  checkProgram,
   killRun,
   probeCommand,
   putCommand,
@@ -185,6 +186,30 @@ exit 7`,
     expect(await probe("own")).toMatchObject({ ok: true, file: kept });
   });
 
+  test("a command whose file a version manager moved is found again, and checked again", async () => {
+    const put = async (folder: string) => {
+      await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
+      await writeFile(join(home, folder, "own"), '#!/bin/sh\nexec claude "$@"\n', { mode: 0o700 });
+      for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+        await writeFile(join(home, rc), `PATH="$HOME/${folder}:$PATH"\n`);
+      return join(home, folder, "own");
+    };
+    const file = await put(".v1");
+    const account = { command: "own", file };
+    const own = envOf("own", account, ".claude");
+    await rm(join(home, ".v1"), { recursive: true });
+    await put(".v2");
+    await checkProgram(own.env);
+    const runs = async () => (await exec([own.program, "-p", "x"], { env: own.env })).stdout;
+    expect(await runs()).toEndWith("<-p><x>\n");
+    // The settings still name the first file; the node writes its programs at each start.
+    envOf("own", account, ".claude");
+    expect(await runs()).toEndWith("<-p><x>\n");
+    await rm(join(home, ".v2"), { recursive: true });
+    await put("code/tools");
+    await expect(checkProgram(own.env)).rejects.toThrow("may change");
+  });
+
   test("abuse case: the default account's command is looked at before each run too", async () => {
     const script = join(home, ".kept", "own");
     await mkdir(join(home, ".kept"), { mode: 0o700 });
@@ -197,14 +222,14 @@ exit 7`,
       env: own.env,
     });
     await loginFor(undefined, { profiles, env: own.env });
-    expect(profiles.choose(["default"], { byCommand: false })).rejects.toThrow(
+    await expect(profiles.choose(["default"], { byCommand: false })).rejects.toThrow(
       "opened by a command",
     );
     const list = new AllowList(nodePaths(node).allowlist, node, home);
     await list.load();
     await list.add(join(home, ".kept"));
-    expect(loginFor(undefined, { profiles, env: own.env })).rejects.toThrow("may change");
-    expect(profiles.choose(["default"])).rejects.toThrow("may change");
+    await expect(loginFor(undefined, { profiles, env: own.env })).rejects.toThrow("may change");
+    await expect(profiles.choose(["default"])).rejects.toThrow("may change");
   });
 
   test("abuse case: what runs with an account goes on with its command, whatever it becomes", async () => {
