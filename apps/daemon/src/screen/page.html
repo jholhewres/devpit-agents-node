@@ -377,11 +377,13 @@ const TEXTS = {
     versionLead: (has, min) => "You have " + (has || "an unknown version") + ". It needs " + min + " or newer.",
     isolationLead: "OpenCode only runs closed in, which needs Linux 6.12 or newer.",
     install: "How to install", notInstalled: "It is not on this computer.",
-    updateAsk: (name) => "Update " + name + "?", updateTell: "It is updated by its own command, as in a terminal. What already runs goes on with the version it has.",
+    updateAsk: (name) => "Update " + name + "?", bigAsk: (name) => name + " may go to version 2. Update it?", bigTell: "It is a big change of version, not a small update: your history, plugins and MCP servers may need care. Make a copy of its folders first. It is updated by its own command.", updateTell: "It is updated by its own command, as in a terminal. What already runs goes on with the version it has.",
     close: "Close", save: "Save", next: "Continue",
     accountName: "Name of the account", accountNameHint: "It is how you will know it, here and in devpit Agents.",
     how: "How it works",
-    kinds: { own: ["My Claude account", "Opens Claude's login page in the browser."], other: ["Another provider, with a key", "For example z.ai (GLM)."], folder: ["I have a folder ready", "You choose the folder, and nothing in it changes."] },
+    kinds: { own: ["My Claude account", "Opens Claude's login page in the browser."], other: ["Another provider, with a key", "For example z.ai (GLM)."], command: ["A command I already use", "For example glm, from your terminal. It keeps your settings and your key where they are."], folder: ["I have a folder ready", "You choose the folder, and nothing in it changes."] },
+    command: "Command", commandNameHint: "As you type it in a terminal: a function, an alias, a script or a program that opens Claude Code. Claude Code only, for now.", commandArgs: "What always goes with it", commandCost: "The test runs the command and asks one short question, which the provider may charge for.",
+    changeCommand: "Change the command", byCommand: (line) => "Opened by your command " + line + ".", commandSkips: "This command skips permissions. Here the level in Access counts.", noCommands: "On Windows a command cannot be an account yet. Use a provider with a key, or a folder.", commandRemove: "Agents can no longer use it. Your command stays as it is.",
     createLogin: "Create and log in", folder: "Whole path of the folder", folderHint: "For example /home/you/.claude-work",
     provider: "Provider", otherProvider: "Another", address: "Address", key: "Key", keyHint: "It stays on this computer only. Once saved it is never shown: you can only change it.", keyKept: "Leave it empty to keep the one saved.",
     model: "Main model", fast: "Fast model", optional: "Optional",
@@ -529,11 +531,13 @@ const TEXTS = {
     versionLead: (has, min) => "Você tem a " + (has || "versão desconhecida") + ". Precisa da " + min + " ou mais nova.",
     isolationLead: "O OpenCode só roda isolado, e isso precisa do Linux 6.12 ou mais novo.",
     install: "Como instalar", notInstalled: "Não está neste computador.",
-    updateAsk: (name) => "Atualizar o " + name + "?", updateTell: "Ele se atualiza pelo comando dele, como em um terminal. O que já está rodando segue na versão que tem.",
+    updateAsk: (name) => "Atualizar o " + name + "?", bigAsk: (name) => "O " + name + " pode ir para a versão 2. Atualizar?", bigTell: "É uma troca grande de versão, e não uma atualização pequena: o histórico, os plugins e os servidores MCP podem precisar de ajuste. Antes, faça uma cópia das pastas dele. Ele se atualiza pelo comando dele.", updateTell: "Ele se atualiza pelo comando dele, como em um terminal. O que já está rodando segue na versão que tem.",
     close: "Fechar", save: "Salvar", next: "Continuar",
     accountName: "Nome da conta", accountNameHint: "É como você vai reconhecer, aqui e no devpit Agents.",
     how: "Como ela funciona",
-    kinds: { own: ["Minha conta do Claude", "Abre a página de login do Claude no navegador."], other: ["Outro provedor, com chave", "Por exemplo z.ai (GLM)."], folder: ["Já tenho uma pasta pronta", "Você escolhe a pasta, e nada nela muda."] },
+    kinds: { own: ["Minha conta do Claude", "Abre a página de login do Claude no navegador."], other: ["Outro provedor, com chave", "Por exemplo z.ai (GLM)."], command: ["Um comando que eu já uso", "Por exemplo glm, do seu terminal. Suas configurações e a sua chave continuam onde estão."], folder: ["Já tenho uma pasta pronta", "Você escolhe a pasta, e nada nela muda."] },
+    command: "Comando", commandNameHint: "Como você digita no terminal: uma função, um alias, um script ou um programa que abre o Claude Code. Por enquanto, só o Claude Code.", commandArgs: "O que sempre vai junto", commandCost: "O teste roda o comando e faz uma pergunta curta, que o provedor pode cobrar.",
+    changeCommand: "Trocar o comando", byCommand: (line) => "Aberta pelo seu comando " + line + ".", commandSkips: "Este comando pula permissões. Aqui vale o nível de Acesso.", noCommands: "No Windows, um comando ainda não pode ser uma conta. Use um provedor com chave, ou uma pasta.", commandRemove: "Os agentes não usam mais esta conta. O seu comando continua como está.",
     createLogin: "Criar e entrar", folder: "Caminho inteiro da pasta", folderHint: "Por exemplo /home/voce/.claude-trabalho",
     provider: "Provedor", otherProvider: "Outro", address: "Endereço", key: "Chave", keyHint: "Fica só neste computador. Depois de salva, não aparece mais: dá só para trocar.", keyKept: "Deixe vazio para manter a que está salva.",
     model: "Modelo principal", fast: "Modelo rápido", optional: "Opcional",
@@ -638,7 +642,18 @@ const SAID = [
 for (const [starts, en, pt, rest] of [
   ["Its folder is not there any more.", "Its folder is not there any more.", "A pasta dela não existe mais."],
   ["Its settings.json cannot be read.", "Its settings.json cannot be read.", "O settings.json dela não pode ser lido."],
-  ["At most ", "There are too many accounts already.", "Já há contas demais."],
+  ["At most ", "There are 16 accounts, the most a computer takes. Remove one to add another.", "Já são 16 contas, o máximo por computador. Remova uma para adicionar outra."],
+  ["On Windows a command", "On Windows a command cannot be an account yet.", "No Windows, um comando ainda não pode ser uma conta."],
+  ["A command needs zsh or bash", "A command needs zsh or bash as the shell of your user.", "Para usar um comando, o shell do seu usuário precisa ser zsh ou bash."],
+  ["Write only the command's name", "Write only the command's name, or its whole path. What goes with it has its own field.", "Escreva só o nome do comando, ou o caminho inteiro dele. O que vai junto tem um campo próprio."],
+  ["The command did not open in time.", "The command did not open in time. See in a terminal what it waits for.", "O comando não abriu a tempo. Veja em um terminal o que ele fica esperando."],
+  ["No command of that name", "There is no command of that name. It has to work in a new terminal.", "Não existe comando com esse nome. Ele precisa funcionar em um terminal novo."],
+  ["The command did not call Claude Code", "The command did not call Claude Code by its name. In it, write claude, and not its whole path.", "O comando não chamou o Claude Code pelo nome. Nele, escreva claude, e não o caminho inteiro."],
+  ["The command does not pass on", "The command does not pass on what it is given. End its line with \"$@\".", "O comando não repassa o que recebe. Termine a linha dele com \"$@\"."],
+  ["The command uses --settings", "The command uses --settings, which devpit Agents needs. Put those settings in the settings.json of its folder.", "O comando usa --settings, que o devpit Agents precisa usar. Coloque essas configurações no settings.json da pasta dele."],
+  ["The command goes on with an old", "The command goes on with an old conversation. Take --continue or --resume out of it.", "O comando continua uma conversa antiga. Tire dele o --continue ou o --resume."],
+  ["The command's folder is not there yet.", "The command's folder is not there yet. Open it once in a terminal, and try again.", "A pasta do comando ainda não existe. Abra o comando uma vez no terminal e tente de novo."],
+  ["The command uses another folder now.", "The command uses another folder now. Save it again in Change the command.", "O comando agora usa outra pasta. Salve de novo em Trocar o comando."],
   ["Choose the folder's whole path.", "Write the whole path, starting with /.", "Escreva o caminho inteiro, começando com /."],
   ["That folder is an account already.", "That folder is an account already.", "Essa pasta já é uma conta."],
   ["There is a folder of that name already: ", "There is a Claude Code folder of that name already. Pick another name, or choose \"I have a folder ready\".", "Já existe uma pasta do Claude Code com esse nome. Escolha outro nome, ou \"Já tenho uma pasta pronta\"."],
@@ -984,7 +999,7 @@ function askAccount(folder) {
     const at = h("div", { hidden: !folder }, field("folder", T.folder, T.folderHint, { value: folder || "" }));
     return {
       body: [field("name", T.accountName, T.accountNameHint, { maxlength: 64 }),
-        choices("d-kind", T.how, Object.entries(T.kinds), folder ? "folder" : "own", (kind) => {
+        choices("d-kind", T.how, Object.entries(T.kinds).map(([kind, told]) => kind === "command" && !accounts?.commands ? [kind, [told[0], T.noCommands]] : [kind, told]), folder ? "folder" : "own", (kind) => {
           at.hidden = kind !== "folder";
           $("dlg-yes").textContent = kind === "own" ? T.createLogin : kind === "folder" ? T.save : T.next;
         }), at],
@@ -992,6 +1007,7 @@ function askAccount(folder) {
       run: async () => {
         const [kind, name] = [chosenIn("d-kind"), typedIn("name")];
         if (kind === "other") return askProvider({ name });
+        if (kind === "command") return accounts?.commands ? askByCommand({ name }) : T.noCommands;
         const answer = await ask("/api/accounts/add", { name, ...(kind === "folder" ? { folder: typedIn("folder") } : {}) });
         if (!answer) return;
         if (!answer.ok) return said(answer.reason);
@@ -999,6 +1015,30 @@ function askAccount(folder) {
         if (kind === "own") return askLogin(answer.name);
         shutDialog();
         toast(T.saved);
+      },
+    };
+  });
+}
+/** The command that opens an account: of a new one, or of one that is there. */
+function askByCommand({ name = "", command }) {
+  dialog(command ? name : T.kinds.command[0], () => {
+    let kept = command ? name : undefined;
+    return {
+      body: [!command && field("name", T.accountName, undefined, { value: name, maxlength: 64 }),
+        field("command", T.command, T.commandNameHint, { value: command?.line || "" }),
+        field("args", T.commandArgs, undefined, { placeholder: T.optional, value: command?.args || "" }),
+        h("p", { class: "hint" }, T.commandCost)].filter(Boolean),
+      yes: T.testSave,
+      run: async () => {
+        const answer = await ask("/api/accounts/command", { is: kept === undefined ? "new" : "old", name: kept ?? typedIn("name"), command: typedIn("command"), args: typedIn("args") });
+        if (!answer) return;
+        if (!answer.ok) return said(answer.reason);
+        kept = answer.name;
+        const tested = await ask("/api/accounts/test", { name: kept });
+        await loadAccounts(true);
+        if (tested && !tested.ok) return T.savedNot + " " + said(tested.reason);
+        shutDialog();
+        toast(T.saved, T.worked);
       },
     };
   });
@@ -1095,26 +1135,31 @@ const testNow = (name) => async () => {
 };
 const row = (letter, name, chips, tell, ...actions) => h("li", { class: "acc" }, h("span", { class: "av", "aria-hidden": "true" }, letter), h("div", {}, h("div", { class: "nm" }, name, ...chips), ...[tell].flat().filter(Boolean).map((text) => h("p", { class: "hint" }, text))), h("div", { class: "actions" }, ...actions));
 function accountRow(account, i) {
-  const { name, isDefault, state, why, provider } = account;
+  const { name, isDefault, state, why, provider, command } = account;
   const called = name || T.mine;
   const id = "acc-" + i;
   const items = [
     !["login", "unusable"].includes(state) && [T.test, () => busy(id + "-test", testNow(name))],
-    !provider && state !== "unusable" && [T.login, () => askLogin(name)],
+    command && [T.changeCommand, () => askByCommand({ name, command })],
+    !provider && !command && state !== "unusable" && [T.login, () => askLogin(name)],
     provider && [T.changeKey, () => askProvider({ name, provider })],
     !isDefault && state !== "unusable" && [T.makeDefault, () => sure(T.defaultAsk(called), T.defaultTell, T.makeDefault, "/api/accounts/default", { name })],
     [T.rename, () => askName(name)],
-    !isDefault && [T.removeAccount, () => sure(T.removeAsk(called), T.removeTell, T.removeAccount, "/api/accounts/remove", { name }, "danger")],
+    !isDefault && [T.removeAccount, () => sure(T.removeAsk(called), command ? T.commandRemove : T.removeTell, T.removeAccount, "/api/accounts/remove", { name }, "danger")],
   ].filter(Boolean);
   const tell = [
     state === "failed" || state === "unusable" ? said(why || "") : state === "login" && !provider ? T.notUntil : isDefault ? T.usedWhen : "",
+    command && T.byCommand([command.line, command.args].filter(Boolean).join(" ")),
+    command?.skips && T.commandSkips,
     provider && T.asks(hostOf(provider.url), provider.model || "?", provider.fast),
   ];
-  const act = state !== "login" ? provider && busyButton(id + "-test", "", T.test, testNow(name))
+  const act = state !== "login" ? (provider || (command && state !== "unusable")) && busyButton(id + "-test", "", T.test, testNow(name))
     : provider ? button(id + "-key", "primary", T.putKey, () => askProvider({ name, provider })) : button(id + "-login", "primary", T.login, () => askLogin(name));
   return row(called[0].toUpperCase(), called, [isDefault && h("span", { class: "chip" }, T.standard), chip(stateWords(account))], tell, act, dropdown(id + "-more", T.more_ + " " + called, "more", items.map(([text, run]) => ({ text, run })), true));
 }
-const askUpdate = (engine, name) => sure(T.updateAsk(name), T.updateTell, T.update, "/api/engines/update", { engine });
+/** From its first version to the second, OpenCode changes how it keeps what it has. */
+const bigUpdate = (engine) => engine === "opencode" && /^[01]\./.test(accounts?.engines.opencode.version || "");
+const askUpdate = (engine, name) => sure(bigUpdate(engine) ? T.bigAsk(name) : T.updateAsk(name), bigUpdate(engine) ? T.bigTell : T.updateTell, T.update, "/api/engines/update", { engine });
 const INSTALL = { codex: "https://developers.openai.com/codex/cli", opencode: "https://opencode.ai/docs/", claude: "https://code.claude.com/docs/en/setup" };
 const outLink = (id, href, text) => h("a", { id, class: "btn", href, target: "_blank", rel: "noreferrer" }, text, icon("out"));
 function engineRow(engine, name, now) {

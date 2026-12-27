@@ -12,7 +12,7 @@ import { windows } from "../windows/path.ts";
 type Env = Record<string, string | undefined>;
 
 /** Where Claude Code's requests go, and through what. */
-const ADDRESS = [
+export const ADDRESS = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_UNIX_SOCKET",
   "ANTHROPIC_AWS_BASE_URL",
@@ -40,7 +40,7 @@ const ADDRESS = [
   "NODE_TLS_REJECT_UNAUTHORIZED",
 ];
 /** What it presents there. The node never copies the operator's (ADR-0004). */
-const SECRET = [
+export const SECRET = [
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_AWS_API_KEY",
   "ANTHROPIC_CUSTOM_HEADERS",
@@ -52,7 +52,7 @@ const SECRET = [
  * Claude Code asks before it takes this one, and takes none written while it is open.
  * A project's own programs read it too, so it is held only where the project sets it.
  */
-const ASKED = "ANTHROPIC_API_KEY";
+export const ASKED = "ANTHROPIC_API_KEY";
 const HELPER = "apiKeyHelper";
 const NAMES = new Set([...ADDRESS, ...SECRET, ASKED]);
 /** Others of their kind, so that one not known here is held where a project sets it. */

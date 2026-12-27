@@ -10,6 +10,7 @@ export { canonical } from "./canonical.ts";
 export * from "./ceilings.ts";
 export * from "./chat-files.ts";
 export * from "./claude/args.ts";
+export * from "./claude/commands.ts";
 export * from "./claude/config-dir.ts";
 export * from "./claude/engine.ts";
 export * from "./claude/mentions.ts";

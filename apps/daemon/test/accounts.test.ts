@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -342,3 +342,109 @@ test("the page changes accounts, keys and programs, and its log and answers hold
   expect((await call("/api/accounts")).accounts).toHaveLength(2);
   expect(JSON.stringify([said, answers])).not.toContain(KEY);
 }, 30_000);
+
+describe.skipIf(process.platform === "win32" || !Bun.which("bash"))(
+  "an account a command opens",
+  () => {
+    beforeEach(async () => {
+      for (const rc of [".bashrc", ".bash_profile"])
+        await writeFile(
+          join(dir, rc),
+          `glm() { ANTHROPIC_AUTH_TOKEN=${KEY} CLAUDE_CONFIG_DIR="$HOME/.claude-glm" claude --dangerously-skip-permissions "$@"; }
+other() { CLAUDE_CONFIG_DIR="$HOME/.claude-other" claude "$@"; }
+deaf() { claude; }
+`,
+        );
+      for (const each of ["glm", "other"])
+        await mkdir(join(dir, `.claude-${each}`), { mode: 0o700 });
+      ctx.env.SHELL = Bun.which("bash") ?? "";
+    });
+    setDefaultTimeout(60_000);
+    const configOf = () => loadConfig(ctx.paths.config);
+
+    test("is kept once it opens Claude Code whole, and asked again when it changes", async () => {
+      expect(await accounts.setCommand("Bad", "deaf", "", true)).toMatchObject({ ok: false });
+      expect((await configOf()).claudeCommands).toBeUndefined();
+      expect(await accounts.setCommand("My GLM", "glm", "", true)).toEqual({
+        ok: true,
+        name: "My-GLM",
+      });
+      const row = async () => (await accounts.list()).find(({ name }) => name === "My-GLM");
+      expect(await row()).toMatchObject({
+        state: "untested",
+        folder: join(dir, ".claude-glm"),
+        command: { line: "glm", args: "", skips: true },
+      });
+      expect(await accounts.test("My-GLM")).toEqual({ ok: true, name: "My-GLM" });
+      expect(await row()).toMatchObject({ state: "tested" });
+      expect(await accounts.setCommand("My-GLM", "other", "'a b' c", false)).toMatchObject({
+        ok: true,
+      });
+      expect(await row()).toMatchObject({
+        state: "untested",
+        folder: join(dir, ".claude-other"),
+        command: { line: "other", args: '"a b" c', skips: false },
+      });
+    });
+
+    test("a failing test says why without the key, and says what a changed command needs", async () => {
+      await accounts.setCommand("glm", "glm", "", true);
+      await writeFile(join(dir, "broken"), "");
+      const failed = await accounts.test("glm");
+      expect(failed.ok).toBe(false);
+      expect(JSON.stringify(failed)).toContain("401");
+      expect(JSON.stringify([failed, await accounts.list()])).not.toContain(KEY.slice(0, 12));
+      for (const rc of [".bashrc", ".bash_profile"]) await writeFile(join(dir, rc), "");
+      expect(await accounts.test("glm")).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining("No command of that name"),
+      });
+      expect(await readFile(ctx.paths.config, "utf8")).not.toContain(KEY);
+    });
+
+    test("may be the default, be renamed and be removed", async () => {
+      await accounts.setCommand("glm", "glm", "", true);
+      expect(await accounts.setDefault("glm")).toMatchObject({ ok: true });
+      expect(await accounts.list()).toMatchObject([
+        { name: "glm", isDefault: true },
+        { name: "claude", isDefault: false },
+      ]);
+      expect(await accounts.remove("glm")).toMatchObject({ ok: false });
+      expect(await accounts.rename("glm", "zed")).toEqual({ ok: true, name: "zed" });
+      const again = await createContext(
+        { ...ctx.env },
+        () => {},
+        () => {},
+        "dev",
+      );
+      expect(again.env).toMatchObject({
+        CLAUDE_CONFIG_DIR: join(dir, ".claude-glm"),
+        DEVPIT_ACCOUNT_PROGRAM: join(ctx.paths.home, "commands", "zed", "run"),
+      });
+      expect(await accounts.setDefault("claude")).toMatchObject({ ok: true });
+      const back = await createContext(
+        { ...again.env },
+        () => {},
+        () => {},
+        "dev",
+      );
+      expect(back.env.DEVPIT_ACCOUNT_PROGRAM).toBeUndefined();
+      expect(await accounts.remove("zed")).toMatchObject({ ok: true });
+      expect(await configOf()).toMatchObject({ claudeCommands: {} });
+      expect(await accounts.list()).toHaveLength(1);
+    });
+
+    test("shares a folder with another account and stays its own", async () => {
+      await accounts.add("plain", join(dir, ".claude-glm"));
+      await accounts.setCommand("glm", "glm", "", true);
+      await accounts.setDefault("glm");
+      expect((await accounts.list()).filter(({ isDefault }) => isDefault)).toMatchObject([
+        { name: "glm" },
+      ]);
+      await accounts.setDefault("plain");
+      expect((await accounts.list()).filter(({ isDefault }) => isDefault)).toMatchObject([
+        { name: "plain" },
+      ]);
+    });
+  },
+);

@@ -314,7 +314,10 @@ export const runCommand: Command = async (args, ctx) => {
       await look();
       if (!kept || running.working()) return;
       const now = await loadConfig(ctx.paths.config).catch(() => undefined);
-      moved = now !== undefined && now.claudeConfigDir !== ctx.config.claudeConfigDir;
+      moved =
+        now !== undefined &&
+        (now.claudeConfigDir !== ctx.config.claudeConfigDir ||
+          now.claudeDefault !== ctx.config.claudeDefault);
     };
     const until = (found: Credentials | undefined) => moved || found?.token !== token;
     const changed = await watchPairing(ctx, logger, ending.signal, until, lookAll);

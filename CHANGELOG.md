@@ -14,6 +14,11 @@
   account and opens its login, takes another provider's address, key and models, and tests it;
   it says what Codex and OpenCode lack, takes their keys and updates them. A key stays on the
   computer and is never shown again.
+- An account can be a command you already use to open Claude Code: a function or an alias of your
+  terminal, a script or a program. It works wherever an account does, several may be of the same
+  provider, and your command stays as it is. It must call `claude` by its name and pass on what
+  it is given: the page tests that and says what to change. If it skips permissions, the level
+  in Access counts instead. On Linux and Mac, for Claude Code.
 - **Access** has two choices: any folder of the computer or only those you list, and the most
   your agents may do, up to full access. Nothing opens by itself with this version: what you had
   stays until you choose. In a terminal, `devpit-node folders free` and
@@ -21,6 +26,9 @@
 - **This app** looks for a new version, checks the computer and says how to put right what is
   wrong. Secrets and the programs of MCP servers can be added there too.
 - Another default account applies as soon as nothing is running, with no restart by hand.
+- The page starts the node when it is stopped, and says in its own words what is wrong.
+- Nothing run inside a session can open more folders, raise the level or change accounts.
+- Before OpenCode goes from its version 1 to 2, the page says what that changes.
 - The page opens in the language of the computer.
 
 ## 0.7.0

@@ -5,19 +5,26 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   alone,
+  type ClaudeCommand,
+  type CommandTrouble,
   changeConfig,
   claudeConfigDir,
+  commandAccounts,
   exec,
   isProfileName,
   LOGIN_ENV,
   loadConfig,
   MAX_PROFILES,
+  type NodeConfig,
   ownProfile,
   parseStatus,
+  probeCommand,
   profileEnv,
+  putCommand,
   readJson,
   writePrivateFile,
 } from "@devpit/node-core";
+import { wordsOf } from "./command-words.ts";
 import type { CommandContext } from "./context.ts";
 
 /**
@@ -54,6 +61,8 @@ export type Account = {
   testedAt?: number;
   /** Another provider than Anthropic: its address and models, and whether a key is kept. */
   provider?: { url: string; model?: string; fast?: string; key: boolean };
+  /** The command of the person's that opens it, and whether it skips permissions, which is left out. */
+  command?: { line: string; args: string; skips: boolean };
 };
 
 export type Done = { ok: true; name?: string; note?: string } | { ok: false; reason: string };
@@ -75,6 +84,32 @@ const VARS = {
 } as const;
 /** The other name Claude Code takes a key by, which some folders have. */
 const API_KEY = "ANTHROPIC_API_KEY";
+
+/** Why a command cannot open an account, and what to change. */
+const TROUBLE: Record<CommandTrouble, string> = {
+  windows: "On Windows a command cannot be an account yet.",
+  shell: "A command needs zsh or bash as the shell of this account.",
+  command:
+    "Write only the command's name, or its whole path, and what goes with it in the other field.",
+  slow: "The command did not open in time. See in a terminal what it waits for.",
+  missing: "No command of that name was found. It has to work in a new terminal.",
+  path: "The command did not call Claude Code by its name. In it, write claude, and not its whole path.",
+  whole: 'The command does not pass on what it is given. End its line with "$@".',
+  settings:
+    "The command uses --settings, which the node needs. Put those settings in its folder's settings.json.",
+  conversation:
+    "The command goes on with an old conversation. Take --continue or --resume out of it.",
+};
+
+/** The test of an account a command opens is kept by its name: its folder may be another's too. */
+const testOf = (name: string) => `command:${name}`;
+const markOf = ({ command, args = [], dir }: ClaudeCommand & { dir: string }): string =>
+  createHash("sha256")
+    .update(JSON.stringify([command, args, dir]))
+    .digest("hex")
+    .slice(0, 32);
+const shownWord = (word: string) =>
+  /^[\w@%+=:,./-]+$/.test(word) ? word : `"${word.replaceAll(/["\\]/g, "\\$&")}"`;
 
 const STATUS_MS = 60_000;
 const LOGIN_MS = 10 * 60_000;
@@ -140,19 +175,68 @@ export class Accounts {
     );
   }
 
-  private async folders(): Promise<{ named: Record<string, string>; standard: string }> {
-    const named = (await loadConfig(this.ctx.paths.config)).claudeProfiles ?? {};
-    return { named, standard: await this.standard() };
+  private async folders() {
+    const config = await loadConfig(this.ctx.paths.config);
+    const named = config.claudeProfiles ?? {};
+    const commands = commandAccounts(config);
+    const chosen = config.claudeDefault;
+    const byCommand = chosen && Object.hasOwn(commands, chosen) ? chosen : undefined;
+    const standard = await this.standard();
+    // A command may use the folder of another account: it is told by its name.
+    const isDefault = (name: string, dir: string) =>
+      byCommand ? name === byCommand : resolve(dir) === standard && !Object.hasOwn(commands, name);
+    return { named, commands, byCommand, standard, isDefault };
   }
 
   async list(): Promise<Account[]> {
-    const { named, standard } = await this.folders();
-    const rows = Object.entries(named).map(([name, dir]) => ({ name, dir: resolve(dir) }));
-    if (!rows.some(({ dir }) => dir === standard)) rows.unshift({ name: "", dir: standard });
+    const { named, commands, standard, isDefault } = await this.folders();
+    const rows = Object.entries(named).map(([name, dir]) => ({
+      name,
+      dir: resolve(dir),
+      isDefault: isDefault(name, dir),
+    }));
+    if (!rows.some((row) => row.isDefault))
+      rows.unshift({ name: "", dir: standard, isDefault: true });
     const tests = await this.readTests();
     return Promise.all(
-      rows.map(({ name, dir }) => this.look(name, dir, dir === standard, tests[dir])),
+      rows.map(({ name, dir, isDefault }) => {
+        const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
+        return command
+          ? this.lookAtCommand(name, command, isDefault, tests[testOf(name)])
+          : this.look(name, dir, isDefault, tests[dir]);
+      }),
     );
+  }
+
+  private async lookAtCommand(
+    name: string,
+    command: ClaudeCommand & { dir: string },
+    isDefault: boolean,
+    tested: Tested | undefined,
+  ): Promise<Account> {
+    const folder = resolve(command.dir);
+    const { command: line, args = [], skips = false } = command;
+    const row = {
+      name,
+      folder,
+      isDefault,
+      command: { line, args: args.map(shownWord).join(" "), skips },
+    };
+    try {
+      if (!(await ownProfile(folder)))
+        return { ...row, state: "unusable", why: "Its folder is not there any more." };
+    } catch (error) {
+      return { ...row, state: "unusable", why: (error as Error).message };
+    }
+    const at = tested?.mark === markOf(command) ? tested : undefined;
+    if (at)
+      return {
+        ...row,
+        testedAt: at.at,
+        ...(at.why ? { why: at.why } : {}),
+        state: at.ok ? "tested" : "failed",
+      };
+    return { ...row, state: "untested" };
   }
 
   private async look(
@@ -208,7 +292,8 @@ export class Accounts {
     return { url, key, keys, model, haiku, mark };
   }
 
-  private envOf(folder: string, isDefault: boolean): Env {
+  private envOf(folder: string, isDefault: boolean, program?: string): Env {
+    if (program) return profileEnv(this.ctx.env, folder, program);
     return isDefault && folder === claudeConfigDir(this.ctx.env)
       ? this.ctx.env
       : profileEnv(this.ctx.env, folder);
@@ -291,14 +376,73 @@ export class Accounts {
       : undefined;
   }
 
-  private keep(claudeProfiles: Record<string, string>, more: { claudeConfigDir?: string } = {}) {
+  private keep(claudeProfiles: Record<string, string>, more: Partial<NodeConfig> = {}) {
     return changeConfig(this.ctx.paths.config, { claudeProfiles, ...more });
   }
 
-  private async folderOf(name: string): Promise<{ dir: string; isDefault: boolean } | undefined> {
-    const { named, standard } = await this.folders();
-    const dir = name === "" ? standard : Object.hasOwn(named, name) ? named[name] : undefined;
-    return dir ? { dir: resolve(dir), isDefault: resolve(dir) === standard } : undefined;
+  /** What opens each account that a command does, with one changed, or none with `undefined`. */
+  private async commandsWith(name: string, command: ClaudeCommand | undefined) {
+    const { [name]: _, ...left } = (await loadConfig(this.ctx.paths.config)).claudeCommands ?? {};
+    return { claudeCommands: command ? { ...left, [name]: command } : left };
+  }
+
+  private async folderOf(name: string) {
+    const { named, commands, byCommand, standard, isDefault } = await this.folders();
+    const dir =
+      name === "" && !byCommand ? standard : Object.hasOwn(named, name) ? named[name] : undefined;
+    const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
+    return dir
+      ? {
+          dir: resolve(dir),
+          isDefault: name === "" || isDefault(name, dir),
+          ...(command ? { command } : {}),
+        }
+      : undefined;
+  }
+
+  /**
+   * Makes an account of a command the person uses already, or has one opened by another.
+   * It is run once first, with nothing asked of Claude Code: one that does not pass on what
+   * it is given is not kept. What the command does is its person's: it is never read.
+   */
+  setCommand(typed: string, line: string, args: string, isNew: boolean): Promise<Done> {
+    return this.alone(() => this.setCommandNow(typed, line, args, isNew));
+  }
+
+  private async setCommandNow(typed: string, line: string, more: string, isNew: boolean) {
+    const name = isNew ? accountName(typed) : typed;
+    const { named, commands, byCommand } = await this.folders();
+    const wrong = isNew ? await this.nameProblem(name) : undefined;
+    if (wrong) return no(wrong);
+    if (!isNew && !Object.hasOwn(commands, name)) return no("There is no account of that name.");
+    if (isNew && Object.keys(named).length >= MAX_PROFILES)
+      return no(`At most ${MAX_PROFILES} accounts.`);
+    const args = more.trim() ? wordsOf(more) : [];
+    if (!args || args.length > 32) return no("That is not a whole command.");
+    const typedCommand = { command: line.trim(), ...(args.length ? { args } : {}) };
+    const found = await probeCommand(this.ctx.paths.home, this.ctx.env, typedCommand);
+    if (!found.ok) return no(TROUBLE[found.why]);
+    try {
+      if (!(await ownProfile(found.dir)))
+        return no(
+          "The command's folder is not there yet. Open it once in a terminal, and try again.",
+        );
+    } catch (error) {
+      return no((error as Error).message);
+    }
+    const command = { ...typedCommand, ...(found.skips ? { skips: true } : {}) };
+    putCommand(this.ctx.paths.home, this.ctx.env, name, { ...command, dir: found.dir }, this.bin());
+    await this.keep(
+      { ...named, [name]: found.dir },
+      {
+        ...(await this.commandsWith(name, command)),
+        ...(byCommand === name ? { claudeConfigDir: found.dir } : {}),
+      },
+    );
+    // Changed or not, it is asked again whether it answers.
+    const { [testOf(name)]: _, ...tests } = await this.readTests();
+    await writePrivateFile(this.tests, `${JSON.stringify(tests)}\n`);
+    return { ok: true as const, name };
   }
 
   /** Has an account ask another provider, with a key that stays in its folder. */
@@ -308,7 +452,7 @@ export class Accounts {
 
   private async setProviderNow(name: string, choice: ProviderChoice): Promise<Done> {
     const at = await this.folderOf(name);
-    if (!at) return no("There is no account of that name.");
+    if (!at || at.command) return no("There is no account of that name.");
     const url = providerUrl(choice.url);
     if (!url) return no("The address starts with https:// and has no key in it.");
     const model = choice.model.trim();
@@ -380,6 +524,7 @@ export class Accounts {
     const bin = this.bin();
     if (!at) return no("There is no account of that name.");
     if (!bin) return no("Claude Code is not installed.");
+    if (at.command) return this.testCommand(name, at.command, bin);
     const settings = await this.settingsOf(at.dir).catch(() => undefined);
     if (!settings) return no("Its settings.json cannot be read.");
     const { url, keys, model, haiku, mark } = settings;
@@ -396,11 +541,39 @@ export class Accounts {
     } finally {
       await rm(empty, { recursive: true, force: true });
     }
-    const tests = await this.readTests();
-    tests[at.dir] = { at: Date.now(), mark, ok: why === undefined, ...(why ? { why } : {}) };
-    await writePrivateFile(this.tests, `${JSON.stringify(tests)}\n`);
     this.status.delete(at.dir);
+    return this.tested(name, at.dir, mark, why);
+  }
+
+  private async tested(name: string, key: string, mark: string, why?: string): Promise<Done> {
+    const tests = await this.readTests();
+    tests[key] = { at: Date.now(), mark, ok: why === undefined, ...(why ? { why } : {}) };
+    await writePrivateFile(this.tests, `${JSON.stringify(tests)}\n`);
     return why === undefined ? { ok: true, name } : no(why);
+  }
+
+  /** First that the command still opens what it did, which costs nothing; then one question. */
+  private async testCommand(
+    name: string,
+    command: ClaudeCommand & { dir: string },
+    bin: string,
+  ): Promise<Done> {
+    const { home } = this.ctx.paths;
+    const found = await probeCommand(home, this.ctx.env, command);
+    let why = found.ok ? undefined : TROUBLE[found.why];
+    if (found.ok && found.dir !== resolve(command.dir))
+      why = "The command uses another folder now. Save it again in Change the command.";
+    if (why === undefined) {
+      const program = putCommand(home, this.ctx.env, name, command, bin);
+      const empty = await mkdtemp(join(tmpdir(), "devpit-account-"));
+      try {
+        const env = this.envOf(resolve(command.dir), false, program);
+        why = await this.asked(program ?? bin, env, empty, undefined, undefined);
+      } finally {
+        await rm(empty, { recursive: true, force: true });
+      }
+    }
+    return this.tested(name, testOf(name), markOf(command), why);
   }
 
   /** Undefined when it answered; otherwise what it said. */
@@ -409,7 +582,8 @@ export class Accounts {
     env: Env,
     cwd: string,
     model: string | undefined,
-    keys: string[],
+    /** Undefined when the node does not know them: then all that looks like one is taken out. */
+    keys: string[] | undefined,
   ): Promise<string | undefined> {
     const said = await exec(
       [
@@ -428,10 +602,10 @@ export class Accounts {
     }
     if (said.code === 0 && answer.is_error === false) return undefined;
     // The provider may repeat what it was given: taken out whole, before anything is cut.
-    const why = keys.reduce(
-      (left, key) => left.replaceAll(key, "***"),
-      text(answer.result) ?? said.stderr.trim(),
-    );
+    const told = text(answer.result) ?? said.stderr.trim();
+    const why = keys
+      ? keys.reduce((left, key) => left.replaceAll(key, "***"), told)
+      : told.replaceAll(/[\w.+/=~-]{16,}/g, "***");
     return why.replaceAll(/\s+/g, " ").slice(0, 300) || "It did not answer.";
   }
 
@@ -451,6 +625,7 @@ export class Accounts {
     if (!at) return no("There is no account of that name.");
     if (!bin) return no("Claude Code is not installed.");
     this.cancelLogin();
+    if (at.command) return no("Log in with the command itself, in a terminal.");
     const ran = Bun.spawn([bin, "auth", "login"], {
       env: this.envOf(at.dir, at.isDefault),
       cwd: this.home,
@@ -495,6 +670,22 @@ export class Accounts {
     const { named } = await this.folders();
     // In its place: the order is the one the person sees.
     const kept = Object.entries(named).map(([each, dir]) => [each === name ? next : each, dir]);
+    if (at.command) {
+      const { dir: _, ...command } = at.command;
+      const { claudeCommands } = await this.commandsWith(name, undefined);
+      putCommand(this.ctx.paths.home, this.ctx.env, next, at.command, this.bin());
+      await this.keep(Object.fromEntries(kept), {
+        claudeCommands: { ...claudeCommands, [next]: command },
+        ...(at.isDefault ? { claudeDefault: next } : {}),
+      });
+      const { [testOf(name)]: test, ...tests } = await this.readTests();
+      if (test)
+        await writePrivateFile(
+          this.tests,
+          `${JSON.stringify({ ...tests, [testOf(next)]: test })}\n`,
+        );
+      return { ok: true, name: next };
+    }
     await this.keep(Object.fromEntries(name === "" ? [...kept, [next, at.dir]] : kept));
     return { ok: true, name: next };
   }
@@ -505,12 +696,12 @@ export class Accounts {
   }
 
   private async removeNow(name: string): Promise<Done> {
-    const { named, standard } = await this.folders();
+    const { named, isDefault } = await this.folders();
     const { [name]: dir, ...left } = named;
     if (dir === undefined) return no("There is no account of that name.");
-    if (resolve(dir) === standard) return no("Choose another default account first.");
+    if (isDefault(name, dir)) return no("Choose another default account first.");
     if (this.login?.name === name) this.cancelLogin();
-    await this.keep(left);
+    await this.keep(left, await this.commandsWith(name, undefined));
     return { ok: true, note: "A session that runs with it goes on until it ends." };
   }
 
@@ -520,21 +711,21 @@ export class Accounts {
   }
 
   private async setDefaultNow(name: string): Promise<Done> {
-    const { named, standard } = await this.folders();
+    const { named, commands, standard, isDefault } = await this.folders();
     const dir = Object.hasOwn(named, name) ? named[name] : undefined;
     if (!dir) return no("There is no account of that name.");
     const all = { ...named };
-    if (
-      resolve(dir) !== standard &&
-      !Object.values(all).some((each) => resolve(each) === standard)
-    ) {
+    if (!Object.entries(all).some(([each, at]) => isDefault(each, at))) {
       const base = basename(standard).replace(/^\.?claude[-_.]?/, "") || "claude";
       const usual = isProfileName(accountName(base)) ? accountName(base) : "claude";
       let free = usual;
       for (let i = 2; Object.hasOwn(all, free); i++) free = `${usual}-${i}`;
       all[free] = standard;
     }
-    await this.keep(all, { claudeConfigDir: resolve(dir) });
+    await this.keep(all, {
+      claudeConfigDir: resolve(dir),
+      claudeDefault: Object.hasOwn(commands, name) ? name : undefined,
+    });
     return { ok: true, name, note: "It applies when the node starts again." };
   }
 

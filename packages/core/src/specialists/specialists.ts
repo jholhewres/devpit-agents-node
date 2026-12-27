@@ -15,6 +15,7 @@ import {
   specialistDone,
   specialistPlatform,
 } from "@devpit/protocol";
+import { ACCOUNT_VAR } from "../claude/commands.ts";
 import { claudeMissing } from "../claude/missing.ts";
 import { type ClaudeProfiles, loginFor } from "../claude/profiles.ts";
 import type { Alarm, Clock } from "../clock.ts";
@@ -520,6 +521,10 @@ export class Specialists {
     const { binary, claude, runtime, test, dockerAt } = needs.ready;
     const login = await loginFor(order.cliProfiles, { profiles, env: this.options.env });
     const env = childEnv(login.env);
+    if (env[ACCOUNT_VAR])
+      throw new ProfileUnavailable(
+        "An account opened by a command of its person's does not run here: choose another.",
+      );
 
     // Stopped while it was looked at: it then has no place in line to leave.
     if (run.stopped) return { status: "cancelled" };

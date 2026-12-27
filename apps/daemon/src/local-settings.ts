@@ -316,7 +316,10 @@ const CHANGES: Record<string, Change> = {
         return no((error as Error).message);
       }
     }
-    await changeConfig(paths.config, { claudeConfigDir: value === "default" ? undefined : value });
+    await changeConfig(paths.config, {
+      claudeConfigDir: value === "default" ? undefined : value,
+      claudeDefault: undefined,
+    });
     return {
       ok: true,
       note: "It applies when the node starts again. Agents begin new conversations in another profile.",
@@ -335,7 +338,8 @@ const CHANGES: Record<string, Change> = {
       return no((error as Error).message);
     }
     if (resolve(dir) === claudeConfigDir(env)) return no("That is the default profile already.");
-    const named = (await loadConfig(paths.config)).claudeProfiles ?? {};
+    const { claudeProfiles: named = {}, claudeCommands = {} } = await loadConfig(paths.config);
+    if (Object.hasOwn(claudeCommands, name)) return no("There is an account of that name already.");
     if (!Object.hasOwn(named, name) && Object.keys(named).length >= MAX_PROFILES)
       return no(`At most ${MAX_PROFILES} profiles.`);
     await changeConfig(paths.config, { claudeProfiles: { ...named, [name]: resolve(dir) } });
@@ -344,9 +348,13 @@ const CHANGES: Record<string, Change> = {
   "claude-profiles.remove": async ({ paths }, value) => {
     // As it is listed, or its name alone.
     const name = value.split("=", 1)[0] ?? "";
-    const { [name]: gone, ...left } = (await loadConfig(paths.config)).claudeProfiles ?? {};
+    const config = await loadConfig(paths.config);
+    const { [name]: gone, ...left } = config.claudeProfiles ?? {};
     if (gone === undefined) return no("There is no profile of that name.");
-    await changeConfig(paths.config, { claudeProfiles: left });
+    const { [name]: command, ...claudeCommands } = config.claudeCommands ?? {};
+    if (command && config.claudeDefault === name)
+      return no("Choose another default account first.");
+    await changeConfig(paths.config, { claudeProfiles: left, claudeCommands });
     return { ok: true, note: "A session that runs with it goes on until it ends." };
   },
   "limits.sessions": (ctx, value) => ceiling(ctx, "maxSessions", value),

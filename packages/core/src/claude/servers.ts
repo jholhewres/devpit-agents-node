@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type Exec, exec } from "../exec.ts";
 import type { Logger } from "../logger.ts";
 import { passesFor } from "../mcp/names.ts";
+import { programIn } from "./commands.ts";
 
 /** The CLI tries each remote server before it answers: with dozens of them, over a minute. Nobody waits for it. */
 const LIST_MS = 4 * 60_000;
@@ -178,7 +179,7 @@ export class CliServers {
   private async run(args: string[], cwd: string, timeoutMs: number): Promise<string | undefined> {
     const bin = this.options.bin();
     if (!bin) return undefined;
-    const result = await (this.options.exec ?? exec)([bin, ...args], {
+    const result = await (this.options.exec ?? exec)([programIn(this.options.env, bin), ...args], {
       env: this.options.env,
       cwd,
       timeoutMs,

@@ -2451,3 +2451,17 @@ ADRs in `docs/adr/`. Newest last.
   - Codex and OpenCode update by their own command. Claude Code is installed from its own page: a
     first install runs a script from the internet, which is the person's to start.
   - Another default account restarts the node when nothing works, as an update does.
+
+- **2026-12-27 — An account may be a command of the person's.** People reach another provider by a
+  function or alias of their shell; asking them to write it again as an address and a key was no use.
+  - The command's name is checked and its arguments are quoted: nothing from the cloud or an agent is
+    ever text of the shell's. What Claude Code is asked goes as arguments. The shell's own output as
+    it opens is dropped.
+  - A `claude` of the node's stands first in `PATH` while the command runs. It sees that the arguments
+    came whole and which folder is used, drops what the command says of permissions and settings
+    sources, and opens the real one. Another folder than the one tested opens nothing.
+  - Kept: the name, its arguments, the folder, and whether it skips permissions. Before a session that
+    loads a project's settings, the command is run once more with nothing asked: the addresses it sets
+    are held for that session as any account's are, and of a key only that there is one is told.
+  - A command that calls Claude Code by its whole path is refused, as nothing could be checked.
+  - Not on Windows, for a team's people or for a specialist's run. Claude Code only, for now.

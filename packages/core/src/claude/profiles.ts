@@ -1,11 +1,12 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type CliProfile, cliProfileName, DEFAULT_PROFILE } from "@devpit/protocol";
-import { loadConfig } from "../config.ts";
+import { commandAccounts, loadConfig } from "../config.ts";
 import { parseStatus } from "../detect.ts";
 import { type EngineLogin as ClaudeLogin, ProfileUnavailable } from "../engine.ts";
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { ownProfile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
+import { ACCOUNT_VAR, programIn, putCommand } from "./commands.ts";
 import { claudeConfigDir, underConfigDir } from "./config-dir.ts";
 import { CliServers } from "./servers.ts";
 
@@ -30,13 +31,19 @@ export const LOGIN_ENV =
 export const isProfileName = (name: string): boolean =>
   name !== DEFAULT_PROFILE && cliProfileName.safeParse(name).success;
 
-/** `env` with Claude Code run as the profile in `dir`, with no login but that profile's. */
-export function profileEnv(env: Env, dir: string): Env {
-  const kept = Object.entries(env).filter(([name]) => !LOGIN_ENV.test(name));
+/**
+ * `env` with Claude Code run as the profile in `dir`, with no login but that profile's.
+ * `program` is what opens it, when that is a command of the person's.
+ */
+export function profileEnv(env: Env, dir: string, program?: string): Env {
+  const kept = Object.entries(env).filter(
+    ([name]) => !LOGIN_ENV.test(name) && name !== ACCOUNT_VAR,
+  );
   return {
     ...underConfigDir(Object.fromEntries(kept), dir),
     // With no login in `dir`, the CLI would take the account active in ~/.config/anthropic.
     ANTHROPIC_CONFIG_DIR: join(dir, "anthropic"),
+    ...(program ? { [ACCOUNT_VAR]: program } : {}),
   };
 }
 
@@ -67,9 +74,9 @@ export class ClaudeProfiles {
   /** What the web may offer: names and whether each is logged in, never a folder or an account. */
   async list(): Promise<CliProfile[]> {
     const found = await Promise.all(
-      Object.entries(await this.named()).map(async ([name, dir]) => {
+      Object.entries(await this.named()).map(async ([name, { dir, program }]) => {
         if (!(await this.usable(name, dir))) return [];
-        const loggedIn = await this.loggedIn(profileEnv(this.options.env, dir));
+        const loggedIn = await this.loggedIn(profileEnv(this.options.env, dir, program));
         return [{ cli: "claude" as const, name, ...(loggedIn === undefined ? {} : { loggedIn }) }];
       }),
     );
@@ -82,15 +89,15 @@ export class ClaudeProfiles {
     const why: string[] = [];
     for (const name of names) {
       const own = name === DEFAULT_PROFILE;
-      const dir = own ? undefined : Object.hasOwn(named, name) ? named[name] : undefined;
+      const { dir, program } = (!own && Object.hasOwn(named, name) && named[name]) || {};
       if (!own && !dir) why.push(`${name} is not on this computer`);
       else if (dir && !(await this.usable(name, dir))) why.push(`${name} cannot be used`);
       else {
-        const env = dir ? profileEnv(this.options.env, dir) : this.options.env;
+        const env = dir ? profileEnv(this.options.env, dir, program) : this.options.env;
         // Unknown is not refused: the CLI then says what is wrong itself.
         if ((await this.loggedIn(env)) === false) why.push(`${name} is not logged in`);
         else {
-          const cliServers = dir && this.serversOf(dir);
+          const cliServers = dir && this.serversOf(dir, program);
           return {
             profile: name,
             configDir: claudeConfigDir(env),
@@ -103,8 +110,20 @@ export class ClaudeProfiles {
     throw new ProfileUnavailable(`No Claude Code profile can run this: ${why.join("; ")}.`);
   }
 
-  private async named(): Promise<Record<string, string>> {
-    return (await loadConfig(this.options.path)).claudeProfiles ?? {};
+  /** Each by its name: its folder, and what opens it when that is a command. */
+  private async named(): Promise<Record<string, { dir: string; program?: string }>> {
+    const config = await loadConfig(this.options.path);
+    const byCommand = commandAccounts(config);
+    const home = dirname(this.options.path);
+    return Object.fromEntries(
+      Object.entries(config.claudeProfiles ?? {}).flatMap(([name, dir]) => {
+        const command = Object.hasOwn(byCommand, name) ? byCommand[name] : undefined;
+        if (!command) return [[name, { dir }]];
+        const program = putCommand(home, this.options.env, name, command, this.options.bin());
+        // Never opened by its folder alone: that would be another account.
+        return program ? [[name, { dir, program }]] : [];
+      }),
+    );
   }
 
   /** Claude Code runs the hooks a profile names: one another account could change is not used. */
@@ -125,15 +144,19 @@ export class ClaudeProfiles {
   private loggedIn(env: Env): Promise<boolean | undefined> {
     const now = (this.options.now ?? Date.now)();
     // The node's own login may come from its environment, so it never answers for a folder.
-    const key = env === this.options.env ? "" : claudeConfigDir(env);
+    const key =
+      env === this.options.env ? "" : `${env[ACCOUNT_VAR] ?? ""}\n${claudeConfigDir(env)}`;
     const last = this.logins.get(key);
     if (last && now - last.at < LOGIN_MS) return last.login;
     const bin = this.options.bin();
     if (!bin) return Promise.resolve(undefined);
-    const login = (this.options.exec ?? defaultExec)([bin, "auth", "status", "--json"], {
-      env,
-      timeoutMs: 15_000,
-    }).then(
+    const login = (this.options.exec ?? defaultExec)(
+      [programIn(env, bin), "auth", "status", "--json"],
+      {
+        env,
+        timeoutMs: 15_000,
+      },
+    ).then(
       ({ stdout }) => parseStatus(stdout).loggedIn,
       () => undefined,
     );
@@ -141,17 +164,18 @@ export class ClaudeProfiles {
     return login;
   }
 
-  private serversOf(dir: string): CliServers {
-    const known = this.servers.get(dir);
+  private serversOf(dir: string, program?: string): CliServers {
+    const key = `${program ?? ""}\n${dir}`;
+    const known = this.servers.get(key);
     if (known) return known;
     const { bin, logger, exec } = this.options;
     const made = new CliServers({
       bin,
-      env: profileEnv(this.options.env, dir),
+      env: profileEnv(this.options.env, dir, program),
       ...(logger ? { logger } : {}),
       ...(exec ? { exec } : {}),
     });
-    this.servers.set(dir, made);
+    this.servers.set(key, made);
     return made;
   }
 }

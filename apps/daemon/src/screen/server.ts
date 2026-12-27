@@ -66,6 +66,7 @@ const UPDATE_END_MS = 60 * 60_000;
 /** What may take longer than the page's other requests. */
 const SLOW = new Set([
   "GET /api/check",
+  "POST /api/accounts/command",
   "POST /api/accounts/test",
   "POST /api/engines/update",
   "POST /api/update",
@@ -317,11 +318,24 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     "GET /api/accounts": async () => ({
       accounts: await accounts.list(),
       found: await accounts.found(),
+      commands: process.platform !== "win32",
       login: accounts.loginNow(),
       engines: await engines.list(),
     }),
     "POST /api/accounts/add": (body) =>
       changing("an account was added", accounts.add(needed(body, "name"), field(body, "folder"))),
+    "POST /api/accounts/command": (body) => {
+      const isNew = field(body, "is") === "new";
+      return changing(
+        isNew ? "an account was added" : "an account's command",
+        accounts.setCommand(
+          needed(body, "name"),
+          needed(body, "command"),
+          field(body, "args") ?? "",
+          isNew,
+        ),
+      );
+    },
     "POST /api/accounts/provider": (body) => {
       const [name, key, fast] = [needed(body, "name"), field(body, "key"), field(body, "fast")];
       const choice = {

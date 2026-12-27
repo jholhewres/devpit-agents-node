@@ -18,6 +18,7 @@ import {
   nanobotArgs,
   turnEnv,
 } from "./args.ts";
+import { killRun, programIn } from "./commands.ts";
 import { Connectors } from "./connectors.ts";
 import { loginRefused } from "./login-refused.ts";
 import { withoutMentions } from "./mentions.ts";
@@ -111,7 +112,8 @@ export class ClaudeEngine implements Engine {
   async refused(env?: Env) {
     const bin = this.options.bin();
     if (!bin) return { code: "cli_missing", message: this.missing() };
-    return loginRefused(bin, headlessEnv(env ?? this.options.env?.()));
+    const own = headlessEnv(env ?? this.options.env?.());
+    return loginRefused(programIn(own, bin), own);
   }
 
   login(profiles?: string[]) {
@@ -127,11 +129,12 @@ export class ClaudeEngine implements Engine {
     const bin = this.options.bin();
     if (!bin) throw new CliMissing(this.missing());
     const turn = launch.kind === "turn";
-    const proc = await spawn(commandOf(bin, launch), {
+    const env = launch.kind === "bare" ? this.options.env?.() : launch.env;
+    const proc = await spawn(commandOf(programIn(env, bin), launch), {
       ...(turn
         ? { ...turnEnv(launch.env), ...(launch.ownServers ? NO_WAIT : {}) }
         : {
-            ...headlessEnv(launch.kind === "bare" ? this.options.env?.() : launch.env),
+            ...headlessEnv(env),
             // No file is attached to what a run reads, whatever an item names.
             CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
           }),
@@ -151,7 +154,7 @@ export class ClaudeEngine implements Engine {
       hangUp: io.end,
       items: items(),
       errors: io.errors,
-      kill: () => proc.kill(),
+      kill: () => killRun(proc),
       exited: proc.exited,
     };
   }
@@ -191,7 +194,7 @@ export class ClaudeEngine implements Engine {
   private compaction(bin: string, { id, env, sources, model }: Kept, spawn: Spawn) {
     return {
       conversation: id,
-      bin,
+      bin: programIn(env, bin),
       sources,
       model,
       spawn: (cmd: string[]) => spawn(cmd, turnEnv(env)),

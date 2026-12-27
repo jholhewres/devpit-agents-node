@@ -6,6 +6,19 @@ import type { StdioCommand } from "@devpit/node-core";
  * `NAME=value` before the program are its variables. Undefined when a quote is left open.
  */
 export function commandOf(line: string): StdioCommand | undefined {
+  const words = wordsOf(line);
+  if (!words) return undefined;
+  const env: Record<string, string> = {};
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? "")) {
+    const first = words.shift() ?? "";
+    const eq = first.indexOf("=");
+    env[first.slice(0, eq)] = first.slice(eq + 1);
+  }
+  return words.length ? { argv: words, env } : undefined;
+}
+
+/** The words of a line, by the same rules. */
+export function wordsOf(line: string): string[] | undefined {
   const words: string[] = [];
   let word: string | undefined;
   let quote = "";
@@ -28,11 +41,5 @@ export function commandOf(line: string): StdioCommand | undefined {
   }
   if (quote) return undefined;
   if (word !== undefined) words.push(word);
-  const env: Record<string, string> = {};
-  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? "")) {
-    const first = words.shift() ?? "";
-    const eq = first.indexOf("=");
-    env[first.slice(0, eq)] = first.slice(eq + 1);
-  }
-  return words.length ? { argv: words, env } : undefined;
+  return words;
 }
