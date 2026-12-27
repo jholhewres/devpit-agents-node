@@ -19,6 +19,10 @@
   window leaves it in the tray, where the desktop has one. Quit ends the node when the app runs
   it, and asks when it runs as a service. On Windows and Mac there is no app
   yet: the same settings are on the page that `devpit-node screen` opens.
+- A new version shows in the window and in the tray's menu, with what changes, once it is let out
+  to your computer. You can update at once, with automatic updates off or while an agent works:
+  open sessions go on, and a version that does not work is undone. The system tells you once of
+  each version it does not install by itself in a moment.
 - An account can be a command you already use to open Claude Code: a function or an alias of your
   terminal, a script or a program. It works wherever an account does, several may be of the same
   provider, and your command stays as it is. It must call `claude` by its name and pass on what
@@ -31,6 +35,8 @@
   `devpit-node config set permissions.level LEVEL`.
 - **This app** looks for a new version, checks the computer and says how to put right what is
   wrong. Secrets and the programs of MCP servers can be added there too.
+- With any folder open, those of programs that start by themselves (`~/.config/autostart`,
+  `~/.local/bin`, systemd's) and of more logins stay closed.
 - Another default account applies as soon as nothing is running, with no restart by hand.
 - The page starts the node when it is stopped, and says in its own words what is wrong.
 - On Linux and Mac, at the levels that ask, an action is refused when the node's check of it

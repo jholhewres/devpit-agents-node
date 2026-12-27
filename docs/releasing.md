@@ -2,7 +2,9 @@
 
 A release is a `v*` tag: set the version in `apps/daemon/package.json`, give it a
 section in `CHANGELOG.md` and push the tag. `release.yml` tests, builds, signs and
-publishes the files, in two steps:
+publishes the files, in two steps. When something in `apps/desktop` changed since the last
+release, set `APP_WINDOW` in `apps/daemon/src/release.ts` to the new version too: older
+apps then offer the new package.
 
 1. **Linux and Windows.** `publish` puts out their programs, the installers and the
    protocol, with `SHA256SUMS-early` signed. The release `newest` then names the version.

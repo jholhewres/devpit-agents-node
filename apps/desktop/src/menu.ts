@@ -72,8 +72,10 @@ export function menuOf(
       item("move", words.move),
       { type: "divider" },
     ];
+  const { version, failed } = status?.update ?? {};
   return [
     { type: "normal", label: told(status, words, hold), enabled: false },
+    ...(version && !failed ? [item("open", words.newVersion(version))] : []),
     { type: "divider" },
     item("open", words.open),
     item("web", words.web),

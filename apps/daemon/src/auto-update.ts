@@ -57,6 +57,10 @@ const stored = z.object({
   failed: z
     .object({ version: z.string(), at: z.number(), tries: z.number().int().min(1) })
     .optional(),
+  /** The one let out to this computer, as last looked. */
+  offered: z.string().regex(VERSION_PATTERN).optional(),
+  /** The last put in use, and when. */
+  done: z.object({ version: z.string(), at: z.number() }).optional(),
 });
 type Stored = z.infer<typeof stored>;
 
@@ -83,7 +87,13 @@ export const placeOf = (seed: string, version: string): number =>
 export async function offered(
   paths: NodePaths,
   source: Source,
-  options: { keys?: readonly string[]; current?: string; now?: number } = {},
+  options: {
+    keys?: readonly string[];
+    current?: string;
+    now?: number;
+    /** Asked by a person: one that was undone here is offered all the same. */
+    again?: boolean;
+  } = {},
 ): Promise<string | undefined> {
   const { current = VERSION, now = Date.now() } = options;
   const scratch = await mkdtemp(join(tmpdir(), "devpit-node-rollout-"));
@@ -105,10 +115,13 @@ export async function offered(
   return alone(paths.updateState, async () => {
     const state = await readState(paths);
     if (serial < state.serial) throw new Error("The rollout is older than one already seen.");
-    if (serial > state.serial) await writeState(paths, { ...state, serial });
-    if (compareVersions(version, current) <= 0) return undefined;
-    if (placeOf(state.seed, version) >= percent) return undefined;
+    const out = compareVersions(version, current) > 0 && placeOf(state.seed, version) < percent;
+    const { offered: before, ...rest } = state;
+    if (serial > state.serial || before !== (out ? version : undefined))
+      await writeState(paths, { ...rest, serial, ...(out ? { offered: version } : {}) });
+    if (!out) return undefined;
     const { failed } = state;
+    if (options.again) return version;
     if (failed?.version === version && (failed.tries >= MAX_TRIES || now - failed.at < AGAIN_MS))
       return undefined;
     return version;
@@ -122,6 +135,36 @@ export const noteFailed = (paths: NodePaths, version: string, now = Date.now()):
     const before = state.failed?.version === version ? state.failed.tries : 0;
     await writeState(paths, { ...state, failed: { version, at: now, tries: before + 1 } });
   });
+
+/** Writes down that a version came up well here, for its person to be told. */
+export const noteDone = (paths: NodePaths, version: string, now = Date.now()): Promise<void> =>
+  alone(paths.updateState, async () =>
+    writeState(paths, { ...(await readState(paths)), done: { version, at: now } }),
+  );
+
+/** How long the page says that a version was put in use. */
+const DONE_MS = 10 * 60_000;
+
+/** What a person of this computer sees of updates, as last looked: nothing is asked of anyone. */
+export type UpdateSeen = {
+  /** Let out to this computer, and newer than the one in use. */
+  version?: string;
+  /** It was tried here and undone. */
+  failed?: true;
+  /** The version in use came just now. */
+  done?: true;
+};
+
+export async function updateSeen(
+  paths: NodePaths,
+  current = VERSION,
+  now = Date.now(),
+): Promise<UpdateSeen> {
+  const { offered: out, failed, done } = await readState(paths);
+  if (out && compareVersions(out, current) > 0)
+    return { version: out, ...(failed?.version === out ? { failed: true } : {}) };
+  return done?.version === current && Math.abs(now - done.at) < DONE_MS ? { done: true } : {};
+}
 
 /** What the web is told of updates: only what the operator should know. */
 export async function updateCheck(
@@ -170,6 +213,8 @@ export type AutoUpdateOptions = {
   logger: Logger;
   /** Gets the version let out to this computer ready, beside the one in use; undefined for none. */
   prepare: (stopped: AbortSignal) => Promise<string | undefined>;
+  /** Sees what is let out, for its person to be told: also at work, and with this turned off. */
+  look?: () => Promise<unknown>;
   /** Puts it in use from a process of its own, which ends this one: it settles only when that did not happen. */
   change: (version: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
@@ -184,6 +229,7 @@ export type AutoUpdateOptions = {
 export class AutoUpdate {
   private quiet = 0;
   private next: number;
+  private nextLook: number;
   private working = false;
   private readonly stopped = new AbortController();
   private readonly alarm: { cancel(): void };
@@ -191,7 +237,7 @@ export class AutoUpdate {
 
   constructor(private readonly options: AutoUpdateOptions) {
     this.tickMs = options.tickMs ?? TICK_MS;
-    this.next = options.clock.now() + FIRST * this.tickMs;
+    this.nextLook = this.next = options.clock.now() + FIRST * this.tickMs;
     this.alarm = options.clock.every(this.tickMs, () => void this.tick());
   }
 
@@ -202,6 +248,7 @@ export class AutoUpdate {
 
   async tick(): Promise<void> {
     const { clock, connection, idle, logger } = this.options;
+    this.see();
     if (this.working || clock.now() < this.next) return;
     if (!connection.online || !idle()) {
       this.quiet = 0;
@@ -221,8 +268,20 @@ export class AutoUpdate {
     }
   }
 
+  /** With no internet nothing is said: it is looked for again later. */
+  private see(): void {
+    const { clock, connection, look } = this.options;
+    if (!look || !connection.online || clock.now() < this.nextLook) return;
+    this.nextLook = this.hence();
+    look().catch(() => {});
+  }
+
+  private hence(): number {
+    return this.options.clock.now() + LOOK * this.tickMs * (1 + Math.random());
+  }
+
   private later(): void {
-    this.next = this.options.clock.now() + LOOK * this.tickMs * (1 + Math.random());
+    this.next = this.hence();
   }
 
   /** True when work came in between: it is tried again at the next quiet moment. */
@@ -279,6 +338,7 @@ export async function autoUpdate(
       if (!allowed) onWaiting(undefined);
       return allowed;
     },
+    look: () => offered(ctx.paths, autoSource(ctx.env)),
     prepare: async (stopped) => {
       if (!own) {
         onWaiting(await offered(ctx.paths, autoSource(ctx.env)));
@@ -329,7 +389,7 @@ export async function autoUpdate(
 }
 
 /** Whether this account may change what is installed. */
-const ours = (layout: Layout): Promise<boolean> =>
+export const ours = (layout: Layout): Promise<boolean> =>
   access(layout.root, constants.W_OK).then(
     () => true,
     () => false,

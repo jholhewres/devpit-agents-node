@@ -1,6 +1,7 @@
 import "./quiet.ts";
 import { join } from "node:path";
 import { BrowserWindow, Tray, Utils } from "electrobun/main";
+import { fixedLibraries } from "../../../packages/core/src/env.ts";
 import { external, hasTray, IN_TRAY, onlyOne, startAtLogin, startsAtLogin } from "./desktop.ts";
 import { HeldNode } from "./held.ts";
 import { type Action, type Hold, menuOf } from "./menu.ts";
@@ -11,9 +12,9 @@ const WEB = "https://agents.devpit.app/";
 const RESOURCES = join(import.meta.dir, "..");
 /** What the window shows until the page is there. */
 const BLANK = "<!doctype html><style>html{background:#0b0b0d}</style>";
-const env = process.env;
+const env = fixedLibraries(process.env);
 const words = wordsFor(env);
-const node = new LocalNode();
+const node = new LocalNode(env);
 
 let window: BrowserWindow | undefined;
 let page: Page | undefined;
@@ -70,6 +71,10 @@ async function refresh(): Promise<void> {
     back: holds.back,
   };
   tray?.setMenu(menuOf(status, words, hold, busy));
+  const { update } = status ?? {};
+  // One it installs by itself in a moment is not worth a notice.
+  if (update && !update.failed && !(update.auto && status?.idle) && node.toTell(update.version))
+    Utils.showNotification({ title: words.newVersion(update.version), body: words.newTell });
   if (tray && !holds && !busy && status?.autostart !== undefined)
     startAtLogin(env, status.autostart);
 }
@@ -166,13 +171,21 @@ async function show(small = false): Promise<void> {
       last = { link, at: Date.now() };
       Utils.openExternal(link);
     };
-    const opened = await node.openPage(browse, startFromPage);
-    // Closed while it was still opening.
-    if (window !== shown) return opened.close();
-    page = mine = opened;
-    shown.webview.setNavigationRules(["^*", `${new URL(opened.url).origin}/*`]);
+    const load = async () => {
+      const opened = await node.openPage(browse, startFromPage, () => {
+        // The page there stays, if the new version's does not open.
+        if (mine === opened) load().catch(() => {});
+      });
+      // Closed while it was still opening.
+      if (window !== shown) return opened.close();
+      const before = mine;
+      page = mine = opened;
+      shown.webview.setNavigationRules(["^*", `${new URL(opened.url).origin}/*`]);
+      shown.webview.loadURL(opened.url);
+      before?.close();
+    };
     shown.webview.on("new-window-open", ({ data }) => browse(data.detail));
-    shown.webview.loadURL(opened.url);
+    await load();
     await refresh();
   } catch (error) {
     await failed((error as Error).message);

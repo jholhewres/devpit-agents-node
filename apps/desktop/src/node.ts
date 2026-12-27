@@ -1,13 +1,15 @@
-import { closeSync, existsSync, mkdirSync, watch } from "node:fs";
+import { closeSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { type HeldByApp, heldByApp, holdByApp } from "../../../packages/core/src/app.ts";
+import { fixedLibraries } from "../../../packages/core/src/env.ts";
 import {
   defaultHome,
   type NodePaths,
   nodeEnv,
   nodePaths,
 } from "../../../packages/core/src/paths.ts";
+import pkg from "../../daemon/package.json" with { type: "json" };
 import { openLog } from "./held.ts";
 
 type Env = Record<string, string | undefined>;
@@ -28,6 +30,8 @@ export type Status = {
   system?: boolean;
   /** The app can run it: an older version only runs as a service. */
   app?: boolean;
+  /** A version let out to this computer; `auto`, that the node installs it by itself once idle. */
+  update?: { version: string; failed?: boolean; auto: boolean };
 };
 const NOTHING: Status = { paired: false, running: false, connected: false };
 
@@ -72,7 +76,12 @@ export class LocalNode {
   private env: Env;
   private readonly paths: NodePaths;
 
-  constructor(private readonly given: Env = process.env) {
+  private readonly given: Env;
+
+  constructor(env: Env = process.env) {
+    // The app's own launcher adds the folder it is in, whichever that is, to where libraries are.
+    const given = fixedLibraries(env);
+    this.given = given;
     this.env = given;
     this.paths = nodePaths(defaultHome(given, nodeEnv(given.DEVPIT_AGENTS_ENV)));
   }
@@ -118,6 +127,19 @@ export class LocalNode {
     return join(this.paths.home, "app.log");
   }
 
+  /** Whether the person was not told of this version yet; from here on, they were. */
+  toTell(version: string): boolean {
+    const path = join(this.paths.home, "told-version");
+    try {
+      if (existsSync(path) && readFileSync(path, "utf8") === version) return false;
+      writeFileSync(path, version, { mode: 0o600 });
+      return true;
+    } catch {
+      // Not kept, it would be told again and again.
+      return false;
+    }
+  }
+
   /** Where the installer puts it first: a desktop's own PATH seldom has that folder. */
   binary(): string | undefined {
     const own = join(this.env.HOME || homedir(), ".local", "bin", "devpit-node");
@@ -154,16 +176,18 @@ export class LocalNode {
 
   /**
    * The node's own page, served for this window alone: it ends with it.
-   * `approve` is told where a pairing's code is approved, once there is one.
+   * `approve` is told where a pairing's code is approved, once there is one;
+   * `outdated`, that another version came into use, whose page is another.
    */
   async openPage(
     approve: (url: string) => void = () => {},
     start: () => void = () => {},
+    outdated: () => void = () => {},
   ): Promise<Page> {
     const binary = this.binary();
     if (!binary) throw new Error("devpit-node is not installed");
     const ran = Bun.spawn([binary, "screen"], {
-      env: { ...this.env, DEVPIT_IN_APP: "1" },
+      env: { ...this.env, DEVPIT_IN_APP: pkg.version },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
@@ -182,6 +206,7 @@ export class LocalNode {
           const link = /^To pair, approve the code \S+ at (\S+)$/.exec(line)?.[1];
           if (link) approve(link);
           if (line === "The page asks to start the node.") start();
+          if (line === "The page is of a version no longer in use.") outdated();
         }
       }
     };
@@ -192,9 +217,9 @@ export class LocalNode {
 
   /** Calls `changed` when the node's state or pairing is written; false while it has no home. */
   watch(changed: () => void): boolean {
-    const { home, state, credentials } = this.paths;
+    const { home, state, credentials, updateState } = this.paths;
     if (!existsSync(home)) return false;
-    const names = [state, credentials].map((path) => basename(path));
+    const names = [state, credentials, updateState].map((path) => basename(path));
     let soon: ReturnType<typeof setTimeout> | undefined;
     watch(home, (_event, name) => {
       if (name === null || !names.includes(name)) return;

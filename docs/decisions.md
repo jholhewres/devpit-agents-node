@@ -2432,6 +2432,17 @@ ADRs in `docs/adr/`. Newest last.
     works, undone when the new version does not connect. The update ends the node, and the app
     starts it again from the version in use.
 
+- **2026-12-27 — A person sees a new version, and can take it by hand.**
+  - The node looks for it every few hours at the rollout it already read, also at work and with
+    automatic updates off, and keeps what it saw in `update-state.json`. The page, the tray and
+    `status --json` only read that file. With no internet nothing is said.
+  - A click installs the version that was shown (`update --offered VERSION`), through the same
+    signed rollout: one held back meanwhile is refused. It may be one that was undone here.
+  - What changes is a link to the release. The release's text is not brought to the page yet.
+  - The app opens the page again when the version in use is no longer the page's.
+  - The node's update does not change the app's own window. `APP_WINDOW` in `release.ts` is the
+    last version that did, and the page of an older app offers the package.
+
 - **2026-12-27 — Every session is a whole Claude Code.** Sessions that only read are gone, with
   the shell that closed their commands in, `read_folders` and the level `read-only`.
   - An older cloud may still ask for one: `readOnly` and `readFolders` are taken and ignored, and

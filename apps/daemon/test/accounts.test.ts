@@ -300,11 +300,15 @@ describe("what agents may do here", () => {
       "team enable --yes",
       "update --from /x --unsigned",
       "something-new",
+      "service install",
+      "service from-app",
     ])
       expect(await commandOpensMore(inside, line.split(" "))).toBe(true);
     // To take something back is never refused.
     expect(await changeSetting(inside, "permissions.level", "ask")).toEqual({ ok: true });
-    for (const line of ["permissions ceiling ask", "status", "login --check", "team disable"])
+    for (const line of [
+      ...["permissions ceiling ask", "status", "login --check", "team disable", "service status"],
+    ])
       expect(await commandOpensMore(inside, line.split(" "))).toBe(false);
     expect(await changeSetting(inside, "limits.sessions", "1")).toMatchObject({ ok: true });
     await changeSetting(ctx, "permissions.level", "default");

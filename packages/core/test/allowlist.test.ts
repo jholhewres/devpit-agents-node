@@ -41,7 +41,8 @@ describe("allow-list", () => {
     const claude = join(home, ".claude-work");
     for (const at of [
       ...[".hidden/app", "code/app", ".claude-work/projects", ".claude-old", ".ssh", ".codex"],
-      ...[".aws", ".config/gh", ".config/editor", "logins/acme"],
+      ...[".aws", ".config/gh", ".config/editor", "logins/acme", ".config/systemd/user"],
+      ...[".config/autostart", ".local/bin", ".local/share/devpit-node/versions"],
     ])
       await mkdir(join(home, at), { recursive: true });
     const path = join(nodeHome, "allowlist.json");
@@ -63,6 +64,9 @@ describe("allow-list", () => {
       [
         ...[".claude-work", ".claude-work/projects", ".claude-old", ".ssh", ".codex", ".aws"],
         ...[".config", ".config/gh", "logins/acme"],
+        // What the system or the node starts by itself.
+        ...[".config/systemd/user", ".config/autostart", ".local/bin"],
+        ".local/share/devpit-node/versions",
       ].map((name) => `user-home/${name}`),
     ))
       expect(open(join(root, at))).toBe(false);

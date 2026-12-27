@@ -57,6 +57,38 @@ describe("the tray's menu", () => {
   });
 });
 
+test("abuse case: the node is not given a relative folder to find libraries in", async () => {
+  const bin = join(home, ".local", "bin");
+  await mkdir(bin, { recursive: true });
+  await fakeBin(bin, "devpit-node", `echo "[$LD_LIBRARY_PATH]" > ${home}/libraries`);
+  const given = async (LD_LIBRARY_PATH: string) => {
+    const env = { HOME: home, DEVPIT_NODE_HOME: join(home, "n"), PATH: "/usr/bin:/bin" };
+    await mkdir(join(home, "n"), { recursive: true });
+    await new LocalNode({ ...env, LD_LIBRARY_PATH }).spawn().exited;
+    return (await readFile(join(home, "libraries"), "utf8")).trim();
+  };
+  expect(await given(".")).toBe("[]");
+  expect(await given(".:/opt/lib:")).toBe("[/opt/lib]");
+});
+
+describe("a new version", () => {
+  test("shows in the menu, unless it was undone here", () => {
+    const update = { version: "9.0.0", auto: false };
+    expect(labels({ ...up, update })[1]).toBe("Version 9.0.0 is out");
+    expect(labels({ ...up, update: { ...update, failed: true } })[1]).toBe("Open");
+  });
+
+  test("is told once, also after the app opens again", async () => {
+    const node = () => new LocalNode({ HOME: home, DEVPIT_NODE_HOME: join(home, "node") });
+    // With nowhere to keep it, it would be told again and again.
+    expect(node().toTell("9.0.0")).toBe(false);
+    await mkdir(join(home, "node"));
+    expect(node().toTell("9.0.0")).toBe(true);
+    expect(node().toTell("9.0.0")).toBe(false);
+    expect(node().toTell("9.0.1")).toBe(true);
+  });
+});
+
 describe("held by the app", () => {
   const hold = { on: true, finishing: false, autostart: true, back: false };
   const items = (h: typeof hold) =>
@@ -331,6 +363,8 @@ describe("the desktop", () => {
       "https://agents.devpit.app/pair?code=WDJB-MJHT",
     );
     expect(external("http://127.0.0.1:5173/pair")).toBe("http://127.0.0.1:5173/pair");
+    // What opens it may be a shell's command.
+    expect(external("https://x.dev/p?c=$(a)`b`\"'")).toBe("https://x.dev/p?c=%24(a)%60b%60%22%27");
     for (const link of [
       "file:///etc/passwd",
       "javascript:1",

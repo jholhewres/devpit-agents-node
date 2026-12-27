@@ -4,6 +4,7 @@ import {
   commandAccounts,
   commandProgram,
   defaultHome,
+  fixedLibraries,
   loadConfig,
   loadCredentials,
   NODE_ENVS,
@@ -61,7 +62,7 @@ export async function createContext(
   err: (line: string) => void = (line) => console.error(line),
   flag?: string,
 ): Promise<CommandContext> {
-  if (process.platform === "win32") env = withPath(env);
+  env = fixedLibraries(process.platform === "win32" ? withPath(env) : env);
   const named = flag ?? (env.DEVPIT_AGENTS_ENV || "prod");
   const which = nodeEnv(named);
   if (!which) throw new Error(`Unknown environment: use --env ${NODE_ENVS.join(" or --env ")}`);

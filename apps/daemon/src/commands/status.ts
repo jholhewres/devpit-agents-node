@@ -9,6 +9,7 @@ import {
   namesOf,
   readRuntimeState,
 } from "@devpit/node-core";
+import { AutoUpdateConsent, updateSeen } from "../auto-update.ts";
 import type { Command, CommandContext } from "../context.ts";
 import { isCompiled, layoutOf } from "../install.ts";
 import { askInstance, instanceSocket, type Problem } from "../instance.ts";
@@ -36,6 +37,8 @@ export type StatusReport = {
   system?: true;
   /** The desktop app can run this version itself. */
   app?: true;
+  /** A version let out to this computer; `auto`, that the node installs it by itself once idle. */
+  update?: { version: string; failed?: true; auto: boolean };
 };
 
 /** What the node takes on this disk, for `status` and the local page. */
@@ -114,8 +117,15 @@ export const statusCommand: Command = async (args, ctx) => {
       : service.scope === "user"
         ? { autostart: service.autostart }
         : { system: true as const };
+    const { version, failed } = await updateSeen(ctx.paths);
+    const auto = version && (await new AutoUpdateConsent(ctx.paths.updates).allowed());
+    const update = version && {
+      update: { version, auto: auto === true, ...(failed ? { failed } : {}) },
+    };
     // No disk here: an update waits for this answer, and a large folder takes long to count.
-    ctx.out(JSON.stringify({ ...report, ...own, app: true } satisfies StatusReport));
+    ctx.out(
+      JSON.stringify({ ...report, ...own, ...(update || {}), app: true } satisfies StatusReport),
+    );
     return credentials ? 0 : 1;
   }
   ctx.out(`Env:        ${ctx.nodeEnv}`);

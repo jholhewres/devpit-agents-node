@@ -57,5 +57,7 @@ export function external(detail: unknown): string | undefined {
   const url = typeof given === "string" ? URL.parse(given) : null;
   if (!url || url.username || url.password) return undefined;
   const here = url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname);
-  return url.protocol === "https:" || here ? url.href : undefined;
+  // What opens it may be a shell's command: nothing in it is one's own sign.
+  const plain = url.href.replace(/[$`"'\\]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  return url.protocol === "https:" || here ? plain : undefined;
 }

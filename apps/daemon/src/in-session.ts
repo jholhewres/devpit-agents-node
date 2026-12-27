@@ -65,6 +65,8 @@ export async function commandOpensMore(ctx: CommandContext, args: string[]): Pro
     return opensMore(ctx, action === "assistant-answers" ? action : `permissions.${action}`, value);
   if (command === "permissions") return false;
   if (command === "login" || command === "update") return !args.includes("--check");
+  // It keeps the PATH and the account of who asks.
+  if (command === "service") return ["install", "to-app", "from-app"].includes(action);
   if (command === "team") return !["", "status", "disable"].includes(action);
   // Another account of devpit Agents, a page that changes all, or a command not known here.
   return !HARMLESS.has(command);
