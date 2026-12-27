@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import {
+  ACCOUNT_VAR,
   type AcpFound,
   claudeMissing,
   cloudEndpoint,
@@ -9,6 +10,7 @@ import {
   exec,
   GIT_MISSING,
   gitBash,
+  heldByApp,
   isAlive,
   keepsCodexKey,
   MIN_CODEX,
@@ -100,6 +102,10 @@ async function checkGit(ctx: CommandContext): Promise<Check> {
 }
 
 async function checkService(ctx: CommandContext): Promise<Check[]> {
+  if (await heldByApp(ctx.paths).catch(() => undefined))
+    return [
+      { name: "service", ok: true, detail: "the desktop app runs the node", required: false },
+    ];
   const self = commandFor(ctx.nodeEnv);
   const manager = managerOf(ctx);
   if (!manager)
@@ -113,6 +119,11 @@ async function checkService(ctx: CommandContext): Promise<Check[]> {
       },
     ];
   const state = await serviceState(ctx);
+  // Opened by the app, which runs the node itself: no service is missed.
+  if (!state && ctx.env.DEVPIT_IN_APP)
+    return [
+      { name: "service", ok: true, detail: "the desktop app runs the node", required: false },
+    ];
   if (manager === "launchd") {
     // Typed in a Terminal, whose PATH on a new Mac has no ~/.local/bin.
     const there = existsSync(join(ctx.env.HOME || homedir(), ".local/bin/devpit-node"));
@@ -269,7 +280,8 @@ async function reachable(url: string): Promise<string | undefined> {
   }
 }
 
-export const doctorCommand: Command = async (_args, ctx) => {
+/** Everything the node needs of this computer, and how to put right what is wrong. */
+export async function checksOf(ctx: CommandContext): Promise<Check[]> {
   const self = commandFor(ctx.nodeEnv);
   const [found, local, git, service, state, openCode] = await Promise.all([
     detect({
@@ -357,7 +369,9 @@ export const doctorCommand: Command = async (_args, ctx) => {
             ? "not logged in"
             : "unknown",
       required: true,
-      fix: `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
+      fix: ctx.env[ACCOUNT_VAR]
+        ? "log in with the command that opens the default account"
+        : `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
     },
     // Only for who gave this computer a key for it: no other needs it.
     ...(codex?.loggedIn ? [checkCodex(codex)] : []),
@@ -377,11 +391,13 @@ export const doctorCommand: Command = async (_args, ctx) => {
       ok: folders > 0,
       detail: local.foldersError
         ? local.foldersError
-        : local.automatic
-          ? "your common folders, by themselves"
-          : folders
-            ? `only the ${folders} you listed`
-            : "none: no session can open",
+        : local.free
+          ? "any of this computer"
+          : local.automatic
+            ? "your common folders, by themselves"
+            : folders
+              ? `only the ${folders} you listed`
+              : "none: no session can open",
       required: local.foldersError !== undefined,
       fix: `${self} folders auto`,
     },
@@ -410,7 +426,9 @@ export const doctorCommand: Command = async (_args, ctx) => {
           ? "check the network; the node connects again by itself"
           : running
             ? "wait a minute; it connects again by itself"
-            : `${self} service install`,
+            : service.some(({ ok }) => ok)
+              ? "start the node"
+              : `${self} service install`,
     });
   }
   const people = peopleOf(ctx, { claudeBin: () => claude?.path });
@@ -425,6 +443,11 @@ export const doctorCommand: Command = async (_args, ctx) => {
       ...(problem ? { fix: "devpit-node team enable" } : {}),
     });
   }
+  return checks;
+}
+
+export const doctorCommand: Command = async (_args, ctx) => {
+  const checks = await checksOf(ctx);
   for (const c of checks) {
     ctx.out(`${c.ok ? "ok  " : c.required ? "FAIL" : "warn"}  ${c.name.padEnd(13)} ${c.detail}`);
     if (!c.ok && c.fix) ctx.out(`      ${"".padEnd(13)} fix: ${c.fix}`);

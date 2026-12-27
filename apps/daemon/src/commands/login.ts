@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { claudeMissing, detect, runnable, underConfigDir } from "@devpit/node-core";
+import { ACCOUNT_VAR, claudeMissing, detect, runnable, underConfigDir } from "@devpit/node-core";
 import type { Command } from "../context.ts";
 
 /**
@@ -13,6 +13,10 @@ export const loginCommand: Command = async (args, ctx) => {
   const claude = clis.find((c) => c.name === "claude");
   if (claude?.loggedIn) return 0;
   if (values.check) return 1;
+  if (ctx.env[ACCOUNT_VAR]) {
+    ctx.err("The default account is opened by a command of yours. Log in with it, in a terminal.");
+    return 1;
+  }
   if (!claude?.path) {
     ctx.err(claudeMissing("this computer", ctx.env));
     return 1;

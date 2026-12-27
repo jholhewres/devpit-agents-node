@@ -12,7 +12,7 @@ import { windows } from "../windows/path.ts";
 type Env = Record<string, string | undefined>;
 
 /** Where Claude Code's requests go, and through what. */
-const ADDRESS = [
+export const ADDRESS = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_UNIX_SOCKET",
   "ANTHROPIC_AWS_BASE_URL",
@@ -54,9 +54,9 @@ const SECRET = [
  */
 const ASKED = "ANTHROPIC_API_KEY";
 const HELPER = "apiKeyHelper";
-const NAMES = new Set([...ADDRESS, ...SECRET, ASKED]);
+export const NAMES = new Set([...ADDRESS, ...SECRET, ASKED]);
 /** Others of their kind, so that one not known here is held where a project sets it. */
-const ALIKE =
+export const ALIKE =
   /^(ANTHROPIC_(?!\w*MODEL|BETAS$|LOG$)|CLAUDE_CODE_(USE|SKIP)_\w*(AUTH|AWS|BEDROCK|CLOUD|FOUNDRY|GATEWAY|MANTLE|VERTEX))/;
 /** No settings file is near this. */
 const MAX_BYTES = 4_000_000;

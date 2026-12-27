@@ -31,6 +31,7 @@ import { z } from "zod";
 import { canonical, tryCanonical, within } from "../allowlist.ts";
 import { FILE_TOOLS, type TouchedFiles } from "../chat-files.ts";
 import { headlessEnv } from "../claude/args.ts";
+import { programIn, setByCommand } from "../claude/commands.ts";
 import { claudeConfigDir, underConfigDir } from "../claude/config-dir.ts";
 import { withoutMentions } from "../claude/mentions.ts";
 import { claudeMissing } from "../claude/missing.ts";
@@ -1939,7 +1940,7 @@ export class Sessions {
               folder,
               // A person's own settings are no operator's: there are none to take an account from.
               configDir: person ? dir : login.configDir,
-              env: childEnv(login.env),
+              env: { ...childEnv(login.env), ...(await setByCommand(login.env)) },
               accounts: this.accountsFor(live),
             })
           : undefined;
@@ -1976,7 +1977,7 @@ export class Sessions {
           conversation: kept.id,
           transcript: kept.file,
           offered: this.options.mcp.offered(identity),
-          bin,
+          bin: programIn(login.env, bin),
           // It runs with no menu, so with nothing of a folder nobody answered for.
           sources: live.asks ? "user" : sources,
           settings: accountPath,
@@ -2035,7 +2036,7 @@ export class Sessions {
         } satisfies z.infer<typeof meta>),
       );
       const command = [
-        bin,
+        programIn(login.env, bin),
         // Added to the CLI's own servers, never written into its config.
         "--mcp-config",
         prepared.configPath,

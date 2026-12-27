@@ -99,6 +99,11 @@ export const nodeSettings = z.object({
      * folders inside them too, and the node refuses the others. None is `list`.
      */
     mode: z.enum(["auto", "list"]).optional(),
+    /**
+     * Since 1.2, with `auto`: any folder of the computer opens, hidden ones and other
+     * disks too, but the home itself, the node's own and those known to keep keys or logins.
+     */
+    free: z.boolean().optional(),
   }),
   /**
    * The ones that apply now. Since 1.2 `ceiling` is the most this computer

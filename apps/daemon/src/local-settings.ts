@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -10,6 +11,8 @@ import {
   claudeConfigDir,
   commandLine,
   computer,
+  FOLDER_MODES,
+  type FolderMode,
   FolderTrust,
   isProfileName,
   LEVELS,
@@ -39,6 +42,7 @@ import {
 import { AutoUpdateConsent } from "./auto-update.ts";
 import type { CommandContext } from "./context.ts";
 import { sayExposed } from "./exposed.ts";
+import { IN_SESSION, opensMore } from "./in-session.ts";
 
 /**
  * The settings only this computer changes (ADR-0003): `config` and the local
@@ -48,10 +52,14 @@ export type LocalSettings = {
   folders: string[];
   /** The person's common folders are open too; off, only `folders` are. */
   "folders.automatic": boolean;
+  /** What opens besides `folders`: nothing, the common ones, or any of the computer. */
+  "folders.mode": FolderMode;
   /** The web is told the paths of used folders that are not open, not only how many. */
   "folders.suggest-outside": boolean;
   "permissions.default": PermissionLevel;
   "permissions.ceiling": PermissionLevel;
+  /** What is still to be chosen here: never chosen, or a level that is gone. */
+  "access.unchosen": ("folders" | "permissions" | "outdated")[];
   "assistant-answers": AssistantLevel;
   "terminal-input": boolean;
   "setting-sources": "user" | "all";
@@ -94,6 +102,19 @@ export const READERS: {
     const list = new AllowList(paths.allowlist, paths.home);
     await list.load();
     return list.automatic;
+  },
+  "folders.mode": async ({ paths }) => {
+    const list = new AllowList(paths.allowlist, paths.home);
+    await list.load();
+    return list.mode;
+  },
+  "access.unchosen": async ({ paths }) => {
+    const outdated = await new PermissionPolicy(paths.permissions).outdated();
+    return [
+      ...(existsSync(paths.allowlist) ? [] : ["folders" as const]),
+      ...(existsSync(paths.permissions) && !outdated ? [] : ["permissions" as const]),
+      ...(outdated ? ["outdated" as const] : []),
+    ];
   },
   "folders.suggest-outside": ({ paths }) =>
     new OutsideFoldersConsent(paths.folderSuggestions).allowed(),
@@ -175,14 +196,10 @@ async function ceiling(
     : { ok: true };
 }
 
-/** What opens or trusts more is for the person at this computer, not for what runs in a session. */
-const IN_SESSION = "Run this in a terminal of your own, not in a session.";
-
 type Change = (ctx: CommandContext, value: string) => Promise<Changed>;
 
 const CHANGES: Record<string, Change> = {
-  "folders.add": async ({ paths, env }, value) => {
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "folders.add": async ({ paths }, value) => {
     // The screen has no folder of its own to be relative to.
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const list = new AllowList(paths.allowlist, paths.home);
@@ -199,14 +216,16 @@ const CHANGES: Record<string, Change> = {
     await new FolderTrust(paths.trustedFolders).distrust(tryCanonical(value) ?? value);
     return { ok: true };
   },
-  "folders.automatic": async ({ paths, env }, value) =>
-    env.DEVPIT_SESSION_ID && value === "allow"
-      ? no(IN_SESSION)
-      : consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
-  "folders.suggest-outside": async ({ paths, env }, value) =>
-    env.DEVPIT_SESSION_ID && value === "allow"
-      ? no(IN_SESSION)
-      : consent(value, (on) => new OutsideFoldersConsent(paths.folderSuggestions).set(on)),
+  "folders.automatic": ({ paths }, value) =>
+    consent(value, (on) => new AllowList(paths.allowlist, paths.home).setAutomatic(on)),
+  "folders.mode": async ({ paths }, value) => {
+    const mode = FOLDER_MODES.find((each) => each === value);
+    if (!mode) return no(`The value is one of ${FOLDER_MODES.join(", ")}.`);
+    await new AllowList(paths.allowlist, paths.home).setMode(mode);
+    return { ok: true };
+  },
+  "folders.suggest-outside": ({ paths }, value) =>
+    consent(value, (on) => new OutsideFoldersConsent(paths.folderSuggestions).set(on)),
   "permissions.default": async ({ paths }, value) => {
     const level = permissionLevel.safeParse(value);
     if (!level.success || level.data === "read-only")
@@ -231,6 +250,14 @@ const CHANGES: Record<string, Change> = {
       ...(lowers ? { note: `The default is ${level.data} too, as it cannot go past it.` } : {}),
     };
   },
+  // What a session has when nobody chose, and the most it may have: one choice for both.
+  "permissions.level": async ({ paths }, value) => {
+    const level = LEVELS.find((each) => each === value);
+    if (!level) return no(`A level is one of ${LEVELS.join(", ")}.`);
+    const policy = new PermissionPolicy(paths.permissions);
+    await policy.set({ default: level, ceiling: level });
+    return { ok: true };
+  },
   "assistant-answers": async ({ paths }, value) => {
     const level = answersLevel(value);
     if (!level) return no(`The value is one of ${assistantLevel.options.join(", ")}.`);
@@ -245,9 +272,7 @@ const CHANGES: Record<string, Change> = {
     await new SettingSources(paths.sources).set(choice.data);
     return { ok: true };
   },
-  "project-accounts.add": async ({ paths, env }, value) => {
-    // The person at this computer accepts it, not what runs in a session.
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "project-accounts.add": async ({ paths }, value) => {
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const folder = tryCanonical(value);
     if (!folder) return no(`The folder does not exist: ${value}`);
@@ -263,9 +288,7 @@ const CHANGES: Record<string, Change> = {
     (await new ProjectAccounts(paths.projectAccounts).remove(value))
       ? { ok: true, note: "A session that is open goes on until it ends." }
       : no("That folder was not accepted."),
-  "trusted-folders.add": async ({ paths, env }, value) => {
-    // The person at this computer says it, not what runs in a session.
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "trusted-folders.add": async ({ paths }, value) => {
     if (!isAbsolute(value)) return no("A folder is an absolute path.");
     const folder = tryCanonical(value);
     if (!folder) return no(`The folder does not exist: ${value}`);
@@ -293,7 +316,10 @@ const CHANGES: Record<string, Change> = {
         return no((error as Error).message);
       }
     }
-    await changeConfig(paths.config, { claudeConfigDir: value === "default" ? undefined : value });
+    await changeConfig(paths.config, {
+      claudeConfigDir: value === "default" ? undefined : value,
+      claudeDefault: undefined,
+    });
     return {
       ok: true,
       note: "It applies when the node starts again. Agents begin new conversations in another profile.",
@@ -312,7 +338,8 @@ const CHANGES: Record<string, Change> = {
       return no((error as Error).message);
     }
     if (resolve(dir) === claudeConfigDir(env)) return no("That is the default profile already.");
-    const named = (await loadConfig(paths.config)).claudeProfiles ?? {};
+    const { claudeProfiles: named = {}, claudeCommands = {} } = await loadConfig(paths.config);
+    if (Object.hasOwn(claudeCommands, name)) return no("There is an account of that name already.");
     if (!Object.hasOwn(named, name) && Object.keys(named).length >= MAX_PROFILES)
       return no(`At most ${MAX_PROFILES} profiles.`);
     await changeConfig(paths.config, { claudeProfiles: { ...named, [name]: resolve(dir) } });
@@ -321,9 +348,13 @@ const CHANGES: Record<string, Change> = {
   "claude-profiles.remove": async ({ paths }, value) => {
     // As it is listed, or its name alone.
     const name = value.split("=", 1)[0] ?? "";
-    const { [name]: gone, ...left } = (await loadConfig(paths.config)).claudeProfiles ?? {};
+    const config = await loadConfig(paths.config);
+    const { [name]: gone, ...left } = config.claudeProfiles ?? {};
     if (gone === undefined) return no("There is no profile of that name.");
-    await changeConfig(paths.config, { claudeProfiles: left });
+    const { [name]: command, ...claudeCommands } = config.claudeCommands ?? {};
+    if (command && config.claudeDefault === name)
+      return no("Choose another default account first.");
+    await changeConfig(paths.config, { claudeProfiles: left, claudeCommands });
     return { ok: true, note: "A session that runs with it goes on until it ends." };
   },
   "limits.sessions": (ctx, value) => ceiling(ctx, "maxSessions", value),
@@ -341,8 +372,7 @@ const CHANGES: Record<string, Change> = {
     (await new McpCommands(paths.mcpCommands).removeOrigin(value))
       ? { ok: true }
       : no("That origin is not in the list."),
-  "mcp.reads.add": async ({ paths, env }, value) => {
-    if (env.DEVPIT_SESSION_ID) return no(IN_SESSION);
+  "mcp.reads.add": async ({ paths }, value) => {
     const refused = await new McpReads(paths.mcpReads).add(value);
     if (refused === "name") return no("A tool is its whole name: mcp__SERVER__TOOL.");
     if (refused === "changes")
@@ -372,5 +402,6 @@ export async function changeSetting(
 ): Promise<Changed> {
   const change = Object.hasOwn(CHANGES, key) ? CHANGES[key] : undefined;
   if (!change) return no(`No such setting. They are: ${SETTING_KEYS.join(", ")}.`);
+  if (await opensMore(ctx, key, value)) return no(IN_SESSION);
   return change(ctx, value);
 }
