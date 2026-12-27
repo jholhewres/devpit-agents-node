@@ -333,6 +333,7 @@ describe("the node, through its command", () => {
     await writeFile(
       join(home, ".devpit-node", "app.json"),
       JSON.stringify({ env: { PATH: "/kept/bin:/usr/bin:/bin" } }),
+      { mode: 0o600 },
     );
     expect(await seen()).toBe("/kept/bin:/usr/bin:/bin");
   });
