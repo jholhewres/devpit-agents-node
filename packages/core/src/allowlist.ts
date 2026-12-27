@@ -359,8 +359,8 @@ export class AllowList {
       reason: this.any
         ? `This computer never opens this folder, as it is the whole disk or home, or holds keys or logins: ${path}`
         : this.open
-        ? `This computer does not open this folder by itself, as it is the home folder, hidden, the system's or outside the home: ${path}`
-        : `Not in the node's allow-list: ${path}`,
+          ? `This computer does not open this folder by itself, as it is the home folder, hidden, the system's or outside the home: ${path}`
+          : `Not in the node's allow-list: ${path}`,
     };
     const real = tryCanonical(path);
     if (!real) return refused;

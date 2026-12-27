@@ -5,6 +5,7 @@ export * from "./allowlist.ts";
 export * from "./alone.ts";
 export * from "./app.ts";
 export * from "./approvals.ts";
+export * from "./at-login.ts";
 export { canonical } from "./canonical.ts";
 export * from "./ceilings.ts";
 export * from "./chat-files.ts";

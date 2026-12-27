@@ -58,7 +58,7 @@ export type LocalSettings = {
   "permissions.default": PermissionLevel;
   "permissions.ceiling": PermissionLevel;
   /** What is still to be chosen here: never chosen, or a level that is gone. */
-  "access.unchosen": ("folders" | "permissions")[];
+  "access.unchosen": ("folders" | "permissions" | "outdated")[];
   "assistant-answers": AssistantLevel;
   "terminal-input": boolean;
   "setting-sources": "user" | "all";
@@ -107,12 +107,14 @@ export const READERS: {
     await list.load();
     return list.mode;
   },
-  "access.unchosen": async ({ paths }) => [
-    ...(existsSync(paths.allowlist) ? [] : ["folders" as const]),
-    ...(existsSync(paths.permissions) && !(await new PermissionPolicy(paths.permissions).outdated())
-      ? []
-      : ["permissions" as const]),
-  ],
+  "access.unchosen": async ({ paths }) => {
+    const outdated = await new PermissionPolicy(paths.permissions).outdated();
+    return [
+      ...(existsSync(paths.allowlist) ? [] : ["folders" as const]),
+      ...(existsSync(paths.permissions) && !outdated ? [] : ["permissions" as const]),
+      ...(outdated ? ["outdated" as const] : []),
+    ];
+  },
   "folders.suggest-outside": ({ paths }) =>
     new OutsideFoldersConsent(paths.folderSuggestions).allowed(),
   "permissions.default": async ({ paths }) =>

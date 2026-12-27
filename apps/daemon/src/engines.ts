@@ -4,6 +4,7 @@ import {
   detect,
   exec,
   keepsCodexKey,
+  MIN_CODEX,
   OPENCODE,
   SecretStore,
 } from "@devpit/node-core";
@@ -55,7 +56,7 @@ export class EngineStore {
 
   constructor(
     private readonly ctx: CommandContext,
-    private readonly options: { minCodex: string; models?: string },
+    private readonly models = MODELS,
   ) {
     this.openCode = openCodeOf(ctx);
   }
@@ -88,8 +89,7 @@ export class EngineStore {
     };
     const codex = of("codex");
     const old =
-      codex !== undefined &&
-      (!codex.version || Bun.semver.order(codex.version, this.options.minCodex) < 0);
+      codex !== undefined && (!codex.version || Bun.semver.order(codex.version, MIN_CODEX) < 0);
     const providers = names
       .filter(OPENCODE.isKey)
       .map((name) => name.slice("OPENCODE_".length, -"_KEY".length).toLowerCase())
@@ -99,7 +99,7 @@ export class EngineStore {
       claude: of("claude") ?? {},
       codex: {
         ...codex,
-        min: this.options.minCodex,
+        min: MIN_CODEX,
         checked: key && this.checked,
         missing: [
           ...(codex ? (old ? ["version" as const] : []) : ["program" as const]),
@@ -124,7 +124,7 @@ export class EngineStore {
     const wrong = wrongKey(key);
     if (wrong) return no(wrong);
     // Only lists the models: it is asked without a charge.
-    const answer = await fetch(this.options.models ?? MODELS, {
+    const answer = await fetch(this.models, {
       headers: { authorization: `Bearer ${key}` },
       redirect: "error",
       signal: AbortSignal.timeout(15_000),

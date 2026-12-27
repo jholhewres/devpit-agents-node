@@ -1,0 +1,290 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AllowList, loadConfig, PermissionPolicy, SecretStore } from "@devpit/node-core";
+import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
+import { eventually } from "../../../packages/core/test/fake-cloud.ts";
+import { Accounts } from "../src/accounts.ts";
+import { commandOf } from "../src/command-words.ts";
+import { type CommandContext, createContext } from "../src/context.ts";
+import { EngineStore } from "../src/engines.ts";
+import { changeSetting, readSettings } from "../src/local-settings.ts";
+import { type Screen, startScreen } from "../src/screen/server.ts";
+
+const KEY = "key_SECRET_q8Yk3l2Vw9";
+const GLM = { url: "https://api.example.com/anthropic", model: "big-1[1m]", fast: "small-1" };
+let dir: string;
+let ctx: CommandContext;
+let accounts: Accounts;
+let screen: Screen | undefined;
+
+beforeEach(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "devpit-accounts-")));
+  await mkdir(join(dir, ".claude", "projects"), { recursive: true, mode: 0o700 });
+  // Logged in where `in` is; a test answers unless `broken` is, and says the key it had.
+  await fakeBin(
+    join(dir, "bin"),
+    "claude",
+    `at="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+case "$*" in
+  --version) echo "2.1.358 (Claude Code)" ;;
+  "auth status --json") [ -e "$at/in" ] && echo '{"loggedIn":true}' || echo '{"loggedIn":false}' ;;
+  "auth login") [ -e "$HOME/slow" ] && exec sleep 60; touch "$at/in" ;;
+  -p*) echo "$*" >> "$HOME/asked"
+    if [ -e "$HOME/broken" ]; then echo '{"is_error":true,"result":"401 bad key ${KEY}"}'; else echo '{"is_error":false,"result":"OK"}'; fi ;;
+esac`,
+  );
+  ctx = await createContext(
+    { HOME: dir, DEVPIT_NODE_HOME: join(dir, "node"), PATH: `${join(dir, "bin")}:/usr/bin:/bin` },
+    () => {},
+    () => {},
+    "dev",
+  );
+  accounts = new Accounts(ctx);
+});
+afterEach(async () => {
+  accounts.cancelLogin();
+  screen?.stop();
+  screen = undefined;
+  await rm(dir, { recursive: true, force: true });
+});
+const settingsOf = async (folder: string) =>
+  JSON.parse(await readFile(join(dir, folder, "settings.json"), "utf8"));
+
+describe("the accounts of this computer", () => {
+  test("one is made in a folder of its own, and is ready once the person logs in", async () => {
+    expect(await accounts.list()).toMatchObject([{ name: "", isDefault: true, state: "login" }]);
+    expect(await accounts.add("Conta são João")).toEqual({ ok: true, name: "Conta-sao-Joao" });
+    expect((await stat(join(dir, ".claude-conta-sao-joao"))).mode & 0o777).toBe(0o700);
+    expect((await accounts.list())[1]).toMatchObject({ name: "Conta-sao-Joao", state: "login" });
+    expect(await accounts.startLogin("Conta-sao-Joao")).toMatchObject({ ok: true });
+    await eventually(async () => accounts.loginNow()?.state === "done");
+    const [first, made] = await accounts.list();
+    expect([first?.state, made?.state]).toEqual(["login", "ready"]);
+  });
+
+  test("a login that is given up is ended", async () => {
+    await writeFile(join(dir, "slow"), "");
+    await accounts.startLogin("");
+    expect(accounts.loginNow()?.state).toBe("waiting");
+    accounts.cancelLogin();
+    expect(accounts.loginNow()).toBeUndefined();
+  });
+
+  test("names, folders and addresses that will not do are refused, each saying why", async () => {
+    await accounts.add("Work");
+    for (const name of ["work", "", "default", "a/b"])
+      expect(await accounts.add(name)).toMatchObject({ ok: false });
+    expect(await accounts.add("Other", join(dir, ".claude-work"))).toMatchObject({ ok: false });
+    expect(await accounts.add("Other", "relative")).toMatchObject({ ok: false });
+    for (const url of ["http://api.example.com", "https://u:p@example.com", "ftp://x", "x"])
+      expect(await accounts.setProvider("Work", { ...GLM, url, key: KEY })).toMatchObject({
+        ok: false,
+      });
+    // Nothing is left of one that could not be made.
+    expect(await accounts.addProvider("Fail", { ...GLM, url: "x", key: KEY })).toMatchObject({
+      ok: false,
+    });
+    expect(await Bun.file(join(dir, ".claude-fail", "settings.json")).exists()).toBe(false);
+    expect((await accounts.list()).map(({ name }) => name)).toEqual(["", "Work"]);
+  });
+
+  test("another provider's takes the main model for Opus and Sonnet, and keeps what else is there", async () => {
+    await accounts.add("GLM");
+    await writeFile(join(dir, ".claude-glm", "settings.json"), '{"theme":"x","env":{"A":"1"}}');
+    expect(await accounts.setProvider("GLM", { ...GLM, key: KEY })).toMatchObject({ ok: true });
+    const { theme, env } = await settingsOf(".claude-glm");
+    expect(theme).toBe("x");
+    expect(env).toEqual({
+      A: "1",
+      ANTHROPIC_BASE_URL: GLM.url,
+      ANTHROPIC_AUTH_TOKEN: KEY,
+      ANTHROPIC_MODEL: GLM.model,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: GLM.model,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: GLM.model,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: GLM.fast,
+    });
+    expect((await stat(join(dir, ".claude-glm", "settings.json"))).mode & 0o777).toBe(0o600);
+    // The key stays when it is not typed again, but never goes to another address.
+    expect(await accounts.setProvider("GLM", GLM)).toMatchObject({ ok: true });
+    const elsewhere = { ...GLM, url: "https://other.example.com" };
+    expect(await accounts.setProvider("GLM", elsewhere)).toMatchObject({ ok: false });
+  });
+
+  test("abuse case: a key is never told, not even when the provider says it", async () => {
+    await accounts.addProvider("GLM", { ...GLM, key: KEY });
+    await writeFile(join(dir, "broken"), "");
+    const failed = await accounts.test("GLM");
+    expect(failed).toMatchObject({ ok: false });
+    expect(JSON.stringify([failed, await accounts.list()])).not.toContain(KEY);
+    expect(await readFile(join(ctx.paths.home, "account-tests.json"), "utf8")).not.toContain(KEY);
+    expect((await accounts.list())[1]).toMatchObject({ state: "failed" });
+    await rm(join(dir, "broken"));
+    expect(await accounts.test("GLM")).toMatchObject({ ok: true });
+    expect((await accounts.list())[1]).toMatchObject({ state: "tested" });
+    // Both models are asked, with nothing of the person's running.
+    const asked = await readFile(join(dir, "asked"), "utf8");
+    for (const model of [GLM.model, GLM.fast]) expect(asked).toContain(`--model ${model}`);
+    // Changed, what was tested is another.
+    await accounts.setProvider("GLM", { ...GLM, model: "big-2" });
+    expect((await accounts.list())[1]).toMatchObject({ state: "untested" });
+  });
+
+  test("another default keeps the one before, by a name; only what is no default goes", async () => {
+    await accounts.add("Work");
+    expect(await accounts.setDefault("Work")).toMatchObject({ ok: true });
+    const config = await loadConfig(ctx.paths.config);
+    expect(config.claudeConfigDir).toBe(join(dir, ".claude-work"));
+    expect(Object.values(config.claudeProfiles ?? {})).toContain(join(dir, ".claude"));
+    expect(await accounts.remove("Work")).toMatchObject({ ok: false });
+    const [before] = (await accounts.list()).filter(({ isDefault }) => !isDefault);
+    expect(await accounts.rename(before?.name ?? "", "Old")).toEqual({ ok: true, name: "Old" });
+    expect(await accounts.remove("Old")).toMatchObject({ ok: true });
+    expect((await accounts.list()).map(({ name }) => name)).toEqual(["Work"]);
+    // Its folder stays, and is offered.
+    expect(await accounts.found()).toEqual([join(dir, ".claude")]);
+  });
+});
+
+describe("the engines of this computer", () => {
+  let answer = 200;
+  let openai: ReturnType<typeof Bun.serve>;
+  beforeEach(() => {
+    openai = Bun.serve({ port: 0, fetch: () => new Response("{}", { status: answer }) });
+  });
+  afterEach(() => openai.stop(true));
+
+  test("a key OpenAI refuses is not kept; one it did not judge is, and it says so", async () => {
+    const engines = new EngineStore(ctx, `http://127.0.0.1:${openai.port}/`);
+    const secrets = new SecretStore(ctx.paths.secrets);
+    answer = 401;
+    expect(await engines.setCodexKey(KEY)).toMatchObject({ ok: false });
+    expect(await secrets.names()).toEqual([]);
+    answer = 500;
+    expect(await engines.setCodexKey(KEY)).toMatchObject({ ok: true, note: expect.any(String) });
+    answer = 200;
+    expect(await engines.setCodexKey(` ${KEY}\n`)).toEqual({ ok: true });
+    expect(await secrets.get("CODEX_API_KEY")).toBe(KEY);
+    expect(await engines.setCodexKey("two words")).toMatchObject({ ok: false });
+  });
+
+  test("each says what it lacks, never a key", async () => {
+    const engines = new EngineStore(ctx);
+    expect((await engines.list()).codex.missing).toEqual(["program", "key"]);
+    await fakeBin(join(dir, "bin"), "codex", 'echo "codex-cli 0.1.0"');
+    expect(await engines.setOpenCodeKey("Open Router", KEY)).toMatchObject({ ok: false });
+    expect(await engines.setOpenCodeKey("open-router", KEY)).toEqual({ ok: true });
+    const now = await engines.list();
+    expect(now.codex).toMatchObject({ version: "0.1.0", missing: ["version", "key"] });
+    expect(now.opencode).toMatchObject({ providers: ["open-router"], missing: ["program"] });
+    expect(JSON.stringify(now)).not.toContain(KEY);
+    expect(await engines.removeKey("opencode", "open-router")).toEqual({ ok: true });
+    // Only the engines' own keys go this way.
+    await new SecretStore(ctx.paths.secrets).set("NOTES", "x");
+    expect(await engines.removeKey("opencode", "../NOTES")).toMatchObject({ ok: false });
+  });
+
+  test("a CLI updates itself, and what it could not do is told", async () => {
+    const engines = new EngineStore(ctx);
+    const codex = (rest: string) =>
+      fakeBin(
+        join(dir, "bin"),
+        "codex",
+        `[ "$1" = update ] && { ${rest}; }\necho "codex-cli $(cat '${dir}/v')"`,
+      );
+    await writeFile(join(dir, "v"), "0.1.0");
+    await codex(`echo 0.177.4 > '${dir}/v'; exit 0`);
+    expect(await engines.update("codex")).toEqual({ ok: true });
+    await codex("echo no permission >&2; exit 1");
+    expect(await engines.update("codex")).toMatchObject({
+      reason: "The update did not work: no permission",
+    });
+    expect(await engines.update("rm")).toMatchObject({ ok: false });
+  });
+});
+
+describe("what agents may do here", () => {
+  test("one choice sets the level sessions have and the most they may have", async () => {
+    expect((await readSettings(ctx))["access.unchosen"]).toEqual(["folders", "permissions"]);
+    expect(await changeSetting(ctx, "permissions.level", "full")).toEqual({ ok: true });
+    expect(await changeSetting(ctx, "folders.mode", "free")).toEqual({ ok: true });
+    const now = await readSettings(ctx);
+    expect(now).toMatchObject({
+      "permissions.default": "full",
+      "permissions.ceiling": "full",
+      "folders.mode": "free",
+      "access.unchosen": [],
+    });
+    for (const value of ["read-only", "x"])
+      expect(await changeSetting(ctx, "permissions.level", value)).toMatchObject({ ok: false });
+  });
+
+  test("a level that is gone is asked about, and is the most careful until then", async () => {
+    await writeFile(ctx.paths.permissions, '{"default":"read-only","ceiling":"read-only"}', {
+      mode: 0o600,
+    }).catch(async () => {
+      await mkdir(ctx.paths.home, { recursive: true, mode: 0o700 });
+      await writeFile(ctx.paths.permissions, '{"default":"read-only","ceiling":"read-only"}', {
+        mode: 0o600,
+      });
+    });
+    const now = await readSettings(ctx);
+    expect(now["permissions.ceiling"]).toBe("ask");
+    expect(now["access.unchosen"]).toEqual(["folders", "permissions", "outdated"]);
+  });
+
+  test("abuse case: what runs in a session opens nothing more by itself", async () => {
+    const inside = { ...ctx, env: { ...ctx.env, DEVPIT_SESSION_ID: "s1" } };
+    expect(await changeSetting(inside, "folders.mode", "free")).toMatchObject({ ok: false });
+    expect(await changeSetting(inside, "permissions.level", "full")).toMatchObject({ ok: false });
+    const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
+    await list.load();
+    expect(list.free).toBe(false);
+    expect((await new PermissionPolicy(ctx.paths.permissions).get()).ceiling).toBe("default");
+  });
+});
+
+test("a command line is taken apart with no shell", () => {
+  expect(commandOf(`A=1 B='x y' npx -y "@a/b c" d\\ e '$(id)'`)).toEqual({
+    argv: ["npx", "-y", "@a/b c", "d e", "$(id)"],
+    env: { A: "1", B: "x y" },
+  });
+  for (const line of ["", "A=1", `x "y`, "x \\"]) expect(commandOf(line)).toBeUndefined();
+});
+
+test("the page changes accounts, keys and programs, and its log and answers hold no key", async () => {
+  const said: string[] = [];
+  screen = startScreen(ctx, { log: (line) => said.push(line) });
+  const [base = "", token = ""] = screen.url.split("#");
+  const answers: unknown[] = [];
+  const call = async (path: string, body?: unknown, auth = `Bearer ${token}`) => {
+    const answer = await fetch(new URL(path, base), {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: auth },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: each answer has its own shape
+    const told: any = answer.status === 401 ? 401 : await answer.json();
+    answers.push(told);
+    return told;
+  };
+  const made = { is: "new", name: "GLM", ...GLM, key: KEY };
+  expect(await call("/api/accounts/provider", made, "Bearer x")).toBe(401);
+  expect(await call("/api/accounts/provider", made)).toMatchObject({ ok: true });
+  expect(await call("/api/accounts/test", { name: "GLM" })).toMatchObject({ ok: true });
+  expect(await call("/api/accounts/test", {})).toMatchObject({ ok: false });
+  const key = { engine: "opencode", provider: "openrouter", key: KEY };
+  expect(await call("/api/engines/key", key)).toMatchObject({ ok: true });
+  expect(await call("/api/secrets", { name: "NOTES", value: KEY })).toMatchObject({ ok: true });
+  // A program is allowed only once its whole line was read back.
+  const asked = await call("/api/mcp/command", { line: "npx  server" });
+  expect(asked).toEqual({ ok: true, line: "-- npx server" });
+  expect((await call("/api/state")).settings["mcp.commands"]).toEqual([]);
+  await call("/api/mcp/command", { line: "npx  server", read: asked.line });
+  const state = await call("/api/state");
+  expect(state.settings["mcp.commands"]).toEqual(["-- npx server"]);
+  expect(state.settings.secrets).toEqual(["NOTES", "OPENCODE_OPENROUTER_KEY"]);
+  expect((await call("/api/accounts")).accounts).toHaveLength(2);
+  expect(JSON.stringify([said, answers])).not.toContain(KEY);
+}, 30_000);

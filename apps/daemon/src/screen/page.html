@@ -119,7 +119,7 @@ main[data-alone] > * { width: min(100%, 400px); }
 
 .menu-anchor { position: relative; }
 .menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: grid; gap: 2px; min-width: 168px; padding: 4px; border-radius: 12px; background: var(--glass-solid); box-shadow: var(--e3); }
-.menu button { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 500; text-align: left; cursor: pointer; }
+.menu button { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
 .menu button .icon { color: var(--muted); }
 .menu button .icon:last-child { margin-left: auto; color: var(--ink); }
 .menu button:hover, .menu button:focus-visible { background: var(--plate); box-shadow: none; }
@@ -193,9 +193,51 @@ details.fold > .in { display: grid; gap: 32px; padding: 8px 24px 24px; }
 .titled .icon { color: var(--muted); }
 .titled[data-tone="ok"] .icon { color: var(--ok); }
 
+.nm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; font-weight: 600; line-height: 20px; }
+.acc { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 14px 0; }
+.acc:first-child { padding-top: 0; }
+.acc:last-child { padding-bottom: 0; }
+.acc + .acc { border-top: 1px solid var(--line); }
+.acc .hint { overflow-wrap: anywhere; }
+.av { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 12px; background: var(--plate); color: var(--ink-2); font-weight: 650; }
+.split { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.choice { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 12px; padding: 12px 14px; border-radius: 12px; background: var(--sunken); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.choice:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+.choice:has(input:checked) { box-shadow: 0 0 0 1.5px var(--accent); }
+.choice input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+.choice .hint { grid-column: 2; }
+.dlg { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 0; border-radius: 20px; background: var(--side); box-shadow: var(--e3), var(--top); color: var(--ink); overflow-y: auto; }
+.dlg::backdrop { background: rgb(0 0 0 / 0.55); }
+.dlg form { display: grid; gap: 16px; }
+.dlg h2 { font-size: 18px; line-height: 24px; }
+.dlg .actions { justify-content: flex-end; }
+.field { display: grid; gap: 6px; min-width: 0; }
+.field > .title, legend.title { padding: 0; font-size: 13px; font-weight: 600; line-height: 18px; }
+legend.title { margin-bottom: 6px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dlg .select { max-width: none; }
+.checks { display: grid; gap: 12px; }
+.checks li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 2px 10px; }
+.checks .icon { margin-top: 2px; color: var(--warn); }
+.checks [data-ok] .icon { color: var(--ok); }
+.checks .hint { grid-column: 2; overflow-wrap: anywhere; }
+
 #toast { position: fixed; bottom: 24px; left: 50%; z-index: 70; max-width: min(480px, calc(100vw - 32px)); padding: 8px 16px; border-radius: 20px; background: var(--ink); box-shadow: var(--e3); color: var(--on-ink); font-size: 13px; line-height: 18px; text-align: center; transform: translateX(-50%); }
 #toast:empty { display: none; }
 
+@media (min-width: 761px) {
+  .page:not([data-bare]) { grid-template-columns: 224px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0; }
+  .page:not([data-bare]) .top { position: sticky; top: 0; display: flex; flex-direction: column; align-items: stretch; gap: 16px; height: 100vh; padding: 16px 12px; border-right: 1px solid var(--line); }
+  .page:not([data-bare]) .brand { min-height: 32px; padding: 0 8px; }
+  .page:not([data-bare]) .tabs { flex-direction: column; gap: 2px; }
+  .page:not([data-bare]) .tabs .btn { justify-content: flex-start; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 10px; font-size: 14px; font-weight: 500; }
+  .page:not([data-bare]) .tabs .btn[aria-current] { font-weight: 600; }
+  .page:not([data-bare]) .prefs { justify-self: start; margin-top: auto; }
+  .page:not([data-bare]) main { padding: 32px var(--page-x) 64px; }
+  .page:not([data-bare]) .prefs .menu { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; }
+  .page:not([data-bare]) .prefs [data-tip]::after { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .btn, .icon-btn, .input, .select { transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 160ms var(--ease); }
   .switch, .switch::after { transition: background-color 120ms var(--ease), transform 200ms cubic-bezier(0.3, 1.3, 0.6, 1); }
@@ -205,7 +247,7 @@ details.fold > .in { display: grid; gap: 32px; padding: 8px 24px 24px; }
 }
 @keyframes spin { to { rotate: 360deg; } }
 @keyframes rise { from { opacity: 0; translate: 0 6px; } }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   :root { --page-x: 16px; }
   .top { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .brand { flex-wrap: wrap; gap: 4px 8px; }
@@ -219,7 +261,10 @@ details.fold > .in { display: grid; gap: 32px; padding: 8px 24px 24px; }
   details.fold > .in { padding: 8px 16px 20px; }
   .row:has(.select) { grid-template-columns: minmax(0, 1fr); }
   .select { max-width: none; }
-  .where { grid-template-columns: minmax(0, 1fr); }
+  .where, .two { grid-template-columns: minmax(0, 1fr); }
+  .acc { grid-template-columns: 36px minmax(0, 1fr); }
+  .acc > .actions { grid-column: 2; }
+  .dlg { padding: 20px 16px; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .facts dd { margin-bottom: 8px; }
 }
@@ -243,8 +288,15 @@ details.fold > .in { display: grid; gap: 32px; padding: 8px 24px 24px; }
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 7h10v10M7 17 17 7"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.01"/><circle cx="12" cy="12" r="10"/></symbol>
 </svg>
-<div class="page">
+<div class="page" id="page">
   <header class="top"><div class="brand" id="brand"></div><nav class="tabs" id="tabs"></nav><div class="prefs" id="prefs"></div></header>
   <main id="app"></main>
 </div>
@@ -256,7 +308,7 @@ const many = (n, one, more) => n + " " + (n === 1 ? one : more);
 const TEXTS = {
   en: {
     language: "Language", theme: "Theme", themes: { dark: "Dark", light: "Light", system: "Same as this computer" },
-    sections: "Sections", home: "This computer", settings: "Settings", places: "What stays where", dev: "Development",
+    sections: "Sections",home: "Home", accounts: "Accounts and engines", access: "Access", app: "This app", places: "What stays where", dev: "Development",
     connect: "Connect this computer",
     connectLead: "Your agents work here, with the tools you already use. You approve a short code in devpit Agents, and this page asks for no password.",
     connectNow: "Connect", newCode: "Get a new code", again: "Try again", cancel: "Cancel", cloudUrl: "Address of the local devpit Agents",
@@ -287,7 +339,7 @@ const TEXTS = {
     onlyLauncher: (path) => path + " only launches Claude Code and is not the program itself, so it is not used. Install Claude Code with its official installer, and this page notices by itself.",
     openToOthers: (name, at) => name + " was found at " + at + ", but other accounts of this computer can change it there, so it is not used. Install it again for your own account only.",
     notIsolated: "On Windows, commands run with your own account and nothing isolates them from the rest of the computer. The node still checks the folders and the commands.",
-    foldersNow: ["Folders", (n, own) => (own ? "Your common folders" : n ? "Only " + many(n, "folder", "folders") : "None, so no session can open")],
+    foldersNow: ["Folders", { free: "Any folder of this computer", auto: "Your common folders" }, (n) => (n ? "Only " + many(n, "folder", "folders") : "None, so no session can open")],
     typingNow: ["Typing from the web", "On", "Off: from the web you can only look at the terminals.", "Turn on"],
     sessionsNow: ["Now", (n) => (n ? many(n, "session open", "sessions open") : "No session open")],
     waitingNow: "Waiting to start",
@@ -302,38 +354,83 @@ const TEXTS = {
     gone: "Disconnected.", notRevoked: "devpit Agents was not told. Remove this computer there too.",
     stillRunning: "A node still runs with the old connection. Stop it, because it can still open sessions.",
     maybeOpen: "Some sessions may not have ended. Run devpit-node unpair in a terminal to end them and see why.",
-    settingsLead: "Only this computer changes these. devpit Agents shows some of them and cannot change any.",
-    permissions: "Permissions", advanced: "Advanced", advancedLead: "Claude Code, MCP servers, secrets and limits. Most people never change these.",
+    permissions: "Permissions", advanced: "Advanced", advancedLead: "Finer choices, MCP addresses and programs, secrets and limits. Most people never change these.",
     claude: "Claude Code", mcp: "MCP servers and secrets", limits: "Limits of this computer",
+    accountsLead: "Which account and which program your agents work with on this computer.",
+    addAccount: "Add account", standard: "Default", mine: "Claude Code",
+    states: { ready: ["ok", "Logged in"], tested: ["ok", "Tested"], failed: ["bad", "Not working"], untested: ["", "Not tested"], login: ["warn", "Not logged in"], unusable: ["bad", "Cannot be used"] },
+    noKey: "No key", testedAt: (when) => "Tested " + when,
+    usedWhen: "Used when an agent chooses no other.", notUntil: "No agent uses this account until you log in.",
+    asks: (host, model, fast) => host + ", with your key. Opus and Sonnet become " + model + " here" + (fast ? ", and Haiku becomes " + fast : ", and so does Haiku") + ".",
+    login: "Log in", test: "Test", testing: "Testing takes one short question to the model, which the provider may charge for.",
+    makeDefault: "Make it the default", rename: "Rename", changeKey: "Change provider or key", removeAccount: "Remove", more_: "More about", putKey: "Add the key",
+    worked: "It answered.", foundOne: "There is another Claude Code folder on this computer:", useIt: "Use as an account",
+    engines: "Other engines", beta: "in test", configure: "Set up", update: "Update", ready: "Ready", changeKey_: "Change the key", removeKey: "Remove the key",
+    lacks: { program: "Not installed", version: "Old version", isolation: "Not available here", key: "No key" },
+    engineLead: {
+      codex: "Charged to your own OpenAI key. It opens no terminal sessions and does not search the web.",
+      opencode: "Uses the key of a provider you choose. It opens no terminal sessions, NanoBots or web search.",
+    },
+    versionLead: (has, min) => "You have " + (has || "an unknown version") + ". It needs " + min + " or newer.",
+    isolationLead: "OpenCode only runs closed in, which needs Linux 6.12 or newer.",
+    install: "How to install", notInstalled: "It is not on this computer.",
+    updateAsk: (name) => "Update " + name + "?", updateTell: "It is updated by its own command, as in a terminal. What already runs goes on with the version it has.",
+    close: "Close", save: "Save", next: "Continue",
+    accountName: "Name of the account", accountNameHint: "It is how you will know it, here and in devpit Agents.",
+    how: "How it works",
+    kinds: { own: ["My Claude account", "Opens Claude's login page in the browser."], other: ["Another provider, with a key", "For example z.ai (GLM)."], folder: ["I have a folder ready", "You choose the folder, and nothing in it changes."] },
+    createLogin: "Create and log in", folder: "Whole path of the folder", folderHint: "For example /home/you/.claude-work",
+    provider: "Provider", otherProvider: "Another", address: "Address", key: "Key", keyHint: "It stays on this computer only. Once saved it is never shown: you can only change it.", keyKept: "Leave it empty to keep the one saved.",
+    model: "Main model", fast: "Fast model", optional: "Optional",
+    modelsTell: "When an agent asks for Opus or Sonnet, this account uses the main model. When it asks for Haiku, the fast one, or the main one if there is none.",
+    testSave: "Save and test", savedNot: "The account is saved, but the test failed:",
+    loggingIn: "Log in in the browser", loggingInLead: "Claude's login page opened in your browser. This page notices when you finish.", loggedIn: "Logged in.", loginFailed: "The login did not finish.",
+    renameTell: "Agents that chose this account by its old name need to choose it again.",
+    removeAsk: (name) => "Remove the account " + name + "?", removeTell: "Agents can no longer use it. Its folder stays on this computer, with its login and conversations.",
+    defaultAsk: (name) => "Make " + name + " the default account?", defaultTell: "Agents that choose no account use it. It applies as soon as nothing is running, and they begin new conversations.",
+    codexKey: "Your OpenAI key", codexTell: "OpenAI charges this key. A ChatGPT login does not work here.", openTell: "Write the provider as OpenCode names it, for example openrouter.",
+    removeKeyAsk: "Remove this key?", removeKeyTell: "Agents on this engine stop until there is another key.",
+    accessLead: "What your agents may reach and do on this computer. Only here can you open more.",
+    unchosen: "Still to be chosen", unchosenFolders: "Until you choose, agents open sessions only in your common folders.", unchosenLevel: "Until you choose, agents edit files in their folder and ask before each command.", outdatedLevel: "The level you had, read only, is gone. Until you choose another, everything waits for you.",
+    chooseNow: "Choose now", chooseLead: "Say which folders your agents may open and how much they do without asking.",
+    folderModes: { free: ["Free", "Agents may open any folder of this computer, hidden ones and other disks too. On the web you can still limit each agent."], list: ["Only these folders", "Agents open sessions only in the folders you add, and in those inside them."], auto: ["My common folders", "What you have today: any common folder of yours, but no hidden one nor the system's."] },
+    freeNever: "Your whole home folder, and the places that keep keys and logins, never open as a session's folder.",
+    levelTitle: "Most your agents may do", levelLead: "A session runs at this level unless you choose a lower one.",
+    usualNow: (name) => "When nobody chooses, a session runs at a lower level: " + name + ". You change it in This app, Advanced.",
+    fullTruth: "With full access a session can read and change any file your user can, also the ones that keep keys and logins.",
+    fullAsk: "Give full access?", fullYes: "Give full access", freeAsk: "Open the whole computer?", freeYes: "Open it all",
+    trustTitle: "New folders", appLead: "How devpit Agents works on this computer.",
+    upToDate: (v) => "Version " + v, updateLead: "Looks for a new version and installs it. Open sessions go on.", updateNow: "Look for updates",
+    check: "Check this computer", checkLead: "Looks at everything devpit Agents needs, and says how to put it right.", checkNow: "Check", checksDone: "Checked",
+    checkNames: { version: "Version in use", tmux: "tmux, for the terminals", terminal: "Terminals", git: "Git", claude: "Claude Code", "claude login": "Claude Code login", paired: "Connected to your account", folders: "Folders", cloud: "devpit Agents", service: "Background service", codex: "Codex", opencode: "OpenCode", team: "Team" }, toFix: "To put it right:",
+    diagnose: ["Detailed log", "For 30 minutes, to find a problem. It never keeps what was typed."],
+    trayTell: "Pausing the agents, going back to the background service and quitting are in the icon beside the clock.",
+    placesLead_: "What never leaves this computer, and what goes to devpit Agents.", see: "See",
+    secretName: "Name, for example NOTES_KEY", secretValue: "Value", secretOrigin: "Address that may receive it", secretOriginHint: "Only for MCP servers on the web, for example https://mcp.example.com. Leave it empty for programs.",
+    commandLine: "Command", commandHint: "The program and what follows it, as in a terminal. No shell runs it.", commandAsk: "Allow exactly this?", allow: "Allow",
     saved: "Saved.", notSaved: "Not saved.", add: "Add", remove: "Remove", none: "None",
     levels: {
-      "read-only": ["Read only", "Reads and plans. Changes nothing."],
       ask: ["Ask for everything", "Every edit and every command waits for you."],
       default: ["Edits, asks for commands", "Edits files in its folder. Commands wait for you."],
       auto: ["Automatic", "Claude Code decides what is safe to run without asking."],
-      full: ["Full access", "Runs anything without asking. Only for folders you can throw away."],
+      full: ["Full access", "Runs anything without asking, as Claude Code does with its permission questions turned off."],
     },
     options: {
-      "folders.automatic": ["Open my folders by itself", "Agents open sessions in any common folder of yours, with nothing to add. Never in hidden folders, the system's or the node's own. At the default level a session reads and edits its own folder without asking; outside it, it waits for you. Turn it off to choose the folders."],
       "folders.suggest-outside": ["Show my other folders on the web", "devpit Agents suggests projects from the folders you use in Claude Code and Codex. When on, it is also told the paths of those your agents may not open. When off, only how many they are. This opens no folder."],
       folders: ["Only these folders", "Agents open sessions only inside these folders.", "/home/you/project", "No folder yet. Agents cannot open a session until you add one."],
-      foldersToo: ["Other folders", "Folders that do not open by themselves, such as one outside your home.", "/srv/project", "None"],
       "permissions.default": ["Usual level", "How a session works when nobody chose a level for it."],
-      "permissions.ceiling": ["Highest level", "A session that asks for more than this is refused."],
       "assistant-answers": ["Answers by the Assistant", "What the Assistant may answer for you when a session asks for permission.", { deny: ["Nothing", "Every request waits for you."], reads: ["Simple reads", "It may approve simple reads and say no. Everything else still waits for you."], chat: ["Also what you approve in the chat", "It may also approve an edit, a test or a commit you said yes to in the chat, in any session. In sessions it did not start, it answers only what you told it to in the chat. This computer does not see your chat: it takes devpit Agents' word for it. Pushes, deploys, production, deletions and root always wait for you."] }],
       autostart: ["Start with the computer", "When off, this node runs only when you start it."],
       "terminal-input": ["Typing from the web", "When on, you can type in this computer's open terminals from devpit Agents."],
       "auto-update": ["Automatic updates", "When on, this computer takes new versions by itself while no agent works, and goes back if one fails. On a server you install them."],
-      "claude-profile": ["Claude Code folder", "Where the Claude Code your agents use keeps its login. Leave it empty for the usual folder. A change applies when the node starts again.", "/home/you/.claude-work"],
-      "claude-profiles": ["Other Claude Code logins", "Other accounts your agents may use, each with a name you choose. devpit Agents sees the name and whether it is logged in, never the folder.", "work=/home/you/.claude-work", "No other login. Your agents use the folder above."],
       "setting-sources": ["Claude Code settings", "Which of its settings files Claude Code reads in a session.", { user: ["Only yours", "The files in your Claude Code folder."], all: ["Yours and the folder's", "Your files, and those of the folder the session opens in."] }],
-      "trusted-folders": ["Folders you trust", "A project can bring settings, hooks and MCP servers that run on this computer. In a folder you neither listed nor trusted in Claude Code, sessions open without them. Add it here to load them. It counts for the folders in it too.", "/home/you/project", "None added here."],
+      "trusted-folders": ["Folders you trust", "A project can bring settings, hooks and MCP servers that run on this computer. In a folder you neither listed nor trusted, Claude Code asks you once, in the session's terminal. Add it here to answer now. It counts for the folders in it too.", "/home/you/project", "None added here."],
       "project-accounts": ["Projects with their own Claude account", "A project's files cannot change the account or the address Claude Code uses. Add a folder here if you want its own to be used. If they change, add it again.", "/home/you/project", "No project. Every session uses your account."],
       "mcp.reads": ["Lookups that do not ask", "Tools of your MCP servers that sessions may use without asking you. Add only ones that just look things up: what a session learns may be in what it looks up. One whose name says that it changes something always asks.", "mcp__server__tool", "None. Sessions ask before every tool of another MCP server.", "Asked about lately"],
       "mcp.cli-servers": ["Your Claude Code's MCP servers", "When on, your agents' MCP profiles may use the servers already set up in your Claude Code. NanoBots may too, with your login: only tools named as reads, and those you approve on the web by their exact names."],
       "mcp.origins": ["MCP servers on the web", "The addresses MCP profiles may reach from this computer.", "https://mcp.example.com", "No address yet."],
-      "mcp.commands": ["MCP programs", "The programs MCP profiles may start on this computer. To add one, run devpit-node mcp allow in a terminal.", "", "No program yet."],
-      secrets: ["Secrets", "Keys that MCP servers need. Only their names show here. To add one, run devpit-node secrets set in a terminal.", "", "No secret yet."],
+      "mcp.commands": ["MCP programs", "The programs MCP profiles may start on this computer.", "", "No program yet."],
+      secrets: ["Secrets", "Keys that MCP servers need. Only their names show here.", "", "No secret yet."],
       "limits.sessions": ["Sessions at the same time", "The most sessions open on this computer. devpit Agents may choose fewer. Clear the field for the usual number."],
       "limits.turns": ["Agents answering at the same time", "The most agents working on an answer. The others wait their turn. devpit Agents may choose fewer. Clear the field for the usual number."],
       "limits.extractions": ["NanoBots at the same time", "The most NanoBots running on this computer. The others wait their turn. devpit Agents may choose fewer. Clear the field for the usual number."],
@@ -361,7 +458,7 @@ const TEXTS = {
   },
   "pt-BR": {
     language: "Idioma", theme: "Tema", themes: { dark: "Escuro", light: "Claro", system: "Igual ao deste computador" },
-    sections: "Seções", home: "Este computador", settings: "Configurações", places: "O que fica onde", dev: "Desenvolvimento",
+    sections: "Seções",home: "Início", accounts: "Contas e motores", access: "Acesso", app: "Este app", places: "O que fica onde", dev: "Desenvolvimento",
     connect: "Conecte este computador",
     connectLead: "Seus agentes trabalham aqui, com as ferramentas que você já usa. Você aprova um código curto no devpit Agents, e esta página não pede senha.",
     connectNow: "Conectar", newCode: "Pedir um novo código", again: "Tentar de novo", cancel: "Cancelar", cloudUrl: "Endereço do devpit Agents local",
@@ -392,7 +489,7 @@ const TEXTS = {
     onlyLauncher: (path) => path + " só inicia o Claude Code e não é o programa em si, então não é usado. Instale o Claude Code pelo instalador oficial, e esta página percebe sozinha.",
     openToOthers: (name, at) => name + " foi encontrado em " + at + ", mas outras contas deste computador podem alterá-lo ali, então ele não é usado. Instale de novo só para a sua conta.",
     notIsolated: "No Windows, os comandos rodam com a sua própria conta e nada os isola do resto do computador. O nó continua conferindo as pastas e os comandos.",
-    foldersNow: ["Pastas", (n, own) => (own ? "Suas pastas comuns" : n ? "Só " + many(n, "pasta", "pastas") : "Nenhuma, então nenhuma sessão abre")],
+    foldersNow: ["Pastas", { free: "Qualquer pasta deste computador", auto: "Suas pastas comuns" }, (n) => (n ? "Só " + many(n, "pasta", "pastas") : "Nenhuma, então nenhuma sessão abre")],
     typingNow: ["Digitação pela web", "Ligada", "Desligada: pela web, dá só para ver os terminais.", "Ligar"],
     sessionsNow: ["Agora", (n) => (n ? many(n, "sessão aberta", "sessões abertas") : "Nenhuma sessão aberta")],
     waitingNow: "Esperando a vez",
@@ -407,38 +504,83 @@ const TEXTS = {
     gone: "Desconectado.", notRevoked: "O devpit Agents não foi avisado. Remova este computador lá também.",
     stillRunning: "Um nó ainda roda com a conexão antiga. Pare esse nó, porque ele ainda pode abrir sessões.",
     maybeOpen: "Algumas sessões podem não ter terminado. Rode devpit-node unpair em um terminal para encerrar e ver o motivo.",
-    settingsLead: "Só este computador muda estas opções. O devpit Agents mostra algumas e não altera nenhuma.",
-    permissions: "Permissões", advanced: "Avançado", advancedLead: "Claude Code, servidores MCP, segredos e limites. Quase ninguém precisa mudar.",
+    permissions: "Permissões", advanced: "Avançado", advancedLead: "Escolhas mais finas, endereços e programas de MCP, segredos e limites. Quase ninguém precisa mudar.",
     claude: "Claude Code", mcp: "Servidores MCP e segredos", limits: "Limites deste computador",
+    accountsLead: "Com que conta e com que programa os seus agentes trabalham neste computador.",
+    addAccount: "Adicionar conta", standard: "Padrão", mine: "Claude Code",
+    states: { ready: ["ok", "Conectada"], tested: ["ok", "Testada"], failed: ["bad", "Não funciona"], untested: ["", "Não testada"], login: ["warn", "Falta entrar"], unusable: ["bad", "Não dá para usar"] },
+    noKey: "Falta a chave", testedAt: (when) => "Testada " + when,
+    usedWhen: "Usada quando o agente não escolhe outra.", notUntil: "Nenhum agente usa esta conta até você entrar.",
+    asks: (host, model, fast) => host + ", com a sua chave. Opus e Sonnet viram " + model + " aqui" + (fast ? ", e Haiku vira " + fast : ", e Haiku também") + ".",
+    login: "Entrar", test: "Testar", testing: "O teste faz uma pergunta curta ao modelo, que o provedor pode cobrar.",
+    makeDefault: "Tornar padrão", rename: "Mudar o nome", changeKey: "Trocar provedor ou chave", removeAccount: "Remover", more_: "Mais sobre", putKey: "Colocar a chave",
+    worked: "Respondeu.", foundOne: "Há mais uma pasta do Claude Code neste computador:", useIt: "Usar como conta",
+    engines: "Outros motores", beta: "em teste", configure: "Configurar", update: "Atualizar", ready: "Pronto", changeKey_: "Trocar a chave", removeKey: "Remover a chave",
+    lacks: { program: "Não instalado", version: "Versão antiga", isolation: "Não disponível aqui", key: "Falta a chave" },
+    engineLead: {
+      codex: "Cobra da sua chave da OpenAI. Não abre sessões no terminal nem busca na web.",
+      opencode: "Usa a chave de um provedor que você escolhe. Não abre sessões no terminal, NanoBots nem busca na web.",
+    },
+    versionLead: (has, min) => "Você tem a " + (has || "versão desconhecida") + ". Precisa da " + min + " ou mais nova.",
+    isolationLead: "O OpenCode só roda isolado, e isso precisa do Linux 6.12 ou mais novo.",
+    install: "Como instalar", notInstalled: "Não está neste computador.",
+    updateAsk: (name) => "Atualizar o " + name + "?", updateTell: "Ele se atualiza pelo comando dele, como em um terminal. O que já está rodando segue na versão que tem.",
+    close: "Fechar", save: "Salvar", next: "Continuar",
+    accountName: "Nome da conta", accountNameHint: "É como você vai reconhecer, aqui e no devpit Agents.",
+    how: "Como ela funciona",
+    kinds: { own: ["Minha conta do Claude", "Abre a página de login do Claude no navegador."], other: ["Outro provedor, com chave", "Por exemplo z.ai (GLM)."], folder: ["Já tenho uma pasta pronta", "Você escolhe a pasta, e nada nela muda."] },
+    createLogin: "Criar e entrar", folder: "Caminho inteiro da pasta", folderHint: "Por exemplo /home/voce/.claude-trabalho",
+    provider: "Provedor", otherProvider: "Outro", address: "Endereço", key: "Chave", keyHint: "Fica só neste computador. Depois de salva, não aparece mais: dá só para trocar.", keyKept: "Deixe vazio para manter a que está salva.",
+    model: "Modelo principal", fast: "Modelo rápido", optional: "Opcional",
+    modelsTell: "Quando um agente pede Opus ou Sonnet, esta conta usa o modelo principal. Quando pede Haiku, usa o rápido, ou o principal se não houver.",
+    testSave: "Salvar e testar", savedNot: "A conta foi salva, mas o teste falhou:",
+    loggingIn: "Entre pelo navegador", loggingInLead: "A página de login do Claude abriu no seu navegador. Esta tela percebe quando você terminar.", loggedIn: "Conectada.", loginFailed: "O login não terminou.",
+    renameTell: "Os agentes que escolheram esta conta pelo nome antigo precisam escolher de novo.",
+    removeAsk: (name) => "Remover a conta " + name + "?", removeTell: "Os agentes não usam mais esta conta. A pasta dela fica neste computador, com o login e as conversas.",
+    defaultAsk: (name) => "Tornar " + name + " a conta padrão?", defaultTell: "Os agentes que não escolhem conta usam esta. Vale assim que nada estiver rodando, e eles começam conversas novas.",
+    codexKey: "Sua chave da OpenAI", codexTell: "A OpenAI cobra o uso nesta chave. O login do ChatGPT não serve aqui.", openTell: "Escreva o provedor como o OpenCode o chama, por exemplo openrouter.",
+    removeKeyAsk: "Remover esta chave?", removeKeyTell: "Os agentes neste motor param até haver outra chave.",
+    accessLead: "O que os seus agentes alcançam e fazem neste computador. Só aqui dá para liberar mais.",
+    unchosen: "Falta escolher", unchosenFolders: "Até você escolher, os agentes só abrem sessões nas suas pastas comuns.", unchosenLevel: "Até você escolher, os agentes editam arquivos na pasta deles e perguntam antes de cada comando.", outdatedLevel: "O nível que você tinha, só leitura, não existe mais. Até você escolher outro, tudo espera por você.",
+    chooseNow: "Escolher agora", chooseLead: "Diga em que pastas os seus agentes podem abrir e quanto fazem sem perguntar.",
+    folderModes: { free: ["Livre", "Os agentes podem abrir qualquer pasta deste computador, também as ocultas e as de outros discos. Na web você ainda pode limitar cada agente."], list: ["Só estas pastas", "Os agentes só abrem sessões nas pastas que você adicionar, e nas que ficam dentro delas."], auto: ["Minhas pastas comuns", "O que você tem hoje: qualquer pasta comum sua, menos as ocultas e as do sistema."] },
+    freeNever: "A sua pasta pessoal inteira, e os lugares que guardam chaves e logins, nunca abrem como pasta de uma sessão.",
+    levelTitle: "O máximo que os agentes podem fazer", levelLead: "Uma sessão roda neste nível, a não ser que você escolha um menor.",
+    usualNow: (name) => "Quando ninguém escolhe, a sessão roda em um nível menor: " + name + ". Você muda em Este app, Avançado.",
+    fullTruth: "Com acesso total, uma sessão pode ler e mudar qualquer arquivo que o seu usuário pode, também os que guardam chaves e logins.",
+    fullAsk: "Dar acesso total?", fullYes: "Dar acesso total", freeAsk: "Liberar o computador inteiro?", freeYes: "Liberar tudo",
+    trustTitle: "Pastas novas", appLead: "Como o devpit Agents funciona neste computador.",
+    upToDate: (v) => "Versão " + v, updateLead: "Procura uma versão nova e instala. As sessões abertas seguem.", updateNow: "Procurar atualização",
+    check: "Verificar este computador", checkLead: "Confere tudo de que o devpit Agents precisa e mostra como corrigir.", checkNow: "Verificar", checksDone: "Verificado",
+    checkNames: { version: "Versão em uso", tmux: "tmux, para os terminais", terminal: "Terminais", git: "Git", claude: "Claude Code", "claude login": "Login do Claude Code", paired: "Conectado à sua conta", folders: "Pastas", cloud: "devpit Agents", service: "Serviço em segundo plano", codex: "Codex", opencode: "OpenCode", team: "Equipe" }, toFix: "Para corrigir:",
+    diagnose: ["Registro detalhado", "Por 30 minutos, para achar um problema. Nunca guarda o que foi digitado."],
+    trayTell: "Pausar os agentes, voltar ao serviço em segundo plano e sair ficam no ícone ao lado do relógio.",
+    placesLead_: "O que nunca sai deste computador, e o que vai para o devpit Agents.", see: "Ver",
+    secretName: "Nome, por exemplo NOTAS_CHAVE", secretValue: "Valor", secretOrigin: "Endereço que pode receber", secretOriginHint: "Só para servidores MCP na web, por exemplo https://mcp.exemplo.com. Deixe vazio para programas.",
+    commandLine: "Comando", commandHint: "O programa e o que vem depois dele, como em um terminal. Nenhum shell roda isso.", commandAsk: "Permitir exatamente isto?", allow: "Permitir",
     saved: "Salvo.", notSaved: "Não foi salvo.", add: "Adicionar", remove: "Remover", none: "Nenhum",
     levels: {
-      "read-only": ["Só leitura", "Lê e planeja. Não muda nada."],
       ask: ["Perguntar tudo", "Toda edição e todo comando esperam por você."],
       default: ["Edita, pergunta comandos", "Edita arquivos na pasta da sessão. Comandos esperam por você."],
       auto: ["Automático", "O Claude Code decide o que é seguro rodar sem perguntar."],
-      full: ["Acesso total", "Roda qualquer coisa sem perguntar. Só para pastas descartáveis."],
+      full: ["Acesso total", "Roda qualquer coisa sem perguntar, como o Claude Code com as perguntas de permissão desligadas."],
     },
     options: {
-      "folders.automatic": ["Abrir minhas pastas sozinho", "Os agentes abrem sessões em qualquer pasta comum sua, sem você adicionar nada. Nunca em pastas ocultas, do sistema ou do próprio nó. No nível padrão, uma sessão lê e edita a própria pasta sem perguntar; fora dela, espera por você. Desligue para escolher as pastas."],
       "folders.suggest-outside": ["Mostrar minhas outras pastas na web", "O devpit Agents sugere projetos a partir das pastas que você usa no Claude Code e no Codex. Ligado, ele também recebe os caminhos das que os agentes não podem abrir. Desligado, só quantas são. Isto não abre nenhuma pasta."],
       folders: ["Só estas pastas", "Os agentes só abrem sessões dentro destas pastas.", "/home/voce/projeto", "Nenhuma pasta ainda. Os agentes não abrem sessão até você adicionar uma."],
-      foldersToo: ["Outras pastas", "Pastas que não abrem sozinhas, como uma fora da sua pasta pessoal.", "/srv/projeto", "Nenhuma"],
       "permissions.default": ["Nível usual", "Como uma sessão trabalha quando ninguém escolheu um nível para ela."],
-      "permissions.ceiling": ["Nível máximo", "Uma sessão que pede mais do que isto é recusada."],
       "assistant-answers": ["Respostas do Assistente", "O que o Assistente pode responder por você quando uma sessão pede permissão.", { deny: ["Nada", "Todo pedido espera por você."], reads: ["Leituras simples", "Ele pode aprovar leituras simples e dizer não. O resto continua esperando por você."], chat: ["Também o que você aprovar no chat", "Ele também pode aprovar uma edição, um teste ou um commit a que você disse sim no chat, em qualquer sessão. Nas que ele não abriu, só responde o que você mandou no chat. Este computador não vê o seu chat: confia na palavra do devpit Agents. Push, deploy, produção, apagar e root sempre esperam por você."] }],
       autostart: ["Iniciar com o computador", "Desligado, este nó só roda quando você o inicia."],
       "terminal-input": ["Digitação pela web", "Ligada, você pode digitar nos terminais abertos deste computador pelo devpit Agents."],
       "auto-update": ["Atualizações automáticas", "Ligadas, este computador instala as versões novas sozinho enquanto nenhum agente trabalha, e volta se uma falhar. Em um servidor, você instala."],
-      "claude-profile": ["Pasta do Claude Code", "Onde o Claude Code que os agentes usam guarda o login. Deixe vazio para a pasta de sempre. A mudança vale quando o nó reiniciar.", "/home/voce/.claude-trabalho"],
-      "claude-profiles": ["Outros logins do Claude Code", "Outras contas que os agentes podem usar, cada uma com um nome que você escolhe. O devpit Agents vê o nome e se há login, nunca a pasta.", "trabalho=/home/voce/.claude-trabalho", "Nenhum outro login. Os agentes usam a pasta acima."],
       "setting-sources": ["Configurações do Claude Code", "Quais arquivos de configuração o Claude Code lê em uma sessão.", { user: ["Só as suas", "Os arquivos da sua pasta do Claude Code."], all: ["As suas e as da pasta", "Os seus arquivos e os da pasta em que a sessão abre."] }],
-      "trusted-folders": ["Pastas em que você confia", "Um projeto pode trazer configurações, hooks e servidores MCP que rodam neste computador. Em pasta que você não listou nem marcou como confiável no Claude Code, as sessões abrem sem eles. Adicione-a aqui para carregá-los. Vale também para as pastas dentro dela.", "/home/voce/projeto", "Nenhuma adicionada aqui."],
+      "trusted-folders": ["Pastas em que você confia", "Um projeto pode trazer configurações, hooks e servidores MCP que rodam neste computador. Em pasta que você não listou nem marcou como confiável, o Claude Code pergunta uma vez, no terminal da sessão. Adicione-a aqui para já responder. Vale também para as pastas dentro dela.", "/home/voce/projeto", "Nenhuma adicionada aqui."],
       "project-accounts": ["Projetos com conta própria do Claude", "Os arquivos de um projeto não trocam a conta nem o endereço que o Claude Code usa. Adicione a pasta aqui se quiser usar os dela. Se mudarem, adicione de novo.", "/home/voce/projeto", "Nenhum projeto. Toda sessão usa a sua conta."],
       "mcp.reads": ["Consultas que não perguntam", "Ferramentas dos seus servidores MCP que as sessões podem usar sem perguntar a você. Adicione só as que apenas consultam: o que uma sessão sabe pode ir no que ela consulta. A que diz no nome que muda algo sempre pergunta.", "mcp__servidor__ferramenta", "Nenhuma. As sessões perguntam antes de cada ferramenta de outro servidor MCP.", "Pedidas há pouco"],
       "mcp.cli-servers": ["Servidores MCP do seu Claude Code", "Ligado, os perfis de MCP dos agentes podem usar os servidores que já estão no seu Claude Code. Os NanoBots também, com o seu login: só ferramentas com nome de leitura e as que você aprovar na web pelo nome exato."],
       "mcp.origins": ["Servidores MCP na web", "Os endereços que os perfis de MCP podem acessar deste computador.", "https://mcp.exemplo.com", "Nenhum endereço ainda."],
-      "mcp.commands": ["Programas de MCP", "Os programas que os perfis de MCP podem iniciar neste computador. Para adicionar, rode devpit-node mcp allow em um terminal.", "", "Nenhum programa ainda."],
-      secrets: ["Segredos", "Chaves de que os servidores MCP precisam. Aqui aparecem só os nomes. Para adicionar, rode devpit-node secrets set em um terminal.", "", "Nenhum segredo ainda."],
+      "mcp.commands": ["Programas de MCP", "Os programas que os perfis de MCP podem iniciar neste computador.", "", "Nenhum programa ainda."],
+      secrets: ["Segredos", "Chaves de que os servidores MCP precisam. Aqui aparecem só os nomes.", "", "Nenhum segredo ainda."],
       "limits.sessions": ["Sessões ao mesmo tempo", "O máximo de sessões abertas neste computador. O devpit Agents pode escolher menos. Apague o número para voltar ao usual."],
       "limits.turns": ["Agentes respondendo ao mesmo tempo", "O máximo de agentes trabalhando em uma resposta. Os outros esperam a vez. O devpit Agents pode escolher menos. Apague o número para voltar ao usual."],
       "limits.extractions": ["NanoBots ao mesmo tempo", "O máximo de NanoBots rodando neste computador. Os outros esperam a vez. O devpit Agents pode escolher menos. Apague o número para voltar ao usual."],
@@ -486,6 +628,37 @@ const SAID = [
   { starts: "More than the ", en: "It is more than this computer is thought to take.", "pt-BR": "É mais do que este computador costuma aguentar." },
   { starts: "It applies when the node starts again.", en: "It applies when the node starts again, and agents begin new conversations there.", "pt-BR": "Vale quando o nó reiniciar, e os agentes começam conversas novas." },
 ];
+
+// Those of the accounts and engines.
+for (const [starts, en, pt, rest] of [
+  ["Its folder is not there any more.", "Its folder is not there any more.", "A pasta dela não existe mais."],
+  ["Its settings.json cannot be read.", "Its settings.json cannot be read.", "O settings.json dela não pode ser lido."],
+  ["At most ", "There are too many accounts already.", "Já há contas demais."],
+  ["Choose the folder's whole path.", "Write the whole path, starting with /.", "Escreva o caminho inteiro, começando com /."],
+  ["That folder is an account already.", "That folder is an account already.", "Essa pasta já é uma conta."],
+  ["There is a folder of that name already: ", "There is a Claude Code folder of that name already. Pick another name, or choose \"I have a folder ready\".", "Já existe uma pasta do Claude Code com esse nome. Escolha outro nome, ou \"Já tenho uma pasta pronta\"."],
+  ["There is an account of that name already.", "There is an account of that name already.", "Já existe uma conta com esse nome."],
+  ["There is no account of that name.", "This account is not there any more.", "Esta conta não existe mais."],
+  ["The address starts with https://", "The address starts with https:// and has no key in it.", "O endereço começa com https:// e não leva chave."],
+  ["Write the model as the provider names it.", "Write the model as the provider names it.", "Escreva o modelo como o provedor o chama."],
+  ["The key is missing.", "The key is missing.", "Falta a chave."],
+  ["The key has a space", "The key has a space or a line break in it.", "A chave tem um espaço ou uma quebra de linha."],
+  ["Claude Code is not installed.", "Claude Code is not installed.", "O Claude Code não está instalado."],
+  ["It did not answer in time.", "It did not answer in time.", "Não respondeu a tempo."],
+  ["It did not answer.", "It did not answer.", "Não respondeu."],
+  ["Choose another default account first.", "Choose another default account first.", "Escolha antes outra conta padrão."],
+  ["OpenAI does not take this key.", "OpenAI does not take this key, so it was not saved.", "A OpenAI não aceita esta chave, então ela não foi salva."],
+  ["Saved, but OpenAI did not say", "OpenAI did not say whether the key works.", "A OpenAI não disse se a chave funciona."],
+  ["Write the provider as OpenCode names it.", "Write the provider as OpenCode names it.", "Escreva o provedor como o OpenCode o chama."],
+  ["The update did not end in time.", "The update did not end in time.", "A atualização não terminou a tempo."],
+  ["The update did not work: ", "The update did not work: ", "A atualização não funcionou: ", true],
+  ["It is still the same version.", "It is still the same version.", "Continua na mesma versão."],
+  ["The value is missing.", "The value is missing.", "Falta o valor."],
+  ["A secret name is A-Z", "A name has only capital letters, numbers and _, and starts with a letter.", "O nome só tem letras maiúsculas, números e _, e começa com letra."],
+  ["That is not a whole command.", "That is not a whole command: is a quote missing?", "O comando está incompleto: falta fechar aspas?"],
+  ["A command is an absolute path", "Write the program's whole path, or a name that a terminal finds.", "Escreva o caminho inteiro do programa, ou um nome que o terminal encontra."],
+])
+  SAID.push({ starts, rest, en, "pt-BR": pt });
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -540,7 +713,7 @@ function icon(name) {
 }
 const figure = () => h("img", { class: "figure", src: "/figure.webp", alt: "", width: 96, height: 96 });
 const heading = (text) => h("h1", { id: "title", tabindex: -1 }, text);
-const button = (id, kind, text, onclick) => h("button", { type: "button", id, class: "btn " + kind, onclick }, text);
+const button = (id, kind, text, onclick, sign) => h("button", { type: "button", id, class: "btn " + kind, onclick }, sign && icon(sign), text);
 /** An address is a link only where it is one of the web, whatever the cloud answered. */
 const webLink = (uri) => (/^https?:\/\//.test(uri || "") ? uri : undefined);
 
@@ -582,7 +755,7 @@ function phase(s) {
 function time(at) {
   return new Date(at).toLocaleTimeString(look.lang, { hour: "2-digit", minute: "2-digit" });
 }
-const others = () => h("div", { class: "foot" }, button("go-settings", "ghost", T.settings, () => go("settings")), button("go-places", "ghost", T.places, () => go("places")));
+const others = () => h("div", { class: "foot" }, ...["accounts", "access", "app"].map((name) => button("go-" + name, "ghost", T[name], () => go(name))));
 const about = (s) => h("p", { class: "fine" }, "devpit node " + s.version + (s.env === "dev" ? " · " + T.dev : ""));
 
 const GET = { git: "https://git-scm.com/downloads/win", claude: "https://code.claude.com/docs/en/setup" };
@@ -624,7 +797,7 @@ function computerCards(s) {
   const level = T.levels[settings["permissions.default"]];
   const fact = (title, value, target, tone) => h("div", { class: "row" },
     h("div", { class: "words" }, h("p", { class: "title" }, title), h("p", { class: "value", "data-tone": tone }, value)),
-    target && h("button", { type: "button", id: "change-" + target, class: "btn ghost", "aria-label": T.change + ": " + title, onclick: () => go("settings", target) }, T.change));
+    target && h("button", { type: "button", id: "change-" + target, class: "btn ghost", "aria-label": T.change + ": " + title, onclick: () => go(VIEW_OF[target] || target, VIEW_OF[target] && target) }, T.change));
   // Off, one press here turns it on: the consent is this computer's to give.
   const typing = settings["terminal-input"]
     ? fact(T.typingNow[0], T.typingNow[1], "terminal-input")
@@ -644,10 +817,12 @@ function computerCards(s) {
       which === "stopped" && s.start && copyable(s.start, T.copy),
       ...missingAlerts(s),
       ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
+      settings["access.unchosen"].length > 0 && h("div", { class: "alert" }, h("p", {}, T.chooseLead), h("div", { class: "actions" }, button("choose-now", "", T.chooseNow, () => go("access")))),
       which === "online" && cloud && h("div", { class: "actions" }, h("a", { id: "open", class: "btn primary", href: "https://" + cloud[1] + "/", target: "_blank", rel: "noreferrer" }, T.open, icon("out")))),
     h("section", { class: "card" }, h("h2", {}, T.allows), h("div", { class: "rows" },
-      fact(T.foldersNow[0], T.foldersNow[1](settings.folders.length, settings["folders.automatic"]), "folders.automatic", settings["folders.automatic"] || settings.folders.length ? undefined : "warn"),
-      fact(T.permissions, level ? level[0] : "", "permissions.default"),
+      accounts && fact(T.accounts, accounts.accounts.map((a) => (a.name || T.mine) + ": " + stateWords(a)[1]).join(", "), "accounts"),
+      fact(T.foldersNow[0], T.foldersNow[1][settings["folders.mode"]] || T.foldersNow[2](settings.folders.length), "folders", settings["folders.mode"] !== "list" || settings.folders.length ? undefined : "warn"),
+      fact(T.permissions, level ? level[0] : "", "level"),
       typing,
       s.running && fact(T.sessionsNow[0], T.sessionsNow[1](s.sessions || 0) + (states ? ": " + states : "")),
       queue && fact(T.waitingNow, queue)),
@@ -663,12 +838,14 @@ function computerCards(s) {
   ];
 }
 
-const LISTS = { folders: "add", "trusted-folders": "add", "project-accounts": "add", "claude-profiles": "add", "mcp.origins": "add", "mcp.reads": "add", "mcp.commands": "remove", secrets: "show" };
-const FLAGS = ["autostart", "folders.automatic", "folders.suggest-outside", "terminal-input", "auto-update", "mcp.cli-servers"];
-const LEVELS = ["read-only", "ask", "default", "auto", "full"];
+const LISTS = { folders: "add", "trusted-folders": "add", "project-accounts": "add", "mcp.origins": "add", "mcp.reads": "add", "mcp.commands": "ask", secrets: "ask" };
+const FLAGS = ["autostart", "folders.suggest-outside", "terminal-input", "auto-update", "mcp.cli-servers"];
+const LEVELS = ["ask", "default", "auto", "full"];
+/** Where each setting is, for what leads to it. */
+const VIEW_OF = { folders: "access", level: "access", "terminal-input": "app" };
 /** One setting: its words, its control and why its last change was refused. */
 function option(key, settings) {
-  const [title, lead, extra, empty, more] = T.options[key === "folders" && settings["folders.automatic"] ? "foldersToo" : key];
+  const [title, lead, extra, empty, more] = T.options[key];
   const value = settings[key];
   const id = "s-" + key;
   const says = [id + "-lead"];
@@ -692,31 +869,331 @@ function option(key, settings) {
   const typed = { ...about, class: "input", spellcheck: "false", autocomplete: "off", "aria-invalid": refused ? "true" : undefined };
   if (key.startsWith("limits."))
     return h("div", { class: "row" }, words(), h("input", { ...typed, class: "input number", type: "number", min: 1, max: key === "limits.extractions" ? 8 : 64, step: 1, value, onchange: (e) => save(key, e.target.value.trim() || "default") }), why);
-  if (key === "claude-profile")
-    return h("div", { class: "row" }, words(), h("div", { class: "wide" }, h("input", { ...typed, type: "text", placeholder: extra, value: value || "", onchange: (e) => save(key, e.target.value.trim() || "default") })), why);
   const items = value.map((item, i) => h("li", {}, h("span", {}, key === "folders" && icon("folder"), h("code", {}, item)),
-    LISTS[key] !== "show" && h("button", { type: "button", id: id + "-" + i, class: "icon-btn small", "aria-label": T.remove + " " + item, "data-tip": T.remove, onclick: () => save(key, item, ".remove") }, icon("x"))));
+    h("button", { type: "button", id: id + "-" + i, class: "icon-btn small", "aria-label": T.remove + " " + item, "data-tip": T.remove, onclick: () => (key === "secrets" ? act("/api/secrets/remove", { name: item }) : save(key, item, ".remove")) }, icon("x"))));
   const asked = settings[key + ".asked"] || [];
   const field = LISTS[key] === "add" && h("input", { ...typed, type: "text", placeholder: extra, "aria-labelledby": id + "-title", onkeydown: (e) => { if (e.key === "Enter") add(); } });
   const add = () => field.value.trim() && save(key, field.value.trim(), ".add");
   return h("div", { class: "row" }, words(), h("div", { class: "wide" },
     items.length ? h("ul", { class: "items" }, ...items) : h("p", { class: "hint" }, empty),
     field && h("div", { class: "add" }, field, button(id + "-add", "", T.add, add)),
+    LISTS[key] === "ask" && h("div", { class: "actions" }, button(id + "-add", "", T.add, key === "secrets" ? askSecret : askCommand, "plus")),
     ...(asked.length ? [h("p", { class: "hint" }, more), h("ul", { class: "items" }, ...asked.map((item, i) => h("li", {}, h("span", {}, h("code", {}, item)),
       h("button", { type: "button", id: id + "-asked-" + i, class: "btn ghost", "aria-label": T.add + " " + item, onclick: () => save(key, item, ".add") }, T.add))))] : [])), why);
 }
-function settingsCards({ settings: kept, autostart }) {
-  const settings = { ...kept, autostart };
+/** What the accounts and engines were when last asked; undefined until they are known. */
+let accounts;
+let asked;
+/** Told of each new answer while a dialog waits for one. */
+let waiting;
+async function loadAccounts(anew) {
+  if (asked && !anew) return asked;
+  const mine = ask("/api/accounts");
+  asked = mine;
+  const next = await mine;
+  if (asked === mine) asked = undefined;
+  if (!next?.accounts || closed) return;
+  accounts = next;
+  waiting?.(next);
+  render();
+}
+const day = (at) => new Date(at).toLocaleString(look.lang, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const hostOf = (url) => URL.parse(url)?.host || url;
+/** How an account is, as a tone and a word. */
+function stateWords({ state, provider, testedAt }) {
+  if (state === "login" && provider) return ["warn", T.noKey];
+  return state === "tested" && testedAt ? ["ok", T.testedAt(day(testedAt))] : T.states[state];
+}
+const chip = ([tone, word]) => h("span", { class: "state", "data-tone": tone }, word);
+
+/** A window over the page. `build` gives what is in it, and what its button does: the error to show, or nothing. */
+let dialogBack;
+function dialog(title, build) {
+  shutDialog();
+  dialogBack = document.activeElement?.id;
+  const no = h("p", { class: "wrong", role: "alert", hidden: true });
+  const say = (text) => {
+    no.hidden = !text;
+    no.textContent = text || "";
+  };
+  const { body, yes, kind = "primary", run, dismiss = T.cancel } = build({ say });
+  const go = yes && h("button", { type: "submit", id: "dlg-yes", class: "btn " + kind }, yes);
+  const form = h("form", { novalidate: true }, h("h2", { id: "dlg-title", tabindex: -1 }, title), ...[body].flat(), no,
+    h("div", { class: "actions" }, h("button", { type: "button", id: "dlg-no", class: "btn ghost", onclick: shutDialog }, dismiss), go));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!go || go.disabled) return;
+    say();
+    go.disabled = true;
+    go.dataset.busy = "";
+    const wrong = await run();
+    go.disabled = false;
+    delete go.dataset.busy;
+    if (form.isConnected && wrong) say(wrong);
+  };
+  const made = h("dialog", { id: "dlg", class: "dlg", "aria-labelledby": "dlg-title" }, form);
+  made.addEventListener("cancel", (e) => (e.preventDefault(), shutDialog()));
+  $("page").append(made);
+  made.showModal();
+  (form.querySelector("input:not([type=radio])") || $("dlg-title")).focus();
+}
+function shutDialog() {
+  const open = $("dlg");
+  if (!open) return;
+  waiting?.();
+  waiting = undefined;
+  open.close();
+  open.remove();
+  ($(dialogBack) || $("title"))?.focus({ preventScroll: true });
+}
+/** Asks for a change from a dialog, which closes when it is done; gives why it was not. */
+async function change(path, body, told = T.saved) {
+  const answer = await ask(path, body);
+  if (!answer) return;
+  if (!answer.ok) return said(answer.reason);
+  shutDialog();
+  toast(told, answer.note && said(answer.note));
+  drawn = "";
+  await Promise.all([refresh(), loadAccounts(true)]);
+}
+const sure = (title, tell, yes, path, body, kind) => dialog(title, () => ({ body: h("p", {}, tell), yes, kind, run: () => change(path, body) }));
+const field = (id, title, hint, props = {}) => h("label", { class: "field" }, h("span", { class: "title" }, title),
+  h("input", { id: "d-" + id, class: "input", type: "text", spellcheck: "false", autocomplete: "off", "aria-describedby": hint && "d-" + id + "-hint", ...props }), hint && h("span", { class: "hint", id: "d-" + id + "-hint" }, hint));
+const secret = (id, title, hint) => field(id, title, hint, { type: "password", autocomplete: "new-password" });
+const typedIn = (id) => $("d-" + id)?.value.trim() || "";
+/** One choice of a few, each with what it does. */
+function choices(id, title, options, value, onchange, hidden) {
+  return h("fieldset", { class: "choices", id }, h("legend", { class: hidden ? "unseen" : "title" }, title), ...options.map(([v, [name, tell]]) =>
+    h("label", { class: "choice" }, h("input", { type: "radio", name: id, id: id + "-" + v, value: v, checked: v === value, "aria-describedby": id + "-" + v + "-tell", onchange: () => onchange?.(v) }), h("span", { class: "title" }, name), h("span", { class: "hint", id: id + "-" + v + "-tell" }, tell))));
+}
+const chosenIn = (id) => document.querySelector(`input[name="${id}"]:checked`)?.value;
+
+const ZAI = { url: "https://api.z.ai/api/anthropic", model: "glm-5.3[1m]" };
+function askAccount(folder) {
+  dialog(T.addAccount, () => {
+    const at = h("div", { hidden: !folder }, field("folder", T.folder, T.folderHint, { value: folder || "" }));
+    return {
+      body: [field("name", T.accountName, T.accountNameHint, { maxlength: 64 }),
+        choices("d-kind", T.how, Object.entries(T.kinds), folder ? "folder" : "own", (kind) => {
+          at.hidden = kind !== "folder";
+          $("dlg-yes").textContent = kind === "own" ? T.createLogin : kind === "folder" ? T.save : T.next;
+        }), at],
+      yes: folder ? T.save : T.createLogin,
+      run: async () => {
+        const [kind, name] = [chosenIn("d-kind"), typedIn("name")];
+        if (kind === "other") return askProvider({ name });
+        const answer = await ask("/api/accounts/add", { name, ...(kind === "folder" ? { folder: typedIn("folder") } : {}) });
+        if (!answer) return;
+        if (!answer.ok) return said(answer.reason);
+        await loadAccounts(true);
+        if (kind === "own") return askLogin(answer.name);
+        shutDialog();
+        toast(T.saved);
+      },
+    };
+  });
+}
+/** Another provider's address, models and key: of a new account, or of one that is there. */
+function askProvider({ name = "", provider }) {
+  const isNew = !provider;
+  dialog(isNew ? T.kinds.other[0] : name || T.mine, () => {
+    const zai = !provider || provider.url === ZAI.url;
+    const [url, model] = [field("url", T.address, undefined, { value: provider?.url || ZAI.url }), field("model", T.model, undefined, { value: provider?.model || (isNew ? ZAI.model : "") })];
+    const pick = h("select", { class: "select", id: "d-provider", value: zai ? "zai" : "other", onchange: (e) => {
+      const known = e.target.value === "zai";
+      $("d-url").value = known ? ZAI.url : "";
+      $("d-model").value = known ? ZAI.model : "";
+    } }, h("option", { value: "zai" }, "z.ai (GLM)"), h("option", { value: "other" }, T.otherProvider));
+    let kept = isNew ? undefined : name;
+    return {
+      body: [isNew && field("name", T.accountName, undefined, { value: name, maxlength: 64 }),
+        h("label", { class: "field" }, h("span", { class: "title" }, T.provider), h("span", { class: "select-box" }, pick, icon("down"))),
+        url, secret("key", T.key, (provider?.key ? T.keyKept + " " : "") + T.keyHint),
+        h("div", { class: "two" }, model, field("fast", T.fast, undefined, { placeholder: T.optional, value: provider?.fast || "" })),
+        h("p", { class: "hint" }, T.modelsTell + " " + T.testing)].filter(Boolean),
+      yes: T.testSave,
+      run: async () => {
+        const answer = await ask("/api/accounts/provider", { is: kept === undefined ? "new" : "old", name: kept ?? typedIn("name"), url: typedIn("url"), model: typedIn("model"), fast: typedIn("fast"), key: typedIn("key") });
+        if (!answer) return;
+        if (!answer.ok) return said(answer.reason);
+        // Saved: another try changes it, and does not make one more.
+        kept = answer.name;
+        const tested = await ask("/api/accounts/test", { name: kept });
+        await loadAccounts(true);
+        if (tested && !tested.ok) return T.savedNot + " " + said(tested.reason);
+        shutDialog();
+        toast(T.saved, T.worked);
+      },
+    };
+  });
+}
+function askLogin(name) {
+  dialog(T.loggingIn, ({ say }) => {
+    let [looking, done] = [false, false];
+    const start = async () => {
+      looking = false;
+      const answer = await ask("/api/accounts/login", { name });
+      if (answer && !answer.ok) return said(answer.reason);
+      looking = true;
+    };
+    void start().then(say);
+    waiting = (now) => {
+      // The window was closed: nobody waits for the login any more.
+      if (!now) return done || void ask("/api/accounts/login/cancel", {});
+      if (!looking || now.login?.name !== name || now.login.state === "waiting") return;
+      looking = false;
+      if (now.login.state === "failed") return say(T.loginFailed);
+      done = true;
+      shutDialog();
+      toast(T.loggedIn);
+    };
+    return { body: h("p", {}, T.loggingInLead), yes: T.again, kind: "", run: start };
+  });
+}
+const askName = (name) => dialog(T.rename, () => ({ body: [field("name", T.accountName, name ? T.renameTell : undefined, { value: name, maxlength: 64 })], yes: T.save, run: () => change("/api/accounts/rename", { name, to: typedIn("name") }) }));
+const askSecret = () => dialog(T.options.secrets[0], () => ({ body: [field("name", T.secretName), secret("value", T.secretValue, T.keyHint), field("origin", T.secretOrigin, T.secretOriginHint)], yes: T.save, run: () => change("/api/secrets", { name: typedIn("name"), value: $("d-value").value, origin: typedIn("origin") }) }));
+const askCommand = () => dialog(T.options["mcp.commands"][0], () => ({ body: field("line", T.commandLine, T.commandHint), yes: T.next, run: async () => {
+  const line = typedIn("line");
+  const answer = await ask("/api/mcp/command", { line });
+  if (!answer) return;
+  if (!answer.ok) return said(answer.reason);
+  dialog(T.commandAsk, () => ({ body: h("div", { class: "well" }, h("code", {}, answer.line)), yes: T.allow, run: () => change("/api/mcp/command", { line, read: answer.line }) }));
+} }));
+const askKey = (engine) => dialog(engine === "codex" ? "Codex" : "OpenCode", () => ({
+  body: [engine === "opencode" && field("provider", T.provider, T.openTell), secret("key", engine === "codex" ? T.codexKey : T.key, (engine === "codex" ? T.codexTell + " " : "") + T.keyHint)].filter(Boolean),
+  yes: T.save, run: () => change("/api/engines/key", { engine, key: typedIn("key"), ...(engine === "opencode" ? { provider: typedIn("provider") } : {}) }),
+}));
+
+/** What is under way, by the id of its button: drawn so until it ends. */
+const working = new Set();
+async function busy(id, work) {
+  working.add(id);
+  render(id);
+  await work();
+  working.delete(id);
+  render(id);
+}
+function busyButton(id, kind, text, work) {
+  const made = button(id, kind, text, () => working.has(id) || busy(id, work));
+  if (working.has(id)) for (const name of ["data-busy", "aria-disabled"]) made.setAttribute(name, "true");
+  return made;
+}
+const testNow = (name) => async () => {
+  const answer = await ask("/api/accounts/test", { name });
+  if (answer) toast(answer.ok ? T.worked : said(answer.reason));
+  await loadAccounts(true);
+};
+const row = (letter, name, chips, tell, ...actions) => h("li", { class: "acc" }, h("span", { class: "av", "aria-hidden": "true" }, letter), h("div", {}, h("div", { class: "nm" }, name, ...chips), ...[tell].flat().filter(Boolean).map((text) => h("p", { class: "hint" }, text))), h("div", { class: "actions" }, ...actions));
+function accountRow(account, i) {
+  const { name, isDefault, state, why, provider } = account;
+  const called = name || T.mine;
+  const id = "acc-" + i;
+  const items = [
+    !["login", "unusable"].includes(state) && [T.test, () => busy(id + "-test", testNow(name))],
+    !provider && state !== "unusable" && [T.login, () => askLogin(name)],
+    provider && [T.changeKey, () => askProvider({ name, provider })],
+    !isDefault && state !== "unusable" && [T.makeDefault, () => sure(T.defaultAsk(called), T.defaultTell, T.makeDefault, "/api/accounts/default", { name })],
+    [T.rename, () => askName(name)],
+    !isDefault && [T.removeAccount, () => sure(T.removeAsk(called), T.removeTell, T.removeAccount, "/api/accounts/remove", { name }, "danger")],
+  ].filter(Boolean);
+  const tell = [
+    state === "failed" || state === "unusable" ? said(why || "") : state === "login" && !provider ? T.notUntil : isDefault ? T.usedWhen : "",
+    provider && T.asks(hostOf(provider.url), provider.model || "?", provider.fast),
+  ];
+  const act = state !== "login" ? provider && busyButton(id + "-test", "", T.test, testNow(name))
+    : provider ? button(id + "-key", "primary", T.putKey, () => askProvider({ name, provider })) : button(id + "-login", "primary", T.login, () => askLogin(name));
+  return row(called[0].toUpperCase(), called, [isDefault && h("span", { class: "chip" }, T.standard), chip(stateWords(account))], tell, act, dropdown(id + "-more", T.more_ + " " + called, "more", items.map(([text, run]) => ({ text, run })), true));
+}
+const askUpdate = (engine, name) => sure(T.updateAsk(name), T.updateTell, T.update, "/api/engines/update", { engine });
+const INSTALL = { codex: "https://developers.openai.com/codex/cli", opencode: "https://opencode.ai/docs/", claude: "https://code.claude.com/docs/en/setup" };
+const outLink = (id, href, text) => h("a", { id, class: "btn", href, target: "_blank", rel: "noreferrer" }, text, icon("out"));
+function engineRow(engine, name, now) {
+  const [lack] = now.missing;
+  const tell = [lack === "program" ? T.notInstalled : lack === "version" ? T.versionLead(now.version, now.min) : lack === "isolation" ? T.isolationLead : "", T.engineLead[engine], now.providers?.length && now.providers.join(", ")];
+  const keyed = !now.missing.includes("key");
+  const items = [
+    lack !== "program" && { text: T.update, run: () => askUpdate(engine, name) },
+    { text: keyed && engine === "codex" ? T.changeKey_ : T.putKey, run: () => askKey(engine) },
+    ...(!keyed ? [] : engine === "codex" ? [""] : now.providers).map((provider) => ({ text: T.removeKey + (provider ? ": " + provider : ""), run: () => sure(T.removeKeyAsk, T.removeKeyTell, T.removeKey, "/api/engines/key/remove", { engine, provider }, "danger") })),
+  ].filter(Boolean);
+  const act = lack === "program" ? outLink(engine + "-get", INSTALL[engine], T.install) : lack === "version" ? button(engine + "-update", "", T.update, () => askUpdate(engine, name)) : lack === "key" && button(engine + "-key", "", T.putKey, () => askKey(engine));
+  return row(name[0], name, [chip(lack ? ["warn", T.lacks[lack]] : ["ok", T.ready])], tell, act, dropdown(engine + "-more", T.more_ + " " + name, "more", items, true));
+}
+function accountsCards() {
+  const top = h("div", { class: "head" }, heading(T.accounts), h("p", { class: "lead" }, T.accountsLead));
+  if (!accounts) return [top, h("section", { class: "card", "aria-busy": "true" }, h("p", { class: "hint" }, "…"))];
+  const { engines, found } = accounts;
+  return [top,
+    h("section", { class: "card" },
+      h("div", { class: "split" }, h("h2", {}, "Claude Code"), engines.claude.path ? button("add-account", "", T.addAccount, () => askAccount(), "plus") : outLink("claude-get", INSTALL.claude, T.install)),
+      !engines.claude.path && h("p", { class: "alert" }, T.missing.claude[0]),
+      h("ul", {}, ...accounts.accounts.map(accountRow)),
+      ...found.map((folder, i) => h("div", { class: "split" }, h("p", { class: "hint" }, T.foundOne + " ", h("code", {}, folder)), button("found-" + i, "ghost", T.useIt, () => askAccount(folder)))),
+      engines.claude.path && h("div", { class: "split" }, h("p", { class: "hint" }, T.upToDate(engines.claude.version || "?")), button("claude-update", "ghost", T.update, () => askUpdate("claude", "Claude Code")))),
+    h("section", { class: "card" }, h("div", { class: "nm" }, h("h2", {}, T.engines), h("span", { class: "chip" }, T.beta)),
+      h("ul", {}, engineRow("codex", "Codex", engines.codex), engineRow("opencode", "OpenCode", engines.opencode))),
+  ];
+}
+
+const refusedOf = (key) => wrong?.key === key && h("p", { class: "wrong", role: "alert" }, T.notSaved + " " + wrong.text);
+function accessCards({ settings }) {
+  const mode = settings["folders.mode"];
+  const open = settings["access.unchosen"];
+  const [usual, most] = [settings["permissions.default"], settings["permissions.ceiling"]];
+  const back = () => {
+    drawn = "";
+    render();
+  };
+  // What opens more is asked twice; the choice goes back to what it was when it is not wanted.
+  const setMode = (next) => (next === "free" ? (back(), sure(T.freeAsk, T.folderModes.free[1] + " " + T.freeNever, T.freeYes, "/api/settings", { key: "folders.mode", value: "free" }, "danger")) : save("folders.mode", next));
+  const setLevel = (next) => (next === "full" ? (back(), sure(T.fullAsk, T.levels.full[1] + " " + T.fullTruth, T.fullYes, "/api/settings", { key: "permissions.level", value: "full" }, "danger")) : save("permissions.level", next));
+  const modes = ["free", "list", ...(mode === "auto" ? ["auto"] : [])];
+  const levelOpen = open.includes("permissions");
+  return [
+    h("div", { class: "head" }, heading(T.access), h("p", { class: "lead" }, T.accessLead)),
+    h("section", { class: "card" }, h("h2", {}, T.foldersNow[0]),
+      open.includes("folders") && h("p", { class: "alert" }, T.unchosenFolders),
+      choices("s-mode", T.foldersNow[0], modes.map((name) => [name, T.folderModes[name]]), open.includes("folders") ? undefined : mode, setMode, true),
+      refusedOf("folders.mode"),
+      mode === "free" && h("p", { class: "hint" }, T.freeNever),
+      (mode === "list" || settings.folders.length > 0) && h("div", { class: "rows" }, option("folders", settings))),
+    h("section", { class: "card" }, h("div", {}, h("h2", { id: "s-level-title", tabindex: -1 }, T.levelTitle), h("p", { class: "hint" }, T.levelLead)),
+      levelOpen && h("p", { class: "alert" }, open.includes("outdated") ? T.outdatedLevel : T.unchosenLevel),
+      choices("s-level", T.levelTitle, LEVELS.map((name) => [name, T.levels[name]]), levelOpen ? undefined : most, setLevel, true),
+      refusedOf("permissions.level"),
+      most === "full" && h("p", { class: "hint" }, T.fullTruth),
+      usual !== most && !levelOpen && h("p", { class: "hint" }, T.usualNow(T.levels[usual][0]))),
+    h("section", { class: "card" }, h("div", { class: "rows" }, option("mcp.cli-servers", settings))),
+    h("section", { class: "card" }, h("div", { class: "rows" }, option("trusted-folders", settings))),
+  ];
+}
+
+let checks;
+function appCards(s) {
+  const settings = { ...s.settings, autostart: s.autostart };
   const rows = (...keys) => h("div", { class: "rows" }, ...keys.map((key) => option(key, settings)));
   const group = (title, ...keys) => h("section", {}, h("h2", {}, title), rows(...keys));
+  const line = (id, title, tell, control) => h("div", { class: "row" }, h("div", { class: "words" }, h("p", { class: "title", id: id + "-title" }, title), h("p", { class: "hint" }, tell)), control);
   return [
-    h("div", { class: "head" }, heading(T.settings), h("p", { class: "lead" }, T.settingsLead)),
-    h("section", { class: "card" }, rows("folders.automatic", "folders", "folders.suggest-outside")),
-    h("section", { class: "card" }, h("h2", {}, T.permissions), rows("permissions.default", "permissions.ceiling", "assistant-answers", "mcp.reads")),
-    h("section", { class: "card" }, rows(...(autostart === undefined ? [] : ["autostart"]), "terminal-input", "auto-update")),
+    h("div", { class: "head" }, heading(T.app), h("p", { class: "lead" }, T.appLead)),
+    h("section", { class: "card" }, h("div", { class: "rows" }, ...[...(s.autostart === undefined ? [] : ["autostart"]), "terminal-input", "auto-update"].map((key) => option(key, settings)), line("update", T.upToDate(s.version), T.updateLead, busyButton("update-now", "", T.updateNow, async () => {
+        const answer = await ask("/api/update", {});
+        if (answer) toast(answer.note || answer.reason);
+        await refresh();
+      }))),
+      s.app && h("p", { class: "hint" }, T.trayTell)),
+    h("section", { class: "card" }, h("div", { class: "rows" },
+      line("check", T.check, T.checkLead, busyButton("check-now", "", T.checkNow, async () => {
+        checks = (await ask("/api/check"))?.checks;
+        $("live").textContent = T.checksDone;
+      })),
+      checks && h("div", { class: "row" }, h("ul", { class: "checks wide" }, ...checks.map((c) => h("li", { "data-ok": c.ok }, icon(c.ok ? "check" : "alert"), h("span", {}, T.checkNames[c.name] || c.name), h("p", { class: "hint" }, c.detail), !c.ok && c.fix && h("p", { class: "hint" }, T.toFix + " ", h("code", {}, c.fix)))))),
+      line("diagnose", T.diagnose[0], T.diagnose[1], h("input", { type: "checkbox", role: "switch", class: "switch", id: "s-diagnose", "aria-labelledby": "diagnose-title", checked: s.diagnosing, onchange: (e) => act("/api/diagnose", { value: e.target.checked ? "allow" : "deny" }) })),
+      line("places", T.places, T.placesLead_, button("go-places", "ghost", T.see, () => go("places"))))),
     fold("advanced", T.advanced, T.advancedLead,
-      group(T.claude, "claude-profile", "claude-profiles", "setting-sources", "trusted-folders", "project-accounts"),
-      group(T.mcp, "mcp.cli-servers", "mcp.origins", "mcp.commands", "secrets"),
+      group(T.permissions, "permissions.default", "assistant-answers", "mcp.reads"),
+      group("Claude Code", "setting-sources", "project-accounts", "folders.suggest-outside"),
+      group(T.mcp, "mcp.origins", "mcp.commands", "secrets"),
       group(T.limits, "limits.sessions", "limits.turns", "limits.extractions")),
   ];
 }
@@ -731,6 +1208,7 @@ function placesCards({ places }) {
   ];
 }
 
+const TABS = { home: "home", accounts: "user", access: "shield", app: "gear" };
 let drawn = "";
 let shown;
 /** Drawn again only when something it shows changed, so a field being typed in is left alone. */
@@ -738,24 +1216,26 @@ function render(focus) {
   if (closed || !state) return;
   const now = phase(state);
   const bare = state.ok === false || (view === "home" && !state.paired);
-  const { settings, places, ...rest } = state;
-  const key = JSON.stringify([view, look, asking, connecting, wrong, settings, view === "home" ? rest : state.paired]);
-  if (key !== drawn || focus) {
+  const { settings, places, runtime: _, disk: __, ...same } = state;
+  const rest = view === "home" ? { ...state, places: undefined, settings: undefined } : same;
+  const key = JSON.stringify([view, look, asking, connecting, wrong, settings, rest, view === "home" || view === "accounts" ? accounts : 0, [...working], checks]);
+  if ((key !== drawn && !document.querySelector("#app .menu")) || focus) {
     drawn = key;
     const held = focus || document.activeElement?.id;
     const within = $("app").contains(document.activeElement);
     const typed = [...document.querySelectorAll("#app input.input")].filter((field) => field.value !== field.dataset.was).map((field) => [field.id, field.value]);
-    $("brand").replaceChildren(...(bare ? [] : [h("img", { src: "/mark.png", alt: "", width: 24, height: 24 }), "devpit node", state.env === "dev" ? h("span", { class: "chip" }, T.dev) : ""]));
+    $("brand").replaceChildren(...(bare ? [] : [h("img", { src: "/mark.png", alt: "", width: 24, height: 24 }), "devpit Agents", state.env === "dev" ? h("span", { class: "chip" }, T.dev) : ""]));
     $("tabs").setAttribute("aria-label", T.sections);
-    $("tabs").replaceChildren(...(bare ? [] : ["home", "settings", "places"].map((name) => {
-      const tab = button("tab-" + name, "ghost", T[name], () => go(name));
-      if (name === view) tab.setAttribute("aria-current", "page");
+    $("tabs").replaceChildren(...(bare ? [] : Object.entries(TABS).map(([name, sign]) => {
+      const tab = button("tab-" + name, "ghost", T[name], () => go(name), sign);
+      if (name === view || (view === "places" && name === "app")) tab.setAttribute("aria-current", "page");
       return tab;
     })));
     // On a narrow screen the tabs scroll sideways: the one in use is kept whole in view.
+    $("page").toggleAttribute("data-bare", bare);
     $("tab-" + view)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     $("app").toggleAttribute("data-alone", bare);
-    $("app").replaceChildren(...(now === "broken" ? brokenCard(state) : view === "settings" ? settingsCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
+    $("app").replaceChildren(...(now === "broken" ? brokenCard(state) : view === "accounts" ? accountsCards() : view === "access" ? accessCards(state) : view === "app" ? appCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
     for (const field of document.querySelectorAll("#app input.input")) field.dataset.was = field.value;
     for (const [id, value] of typed) if ($(id) && id !== fresh) $(id).value = value;
     fresh = undefined;
@@ -775,62 +1255,67 @@ function go(name, key, back) {
   view = name;
   asking = false;
   wrong = undefined;
+  if (name === "home" || name === "accounts") void loadAccounts();
   if (!back) history.pushState({ view, key }, "", location.pathname);
-  render(key ? "s-" + key : "title");
-  if (!key) scrollTo(0, 0);
+  render(key ? "s-" + key + (key === "level" ? "-title" : "") : "title");
+  if (key) document.activeElement?.scrollIntoView({ block: "center" });
+  else scrollTo(0, 0);
 }
 window.onpopstate = (e) => go(e.state?.view || "home", undefined, true);
 
-function drawPrefs() {
-  const pick = (id, label, sign, options, value, change) => {
-    const name = label + ": " + options.find(([v]) => v === value)[1];
-    const trigger = h("button", { type: "button", id, class: "icon-btn", "aria-label": name, "aria-haspopup": "menu", "aria-expanded": "false", "data-tip": name }, icon(sign));
-    const menu = h("div", { class: "menu", role: "menu", "aria-label": label, hidden: true });
-    const anchor = h("div", { class: "menu-anchor" }, trigger, menu);
-    const close = (back) => {
-      menu.remove();
-      trigger.setAttribute("aria-expanded", "false");
-      if (back) trigger.focus();
-    };
-    const open = () => {
-      menu.hidden = false;
-      anchor.append(menu);
-      trigger.setAttribute("aria-expanded", "true");
-      (menu.querySelector("[aria-checked=true]") || menu.firstElementChild).focus();
-    };
-    menu.append(...options.map(([v, text, mark, lang]) => {
-      const item = h("button", { type: "button", role: "menuitemradio", "aria-checked": String(v === value), lang }, mark && icon(mark), text, v === value && icon("check"));
-      item.onclick = () => change(v);
-      return item;
-    }));
-    menu.onkeydown = (e) => {
-      const items = [...menu.children];
-      const at = items.indexOf(document.activeElement);
-      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
-      if (e.key === "Escape") close(true);
-      if (e.key === "Tab") close();
-      if (to === undefined) return;
-      e.preventDefault();
-      items.at(to % items.length).focus();
-    };
-    trigger.onclick = () => (menu.isConnected ? close() : open());
-    trigger.onkeydown = (e) => {
-      if (e.key !== "ArrowDown" || menu.isConnected) return;
-      e.preventDefault();
-      open();
-    };
-    anchor.onfocusout = (e) => e.relatedTarget && !anchor.contains(e.relatedTarget) && menu.isConnected && close();
-    anchor.close = close;
+/** A button that opens a few choices: the arrows go through them, and Escape goes back to it. */
+function dropdown(id, name, sign, options, small) {
+  const trigger = h("button", { type: "button", id, class: "icon-btn" + (small ? " small" : ""), "aria-label": name, "aria-haspopup": "menu", "aria-expanded": "false", "data-tip": small ? undefined : name }, icon(sign));
+  const menu = h("div", { class: "menu", role: "menu", "aria-label": name });
+  const anchor = h("div", { class: "menu-anchor" }, trigger, menu);
+  const close = (back) => {
     menu.remove();
-    return anchor;
+    trigger.setAttribute("aria-expanded", "false");
+    if (back) trigger.focus();
   };
+  const open = () => {
+    anchor.append(menu);
+    trigger.setAttribute("aria-expanded", "true");
+    (menu.querySelector("[aria-checked=true]") || menu.firstElementChild).focus();
+  };
+  menu.append(...options.map(({ text, sign: mark, lang, checked, run }) => h("button", {
+    type: "button", role: checked === undefined ? "menuitem" : "menuitemradio", "aria-checked": checked === undefined ? undefined : String(checked), lang,
+    onclick: () => {
+      close(true);
+      run();
+    },
+  }, mark && icon(mark), text, checked && icon("check"))));
+  menu.onkeydown = (e) => {
+    const items = [...menu.children];
+    const at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+    if (e.key === "Escape") close(true);
+    if (e.key === "Tab") close();
+    if (to === undefined) return;
+    e.preventDefault();
+    items.at(to % items.length).focus();
+  };
+  trigger.onclick = () => (menu.isConnected ? close() : open());
+  trigger.onkeydown = (e) => {
+    if (e.key !== "ArrowDown" || menu.isConnected) return;
+    e.preventDefault();
+    open();
+  };
+  anchor.onfocusout = (e) => e.relatedTarget && !anchor.contains(e.relatedTarget) && menu.isConnected && close();
+  anchor.close = close;
+  menu.remove();
+  return anchor;
+}
+function drawPrefs() {
+  const pick = (id, label, sign, options, value, change) => dropdown(id, label + ": " + options.find(([v]) => v === value)[1], sign,
+    options.map(([v, text, mark, lang]) => ({ text, sign: mark, lang, checked: v === value, run: () => change(v) })));
   $("prefs").replaceChildren(
     pick("pick-lang", T.language, "globe", [["en", "English", undefined, "en"], ["pt-BR", "Português", undefined, "pt-BR"]], look.lang, (lang) => choose({ lang }, "pick-lang")),
     pick("pick-theme", T.theme, look.theme, ["dark", "light", "system"].map((v) => [v, T.themes[v], v]), look.theme, (theme) => choose({ theme }, "pick-theme")),
   );
 }
 document.addEventListener("pointerdown", (e) => {
-  for (const anchor of $("prefs").children) if (!anchor.contains(e.target)) anchor.close();
+  for (const anchor of document.querySelectorAll(".menu-anchor")) if (!anchor.contains(e.target)) anchor.close();
 });
 /** The page changes at once; this computer keeps the choice for the next time it opens. */
 async function choose(change, back) {
@@ -847,7 +1332,9 @@ async function choose(change, back) {
 }
 
 function shut() {
+  shutDialog();
   closed = true;
+  $("page").toggleAttribute("data-bare", true);
   sessionStorage.removeItem("token");
   for (const id of ["brand", "tabs", "prefs"]) $(id).replaceChildren();
   $("app").toggleAttribute("data-alone", true);
@@ -867,6 +1354,7 @@ async function refresh() {
   const first = !state;
   state = next;
   if (first) drawPrefs();
+  if (view === "home" ? state.paired : view === "accounts") void loadAccounts();
   render();
 }
 async function act(path, body) {

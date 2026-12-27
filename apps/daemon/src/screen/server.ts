@@ -2,21 +2,32 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  commandLine,
+  Diagnosis,
   type DiskUse,
   detect,
+  exec,
   gitBash,
   heldByApp,
   httpOrigin,
   launcherOfClaude,
+  McpCommands,
   type PairFailure,
   refusedClaude,
+  SecretStore,
   SettingsStore,
+  startAtLogin,
+  startsAtLogin,
 } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
+import { Accounts, type Done } from "../accounts.ts";
+import { commandOf } from "../command-words.ts";
+import { checksOf } from "../commands/doctor.ts";
 import { managerOf, serviceState, setAutostart } from "../commands/service.ts";
 import { diskOf, readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
-import { isCompiled, layoutOf } from "../install.ts";
+import { EngineStore } from "../engines.ts";
+import { isCompiled, layoutOf, selfCommand } from "../install.ts";
 import { readLocalState } from "../local.ts";
 import { changeSetting, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
@@ -47,6 +58,17 @@ const AUTOSTART_MS = 10_000;
 /** How long what the node takes on the disk is shown as it was. */
 const DISK_MS = 60_000;
 
+/** The most a slow answer takes, in seconds: a test of an account, an update. */
+const SLOW_S = 255;
+const UPDATE_MS = 4 * 60_000;
+/** What may take longer than the page's other requests. */
+const SLOW = new Set([
+  "GET /api/check",
+  "POST /api/accounts/test",
+  "POST /api/engines/update",
+  "POST /api/update",
+]);
+
 /** Compares in the same time whatever differs. */
 function same(given: string, expected: Buffer): boolean {
   const bytes = Buffer.from(given);
@@ -61,6 +83,13 @@ function field(body: unknown, name: string): string | undefined {
   const value: unknown = body && typeof body === "object" ? Reflect.get(body, name) : undefined;
   if (value !== undefined && (typeof value !== "string" || value.length > 4096))
     throw new BadRequest();
+  return value;
+}
+
+/** The same, which the request must have. */
+function needed(body: unknown, name: string): string {
+  const value = field(body, name);
+  if (value === undefined) throw new BadRequest();
   return value;
 }
 
@@ -180,6 +209,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   let attempt: AbortController | undefined;
   let once: { code: Buffer; until: number } | undefined;
   const missing = missingHere(ctx);
+  const accounts = new Accounts(ctx);
+  const engines = new EngineStore(ctx);
+  const held = () => heldByApp(ctx.paths).catch(() => undefined);
+  const diagnosis = new Diagnosis(ctx.paths.diagnosis);
   let lastSeen = Date.now();
   let resolveClosed: () => void = () => {};
   const closed = new Promise<void>((resolve) => {
@@ -219,6 +252,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   // The page asks every two seconds, and only a change of it or of the system's makes this another.
   let autostart: { on: boolean | undefined; at: number } | undefined;
   const startsAlone = async () => {
+    if (await held()) return process.platform === "linux" ? startsAtLogin(ctx.env) : undefined;
     if (!autostart || Date.now() - autostart.at > AUTOSTART_MS) {
       const service = await serviceState(ctx).catch(() => undefined);
       // A server's is root's to change, and on Windows it always does.
@@ -247,7 +281,103 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     return disk.bytes;
   };
 
+  /** Says in the log what was changed; never a key, nor a folder of an account. */
+  const changing = async (what: string, change: Promise<Done>): Promise<Done> => {
+    const done = await change;
+    if (done.ok) options.log?.(`Changed from the page: ${what}`);
+    return done;
+  };
+  const setAtLogin = async (value: string) => {
+    if (process.platform !== "linux") return { ok: false, reason: "Not on this system." };
+    startAtLogin(ctx.env, value === "allow");
+    return { ok: true };
+  };
+
   const actions: Record<string, (body: unknown) => Promise<unknown>> = {
+    "GET /api/accounts": async () => ({
+      accounts: await accounts.list(),
+      found: await accounts.found(),
+      login: accounts.loginNow(),
+      engines: await engines.list(),
+    }),
+    "POST /api/accounts/add": (body) =>
+      changing("an account was added", accounts.add(needed(body, "name"), field(body, "folder"))),
+    "POST /api/accounts/provider": (body) => {
+      const [name, key, fast] = [needed(body, "name"), field(body, "key"), field(body, "fast")];
+      const choice = {
+        url: needed(body, "url"),
+        model: needed(body, "model"),
+        ...(key ? { key } : {}),
+        ...(fast ? { fast } : {}),
+      };
+      return field(body, "is") === "new"
+        ? changing("an account was added", accounts.addProvider(name, choice))
+        : changing("an account's provider", accounts.setProvider(name, choice));
+    },
+    "POST /api/accounts/login": (body) => accounts.startLogin(needed(body, "name")),
+    "POST /api/accounts/login/cancel": async () => {
+      accounts.cancelLogin();
+      return { ok: true };
+    },
+    "POST /api/accounts/test": (body) => accounts.test(needed(body, "name")),
+    "POST /api/accounts/rename": (body) =>
+      changing("an account's name", accounts.rename(needed(body, "name"), needed(body, "to"))),
+    "POST /api/accounts/remove": (body) =>
+      changing("an account was removed", accounts.remove(needed(body, "name"))),
+    "POST /api/accounts/default": (body) =>
+      changing("the default account", accounts.setDefault(needed(body, "name"))),
+    "POST /api/engines/key": (body) => {
+      const key = needed(body, "key");
+      return needed(body, "engine") === "codex"
+        ? changing("the key of Codex", engines.setCodexKey(key))
+        : changing("a key of OpenCode", engines.setOpenCodeKey(needed(body, "provider"), key));
+    },
+    "POST /api/engines/key/remove": (body) =>
+      changing(
+        "an engine's key was removed",
+        engines.removeKey(needed(body, "engine"), field(body, "provider") ?? ""),
+      ),
+    "POST /api/engines/update": (body) => {
+      const engine = needed(body, "engine");
+      return changing(`${engine} was updated`, engines.update(engine));
+    },
+    "POST /api/secrets": async (body) => {
+      const [name, value] = [needed(body, "name").trim(), needed(body, "value")];
+      const origin = field(body, "origin")?.trim();
+      if (!value) return { ok: false, reason: "The value is missing." };
+      const save = new SecretStore(ctx.paths.secrets).set(name, value, origin ? [origin] : []);
+      return changing(
+        "a secret",
+        save.then(() => ({ ok: true })),
+      );
+    },
+    "POST /api/secrets/remove": async (body) => {
+      const gone = await new SecretStore(ctx.paths.secrets).remove(needed(body, "name"));
+      return gone ? { ok: true } : { ok: false, reason: "There is no such secret." };
+    },
+    // Told back whole first: it is allowed only as it was read.
+    "POST /api/mcp/command": async (body) => {
+      const command = commandOf(needed(body, "line"));
+      if (!command) return { ok: false, reason: "That is not a whole command." };
+      const line = commandLine(command);
+      if (field(body, "read") !== line) return { ok: true, line };
+      const allow = new McpCommands(ctx.paths.mcpCommands).allow(command);
+      return changing(
+        "a program of MCP was allowed",
+        allow.then(() => ({ ok: true })),
+      );
+    },
+    "GET /api/check": async () => ({ ok: true, checks: await checksOf(ctx) }),
+    "POST /api/diagnose": async (body) => {
+      if (needed(body, "value") === "allow") await diagnosis.start(30);
+      else await diagnosis.stop();
+      return { ok: true };
+    },
+    "POST /api/update": async () => {
+      const ran = await exec([...selfCommand(), "update"], { env: ctx.env, timeoutMs: UPDATE_MS });
+      const said = `${ran.stdout}\n${ran.stderr}`.trim().split("\n").at(-1) ?? "";
+      return ran.code === 0 ? { ok: true, note: said } : { ok: false, reason: said };
+    },
     "GET /api/state": async () => {
       const local = await readLocalState(ctx);
       const status = await readStatus(ctx);
@@ -265,9 +395,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         // While it runs: what a stopped node wrote last may be of another pairing.
         ...(status.report.running ? { refused: status.state?.refusedReason } : {}),
         // The desktop app starts its own.
-        ...((await heldByApp(ctx.paths).catch(() => undefined))
-          ? {}
-          : { start: startCommand(ctx) }),
+        ...((await held()) ? { app: true } : { start: startCommand(ctx) }),
+        diagnosing: (await diagnosis.until().catch(() => undefined)) !== undefined,
         isolated: process.platform !== "win32",
         missing: missing(),
         sessions: status.report.sessions,
@@ -284,7 +413,9 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       if (key === undefined || value === undefined) throw new BadRequest();
       autostart = undefined;
       const changed = await (key === "autostart"
-        ? setAutostart(ctx, value)
+        ? (await held())
+          ? setAtLogin(value)
+          : setAutostart(ctx, value)
         : changeSetting(ctx, key, value));
       // An MCP address or command line may hold a key: of one only its origin is told, of the other nothing.
       const told = key.startsWith("mcp.origins.")
@@ -372,7 +503,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       }
       const route = `${req.method} ${url.pathname}`;
       if (route === "GET /") {
-        const { lang, theme } = await readLook(ctx.paths.home);
+        const { lang, theme } = await readLook(ctx.paths.home, ctx.env);
         const page = PAGE.replaceAll("__NONCE__", nonce).replace(
           '<html lang="en" data-theme="dark">',
           `<html lang="${lang}" data-theme="${theme}">`,
@@ -404,6 +535,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       lastSeen = Date.now();
       const action = Object.hasOwn(actions, route) ? actions[route] : undefined;
       if (!action) return refuse(404);
+      if (SLOW.has(route)) srv.timeout(req, SLOW_S);
       try {
         const body = req.method === "POST" ? await req.json() : undefined;
         return Response.json(await action(body), { headers });
@@ -426,6 +558,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   function stop() {
     clearInterval(timer);
     attempt?.abort();
+    accounts.cancelLogin();
     server.stop(true);
     resolveClosed();
   }

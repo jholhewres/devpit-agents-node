@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
@@ -17,6 +17,19 @@ import {
   writePrivateFile,
 } from "@devpit/node-core";
 import type { CommandContext } from "./context.ts";
+
+/**
+ * What a settings.json of Claude Code's has, as Claude Code reads it: an editor
+ * leaves it open to its group on many computers, and it may be a link.
+ */
+async function readSettings(path: string): Promise<Record<string, unknown>> {
+  const info = await stat(path).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!info) return {};
+  if (!info.isFile()) throw new Error("not a file");
+  return record(JSON.parse(await readFile(path, "utf8")));
+}
 
 /** What an account of Claude Code's takes to be used, as the page says it. */
 export type AccountState = "ready" | "tested" | "failed" | "untested" | "login" | "unusable";
@@ -168,7 +181,7 @@ export class Accounts {
 
   /** Of a folder's settings, those that say where it asks and as what. */
   private async settingsOf(folder: string) {
-    const env = record(record(await readJson(join(folder, "settings.json"))).env);
+    const env = record((await readSettings(join(folder, "settings.json"))).env);
     const url = text(env[VARS.url]);
     const key = text(env[VARS.key]) ?? text(env[API_KEY]);
     const [model, haiku] = [text(env[VARS.model]), text(env[VARS.haiku])];
@@ -279,7 +292,8 @@ export class Accounts {
     if (![model, fast].every((each) => /^[\w.:/[\]-]{1,200}$/.test(each)))
       return no("Write the model as the provider names it.");
     const file = join(at.dir, "settings.json");
-    const settings = record(await readJson(file));
+    const settings = await readSettings(file).catch(() => undefined);
+    if (!settings) return no("Its settings.json cannot be read.");
     const env = record(settings.env);
     // Another address never gets the key that was given for the one before.
     const kept =
