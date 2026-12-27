@@ -2,6 +2,7 @@ import {
   AssistantAnswers,
   above,
   CLI_MODE,
+  LEVELS,
   PermissionError,
   PermissionPolicy,
 } from "@devpit/node-core";
@@ -9,9 +10,9 @@ import { type AssistantLevel, permissionLevel } from "@devpit/protocol";
 import type { Command } from "../context.ts";
 import { answersLevel } from "../local-settings.ts";
 
-const LEVELS = permissionLevel.options.join(" | ");
+const NAMES = LEVELS.join(" | ");
 const USAGE = `Usage: devpit-node permissions [show | default LEVEL | ceiling LEVEL | assistant-answers [deny|reads|chat]]
-Levels, lowest first: ${LEVELS}`;
+Levels, lowest first: ${NAMES}`;
 
 /** What each level means, its risk included, in plain words. */
 const ANSWERS: Record<AssistantLevel, string> = {
@@ -46,7 +47,11 @@ export const permissionsCommand: Command = async (args, ctx) => {
     return 0;
   }
   const level = permissionLevel.safeParse(value);
-  if ((action !== "default" && action !== "ceiling") || !level.success) {
+  if (
+    (action !== "default" && action !== "ceiling") ||
+    !level.success ||
+    level.data === "read-only"
+  ) {
     ctx.err(USAGE);
     return 2;
   }

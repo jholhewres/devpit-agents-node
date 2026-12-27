@@ -6,13 +6,16 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
-import { above } from "./levels.ts";
+import { above, wholeLevel } from "./levels.ts";
 
-export { above } from "./levels.ts";
+export { above, wholeLevel } from "./levels.ts";
+
+/** The levels a person may choose. `read-only` is gone: what still names it is `ask`. */
+export const LEVELS = permissionLevel.options.filter((level) => level !== "read-only");
 
 /** The CLI permission mode each level runs in. */
 export const CLI_MODE: Record<PermissionLevel, string> = {
-  "read-only": "plan",
+  "read-only": "manual",
   ask: "manual",
   default: "acceptEdits",
   auto: "auto",
@@ -46,7 +49,15 @@ export class PermissionPolicy {
   /** Read on every call; a missing or unreadable file is the most careful setting. */
   async get(): Promise<Permissions> {
     const parsed = stored.safeParse((await readJson(this.path).catch(() => undefined)) ?? {});
-    return parsed.success ? parsed.data : { default: "default", ceiling: "default" };
+    return parsed.success
+      ? { default: wholeLevel(parsed.data.default), ceiling: wholeLevel(parsed.data.ceiling) }
+      : { default: "default", ceiling: "default" };
+  }
+
+  /** Whether what is kept names a level that is gone, so its person is to choose another. */
+  async outdated(): Promise<boolean> {
+    const parsed = stored.safeParse(await readJson(this.path).catch(() => undefined));
+    return parsed.success && Object.values(parsed.data).includes("read-only");
   }
 
   async set(next: Permissions): Promise<void> {
@@ -65,7 +76,7 @@ export class PermissionPolicy {
    */
   async resolve(asked: PermissionLevel | undefined, modes: string[]): Promise<PermissionLevel> {
     const policy = await this.get();
-    const level = asked ?? policy.default;
+    const level = asked ? wholeLevel(asked) : policy.default;
     if (above(level, policy.ceiling)) {
       throw new PermissionError(
         `This node allows sessions up to "${policy.ceiling}", not "${level}". The operator can raise it with \`devpit-node permissions ceiling ${level}\`.`,

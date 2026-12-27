@@ -84,7 +84,6 @@ export * from "./sessions/panes.ts";
 export * from "./sessions/panes-of.ts";
 export * from "./sessions/permissions.ts";
 export * from "./sessions/proxy.ts";
-export * from "./sessions/sealing.ts";
 export * from "./sessions/sessions.ts";
 export * from "./sessions/sources.ts";
 export * from "./sessions/terminal.ts";

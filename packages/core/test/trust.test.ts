@@ -51,6 +51,35 @@ describe("a folder's own settings and hooks", () => {
     expect(await trust.has(join(home, "other"), env)).toBe(false);
   });
 
+  test("are asked about by Claude Code only where nothing would have it load them unasked", async () => {
+    expect(await trust.asks(app, env)).toBe(true);
+    // Its mark on the home counts for it, though for nobody's word here.
+    for (const at of [app, join(home, "code"), home]) {
+      await marked(at);
+      expect(await trust.asks(app, env)).toBe(false);
+    }
+    await writeFile(join(home, ".claude.json"), "{");
+    expect(await trust.asks(app, env)).toBe(false);
+    await rm(join(home, ".claude.json"));
+    await trust.answering(app, env);
+    expect(await trust.asks(app, env)).toBe(false);
+  });
+
+  test("of a worktree go with its repository's", async () => {
+    const tree = join(home, "trees", "one");
+    await mkdir(join(home, "trees"));
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=x", "-c", "user.email=x@x", "-C", app, ...args], {
+        env: { PATH: process.env.PATH, HOME: home },
+      }).exitCode;
+    expect(git("init", "-q")).toBe(0);
+    expect(git("commit", "-q", "--allow-empty", "-m", "x")).toBe(0);
+    expect(git("worktree", "add", "-q", tree)).toBe(0);
+    expect(await trust.has(tree, env)).toBe(false);
+    await trust.add(app);
+    expect(await trust.has(tree, env)).toBe(true);
+  });
+
   test("a profile in a folder of its own has its own marks", async () => {
     await marked(app);
     const CLAUDE_CONFIG_DIR = join(home, "work-profile");
