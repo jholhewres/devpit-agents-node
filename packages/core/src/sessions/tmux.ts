@@ -383,6 +383,19 @@ export class Tmux implements Panes {
     await this.tmux("node", ["pipe-pane", "-t", this.target(name)]);
   }
 
+  /** tmux takes lines back wherever the cursor is, the web only with it on the last row. */
+  async growsAsWeb(name: string): Promise<boolean> {
+    const { stdout } = await this.tmux("node", [
+      "display-message",
+      "-p",
+      "-t",
+      this.target(name),
+      "#{cursor_y} #{pane_height}",
+    ]);
+    const [row = 0, height = 0] = stdout.trim().split(" ").map(Number);
+    return !(row < height - 1);
+  }
+
   async resize(name: string, cols: number, rows: number): Promise<Size | undefined> {
     const result = await this.tmux("node", [
       "resize-window",

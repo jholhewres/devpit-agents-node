@@ -31,6 +31,13 @@ const DROPPED_MS = 1000;
 /** Terminal messages waiting their turn; past it, input is refused. */
 const MAX_QUEUED = 256;
 
+/** The end of a line too long to send whole, without its colours. */
+const plainEnd = (line: string) =>
+  Buffer.from(Bun.stripANSI(line))
+    .subarray(-DRAWN_BYTES)
+    .toString()
+    .replace(/^\uFFFD+/, "");
+
 /**
  * What draws a pane on a terminal of its size and leaves the cursor where the pane has it. With
  * its `past`, what the terminal kept goes: it was laid out for another width, and would be there
@@ -42,10 +49,13 @@ function drawn({ lines, cursor }: Snapshot, past = true): string {
     bytes += Buffer.byteLength(lines[from - 1] ?? "") + 2;
     if (bytes > DRAWN_BYTES) break;
   }
+  const kept = lines.slice(from);
+  // One line longer than all that is sent: its end, with no colour cut in half.
+  if (!kept.length && lines.length) kept.push(plainEnd(lines.at(-1) ?? ""));
   // Counted from the last row: the scrollback above may have moved the first.
   const up = cursor.up ? `\x1b[${cursor.up}A` : "";
   const right = cursor.column ? `\x1b[${cursor.column}C` : "";
-  return `\x1b[2J${past ? "\x1b[3J" : ""}\x1b[H${lines.slice(from).join("\r\n")}\x1b[m\r${up}${right}\x1b[?25${cursor.hidden ? "l" : "h"}`;
+  return `\x1b[2J${past ? "\x1b[3J" : ""}\x1b[H${kept.join("\r\n")}\x1b[m\r${up}${right}\x1b[?25${cursor.hidden ? "l" : "h"}`;
 }
 
 type CloseReason = "closed" | "session_ended" | "error";
@@ -60,6 +70,9 @@ type Stream = {
   /** The width it was last given, and the widest: a narrower one takes more rows for the same past. */
   cols: number;
   widest: number;
+  rows: number;
+  /** What the web kept of its past is laid out for another size, until it is drawn again. */
+  stale: boolean;
   offset: number;
   seq: number;
   /** Set once the snapshot is out, so no piped byte goes before it. */
@@ -216,7 +229,11 @@ export class Terminals {
 
   /** Gives a pane a size and looks at the one it has; asked once more when it is another. */
   private async sized(stream: Stream, { cols, rows }: Size): Promise<void> {
+    if (cols !== stream.cols) stream.stale = true;
+    else if (rows > stream.rows && !(await this.options.tmux.growsAsWeb(stream.name)))
+      stream.stale = true;
     stream.cols = cols;
+    stream.rows = rows;
     stream.widest = Math.max(stream.widest, cols);
     let has: Size | undefined;
     for (let tries = 0; tries < 2 && !stream.closed; tries++) {
@@ -237,7 +254,6 @@ export class Terminals {
     if (stream.fitting || !stream.timer || !stream.size) return;
     stream.fitting = true;
     try {
-      const { cols } = stream;
       while (stream.size && !stream.closed) {
         const { size } = stream;
         stream.size = undefined;
@@ -248,8 +264,7 @@ export class Terminals {
         await Bun.sleep(BEHIND_MS);
       }
       // The web and the pane wrap old lines each its own way: both start from one drawing again.
-      if (!stream.closed && this.queued < MAX_QUEUED)
-        await this.inOrder(() => this.redraw(stream, stream.cols !== cols));
+      if (!stream.closed && this.queued < MAX_QUEUED) await this.inOrder(() => this.redraw(stream));
     } catch (error) {
       this.log.warn("a terminal could not be drawn again", {
         streamId: stream.streamId,
@@ -263,9 +278,9 @@ export class Terminals {
 
   /**
    * Sends the screen as it is now, and what comes after it from a new file. Its past goes with it
-   * when the `width` changed, or when some of it was not sent yet; else the web has it already.
+   * when what the web has is `stale`, or some of it was not sent yet; else the web has it already.
    */
-  private async redraw(stream: Stream, width: boolean): Promise<void> {
+  private async redraw(stream: Stream): Promise<void> {
     if (stream.closed) return;
     const before = stream.file;
     const file = join(this.options.dir, `term-${stream.streamId}-${++stream.files}.out`);
@@ -273,7 +288,7 @@ export class Terminals {
     stream.moving = true;
     try {
       while (stream.reading) await Bun.sleep(1);
-      const past = width || (await stat(before)).size > stream.offset;
+      const past = stream.stale || (await stat(before)).size > stream.offset;
       const rows =
         Math.max(stream.history, REDRAWN_LINES) * Math.max(1, stream.widest / (stream.cols || 1));
       const snapshot = await this.options.tmux.pipeToFile(
@@ -286,6 +301,7 @@ export class Terminals {
       stream.file = file;
       stream.offset = 0;
       this.output(stream, new TextEncoder().encode(drawn(snapshot, past)));
+      stream.stale = false;
     } finally {
       stream.moving = false;
       await rm(stream.file === file ? before : file, { force: true }).catch(() => {});
@@ -466,6 +482,8 @@ export class Terminals {
       history: message.history ?? SNAPSHOT_LINES,
       cols: 0,
       widest: 0,
+      rows: 0,
+      stale: false,
       offset: 0,
       seq: 0,
       reading: false,
@@ -486,6 +504,7 @@ export class Terminals {
       if (size) await this.sized(stream, size);
       const snapshot = await tmux.pipeToFile(name, file, stream.history);
       this.output(stream, new TextEncoder().encode((snapshot.modes ?? "") + drawn(snapshot)));
+      stream.stale = false;
     } catch (error) {
       this.log.error("terminal stream could not pipe the pane; closed", {
         streamId: stream.streamId,

@@ -222,6 +222,34 @@ test("a new height leaves the past the web has, and sends none of it again", asy
   page.dispose();
 });
 
+test("a taller pane shows no line twice, with a status line under the cursor", async () => {
+  await run(
+    'sleep 1; i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo "row $i of it"; done; printf "\\nstatus\\033[2A"; sleep 60',
+  );
+  const { page, read } = await pageOf(80, 24);
+  await open({ cols: 80, rows: 24, history: 500 });
+  await eventually(async () => output().includes("status"));
+  await Bun.sleep(100);
+  const before = await read();
+  for (const rows of [34, 20, 30]) {
+    page.resize(80, rows);
+    const from = output().length;
+    deliver({ type: "terminal.resize", streamId: "st1", cols: 80, rows });
+    await eventually(async () => output().length > from);
+    await Bun.sleep(100);
+    expect(await read()).toEqual(before);
+  }
+  page.dispose();
+});
+
+test("one line longer than a drawing may be still shows its end", async () => {
+  await run('head -c 1500000 /dev/zero | tr "\\0" x; printf THE-END; sleep 60');
+  await shows("THE-END");
+  await open({ cols: 80, rows: 24, history: 5000 });
+  await eventually(async () => output().includes("THE-END"));
+  expect(output().length).toBeLessThan(1_200_000);
+});
+
 test("a narrower pane keeps the past it had, in more rows; a burst does not make it longer", async () => {
   const text = "of a line that takes more than one row once the pane is narrow, said here";
   await run(`i=0; while [ $i -lt 4000 ]; do i=$((i+1)); echo "row $i ${text}"; done; sleep 60`);
