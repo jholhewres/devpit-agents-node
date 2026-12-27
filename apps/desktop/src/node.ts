@@ -140,12 +140,13 @@ export class LocalNode {
     return { ok: code === 0, out, err: err.trim() };
   }
 
-  async status(): Promise<Status> {
+  /** Undefined when it does not say. */
+  async status(): Promise<Status | undefined> {
     try {
       // It ends with 1 when the node is not paired, and tells all the same.
       return { ...NOTHING, ...(JSON.parse((await this.run("status", "--json")).out) as Status) };
     } catch {
-      return NOTHING;
+      return undefined;
     }
   }
 

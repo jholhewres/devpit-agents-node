@@ -35,7 +35,8 @@ const held = new HeldNode({
   ended: () => quit(),
   // What moves it tells itself, and undoes it.
   failing: () => {
-    if (!busy) void failed(`${words.failing}\n${node.log}`);
+    // Not a box: while one is open the app does nothing else, and would not try again.
+    if (!busy) Utils.showNotification({ title: words.failing, body: node.log });
   },
 });
 
@@ -261,7 +262,7 @@ async function cameUp(connected: boolean): Promise<boolean> {
   for (const until = Date.now() + 60_000; Date.now() < until; await Bun.sleep(500)) {
     if (!held.steady) continue;
     const now = await node.status();
-    if (!connected || (now.running && now.connected)) return true;
+    if (!connected || (now?.running && now.connected)) return true;
   }
   return false;
 }

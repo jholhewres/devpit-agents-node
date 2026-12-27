@@ -1,4 +1,4 @@
-import { chmodSync, openSync, renameSync, statSync } from "node:fs";
+import { chmodSync, futimesSync, openSync, renameSync, statSync } from "node:fs";
 import { EXIT_ENDED } from "../../../packages/core/src/app.ts";
 
 /** What the node ends with when only its operator can fix it. */
@@ -21,13 +21,16 @@ export type HeldOptions = {
   failing: () => void;
   /** How long it waits before each new try. */
   waits?: readonly number[];
+  most?: number;
   /** Up this long, a start went well. */
   steadyMs?: number;
   /** How long it has to end, once asked. */
   endMs?: number;
 };
 
-const WAITS = [1000, 2000, 5000, 15_000, 60_000];
+const WAITS = [1000, 2000, 5000, 15_000, 30_000];
+/** The tries before it is told: an update that does not work out is undone by the seventh. */
+const TRIES = 7;
 
 /**
  * The node, run by the app itself in place of a service: started again when it
@@ -44,6 +47,8 @@ export class HeldNode {
   private ending: Promise<unknown> = Promise.resolve();
   /** Asked to end when its work does. */
   finishing = false;
+  /** It was paused, and only runs to end what was left. */
+  private woken = false;
 
   constructor(private readonly options: HeldOptions) {}
 
@@ -88,12 +93,16 @@ export class HeldNode {
     this.finishing = true;
     // Paused, one is started to end what the last one left.
     if (this.wanted) this.say("finish");
-    else this.start();
+    else {
+      this.woken = true;
+      this.start();
+    }
   }
 
   stay(): void {
     this.finishing = false;
-    this.say("stay");
+    if (this.woken) void this.stop();
+    else this.say("stay");
   }
 
   private run(): void {
@@ -131,7 +140,7 @@ export class HeldNode {
     if (code !== 0) this.tries++;
     clearTimeout(this.again);
     this.again = setTimeout(() => this.run(), wait);
-    if (!this.told && (code === EXIT_CONFIG || this.tries >= 3)) {
+    if (!this.told && (code === EXIT_CONFIG || this.tries >= (this.options.most ?? TRIES))) {
       this.told = true;
       this.options.failing();
     }
@@ -156,6 +165,7 @@ export class HeldNode {
   private async endNow(ask?: "quit"): Promise<boolean> {
     this.wanted = false;
     this.finishing = false;
+    this.woken = false;
     clearTimeout(this.again);
     let { node } = this;
     if (!node) {
@@ -189,5 +199,7 @@ export function openLog(path: string, most = 5 * 1024 * 1024): number {
   }
   const log = openSync(path, "a", 0o600);
   chmodSync(path, 0o600);
+  // An update knows by it that the node was started again.
+  futimesSync(log, new Date(), new Date());
   return log;
 }
