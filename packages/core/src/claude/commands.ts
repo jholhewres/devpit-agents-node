@@ -193,12 +193,18 @@ const lookAt = (name: string, shell: string) =>
         '[ -z "${DEVPIT_LOOK-}" ] || exit 0',
       ];
 
+/** The files a bash reads at login, in its order. */
+const AT_LOGIN =
+  '[ ! -r /etc/profile ] || . /etc/profile; for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do [ -r "$f" ] && { . "$f"; break; }; done; unset f';
+
 /**
  * Runs the command in the person's shell, as a terminal would. What the shell says as it
  * opens goes nowhere; what is asked of Claude Code goes as arguments, never as shell text.
  */
 function runner(word: string, shell: string, shimDir: string): string {
+  const zsh = basename(shell) === "zsh";
   const text = [
+    ...(process.platform === "darwin" && !zsh ? [AT_LOGIN] : []),
     // Tracing left on would write what the command sets, a key among it.
     "set +mxv 2>/dev/null",
     "trap - TERM",
@@ -206,8 +212,10 @@ function runner(word: string, shell: string, shimDir: string): string {
     ...lookAt(word.split(" ", 1)[0] ?? "", shell),
     `eval ${quoted(`${word} "${FROM}$#" "$@" ${TO}`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
   ].join("; ");
-  // A Mac's terminals open a login shell; Linux's do not.
-  const flags = process.platform === "darwin" ? "-lic" : "-ic";
+  // A Mac's terminals open a login shell; Linux's do not. A login bash there closes the files
+  // passed to it: it is opened as another, and reads what one at login does.
+  const login = process.platform === "darwin";
+  const flags = !login ? "-ic" : zsh ? "-lic" : "--norc -ic";
   return `#!/bin/sh
 # Written by devpit Agents.
 unset DEVPIT_ALONE ${ACCOUNT_VAR} CLAUDE_CONFIG_DIR ANTHROPIC_CONFIG_DIR
