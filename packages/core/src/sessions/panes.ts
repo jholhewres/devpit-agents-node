@@ -106,6 +106,8 @@ export interface Panes {
   /** Appends what it writes from now on to `file`, and answers it as it was until then. */
   pipeToFile(name: string, file: string, history?: number): Promise<Snapshot>;
   unpipe(name: string): Promise<void>;
+  /** Whether growing taller takes no line back from the past that the web keeps in it. */
+  growsAsWeb(name: string): Promise<boolean>;
   /** Gives it a size, and answers the size it then has; undefined without an answer. */
   resize(name: string, cols: number, rows: number): Promise<Size | undefined>;
 }
