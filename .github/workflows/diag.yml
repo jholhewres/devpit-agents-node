@@ -3,8 +3,11 @@ on: { push: { branches: ["diag/**"] } }
 permissions: { contents: read }
 jobs:
   paste:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-latest, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -14,5 +17,5 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun cmd.ts
         if: always()
-      - run: TMPDIR=$(cd "$TMPDIR" && pwd -P) bun test --timeout 30000 packages/core/test/terminal.test.ts packages/core/test/commands.test.ts apps/daemon/test/accounts.test.ts 2>&1 | grep -vE "^\((pass|skip)"
+      - run: TMPDIR=$(cd "$TMPDIR" && pwd -P) bun test --timeout 30000 packages/core/test/terminal.test.ts packages/core/test/commands.test.ts packages/core/test/connections.test.ts apps/daemon/test/accounts.test.ts 2>&1 | grep -vE "^\((pass|skip)"
         if: always()
