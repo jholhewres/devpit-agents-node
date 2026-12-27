@@ -222,6 +222,20 @@ test("a new height leaves the past the web has, and sends none of it again", asy
   page.dispose();
 });
 
+test("a long paste is typed whole, in its order", async () => {
+  allowed = true;
+  const text = Array.from({ length: 700 }, (_, i) => `linha ${i} é ✅`).join("\n");
+  const size = Buffer.byteLength(text);
+  const into = join(home.home, "typed");
+  await run(`stty raw -echo; echo ready; head -c ${size} > '${into}'; echo done; sleep 60`);
+  await shows("ready");
+  await open();
+  await eventually(async () => output().includes("ready"));
+  deliver({ type: "terminal.input", streamId: "st1", data: Buffer.from(text).toString("base64") });
+  await shows("done");
+  expect(await Bun.file(into).text()).toBe(text);
+});
+
 test("a taller pane shows no line twice, with a status line under the cursor", async () => {
   await run(
     'sleep 1; i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo "row $i of it"; done; printf "\\nstatus\\033[2A"; sleep 60',

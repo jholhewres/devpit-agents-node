@@ -89,6 +89,9 @@ const answered = (result: ExecResult) =>
 /** tmux did not answer. Asked to type, it still may once it wakes up, unless `untouched`. */
 const silence = (untouched: boolean) => new PaneSilent(untouched, "tmux");
 
+/** Bytes typed by one command: tmux takes 16 KB of words, and each byte is three of them. */
+const KEYS_BYTES = 4096;
+
 /**
  * tmux on the node's own server (`-L`), always called with an argument list,
  * never a shell, and asked one thing at a time.
@@ -331,8 +334,12 @@ export class Tmux implements Panes {
   /** Sends raw bytes to the pane as typed. */
   async bytes(name: string, data: Uint8Array): Promise<void> {
     if (!data.length) return;
-    const hex = [...data].map((b) => b.toString(16).padStart(2, "0"));
-    await this.press(name, "-H", ...hex);
+    for (let at = 0; at < data.length; at += KEYS_BYTES) {
+      const hex = [...data.subarray(at, at + KEYS_BYTES)].map((b) =>
+        b.toString(16).padStart(2, "0"),
+      );
+      await this.press(name, "-H", ...hex);
+    }
   }
 
   /**
