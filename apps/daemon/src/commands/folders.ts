@@ -10,9 +10,11 @@ import {
 import type { Command, CommandContext } from "../context.ts";
 
 const USAGE =
-  "Usage: devpit-node folders <list | auto | only | add PATH | remove PATH | suggest [allow|deny]>";
+  "Usage: devpit-node folders <list | free | auto | only | add PATH | remove PATH | suggest [allow|deny]>";
 const AUTOMATIC =
   "Sessions open in any common folder of your home, with nothing to add. Not in the home folder itself, hidden folders, the system's or the node's own.";
+const FREE =
+  "Sessions open in any folder of this computer. Not in the whole disk or home, nor where the node or your CLIs keep keys and logins.";
 
 const CLIS = { claude: "Claude Code", codex: "Codex" };
 
@@ -68,7 +70,7 @@ export const foldersCommand: Command = async (args, ctx) => {
   const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
   await list.load();
   // What opens more is for the person at this computer, not for what runs in a session.
-  const opens = action === "add" || action === "auto";
+  const opens = action === "add" || action === "auto" || action === "free";
   if (ctx.env.DEVPIT_SESSION_ID && (opens || (action === "suggest" && folder === "allow"))) {
     ctx.err("Run this in a terminal of your own, not in a session.");
     return 1;
@@ -86,9 +88,14 @@ export const foldersCommand: Command = async (args, ctx) => {
         else ctx.out("No folder is open. For your common folders: `devpit-node folders auto`.");
         return 0;
       }
-      ctx.out(AUTOMATIC);
+      ctx.out(list.free ? FREE : AUTOMATIC);
       if (list.listed().length) ctx.out("And in these, which you listed:");
       for (const f of list.listed()) ctx.out(f);
+      return 0;
+    }
+    case "free": {
+      await list.setMode("free");
+      ctx.out(FREE);
       return 0;
     }
     case "auto": {

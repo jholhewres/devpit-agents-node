@@ -166,7 +166,7 @@ async function show(small = false): Promise<void> {
       last = { link, at: Date.now() };
       Utils.openExternal(link);
     };
-    const opened = await node.openPage(browse);
+    const opened = await node.openPage(browse, startFromPage);
     // Closed while it was still opening.
     if (window !== shown) return opened.close();
     page = mine = opened;
@@ -331,6 +331,12 @@ async function autostart(): Promise<void> {
   if (!holds) return service("config", "set", "autostart", status?.autostart ? "off" : "on");
   startAtLogin(env, !startsAtLogin(env));
 }
+
+/** The page's Start. With neither the app nor a service to run it, the app takes it. */
+const startFromPage = (): void => {
+  if (holds || status?.autostart !== undefined) actions.start();
+  else void alone(hold);
+};
 
 const actions: Record<Action, () => unknown> = {
   open: () => show(),

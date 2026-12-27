@@ -5,6 +5,9 @@ import { writePrivateFile } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
 import { OPEN_MS, type Screen, type ScreenOptions, startScreen } from "../screen/server.ts";
 
+/** What the desktop app, which reads this program's output, starts the node on. */
+export const ASKED_TO_START = "The page asks to start the node.";
+
 /** Windows' own, which opens a file as a double click does. */
 const explorer = (ctx: CommandContext) =>
   join(ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT ?? "C:\\Windows", "explorer.exe");
@@ -90,5 +93,6 @@ export const screenCommand: Command = async (args, ctx) => {
     open: values.open,
     // For who started it, the desktop app among them: a page may not open a browser by itself.
     onCode: (code, uri) => ctx.out(`To pair, approve the code ${code} at ${uri}`),
+    ...(ctx.env.DEVPIT_IN_APP ? { onStart: () => ctx.out(ASKED_TO_START) } : {}),
   });
 };

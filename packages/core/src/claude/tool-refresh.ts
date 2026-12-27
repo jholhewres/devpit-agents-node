@@ -6,6 +6,7 @@ import { type Logger, silentLogger } from "../logger.ts";
 import type { OfferedTool } from "../mcp/server.ts";
 import { type SourceChoice, settingSources } from "../sessions/sources.ts";
 import { linesFromEnd } from "../sessions/transcript.ts";
+import { killRun } from "./commands.ts";
 
 /** The most conversations remembered; the oldest go first. */
 const KEPT = 256;
@@ -294,7 +295,7 @@ export async function compact({
     "",
     ...(model ? ["--model", model] : []),
   ]);
-  const late = setTimeout(() => proc.kill(), COMPACT_MS);
+  const late = setTimeout(() => killRun(proc), COMPACT_MS);
   const over = new AbortController();
   proc.exited.then(() => setTimeout(() => over.abort(), 500));
   let compacted = false;

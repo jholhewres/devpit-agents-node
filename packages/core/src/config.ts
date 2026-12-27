@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { cliProfileName, DEFAULT_PROFILE, NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
+import type { CommandAccount } from "./claude/commands.ts";
 import { claudeConfigDir } from "./claude/config-dir.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import type { NodeEnv } from "./paths.ts";
@@ -29,6 +30,20 @@ export const nodeConfig = z.object({
       configFolder,
     )
     .optional(),
+  /** Of those, the ones a command of the person's opens (`claude/commands.ts`). */
+  claudeCommands: z
+    .record(
+      cliProfileName,
+      z.object({
+        command: z.string().min(1).max(4096),
+        args: z.array(z.string().max(4096)).max(32).optional(),
+        file: z.string().max(4096).optional(),
+        skips: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  /** The one of them agents run with, when it is the default account. */
+  claudeDefault: cliProfileName.optional(),
 });
 export type NodeConfig = z.infer<typeof nodeConfig>;
 
@@ -51,6 +66,19 @@ export function profileFolders(path: string, env: Record<string, string | undefi
     JSON.parse(readFileSync(path, "utf8")),
   );
   return [own, ...(chosen ? [chosen] : []), ...Object.values(claudeProfiles)];
+}
+
+/** The accounts a command opens, with the folder each uses. */
+export function commandAccounts({
+  claudeCommands = {},
+  claudeProfiles = {},
+}: NodeConfig): Record<string, CommandAccount> {
+  return Object.fromEntries(
+    Object.entries(claudeCommands).flatMap(([name, command]) => {
+      const dir = Object.hasOwn(claudeProfiles, name) ? claudeProfiles[name] : undefined;
+      return dir ? [[name, { ...command, dir }]] : [];
+    }),
+  );
 }
 
 /** Changes some of the config, keeping the rest; `undefined` removes one. */

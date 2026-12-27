@@ -9,6 +9,8 @@ export type LocalState = {
   folders: number;
   /** The person's common folders are open with no list. */
   automatic: boolean;
+  /** Any folder of the computer. */
+  free?: boolean;
   foldersError?: string;
 };
 
@@ -25,6 +27,7 @@ export async function readLocalState(ctx: CommandContext): Promise<LocalState> {
     await list.load();
     state.folders = list.list().length;
     state.automatic = list.automatic && state.folders > 0;
+    state.free = state.automatic && list.free;
   } catch (error) {
     state.foldersError = (error as Error).message;
   }

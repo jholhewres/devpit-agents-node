@@ -127,7 +127,7 @@ export function registerNodeTools(
     const free = !identity.scope || identity.scope.kind === "free";
     if (node.allowList.automatic && free)
       return textOutcome(
-        `${folders.join("\n")}\nA session opens in any folder inside these, but not in the home folder itself, a hidden folder or the system's.`,
+        `${folders.join("\n")}\nA session opens in any folder inside these, but not in the home folder itself${node.allowList.free ? " or where keys and logins are kept" : ", a hidden folder or the system's"}.`,
       );
     return textOutcome(
       folders.length ? folders.join("\n") : "No folders are allowed on this node yet.",
@@ -425,6 +425,9 @@ export async function features(
     env: childEnv(ctx.env),
     logger,
   });
+  await profiles
+    .prepare()
+    .catch((error: Error) => logger.warn("accounts not read", { error: error.message }));
   node.announce("cli_profiles");
   // The node is often paired before Claude Code or tmux is installed, or logged in to.
   let looking = false;

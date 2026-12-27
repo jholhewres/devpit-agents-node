@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TerminalInputConsent } from "@devpit/node-core";
+import { AllowList, TerminalInputConsent } from "@devpit/node-core";
 import { eventually } from "../../../packages/core/test/fake-cloud.ts";
 import { createContext } from "../src/context.ts";
 import { type Screen, startScreen } from "../src/screen/server.ts";
@@ -35,19 +35,20 @@ test.if(CHROME !== undefined)(
     );
     screen = startScreen(ctx);
     const folder = join(dir, "projects");
-    const login = join(dir, "work-login");
     await mkdir(folder);
-    await mkdir(login, { mode: 0o700 });
     const page = await browse(screen.url);
     tab = page;
-    await eventually(() => page.read(`!!document.getElementById("go-settings")`), 10_000);
-    await page.read(`document.getElementById("go-settings").click()`);
-    for (const [key, text] of [
-      ["folders", folder],
-      ["claude-profiles", `work=${login}`],
-      ["mcp.origins", "https://mcp.example.com"],
-      ["mcp.reads", "mcp__notes__search"],
+    await new AllowList(ctx.paths.allowlist, ctx.paths.home).setMode("list");
+    let view = "go";
+    for (const [tab, key, text] of [
+      ["access", "folders", folder],
+      ["app", "mcp.origins", "https://mcp.example.com"],
+      ["app", "mcp.reads", "mcp__notes__search"],
     ] as const) {
+      const opens = `document.getElementById("${view}-${tab}")`;
+      await eventually(() => page.read(`!!${opens}`), 10_000);
+      await page.read(`${opens}.click()`);
+      view = "tab";
       const field = `document.getElementById("s-${key}")`;
       await eventually(() => page.read(`!!${field}`), 10_000);
       await page.read(`${field}.closest("details") && (${field}.closest("details").open = true)`);

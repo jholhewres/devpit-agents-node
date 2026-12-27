@@ -2438,3 +2438,36 @@ ADRs in `docs/adr/`. Newest last.
   - A level kept as `read-only` is `ask` until its person chooses, never a higher one by itself.
   - A new folder is asked about by Claude Code itself, in the session's terminal (ADR-0003).
   - One opened to only read before the update goes on: its guard asks, and its shell is a plain one.
+
+- **2026-12-27 — The computer is set up on its page.** Accounts, engines, keys and access need no
+  terminal; the commands stay, for servers.
+  - An account is a Claude Code folder with a name. Its login is Claude Code's own, started by the
+    node, which reads nothing of it but the CLI's status. Another provider's address, key and models
+    go in the folder's `settings.json` (0600), as Claude Code reads them. Removing an account
+    forgets its name and leaves the folder.
+  - A key goes in and never comes out: not in an answer of the page's, a log or an error, and what a
+    provider answers is told without it. One kept for an address is not sent to another.
+  - A test asks the model one short question, with none of the person's settings, hooks or servers.
+  - Codex and OpenCode update by their own command. Claude Code is installed from its own page: a
+    first install runs a script from the internet, which is the person's to start.
+  - Another default account restarts the node when nothing works, as an update does.
+
+- **2026-12-27 — An account may be a command of the person's.** People reach another provider by a
+  function or alias of their shell; asking them to write it again as an address and a key was no use.
+  - The command's name is checked and its arguments are quoted: nothing from the cloud or an agent is
+    ever text of the shell's. What Claude Code is asked goes as arguments. The shell's own output as
+    it opens is dropped.
+  - A `claude` of the node's stands first in `PATH` while the command runs. It sees that the arguments
+    came whole and which folder is used, drops what the command says of permissions and settings
+    sources, and opens the real one. Of its other options only the model and the effort go along:
+    one more tool, folder or server would be what this computer did not allow. Another folder than
+    the one tested opens nothing.
+  - A script agents may edit, or another account of the computer may, is refused, and looked at again
+    before each run: each folder and link on the way to it, and the files it is given. A name the
+    person's shell finds as a file is kept as that file. Not where the person opened the whole computer. A shell's own files are not
+    looked at: every terminal of the person's runs them.
+  - Kept: the name, its arguments, the folder, and whether it skips permissions. Before a session that
+    loads a project's settings, the command is run once more with nothing asked: the addresses it sets
+    are held for that session as any account's are, and of a key only that there is one is told.
+  - A command that calls Claude Code by its whole path is refused, as nothing could be checked.
+  - Not on Windows, for a team's people or for a specialist's run. Claude Code only, for now.

@@ -274,15 +274,18 @@ export async function ownProfile(dir: string): Promise<boolean> {
   return true;
 }
 
-/** Refuses a file or folder another account could change, wherever its links lead; a missing one is fine. */
-export async function ownEntry(path: string): Promise<void> {
+/**
+ * Refuses a file or folder another account could change, wherever its links lead; a missing one
+ * is fine. `admins` is a group whose folders are taken as ours: who is in it may change all anyway.
+ */
+export async function ownEntry(path: string, admins?: number): Promise<void> {
   if (windows) {
     await windowsEntry(path);
     return;
   }
   if (!process.getuid) return;
   const uid = process.getuid();
-  await checkEntry(path, uid, await privateGroup(uid));
+  await checkEntry(path, uid, admins ?? (await privateGroup(uid)));
 }
 
 /** Something is missing in `folder`: refused when another account could make it, a sticky folder too. */

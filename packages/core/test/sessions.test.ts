@@ -2564,6 +2564,19 @@ describe.if(hasTmux)("abuse cases", () => {
       const guard = written.hooks.PreToolUse[0].hooks[0].command as string;
       expect(guard).toContain("'hook' PreToolUse 'default' ");
       expect(guard).toContain(`'${work}'`);
+      // Nor may one that is late, and a busy computer is given time.
+      expect(written.hooks.PreToolUse[0].hooks[0]).toMatchObject({
+        timeout: 60,
+        onFailure: "block",
+      });
+      // Only an exit of 2 refuses the call: one that is gone, or fails, may not let it by.
+      for (const program of ["/nowhere/devpit-node", "false"]) {
+        const broken = guard.replace(/&& \(.*? 'hook' /, `&& (${program} 'hook' `);
+        expect(broken).toContain(program);
+        const ran = Bun.spawnSync(["sh", "-c", broken]);
+        expect(ran.exitCode).toBe(2);
+        expect(ran.stderr.toString()).toContain("could not check this action, so it did not run");
+      }
     }, 30_000);
 
     test("`settings sources user` keeps the folder's settings out", async () => {

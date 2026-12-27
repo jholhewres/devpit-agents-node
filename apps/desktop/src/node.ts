@@ -156,11 +156,14 @@ export class LocalNode {
    * The node's own page, served for this window alone: it ends with it.
    * `approve` is told where a pairing's code is approved, once there is one.
    */
-  async openPage(approve: (url: string) => void = () => {}): Promise<Page> {
+  async openPage(
+    approve: (url: string) => void = () => {},
+    start: () => void = () => {},
+  ): Promise<Page> {
     const binary = this.binary();
     if (!binary) throw new Error("devpit-node is not installed");
     const ran = Bun.spawn([binary, "screen"], {
-      env: this.env,
+      env: { ...this.env, DEVPIT_IN_APP: "1" },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
@@ -178,6 +181,7 @@ export class LocalNode {
           if (url) page.resolve({ url, close: () => ran.kill() });
           const link = /^To pair, approve the code \S+ at (\S+)$/.exec(line)?.[1];
           if (link) approve(link);
+          if (line === "The page asks to start the node.") start();
         }
       }
     };

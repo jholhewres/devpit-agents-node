@@ -167,10 +167,10 @@ A session's state reaches the web as it changes:
     alt="The same permission request on a phone, with Allow this time, Always allow in this session and Deny above the session's terminal">
 </picture>
 
-- **Your common folders, and nothing else.** Sessions open in any common folder of
-  your home. The home itself, hidden folders (`.ssh`, `.config`), `Library` on a
-  Mac, the node's own and what is outside your home are refused, whatever the
-  cloud asks. You can [choose the folders](#choose-the-folders) instead.
+- **The folders you choose, and nothing else.** Any folder of the computer, or only those
+  you list. Until you choose, the common folders of your home. The home itself, the folders
+  that keep keys and logins (`.ssh`, Claude Code's own) and the node's never open, whatever
+  the cloud asks. [How to choose](#choose-the-folders).
 - **Levels this computer sets.** Each session runs at a level from `ask`
   to `full`, never above the ceiling set here. At the levels that ask, a guard
   checks every call: a plain read in the session's folder goes
@@ -213,9 +213,56 @@ the project's, or that changed since.
 
 ## Install
 
-One command, on Linux, on a Mac and inside WSL2. It takes the build for your computer from
+On Windows, a program with a double click. On Linux and on a Mac, one command: it takes the build for your computer from
 the latest release and installs it only when it matches the release's checksum.
 Run it again to repair an install.
+
+### Windows
+
+Download
+[`devpit-agents-setup.exe`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-setup.exe)
+and open it with a double click, not as administrator. It offers Git for Windows
+and Claude Code where they are missing, then Claude Code's login and the pairing.
+The node starts when you log on. The installer has no Windows certificate yet, so
+SmartScreen warns about it.
+
+Nothing isolates the commands agents run there: they can do what your account can.
+The guard still asks at the levels that ask. Sessions have no PowerShell tool.
+
+#### If you already work inside WSL2
+
+The installer above is the way on Windows. The Linux node also runs inside WSL2, for projects
+kept there: sessions work on the files of the WSL distribution; a Windows folder is `/mnt/c/...` there, outside your home: see
+[Choose the folders](#choose-the-folders).
+
+1. In a PowerShell, not as administrator:
+
+   ```
+   mkdir devpit-node-release; cd devpit-node-release
+   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/windows.ps1 -OutFile windows.ps1 -UseBasicParsing
+   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/node.sh -OutFile node.sh -UseBasicParsing
+   powershell -ExecutionPolicy Bypass -File windows.ps1
+   ```
+
+   It turns systemd on in the distribution, installs tmux, git, the node and
+   its service there, and registers the scheduled task "devpit Agents node
+   (WSL)". Windows stops a distribution nothing is using, services or not, so
+   the task holds it open from the moment you log on.
+2. In Ubuntu (`wsl -d Ubuntu`), install Claude Code and log in, then pair:
+
+   ```
+   curl -fsSL https://claude.ai/install.sh | bash
+   claude auth login
+   devpit-node pair
+   devpit-node doctor
+   ```
+
+The node starts when you log on to Windows, not before. The script was checked
+for syntax only, never run on a real Windows yet. To do it by hand: add
+`[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
+the Linux command inside WSL, and have Task Scheduler run
+`wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
+`windows.ps1 -Uninstall` removes the service and the task.
 
 ### Linux desktop
 
@@ -265,82 +312,33 @@ cannot use `sudo`.
 Pairing needs no browser on the server: open the link on any device and check
 the code.
 
-### Windows
-
-Download
-[`devpit-agents-setup.exe`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-setup.exe)
-and open it with a double click, not as administrator. It offers Git for Windows
-and Claude Code where they are missing, then Claude Code's login and the pairing.
-The node starts when you log on. The installer has no Windows certificate yet, so
-SmartScreen warns about it.
-
-Nothing isolates the commands agents run there: they can do what your account can.
-The guard still asks at the levels that ask. Sessions have no PowerShell tool.
-
-### Windows (WSL2)
-
-The Linux node, inside WSL2. Sessions work on the
-files of the WSL distribution; a Windows folder is `/mnt/c/...` there, outside your home: see
-[Choose the folders](#choose-the-folders).
-
-1. In an administrator PowerShell, then restart the computer:
-
-   ```
-   wsl --install -d Ubuntu
-   ```
-
-2. Open Ubuntu once, to create your account in it.
-3. In a normal PowerShell:
-
-   ```
-   mkdir devpit-node-release; cd devpit-node-release
-   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/windows.ps1 -OutFile windows.ps1 -UseBasicParsing
-   Invoke-WebRequest https://github.com/jholhewres/devpit-agents-node/releases/latest/download/node.sh -OutFile node.sh -UseBasicParsing
-   powershell -ExecutionPolicy Bypass -File windows.ps1
-   ```
-
-   It turns systemd on in the distribution, installs tmux, git, the node and
-   its service there, and registers the scheduled task "devpit Agents node
-   (WSL)". Windows stops a distribution nothing is using, services or not, so
-   the task holds it open from the moment you log on.
-4. In Ubuntu (`wsl -d Ubuntu`), install Claude Code and log in, then pair:
-
-   ```
-   curl -fsSL https://claude.ai/install.sh | bash
-   claude auth login
-   devpit-node pair
-   devpit-node doctor
-   ```
-
-The node starts when you log on to Windows, not before. The script was checked
-for syntax only, never run on a real Windows yet. To do it by hand: add
-`[boot]` and `systemd=true` to `/etc/wsl.conf`, run `wsl --shutdown`, run
-the Linux command inside WSL, and have Task Scheduler run
-`wsl.exe -d Ubuntu --exec /usr/bin/sleep infinity` at log on.
-`windows.ps1 -Uninstall` removes the service and the task.
-
 ### Choose the folders
 
-Nothing to do for the common folders of your home. To open only the ones you list:
+The page asks on first use, under Access. On a server with no screen:
 
 ```
+devpit-node folders free            # any folder of this computer
+devpit-node folders only            # only the ones you list
 devpit-node folders add ~/code/app
-devpit-node folders only            # `folders auto` goes back; the list is kept
+devpit-node config set permissions.level full   # the level sessions have, and the most they may
 ```
 
-Without `folders only`, `folders add` opens one more folder besides them, such as
-`/srv/app` or `/mnt/c/projects`. The local page has the same choice.
+Until you choose, sessions open in the common folders of your home, and in any that
+`folders add` names, such as `/srv/app` or `/mnt/c/projects`. `folders auto` goes back to that;
+the list is kept.
+
+Free opens hidden folders and other disks too, but never the home itself, nor one that keeps
+keys or logins (`.ssh`, `.gnupg`, and Claude Code's, Codex's and OpenCode's own). That is about
+where a session opens. At the level `full` a session runs any command, so it can read any file
+your account can.
 
 A project can bring settings, hooks and MCP servers that run on your computer. They load
-in the folders you listed and in those you trust in Claude Code. In any other, the
-session opens without them and says so. To trust one:
+in the folders you listed and in those you trust in Claude Code. In any other, Claude Code
+asks you once, in the session's terminal. To answer beforehand:
 
 ```
 devpit-node config set trusted-folders.add ~/code/app
 ```
-
-To open a session in any other, the node answers Claude Code's trust question, so
-Claude Code, opened there by you later, no longer asks it.
 
 ### By hand
 
@@ -445,9 +443,9 @@ and files stay on it. One that is offline learns of it when it connects again, a
 works until then: to stop it at once, run `devpit-node unpair` on it.
 
 The page listens on 127.0.0.1 only and needs the token in its link, new each
-time. It shows the pairing, edits the settings and lists what stays on the
-computer and what devpit Agents keeps, in English or Portuguese, light or dark;
-it loads nothing from the internet. On a server, reach it with
+time. It has four parts: Home, Accounts and engines, Access and This app. Everything
+above can be done there, in English or Portuguese, light or dark; a key typed in it
+is never shown again. It loads nothing from the internet. On a server, reach it with
 `ssh -L 8790:127.0.0.1:8790 HOST` and `devpit-node screen --port 8790`.
 
 ### Codex (in testing)
@@ -483,13 +481,20 @@ sessions and a team's people do not run on it. `devpit-node doctor` says what is
 ### Claude Code profiles
 
 Agents run with the login this computer's Claude Code has. To offer others, such
-as a work account, log in to each in a folder of its own and give it a name:
+as a work account or another provider's with your key, add it on the page, under
+Accounts and engines. In a terminal, log in to each in a folder of its own and give it a name:
 
 ```
 CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
 devpit-node config set claude-profiles.add work=$HOME/.claude-work
 devpit-node config set claude-profiles.remove work
 ```
+
+An account may also be a command that opens Claude Code in your terminal: a function, an alias,
+a script or a program. The node runs it in your shell, with the arguments it needs, and never
+reads what it does. The command must call `claude` by its name and end with `"$@"`; of
+Claude Code's options it may use only `--model`, `--effort`, `--fallback-model` and `--verbose`;
+one that skips permissions is left out. A script must be in a folder your agents cannot edit. This is for Linux and Mac.
 
 devpit Agents is told the names and whether each is logged in, never the folder
 or the account. When it asks for profiles and none is logged in, the work is

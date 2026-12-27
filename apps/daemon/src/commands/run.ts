@@ -12,12 +12,13 @@ import {
   keepsCodexKey,
   type Logger,
   listenToApp,
+  loadConfig,
   loadCredentials,
   markRevoked,
   readRuntimeState,
   streamLogger,
 } from "@devpit/node-core";
-import type { Command, CommandContext } from "../context.ts";
+import { type Command, type CommandContext, defaultCommand } from "../context.ts";
 import { warnExposed } from "../exposed.ts";
 import { features } from "../features.ts";
 import { isCompiled, layoutOf } from "../install.ts";
@@ -115,7 +116,9 @@ async function misconfigured(ctx: CommandContext, stop: AbortSignal): Promise<nu
   return EXIT_CONFIG;
 }
 
-export const runCommand: Command = async (args, ctx) => {
+export const runCommand: Command = async (args, given) => {
+  // Started from a session, it is no part of it: neither is what it starts, its own update too.
+  const ctx: CommandContext = { ...given, env: { ...given.env, DEVPIT_SESSION_ID: undefined } };
   const { values } = parseArgs({
     args,
     options: {
@@ -307,8 +310,23 @@ export const runCommand: Command = async (args, ctx) => {
     }
 
     // Unpaired or paired again, the node never goes on with a token that is no longer its own.
-    const changed = await watchPairing(ctx, logger, ending.signal, (c) => c?.token !== token, look);
+    // Another default account is another folder for all the node does: it starts anew with it.
+    let moved = false;
+    const lookAll = async () => {
+      await look();
+      if (!kept || running.working()) return;
+      const now = await loadConfig(ctx.paths.config).catch(() => undefined);
+      moved =
+        now !== undefined &&
+        (now.claudeConfigDir !== ctx.config.claudeConfigDir ||
+          // Another command, or the same one changed.
+          defaultCommand(ctx.paths.home, now)?.program !==
+            defaultCommand(ctx.paths.home, ctx.config)?.program);
+    };
+    const until = (found: Credentials | undefined) => moved || found?.token !== token;
+    const changed = await watchPairing(ctx, logger, ending.signal, until, lookAll);
     if (!changed) logger.info("stopping");
+    else if (moved) logger.info("agents have another default account, starting again");
     else if (kept) logger.info("the pairing changed, starting again");
     else logger.warn(changed.found ? "paired again: start the node again" : "no longer paired");
     over = true;
