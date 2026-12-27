@@ -76,7 +76,11 @@ export class ClaudeProfiles {
     const found = await Promise.all(
       Object.entries(await this.named()).map(async ([name, { dir, program }]) => {
         if (!(await this.usable(name, dir))) return [];
-        const loggedIn = await this.loggedIn(profileEnv(this.options.env, dir, program));
+        const env = profileEnv(this.options.env, dir, program);
+        const loggedIn = await checkProgram(env).then(
+          () => this.loggedIn(env),
+          () => undefined,
+        );
         return [{ cli: "claude" as const, name, ...(loggedIn === undefined ? {} : { loggedIn }) }];
       }),
     );

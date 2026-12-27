@@ -168,6 +168,18 @@ exec ${real ? quoted(real) : "claude"} "$@"
 `;
 
 /**
+ * A name that is a file is never run by its name, as nobody looked at that file: asked to look,
+ * it says which it is, and runs nothing. Of a function or an alias nothing is told.
+ */
+const lookAt = (name: string) =>
+  !/^\w/.test(name) || name === "claude"
+    ? []
+    : [
+        `case "$(command -v ${name})" in alias\\ *) ;; */*) [ -n "$DEVPIT_LOOK" ] && command -v ${name} >"$DEVPIT_LOOK" || echo "devpit Agents: this account's command is not as it was tested. Test it in the app." >&5; exit ${NOT_WHOLE};; esac`,
+        '[ -z "$DEVPIT_LOOK" ] || exit 0',
+      ];
+
+/**
  * Runs the command in the person's shell, as a terminal would. What the shell says as it
  * opens goes nowhere; what is asked of Claude Code goes as arguments, never as shell text.
  */
@@ -177,12 +189,7 @@ function runner(word: string, shell: string, shimDir: string): string {
     "set +mxv 2>/dev/null",
     "trap - TERM",
     'export PATH="$DEVPIT_SHIM:$PATH"',
-    // While it is looked at: which file a name is. Of a function or an alias nothing is told.
-    ...(/^\w/.test(word)
-      ? [
-          `[ -z "$DEVPIT_PROBE" ] || case "$(command -v ${word.split(" ", 1)[0]})" in /*) command -v ${word.split(" ", 1)[0]} >"$DEVPIT_PROBE.file";; esac`,
-        ]
-      : []),
+    ...lookAt(word.split(" ", 1)[0] ?? ""),
     `eval ${quoted(`${word} "${FROM}$#" "$@" ${TO}`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
   ].join("; ");
   // A Mac's terminals open a login shell; Linux's do not.
@@ -243,16 +250,14 @@ export function putCommand(
   account: CommandAccount,
   real: string | undefined,
 ): string | undefined {
-  const word = wordOf(account, env.HOME || homedir());
+  const at = dirname(commandProgram(home, name, account));
+  // Its file moved and its name was looked up again since: what was found stays.
+  const before = gone(account) ? opensAt(at)?.account : undefined;
+  const now = before && !gone(before) ? { ...account, file: before.file } : account;
+  const word = wordOf(now, env.HOME || homedir());
   const shell = shellOf(env);
   if (process.platform === "win32" || !word || !shell) return undefined;
-  const at = dirname(commandProgram(home, name, account));
-  // Its file moved and was found again since: that one stays.
-  if (gone(account)) {
-    const before = opensAt(at);
-    if (before?.account.file && !gone(before.account)) return join(at, "run");
-  }
-  return putOpens(at, { home, account, real }, word, shell);
+  return putOpens(at, { home, account: now, real }, word, shell);
 }
 
 const OPENS = "opens.json";
@@ -421,8 +426,24 @@ async function ask(
     if (ran?.code !== ends || existsSync(`${said}.again`)) return no("last");
     // It would stand in the way of Claude Code's answer, and may be a key.
     if (ran.stdout.trim() || ran.stderr.trim()) return no("says");
-    const file = (await readFile(`${said}.file`, "utf8").catch(() => "")).trim();
-    return { ok: true, dir: resolve(dir), skips: skips === "1", set, file } as const;
+    return { ok: true, dir: resolve(dir), skips: skips === "1", set } as const;
+  } finally {
+    await rm(at, { recursive: true, force: true });
+  }
+}
+
+/** The file the command's name is in the person's shell, if it is one. The command does not run. */
+async function fileOf(run: string, env: Env, { exec = defaultExec, timeoutMs = PROBE_MS }: Asking) {
+  const at = await mkdtemp(join(await privateDir(dirname(run)), ".look-"));
+  try {
+    const found = join(at, "file");
+    const ran = await exec([run], {
+      env: { ...childEnv(env), DEVPIT_LOOK: found },
+      cwd: at,
+      timeoutMs,
+    }).catch(() => undefined);
+    if (!ran || ran.timedOut) return { slow: true } as const;
+    return { file: (await readFile(found, "utf8").catch(() => "")).replace(/\n$/, "") } as const;
   } finally {
     await rm(at, { recursive: true, force: true });
   }
@@ -438,7 +459,7 @@ export async function probeCommand(
   given: ClaudeCommand,
   asking: Asking = {},
 ): Promise<Probed> {
-  const command = gone(given) ? { ...given, file: undefined } : given;
+  let command = gone(given) ? { ...given, file: undefined } : given;
   if (process.platform === "win32") return { ok: false, why: "windows" };
   const word = wordOf(command, env.HOME || homedir());
   if (!word) return { ok: false, why: "command" };
@@ -448,13 +469,24 @@ export async function probeCommand(
   if (trouble) return { ok: false, why: trouble };
   const at = await mkdtemp(join(await privateDir(programsOf(home)), ".probe-"));
   try {
-    const run = putRunner(at, word, shell);
+    let run = putRunner(at, word, shell);
+    if (/^\w/.test(word) && command.command !== "claude") {
+      // Looked at before anything of it runs, and then run as that very file.
+      const { file, slow } = await fileOf(run, env, asking);
+      if (slow) return { ok: false, why: "slow" };
+      if (file) {
+        // One found from the folder it is run in would be a project's.
+        if (!isAbsolute(file)) return { ok: false, why: "agents" };
+        command = { ...command, file };
+        const itself = await fileTrouble(home, env, command);
+        if (itself) return { ok: false, why: itself };
+        run = putRunner(at, wordOf(command, env.HOME || homedir()) ?? "false", shell);
+      }
+    }
+    const { file } = command;
     const found = await ask(run, env, asking);
     if (!found.ok) return found;
     const { dir, skips } = found;
-    const file = command.file ?? (command.command === "claude" ? "" : found.file);
-    const itself = file ? await fileTrouble(home, env, { ...command, file }) : undefined;
-    if (itself) return { ok: false, why: itself };
     // Once more, as a run that ends well: something may follow only then.
     const well = await ask(run, env, { ...asking, ends: 0 });
     return well.ok ? { ok: true, dir, skips, ...(file ? { file } : {}) } : well;

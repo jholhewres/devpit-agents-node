@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmod,
+  exists,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -205,9 +207,63 @@ exit 7`,
     // The settings still name the first file; the node writes its programs at each start.
     envOf("own", account, ".claude");
     expect(await runs()).toEndWith("<-p><x>\n");
+    // Claude Code itself may have moved with it.
+    await rename(join(home, "bin/claude"), join(home, "bin/claude-2"));
+    putCommand(
+      node,
+      env,
+      "own",
+      { ...account, dir: join(home, ".claude") },
+      join(home, "bin/claude-2"),
+    );
+    expect(await runs()).toEndWith("<-p><x>\n");
+    // By now a function of the same name.
     await rm(join(home, ".v2"), { recursive: true });
+    for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+      await writeFile(join(home, rc), `own() { claude --verbose "$@"; }\n`);
+    await checkProgram(own.env);
+    envOf("own", account, ".claude");
+    putCommand(
+      node,
+      env,
+      "own",
+      { ...account, dir: join(home, ".claude") },
+      join(home, "bin/claude-2"),
+    );
+    expect(await runs()).toEndWith("<--verbose><-p><x>\n");
+  });
+
+  test("abuse case: a file nobody looked at never runs, not even to be looked at", async () => {
+    const ran = join(home, "ran");
+    const put = async (folder: string) => {
+      await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
+      const text = `#!/bin/sh\n: >"${ran}"\nexec claude "$@"\n`;
+      await writeFile(join(home, folder, "own"), text, { mode: 0o700 });
+      for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+        await writeFile(join(home, rc), `PATH="$HOME/${folder}:$PATH"\n`);
+    };
     await put("code/tools");
-    await expect(checkProgram(own.env)).rejects.toThrow("may change");
+    expect(await probe("own")).toEqual({ ok: false, why: "agents" });
+    // Saved as a function, or as a file that is gone.
+    const asName = envOf("own", { command: "own" }, ".claude");
+    expect((await exec([asName.program, "-p", "x"], { env: asName.env })).code).toBe(96);
+    const moved = envOf("own", { command: "own", file: join(home, ".v1/own") }, ".claude");
+    await expect(checkProgram(moved.env)).rejects.toThrow("may change");
+    // Found again in a folder that is opened to agents afterwards.
+    await put(".v2");
+    await checkProgram(moved.env);
+    await rm(ran, { force: true });
+    const list = new AllowList(nodePaths(node).allowlist, node, home);
+    await list.load();
+    await list.add(join(home, ".v2"));
+    const path = join(node, "config.json");
+    await changeConfig(path, {
+      claudeProfiles: { own: join(home, ".claude") },
+      claudeCommands: { own: { command: "own", file: join(home, ".v1/own") } },
+    });
+    const profiles = new ClaudeProfiles({ path, bin: () => join(home, "bin/claude"), env });
+    expect(await profiles.list()).toEqual([{ cli: "claude", name: "own" }]);
+    expect(await exists(ran)).toBe(false);
   });
 
   test("abuse case: the default account's command is looked at before each run too", async () => {

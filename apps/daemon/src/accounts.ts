@@ -9,6 +9,7 @@ import {
   type CommandAccount,
   type CommandTrouble,
   changeConfig,
+  checkProgram,
   claudeConfigDir,
   commandAccounts,
   exec,
@@ -584,7 +585,10 @@ export class Accounts {
       const empty = await mkdtemp(join(tmpdir(), "devpit-account-"));
       try {
         const env = this.envOf(resolve(command.dir), false, program);
-        why = await this.asked(program ?? bin, env, empty, undefined, undefined);
+        why = await checkProgram(env).then(
+          () => this.asked(program ?? bin, env, empty, undefined, undefined),
+          (error: Error) => error.message,
+        );
       } finally {
         await rm(empty, { recursive: true, force: true });
       }
