@@ -1001,11 +1001,18 @@ function choices(id, title, options, value, onchange, hidden) {
 const chosenIn = (id) => document.querySelector(`input[name="${id}"]:checked`)?.value;
 
 const ZAI = { url: "https://api.z.ai/api/anthropic", model: "glm-5.3[1m]" };
+/** Claude, then Claude-2: the first that no account goes by. */
+function freeName() {
+  const taken = new Set((accounts?.accounts || []).map(({ name }) => name.toLowerCase()));
+  let name = "Claude";
+  for (let i = 2; taken.has(name.toLowerCase()); i++) name = "Claude-" + i;
+  return name;
+}
 function askAccount(folder) {
   dialog(T.addAccount, () => {
     const at = h("div", { hidden: !folder }, field("folder", T.folder, T.folderHint, { value: folder || "" }));
     return {
-      body: [field("name", T.accountName, T.accountNameHint, { maxlength: 64 }),
+      body: [field("name", T.accountName, T.accountNameHint, { value: freeName(), maxlength: 64 }),
         choices("d-kind", T.how, Object.entries(T.kinds).map(([kind, told]) => kind === "command" && !accounts?.commands ? [kind, [told[0], T.noCommands]] : [kind, told]), folder ? "folder" : "own", (kind) => {
           at.hidden = kind !== "folder";
           $("dlg-yes").textContent = kind === "own" ? T.createLogin : kind === "folder" ? T.save : T.next;
