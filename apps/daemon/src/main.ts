@@ -46,6 +46,8 @@ async function main(args: string[]): Promise<number> {
   }
   if (command === "sealed-shell") {
     // The shell of a session opened as one that only read, by a node from before: its guard asks now.
+    // One already let through to be closed in, as the version changed, is not run open.
+    if (rest.some((arg) => arg.includes("DEVPIT_SEALED"))) return 126;
     const shell = Bun.spawnSync(["/bin/bash", "--noprofile", "--norc", ...rest], {
       cwd: process.env.DEVPIT_SEALED_AT ?? process.cwd(),
       stdio: ["inherit", "inherit", "inherit"],

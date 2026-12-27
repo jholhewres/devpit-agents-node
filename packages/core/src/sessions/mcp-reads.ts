@@ -129,17 +129,3 @@ export const isBrought = (tool: string, servers: readonly string[]) =>
       name === ANY_SERVER ||
       (name !== "" && tool.startsWith(`mcp__${name}${name.startsWith("plugin_") ? "_" : "__"}`)),
   );
-
-/** Whether an agent of this name may be defined to work in a copy of the repository. */
-export const makesCopy = (
-  agent: string,
-  folder: string,
-  configDir = join(homedir(), ".claude"),
-): boolean =>
-  [...[...upFrom(folder)].map((at) => join(at, ".claude")), configDir]
-    .map(agentsIn)
-    .some(
-      (texts) =>
-        !texts ||
-        texts.some((text) => text.includes(agent) && /isolation["']?\s*:|\\[xuU]/.test(text)),
-    );

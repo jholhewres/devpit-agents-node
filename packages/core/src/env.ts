@@ -13,6 +13,8 @@ export function childEnv(
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue;
     if (key === "CLAUDECODE" || key === "CLAUDE_CODE_ENTRYPOINT") continue;
+    // With it Claude Code trusts any folder without asking.
+    if (key === "CLAUDE_CODE_SANDBOXED") continue;
     if (key.startsWith("DEVPIT_NODE_") || key === "DEVPIT_AGENTS_ENV") continue;
     out[key] = value;
   }

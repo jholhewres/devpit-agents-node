@@ -389,8 +389,10 @@ person listed or trusted, as before. In one that only opened by itself, Claude C
 own question, as in a terminal, and only the person answers it: the node presses no key there, and
 no agent's yes is taken. Measured on 2.1.358 in `manual`, `auto` and `bypassPermissions`: before
 the answer no hook and no MCP server of the project ran, and each new server is asked about after.
+Answered from the web, it is by typing in the live terminal, which this computer allows or not.
 Where Claude Code would load it with no question (the node answered there before, a mark on the
 home, its file cannot be read), nothing of the project's is loaded and the session says so, as
-before. The same for the people of a team. A worktree goes with its repository.
+before; so it does always for the people of a team, who are never asked. A worktree goes with its
+repository, a bare one too.
 
 A project still picks no account and no address.

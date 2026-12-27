@@ -7,15 +7,8 @@ import { windows } from "../windows/path.ts";
 import { mayRunPrograms } from "./git-programs.ts";
 import { above, asLevel, switched } from "./levels.ts";
 import { partsOf } from "./line.ts";
-import { isBrought, makesCopy, mayReadUnasked, serversOf, unaskedTools } from "./mcp-reads.ts";
-import {
-  holdsLogin,
-  newScan,
-  type Scan,
-  secretGlob,
-  secretName,
-  secretWithin,
-} from "./secret-names.ts";
+import { isBrought, mayReadUnasked, serversOf, unaskedTools } from "./mcp-reads.ts";
+import { newScan, type Scan, secretGlob, secretName, secretWithin } from "./secret-names.ts";
 
 /**
  * The levels the guard holds. At `auto` and `full` the CLI decides alone: the

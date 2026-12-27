@@ -532,8 +532,6 @@ type Live = {
   askSeenAt?: number;
   /** What its guard held back of late, by tool and rule: when it was logged, and how often since. */
   barred?: Map<string, { at: number; more: number }>;
-  /** In a session that only reads, how many calls were refused, by rule. */
-  refusals?: Map<string, number>;
   /** The prompt last answered, so the moment it takes to close is not read as a new one. */
   answered?: { ask: OpenAsk; at: number };
   /** The prompt Enter was last pressed on with no sign that it closed, and the last request reported by then. */
@@ -595,8 +593,6 @@ export type SessionsOptions = {
   claudeBin: () => string | undefined;
   /** How a session's hooks call the node: argv of `devpit-node hook`. */
   hookCommand: string[];
-  /** What closes a command in (`devpit-node sealed-shell`); without it, no session's are. */
-  sealCommand?: string[];
   /** The tools of other MCP servers the operator let run unasked; without it, none. */
   mcpReads?: Pick<McpReads, "path" | "noteAsked">;
   /** The node's stdio MCP proxy (`devpit-node mcp-proxy`), the session's way to the devpit MCP. */
@@ -1958,6 +1954,8 @@ export class Sessions {
       if (sources === "user" && bringsServers(folder)) live.noServers = true;
       const own = await ownServers({
         off: start.mcp.cliServersOff,
+        // What else the folder brings is not told while nobody answered for it.
+        ...(live.asks && start.mcp.cliServersOff?.length ? { hides: true } : {}),
         // Of these only devpit's and the connections' run unasked: the CLI's rule and the guard
         // both tell them from any other server's, one the folder brings included.
         given: prepared.servers,
@@ -4117,6 +4115,8 @@ export class Sessions {
     if (s.ending || !key) return;
     s.trustLeft = !(await this.mayAnswer(s));
     if (s.trustLeft || s.ending) return;
+    // The mark this leaves may be on a whole repository: not while another there is still to be asked.
+    if ([...this.live.values()].some((o) => o.asks && !o.menuAt && !o.briefed && !o.ending)) return;
     if (key === "Enter") {
       if (s.trustNoted && s.trustAnswered !== s.trustNoted) {
         s.trustAnswered = s.trustNoted;

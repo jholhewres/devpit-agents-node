@@ -277,12 +277,14 @@ export async function ownServers(input: {
   given: string[];
   own: Pick<CliServers, "known"> | undefined;
   folder?: string | undefined;
+  /** A folder may bring servers that nobody was told of yet. */
+  hides?: boolean;
   logger: Logger;
   /** Whose launch it is, for the log. */
   of: Record<string, string | undefined>;
 }): Promise<OwnLoaded> {
   const { off = [], given, own, logger, of } = input;
-  const known = off.length ? await own?.known(input.folder) : undefined;
+  const known = off.length && !input.hides ? await own?.known(input.folder) : undefined;
   if (off.length && !known) {
     const why = "what the CLI has could not be told";
     logger.warn("loading none of the CLI's own MCP servers", { ...of, why });
