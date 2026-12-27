@@ -2438,3 +2438,16 @@ ADRs in `docs/adr/`. Newest last.
   - A level kept as `read-only` is `ask` until its person chooses, never a higher one by itself.
   - A new folder is asked about by Claude Code itself, in the session's terminal (ADR-0003).
   - One opened to only read before the update goes on: its guard asks, and its shell is a plain one.
+
+- **2026-12-27 — The computer is set up on its page.** Accounts, engines, keys and access need no
+  terminal; the commands stay, for servers.
+  - An account is a Claude Code folder with a name. Its login is Claude Code's own, started by the
+    node, which reads nothing of it but the CLI's status. Another provider's address, key and models
+    go in the folder's `settings.json` (0600), as Claude Code reads them. Removing an account
+    forgets its name and leaves the folder.
+  - A key goes in and never comes out: not in an answer of the page's, a log or an error, and what a
+    provider answers is told without it. One kept for an address is not sent to another.
+  - A test asks the model one short question, with none of the person's settings, hooks or servers.
+  - Codex and OpenCode update by their own command. Claude Code is installed from its own page: a
+    first install runs a script from the internet, which is the person's to start.
+  - Another default account restarts the node when nothing works, as an update does.

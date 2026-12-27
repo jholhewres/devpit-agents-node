@@ -10,6 +10,18 @@
   the project's settings, hooks and MCP servers. A project still cannot change the account or the
   address used.
 - A worktree of a repository you trust is trusted too.
+- Everything is set up on the page, with no terminal. **Accounts and engines** adds a Claude
+  account and opens its login, takes another provider's address, key and models, and tests it;
+  it says what Codex and OpenCode lack, takes their keys and updates them. A key stays on the
+  computer and is never shown again.
+- **Access** has two choices: any folder of the computer or only those you list, and the most
+  your agents may do, up to full access. Nothing opens by itself with this version: what you had
+  stays until you choose. In a terminal, `devpit-node folders free` and
+  `devpit-node config set permissions.level LEVEL`.
+- **This app** looks for a new version, checks the computer and says how to put right what is
+  wrong. Secrets and the programs of MCP servers can be added there too.
+- Another default account applies as soon as nothing is running, with no restart by hand.
+- The page opens in the language of the computer.
 
 ## 0.7.0
 

@@ -396,3 +396,23 @@ before; so it does always for the people of a team, who are never asked. A workt
 repository, a bare one too.
 
 A project still picks no account and no address.
+
+## Amendment (2026-12-27): any folder, when the person says so
+The node has a third answer to where sessions open, besides the common folders and a list:
+**free**, any folder of the computer. Only a person chooses it, on the node (its page, which asks
+again before it, or `devpit-node folders free`); never the cloud, nor what runs in a session.
+Nobody is moved to it by an update, and a new computer is asked with nothing chosen beforehand.
+
+**What stays closed.** The disk itself, the home and what holds it, the node's own folder, the
+Claude Code profiles it knows, `~/.codex`, `~/.local/share/opencode`, `~/.ssh` and `~/.gnupg`,
+judged on the real path. This is about where a session opens. At `full` its commands run as the
+person's account and read what that account reads, those places included; the page says so where
+the level is chosen. Keeping them from it takes a session closed in by the system, which no
+session is today.
+
+**What the cloud is told.** `allowList.mode` stays `auto` and `folders` names the home and the
+folders at the top of the disk, which an older cloud understands. A free node kept by an older
+version opens the common folders alone.
+
+**One level.** The page sets one level, both the one sessions have and the most they may have. The
+two stay apart in Advanced and in the terminal. The cloud may only choose less, as before.
