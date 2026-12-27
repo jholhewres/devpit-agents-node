@@ -459,7 +459,7 @@ export async function shownRelease(
   const source = autoSource(ctx.env);
   const trust = keys ? { keys } : {};
   const version = await offered(ctx.paths, source, { current, again: true, ...trust });
-  if (version !== shown) throw new Error(`${shown} is no longer let out to this computer.`);
+  if (version !== shown) throw new Error("This version is no longer let out to this computer.");
   return { version, source };
 }
 
@@ -483,6 +483,10 @@ export const updateCommand: Command = async (args, ctx) => {
   });
   const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
   if (values.auto) return layout ? updateAlone(ctx, layout, values.ready) : NOTHING;
+  if (values.offered && (values.from || values.unsigned || values.force)) {
+    ctx.err("--offered takes the version let out to this computer, and no other.");
+    return 2;
+  }
   if (values.unsigned && (!values.from || values.from.includes("://"))) {
     ctx.err("--unsigned is only for --from a folder: what comes from the web is signed.");
     return 2;

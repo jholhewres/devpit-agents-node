@@ -415,7 +415,7 @@ const TEXTS = {
     upToDate: (v) => "Version " + v, updateLead: "Looks for a new version and installs it. Open sessions go on.", updateNow: "Look for updates",
     newVersion: (v) => "Version " + v + " is out", newLead: (v) => "You have " + v + ". Open sessions go on, and it goes back by itself if it fails.", newBusy: "An agent is working now, so this computer waits. You can update without waiting.", newByRoot: "This is a server: whoever installed the node there updates it.", news: "What changes",
     installing: (v) => "Updating to version " + v, installingLead: "Downloading it, checking its signature and starting the node on it. Open sessions go on. You can close this window.", installed: (v) => "Updated to version " + v,
-    wentBack: (v) => "Version " + v + " did not work here", wentBackLead: (now) => "The node went back to version " + now + " and nothing was lost.", tryAgain: "Try again", keptVersion: (now) => "It could not update, and version " + now + " stays. Check the internet and try again.",
+    wentBack: (v) => "Version " + v + " did not work here", wentBackLead: (now) => "The node went back to version " + now + " and nothing was lost.", tryAgain: "Try again", keptVersion: (now) => "It could not update, and version " + now + " stays.",
     updateBusyAsk: "Update with an agent working?", updateBusyTell: "Open sessions go on. An answer half way may be cut: ask for it again after.",
     windowOld: "This window has a new version too", windowOldLead: "Download it and open the file to install it. Then quit devpit Agents and open it again.", windowGet: "Download",
     check: "Check this computer", checkLead: "Looks at everything devpit Agents needs, and says how to put it right.", checkNow: "Check", checksDone: "Checked",
@@ -575,7 +575,7 @@ const TEXTS = {
     upToDate: (v) => "Versão " + v, updateLead: "Procura uma versão nova e instala. As sessões abertas seguem.", updateNow: "Procurar atualização",
     newVersion: (v) => "Versão " + v + " disponível", newLead: (v) => "Você tem a " + v + ". As sessões abertas continuam, e ele volta sozinho se algo falhar.", newBusy: "Há agente trabalhando agora, então este computador espera. Você pode atualizar sem esperar.", newByRoot: "Aqui é um servidor: quem instalou o nó nele faz a atualização.", news: "O que muda",
     installing: (v) => "Atualizando para a versão " + v, installingLead: "Baixa a versão, confere a assinatura e inicia o nó com ela. As sessões abertas continuam. Você pode fechar esta janela.", installed: (v) => "Atualizado para a versão " + v,
-    wentBack: (v) => "A versão " + v + " não funcionou aqui", wentBackLead: (now) => "O nó voltou para a versão " + now + " e nada se perdeu.", tryAgain: "Tentar de novo", keptVersion: (now) => "Não deu para atualizar, e a versão " + now + " continua. Confira a internet e tente de novo.",
+    wentBack: (v) => "A versão " + v + " não funcionou aqui", wentBackLead: (now) => "O nó voltou para a versão " + now + " e nada se perdeu.", tryAgain: "Tentar de novo", keptVersion: (now) => "Não deu para atualizar, e a versão " + now + " continua.",
     updateBusyAsk: "Atualizar com agente trabalhando?", updateBusyTell: "As sessões abertas continuam. Uma resposta pela metade pode ser cortada: peça de novo depois.",
     windowOld: "Esta janela também tem versão nova", windowOldLead: "Baixe e abra o arquivo para instalar. Depois saia do devpit Agents e abra de novo.", windowGet: "Baixar",
     check: "Verificar este computador", checkLead: "Confere tudo de que o devpit Agents precisa e mostra como corrigir.", checkNow: "Verificar", checksDone: "Verificado",
@@ -697,6 +697,8 @@ for (const [starts, en, pt, rest] of [
   ["Write the provider as OpenCode names it.", "Write the provider as OpenCode names it.", "Escreva o provedor como o OpenCode o chama."],
   ["The update did not end in time.", "The update did not end in time.", "A atualização não terminou a tempo."],
   ["The update did not work: ", "The update did not work: ", "A atualização não funcionou: ", true],
+  ["Another update of this node is under way.", "Another update is under way.", "Outra atualização está em andamento."],
+  ["This version is no longer let out", "That version was held back for now.", "Essa versão foi segurada por enquanto."],
   ["It is still the same version.", "It is still the same version.", "Continua na mesma versão."],
   ["Its settings.json is a link.", "Its settings.json is a link to another place. Use an account with a file of its own.", "O settings.json dela é um atalho para outro lugar. Use uma conta com um arquivo próprio."],
   ["Run this in a terminal of your own", "This page was opened inside a session. Open it from the app.", "Esta página foi aberta dentro de uma sessão. Abra pelo app."],
@@ -1326,8 +1328,9 @@ function updateNotice(s) {
   const notice = (id, title, lead, ...actions) => h("section", { class: "card notice", id, "aria-labelledby": id + "-title" }, h("div", {}, h("h2", { id: id + "-title", tabindex: -1 }, title), ...[lead].flat().filter(Boolean).map((text) => h("p", { class: "hint" }, text))), actions.some(Boolean) && h("div", { class: "actions" }, ...actions));
   if (installing) return [h("section", { class: "card notice", id: "updating", role: "status" }, h("div", {}, h("h2", {}, T.installing(installing)), h("p", { class: "hint" }, T.installingLead)), h("div", { class: "going", "aria-hidden": "true" }))];
   return [
-    version && notice("new-version", failed ? T.wentBack(version) : T.newVersion(version), [failed ? T.wentBackLead(s.version) : error ? T.keptVersion(s.version) : T.newLead(s.version), byRoot ? T.newByRoot : !failed && s.atWork && T.newBusy],
+    version && notice("new-version", failed ? T.wentBack(version) : T.newVersion(version), [failed ? T.wentBackLead(s.version) : error ? T.keptVersion(s.version) : T.newLead(s.version), error && said(error), byRoot ? T.newByRoot : !failed && s.atWork && T.newBusy],
       !byRoot && button("install-version", "primary", failed || error ? T.tryAgain : T.update, () => askInstall(s)), outLink("version-news", news, T.news)),
+    !version && error && h("p", { class: "alert", role: "status" }, T.keptVersion(s.version) + " " + said(error)),
     done && h("p", { class: "alert", "data-tone": "ok", role: "status" }, T.installed(s.version)),
     newer && notice("new-window", T.windowOld, T.windowOldLead, outLink("get-window", newer, T.windowGet)),
   ].filter(Boolean);

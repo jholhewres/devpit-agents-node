@@ -408,6 +408,8 @@ cloud cannot start an update. To turn it off, on this computer:
 devpit-node config set auto-update deny
 ```
 
+It still looks for a new version every few hours, and the page shows it with a button to update.
+
 A server's node does not update itself: the web shows when a version is out, and
 you run the command. The first version that checks signatures is installed as the
 ones before it, with `devpit-node update` or the installer.

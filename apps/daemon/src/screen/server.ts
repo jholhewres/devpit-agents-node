@@ -241,7 +241,9 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   const updateNow = async () => {
     // Under way, the new one is not known to work.
     const current = installing?.from ?? (await version());
-    if (current !== VERSION && !updating && !outdated) {
+    // Not over a login or a pairing half way, which end with this page.
+    const asked = state?.code !== undefined || accounts.loginNow()?.state === "waiting";
+    if (current !== VERSION && !updating && !outdated && !asked) {
       outdated = true;
       options.onOutdated?.();
     }

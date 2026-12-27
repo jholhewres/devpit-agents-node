@@ -17,7 +17,7 @@ import {
   updateCheck,
   updateSeen,
 } from "../src/auto-update.ts";
-import { shownRelease, updateAlone } from "../src/commands/update.ts";
+import { shownRelease, updateAlone, updateCommand } from "../src/commands/update.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
 import { layoutAt } from "../src/install.ts";
 import { assetName, releaseSource } from "../src/release.ts";
@@ -164,6 +164,8 @@ describe("what is let out to this computer", () => {
     expect(await offer()).toBeUndefined();
     expect(await click(NEW)).toMatchObject({ version: NEW });
     await expect(click("98.0.0")).rejects.toThrow("no longer let out");
+    for (const more of [["--unsigned"], ["--force"], ["--from", from]])
+      expect(await updateCommand(["--offered", NEW, ...more], ctx)).toBe(2);
     await rollout(0, 2);
     await expect(click(NEW)).rejects.toThrow("no longer let out");
     const other = await newKey(dir, "other");
