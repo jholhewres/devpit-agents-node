@@ -2184,9 +2184,9 @@ export class Sessions {
               ? "Claude Code asks whether you trust this folder, as it loads the project's settings, hooks and MCP servers. Answer in the session's terminal, or trust the folder in the node's app on that computer."
               : "Claude Code shows a menu in the session's terminal.",
           );
-        // They may say on this computer, meanwhile, that they trust it.
-        if (s.trustLeft && s.state === "waiting") await this.trustFolder(s);
       }
+      // They may say on this computer, meanwhile, that they trust it.
+      if (s.state === "waiting" && trustKey(lines)) await this.trustFolder(s);
       // One the operator leaves open is looked at less and less closely.
       const open = Date.now() - (s.menuSince ?? Date.now());
       this.clock.after(open < MINUTE_MS ? 1000 : 5000, () =>
