@@ -4,6 +4,7 @@ import {
   detect,
   exec,
   keepsCodexKey,
+  LATE_REFUSED_CLAUDE,
   MIN_CODEX,
   OPENCODE,
   SecretStore,
@@ -22,7 +23,8 @@ export type Engine = {
   min: string;
 };
 export type Engines = {
-  claude: { version?: string; path?: string };
+  /** `late`: this version lets an action go when the node's check of it takes too long. */
+  claude: { version?: string; path?: string; late?: boolean };
   codex: Engine & { checked: boolean };
   opencode: Engine & { providers: string[] };
 };
@@ -95,8 +97,14 @@ export class EngineStore {
       .map((name) => name.slice("OPENCODE_".length, -"_KEY".length).toLowerCase())
       .map((name) => name.replaceAll("_", "-"));
     const isolated = own?.why === "unsealed" ? ["isolation" as const] : [];
+    const claude = of("claude");
+    // On Windows the check has a limit of its own, whatever the version.
+    const late =
+      process.platform !== "win32" &&
+      claude?.version !== undefined &&
+      Bun.semver.order(claude.version, LATE_REFUSED_CLAUDE) < 0;
     return plain({
-      claude: of("claude") ?? {},
+      claude: { ...claude, ...(late && { late }) },
       codex: {
         ...codex,
         min: MIN_CODEX,

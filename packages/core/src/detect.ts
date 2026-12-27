@@ -16,6 +16,8 @@ export type DetectOptions = {
 
 const VERSION = /\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/;
 
+/** The first Claude Code that refuses a call when the guard's answer is late: `onFailure`. */
+export const LATE_REFUSED_CLAUDE = "2.1.295";
 /** A version is on the first short line; the regex never sees long output. */
 const firstLine = (text: string) => (text.split("\n", 1)[0] ?? "").slice(0, 200);
 

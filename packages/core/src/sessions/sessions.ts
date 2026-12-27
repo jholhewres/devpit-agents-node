@@ -153,9 +153,9 @@ export const isSessionId = (name: string): boolean => ID.test(name);
 /** Why a call was refused when the node's own check of it could not run. */
 const UNCHECKED =
   "devpit Agents could not check this action, so it did not run. Try it again. If it goes on, restart devpit Agents on this computer, or update it.";
-/** A terminal shows the first line a hook says: the reason alone, without the shell's error. */
+/** A terminal shows the first line a hook says: the reason goes before the error itself. */
 const orRefused = (command: string): string =>
-  `{ cd / && (${command}); } 2>/dev/null || { echo ${shellQuote(UNCHECKED)} >&2; exit 2; }`;
+  `{ said=$({ cd / && (${command}); } 2>&1 >&3 3>&-); } 3>&1 || { printf '%s\\n' ${shellQuote(UNCHECKED)} "$said" >&2; exit 2; }`;
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
 const TRUST_PROMPT =

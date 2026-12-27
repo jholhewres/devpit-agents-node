@@ -197,6 +197,13 @@ describe("the engines of this computer", () => {
     expect(await engines.setCodexKey("two words")).toMatchObject({ ok: false });
   });
 
+  test("a Claude Code that lets a late check by is told", async () => {
+    expect((await new EngineStore(ctx).list()).claude).not.toHaveProperty("late");
+    await fakeBin(join(dir, "bin"), "claude", 'echo "2.1.294 (Claude Code)"');
+    const { claude } = await new EngineStore(ctx).list();
+    expect(claude).toMatchObject({ version: "2.1.294", late: true });
+  });
+
   test("each says what it lacks, never a key", async () => {
     const engines = new EngineStore(ctx);
     expect((await engines.list()).codex.missing).toEqual(["program", "key"]);

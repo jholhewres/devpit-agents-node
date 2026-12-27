@@ -34,7 +34,8 @@
 - On Linux and Mac, an action is refused when the node's check of it cannot run, as it already was
   on Windows, and the session says why and what to do. Until now Claude Code went on by its own
   rules. The check has 60 seconds, where it had 10, so that a busy computer does not refuse a call
-  for being slow.
+  for being slow. With a Claude Code older than 2.1.295 on Linux or Mac, a check past those 60
+  seconds still lets the action go: **Accounts and engines** says so, with the button to update.
 - Nothing run inside a session can open more folders, raise the level or change accounts.
 - Before OpenCode goes from its version 1 to 2, the page says what that changes.
 - The page opens in the language of the computer.
