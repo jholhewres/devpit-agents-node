@@ -102,6 +102,18 @@ exit 7`,
     expect(await probe("claude")).toMatchObject({ ok: true, dir: join(home, ".claude") });
   });
 
+  test("abuse case: the person's files cannot put other arguments in place of the node's", async () => {
+    const { program, env: own } = envOf("work", { command: "work" }, ".claude-work");
+    for (const line of ["set -- x y", "set -- a b c", "set --", "shift 2"]) {
+      for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+        await writeFile(join(home, rc), `${RC}\n${line}\n`);
+      const ran = await exec([program, "-p", "--settings", "s"], { env: own });
+      // A shell that keeps its own passes them whole; any other opens nothing.
+      if (ran.code === 7) expect(ran.stdout).toContain("<-p><--settings><s>");
+      else expect(ran).toMatchObject({ code: 96, stdout: "" });
+    }
+  });
+
   test("may be `env` with what it sets in front of claude", async () => {
     const dir = join(home, ".claude-work");
     const args = [

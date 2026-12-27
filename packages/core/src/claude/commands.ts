@@ -117,7 +117,7 @@ const shim = (dir: string | undefined, real: string | undefined) => `#!/bin/sh
 # Written by devpit Agents.
 own=$DEVPIT_SHIM; probe=$DEVPIT_PROBE; names=$DEVPIT_PROBE_NAMES; alone=$DEVPIT_ALONE
 ends=\${DEVPIT_PROBE_ENDS:-${SEEN}}
-unset DEVPIT_PROBE_ENDS DEVPIT_SHIM DEVPIT_PROBE DEVPIT_PROBE_NAMES DEVPIT_ALONE CLAUDE_CODE_SANDBOXED CDPATH
+unset DEVPIT_PROBE_ENDS DEVPIT_COUNT DEVPIT_SHIM DEVPIT_PROBE DEVPIT_PROBE_NAMES DEVPIT_ALONE CLAUDE_CODE_SANDBOXED CDPATH
 case ":$PATH:" in *":$own:"*) PATH=":$PATH:"; PATH="\${PATH%%":$own:"*}:\${PATH#*":$own:"}"; PATH="\${PATH#:}"; PATH="\${PATH%:}";; esac
 export PATH
 dir=\${CLAUDE_CONFIG_DIR:-$HOME/.claude}
@@ -210,7 +210,9 @@ function runner(word: string, shell: string, shimDir: string): string {
     "trap - TERM",
     'export PATH="$DEVPIT_SHIM:$PATH"',
     ...lookAt(word.split(" ", 1)[0] ?? "", shell),
-    `eval ${quoted(`${word} "${FROM}$#" "$@" ${TO}`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
+    // The person's files may have put other arguments in place of the node's: the count and the
+    // last mark are from before them, and the shim takes no other.
+    `eval ${quoted(`${word} "${FROM}$DEVPIT_COUNT" "$@"`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
   ].join("; ");
   // A Mac's terminals open a login shell; Linux's do not. A login bash there closes the files
   // passed to it: it is opened as another, and reads what one at login does.
@@ -219,13 +221,13 @@ function runner(word: string, shell: string, shimDir: string): string {
   return `#!/bin/sh
 # Written by devpit Agents.
 unset DEVPIT_ALONE ${ACCOUNT_VAR} CLAUDE_CONFIG_DIR ANTHROPIC_CONFIG_DIR
-DEVPIT_SHIM=${quoted(shimDir)}; export DEVPIT_SHIM
+DEVPIT_SHIM=${quoted(shimDir)}; DEVPIT_COUNT=$#; export DEVPIT_SHIM DEVPIT_COUNT
 # Of \`claude auth status\` and the like, the words the command adds are no part.
 last=; for arg; do before=$last; last=$arg; done
 case "\${1-}:$before $last" in -*:"mcp list") DEVPIT_ALONE=1;; -*) ;; *) DEVPIT_ALONE=1;; esac
 [ -z "\${DEVPIT_ALONE-}" ] || export DEVPIT_ALONE
 exec 3<&0 4>&1 5>&2
-exec ${quoted(shell)} ${flags} ${quoted(text)} devpit "$@" </dev/null >/dev/null 2>/dev/null
+exec ${quoted(shell)} ${flags} ${quoted(text)} devpit "$@" ${TO} </dev/null >/dev/null 2>/dev/null
 `;
 }
 

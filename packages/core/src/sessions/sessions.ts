@@ -150,6 +150,12 @@ import { interruptedAt, interruptedSince, lastReplies, wasPrompted } from "./tra
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Whether a name in the sessions' folder may be a session's: programs can put others there. */
 export const isSessionId = (name: string): boolean => ID.test(name);
+/** Why a call was refused when the node's own check of it could not run. */
+const UNCHECKED =
+  "devpit Agents could not check this action, so it did not run. Try it again. If it goes on, restart devpit Agents on this computer, or update it.";
+/** A terminal shows the first line a hook says: the reason alone, without the shell's error. */
+const orRefused = (command: string): string =>
+  `{ cd / && (${command}); } 2>/dev/null || { echo ${shellQuote(UNCHECKED)} >&2; exit 2; }`;
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
 const TRUST_PROMPT =
@@ -1898,9 +1904,15 @@ export class Sessions {
               hooks: [
                 {
                   type: "command",
-                  command: `{ cd / && ${guarded(`${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, `--brought=${brought.join(",")}`, ...connected].map(shellQuote).join(" ")}`)}; } || exit 2`,
-                  // Late counts as a yes here: past `guarded`'s own limit, and long for a busy computer.
+                  command: orRefused(
+                    guarded(
+                      `${program} PreToolUse ${[level, folder, `--folders=${join(dir, FOLDERS)}`, `--brought=${brought.join(",")}`, ...connected].map(shellQuote).join(" ")}`,
+                    ),
+                  ),
+                  // Past `guarded`'s own limit, and long for a busy computer: it takes under a second.
                   timeout: 60,
+                  // Late is a no too. A Claude Code older than 2.1.295 reads it as a yes.
+                  onFailure: "block",
                 },
               ],
             },
@@ -1910,10 +1922,10 @@ export class Sessions {
       // The agent's choice for its CLI's own connectors holds where the CLI would decide alone.
       if (start.connectorWrites === "ask") {
         const given = prepared.servers.map(shellQuote).join(" ");
-        const asks = `{ cd / && ${guarded(`${program} ConnectorWrite ${given}`)}; } || exit 2`;
+        const asks = orRefused(guarded(`${program} ConnectorWrite ${given}`));
         const entry = {
           matcher: "mcp__.*",
-          hooks: [{ type: "command", command: asks, timeout: windows ? 60 : 10 }],
+          hooks: [{ type: "command", command: asks, timeout: 60, onFailure: "block" }],
         };
         Object.assign(hooks, { PreToolUse: [entry, ...(hooks.PreToolUse ?? [])] });
       }
