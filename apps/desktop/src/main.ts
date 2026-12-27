@@ -9,6 +9,8 @@ import { wordsFor } from "./words.ts";
 
 const WEB = "https://agents.devpit.app/";
 const RESOURCES = join(import.meta.dir, "..");
+/** What the window shows until the page is there. */
+const BLANK = "<!doctype html><style>html{background:#0b0b0d}</style>";
 const env = process.env;
 const words = wordsFor(env);
 const node = new LocalNode();
@@ -38,12 +40,21 @@ const held = new HeldNode({
 });
 
 const failed = async (why: string): Promise<void> =>
-  void (await Utils.showMessageBox({
+  void (await ask({
     type: "error",
     title: "devpit Agents",
     message: words.failed,
     detail: why,
   }));
+
+/** Asks over the window, which it opens if there is none: alone, it would come up unseen. */
+async function ask(
+  options: Parameters<typeof Utils.showMessageBox>[0],
+): ReturnType<typeof Utils.showMessageBox> {
+  if (window) window.activate();
+  else await show();
+  return Utils.showMessageBox(options);
+}
 
 async function refresh(): Promise<void> {
   status = node.binary() ? await node.status() : undefined;
@@ -100,7 +111,7 @@ async function hold(): Promise<void> {
 
 /** The installer of the node's own releases, which checks what it downloads. */
 async function install(): Promise<boolean> {
-  const { response } = await Utils.showMessageBox({
+  const { response } = await ask({
     type: "question",
     title: "devpit Agents",
     message: words.installAsk,
@@ -126,8 +137,25 @@ async function show(small = false): Promise<void> {
   if (opening) return;
   opening = true;
   try {
-    if (!node.binary() && !(await install())) return closed();
-    await alone(hold);
+    // First, so that what is asked is asked over it and not in a corner of the screen.
+    const shown = new BrowserWindow({
+      title: "devpit Agents",
+      html: BLANK,
+      frame: { width: 900, height: 760 },
+      sandbox: true,
+      navigationRules: JSON.stringify(["^*", "about:*", "views://internal/*"]),
+    });
+    window = shown;
+    if (small) shown.minimize();
+    let mine: Page | undefined;
+    shown.on("close", () => {
+      mine?.close();
+      page = window = undefined;
+      closed();
+    });
+    if (!node.binary() && !(await install())) return shown.close();
+    // The page does not wait for the node to be up.
+    void alone(hold);
     // Opened by itself, so the page's own try right after is the same one.
     let last = { link: "", at: 0 };
     const browse = (detail: unknown) => {
@@ -136,28 +164,18 @@ async function show(small = false): Promise<void> {
       last = { link, at: Date.now() };
       Utils.openExternal(link);
     };
-    const mine = await node.openPage(browse);
-    page = mine;
-    const base = new URL(mine.url).origin;
-    const shown = new BrowserWindow({
-      title: "devpit Agents",
-      url: mine.url,
-      frame: { width: 900, height: 760 },
-      sandbox: true,
-      navigationRules: JSON.stringify(["^*", `${base}/*`]),
-    });
-    window = shown;
-    if (small) shown.minimize();
+    const opened = await node.openPage(browse);
+    // Closed while it was still opening.
+    if (window !== shown) return opened.close();
+    page = mine = opened;
+    shown.webview.setNavigationRules(["^*", `${new URL(opened.url).origin}/*`]);
     shown.webview.on("new-window-open", ({ data }) => browse(data.detail));
-    shown.on("close", () => {
-      mine.close();
-      page = window = undefined;
-      closed();
-    });
+    shown.webview.loadURL(opened.url);
     await refresh();
   } catch (error) {
     await failed((error as Error).message);
-    closed();
+    if (window && !page) window.close();
+    else closed();
   } finally {
     opening = false;
   }
@@ -185,7 +203,7 @@ async function leave(always = false): Promise<void> {
   const working = status?.running === true && status.idle === false;
   if (always || open || working) {
     const work = open > 0 || working;
-    const { response } = await Utils.showMessageBox({
+    const { response } = await ask({
       type: "question",
       title: "devpit Agents",
       message: words.leaveAsk,
@@ -207,7 +225,7 @@ async function leave(always = false): Promise<void> {
   }
   leaving = true;
   if (!(await held.quit()))
-    await Utils.showMessageBox({
+    await ask({
       type: "warning",
       title: "devpit Agents",
       message: words.notAll,
@@ -219,7 +237,7 @@ async function leave(always = false): Promise<void> {
 async function askToQuit(): Promise<void> {
   if (holds) return leave();
   if (status?.running && status.autostart !== undefined) {
-    const { response } = await Utils.showMessageBox({
+    const { response } = await ask({
       type: "question",
       title: "devpit Agents",
       message: words.quitAsk,
@@ -264,7 +282,7 @@ async function giveBack(): Promise<string | undefined> {
 /** From the service to the app. What does not come up well is undone. */
 async function move(): Promise<void> {
   if (holds) return;
-  const { response } = await Utils.showMessageBox({
+  const { response } = await ask({
     type: "question",
     title: "devpit Agents",
     message: words.moveAsk,
@@ -295,7 +313,7 @@ async function move(): Promise<void> {
 
 async function back(): Promise<void> {
   if (!holds) return;
-  const { response } = await Utils.showMessageBox({
+  const { response } = await ask({
     type: "question",
     title: "devpit Agents",
     message: words.backAsk,
@@ -333,9 +351,11 @@ else {
       if (Object.hasOwn(actions, data.action)) void actions[data.action as Action]();
     });
   }
-  await alone(hold);
-  // With no tray icon, a window out of the way is all there is to come back to.
   if (!env[IN_TRAY]) await show();
-  else if (!tray && holds) await show(true);
-  else if (!tray) quit();
+  else {
+    await alone(hold);
+    // With no tray icon, a window out of the way is all there is to come back to.
+    if (!tray && holds) await show(true);
+    else if (!tray) quit();
+  }
 }

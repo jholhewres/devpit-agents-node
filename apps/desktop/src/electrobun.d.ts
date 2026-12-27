@@ -20,13 +20,15 @@ declare module "electrobun/main" {
   export class BrowserWindow {
     constructor(options: {
       title: string;
-      url: string;
+      html: string;
       frame: { width: number; height: number };
       /** The page gets no way to call the app. */
       sandbox: boolean;
       navigationRules: string;
     });
     webview: {
+      loadURL(url: string): void;
+      setNavigationRules(rules: string[]): void;
       on(name: "new-window-open", handler: (event: { data: { detail: unknown } }) => void): void;
     };
     on(name: "close", handler: () => void): void;
