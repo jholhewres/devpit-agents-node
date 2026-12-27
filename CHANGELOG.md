@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A session's terminal no longer shows lines twice when its size changes in the middle of an
+  answer: the node sends the past it had sent again, up to 1000 lines, together with the screen.
+
 ## 0.7.0
 
 - A session paused or stopped in the middle of a reply keeps what it had written so far, and

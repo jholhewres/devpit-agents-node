@@ -11,6 +11,7 @@ import {
   tmuxSocketFor,
 } from "@devpit/node-core";
 import { terminalOpen } from "@devpit/protocol";
+import xterm from "@xterm/headless";
 import { eventually } from "./fake-cloud.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -135,6 +136,50 @@ test("a burst of sizes gives the pane the last one, draws its screen again, and 
   const seqs = sent.filter((m) => m.type === "terminal.output").map((m) => m.seq);
   expect(seqs).toEqual(seqs.map((_, i) => i));
 });
+
+test("a new size in the middle of an answer leaves no line twice, and keeps the past that was sent", async () => {
+  // As an Ink app: each line goes in above a prompt box as wide as the pane, drawn again under it.
+  const app = join(home.home, "app.sh");
+  await Bun.write(
+    app,
+    `rule() { printf '%*s' "$(stty size | cut -d' ' -f2)" '' | tr ' ' '-'; }
+printf '%s\\r\\n> ' "$(rule)"
+i=0; while [ $i -lt 400 ]; do i=$((i+1))
+printf '\\r\\033[2K\\033[1A\\033[2Kline %03d of the answer\\r\\n%s\\r\\n> ' $i "$(rule)"
+done; sleep 60`,
+  );
+  await run(`sh ${app}`);
+  await shows("line 100 ");
+  const page = new xterm.Terminal({ cols: 90, rows: 20, scrollback: 5000, allowProposedApi: true });
+  let drawn = 0;
+  const draw = async () => {
+    const chunks = sent.filter((m) => m.type === "terminal.output").slice(drawn);
+    drawn += chunks.length;
+    for (const { data } of chunks) page.write(Buffer.from(String(data), "base64"));
+    await new Promise<void>((done) => page.write("", done));
+  };
+  await open({ cols: 90, rows: 20 });
+  for (const cols of [60, 42, 70, 50]) {
+    for (let n = 0; n < 12; n++) {
+      await Bun.sleep(10);
+      await draw();
+    }
+    // The page takes its size at once, and what comes before the pane does is laid out for another.
+    page.resize(cols, 20);
+    deliver({ type: "terminal.resize", streamId: "st1", cols, rows: 20 });
+  }
+  await eventually(async () => output().includes("line 400 "), 10_000);
+  await Bun.sleep(300);
+  await draw();
+  const { active } = page.buffer;
+  const shown = Array.from({ length: active.length }, (_, y) =>
+    active.getLine(y)?.translateToString(true),
+  );
+  const lines = shown.flatMap((line) => /^line (\d{3}) /.exec(line ?? "")?.[1] ?? []);
+  expect(lines).toEqual([...new Set(lines)]);
+  expect(lines.length).toBeGreaterThan(280);
+  page.dispose();
+}, 20_000);
 
 test("a size asked while the stream opens is the one it opens with", async () => {
   await run("echo hi; sleep 60");
