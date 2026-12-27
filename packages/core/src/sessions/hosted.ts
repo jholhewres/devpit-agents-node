@@ -263,6 +263,11 @@ export class HostedPanes implements Panes {
     await this.ask(name, "unpipe").catch(() => {});
   }
 
+  /** Its screen is kept by the web's own terminal. */
+  async growsAsWeb(): Promise<boolean> {
+    return true;
+  }
+
   async resize(name: string, cols: number, rows: number): Promise<Size | undefined> {
     const size = { cols, rows };
     // A host opened by an older version answers nothing, and did it.
