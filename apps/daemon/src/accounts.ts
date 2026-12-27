@@ -6,6 +6,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   alone,
   type ClaudeCommand,
+  type CommandAccount,
   type CommandTrouble,
   changeConfig,
   claudeConfigDir,
@@ -22,6 +23,7 @@ import {
   profileEnv,
   putCommand,
   readJson,
+  runnable,
   writePrivateFile,
 } from "@devpit/node-core";
 import { wordsOf } from "./command-words.ts";
@@ -97,19 +99,33 @@ const TROUBLE: Record<CommandTrouble, string> = {
   whole: 'The command does not pass on what it is given. End its line with "$@".',
   settings:
     "The command uses --settings, which the node needs. Put those settings in its folder's settings.json.",
+  relative: "The command uses a folder that depends on where it runs. Write its whole path in it.",
+  option: "The command uses an option that cannot go along.",
+  last: "Claude Code has to be the last thing the command runs, and only once.",
+  says: "The command writes something of its own. Take that out, so that only Claude Code answers.",
+  others: "The command's file can be changed by other accounts of this computer.",
+  agents:
+    "The command's file is in a folder your agents may change. Move it to a hidden one, such as ~/.local/bin.",
   conversation:
     "The command goes on with an old conversation. Take --continue or --resume out of it.",
 };
 
 /** The test of an account a command opens is kept by its name: its folder may be another's too. */
 const testOf = (name: string) => `command:${name}`;
-const markOf = ({ command, args = [], dir }: ClaudeCommand & { dir: string }): string =>
+const markOf = ({ command, args = [], dir }: CommandAccount): string =>
   createHash("sha256")
     .update(JSON.stringify([command, args, dir]))
     .digest("hex")
     .slice(0, 32);
 const shownWord = (word: string) =>
   /^[\w@%+=:,./-]+$/.test(word) ? word : `"${word.replaceAll(/["\\]/g, "\\$&")}"`;
+
+const troubleOf = ({ why, option }: { why: CommandTrouble; option?: string }): string =>
+  why !== "option"
+    ? TROUBLE[why]
+    : option
+      ? `The command uses an option that cannot go along: ${option}`
+      : "The command gives Claude Code more than options. Leave only the options.";
 
 const STATUS_MS = 60_000;
 const LOGIN_MS = 10 * 60_000;
@@ -210,7 +226,7 @@ export class Accounts {
 
   private async lookAtCommand(
     name: string,
-    command: ClaudeCommand & { dir: string },
+    command: CommandAccount,
     isDefault: boolean,
     tested: Tested | undefined,
   ): Promise<Account> {
@@ -421,7 +437,7 @@ export class Accounts {
     if (!args || args.length > 32) return no("That is not a whole command.");
     const typedCommand = { command: line.trim(), ...(args.length ? { args } : {}) };
     const found = await probeCommand(this.ctx.paths.home, this.ctx.env, typedCommand);
-    if (!found.ok) return no(TROUBLE[found.why]);
+    if (!found.ok) return no(troubleOf(found));
     try {
       if (!(await ownProfile(found.dir)))
         return no(
@@ -553,14 +569,10 @@ export class Accounts {
   }
 
   /** First that the command still opens what it did, which costs nothing; then one question. */
-  private async testCommand(
-    name: string,
-    command: ClaudeCommand & { dir: string },
-    bin: string,
-  ): Promise<Done> {
+  private async testCommand(name: string, command: CommandAccount, bin: string): Promise<Done> {
     const { home } = this.ctx.paths;
     const found = await probeCommand(home, this.ctx.env, command);
-    let why = found.ok ? undefined : TROUBLE[found.why];
+    let why = found.ok ? undefined : troubleOf(found);
     if (found.ok && found.dir !== resolve(command.dir))
       why = "The command uses another folder now. Save it again in Change the command.";
     if (why === undefined) {
@@ -626,8 +638,9 @@ export class Accounts {
     if (!bin) return no("Claude Code is not installed.");
     this.cancelLogin();
     if (at.command) return no("Log in with the command itself, in a terminal.");
-    const ran = Bun.spawn([bin, "auth", "login"], {
-      env: this.envOf(at.dir, at.isDefault),
+    const env = this.envOf(at.dir, at.isDefault);
+    const ran = Bun.spawn(runnable([bin, "auth", "login"], env), {
+      env,
       cwd: this.home,
       stdin: "ignore",
       stdout: "ignore",

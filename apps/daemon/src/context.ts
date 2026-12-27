@@ -87,7 +87,7 @@ export async function createContext(
   return {
     // One set to nothing is none: the CLI gets its default, the profile that is checked.
     env: opened
-      ? profileEnv(env, opened.dir, commandProgram(paths.home, standard ?? ""))
+      ? profileEnv(env, opened.dir, commandProgram(paths.home, standard ?? "", opened))
       : profile
         ? underConfigDir(env, profile)
         : { ...env, CLAUDE_CONFIG_DIR: undefined },

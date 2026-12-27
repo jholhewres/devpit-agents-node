@@ -275,6 +275,8 @@ describe("what agents may do here", () => {
       ["mcp.cli-servers", "allow"],
       ["mcp.origins.add", "https://mcp.example.com"],
       ["claude-profile", dir],
+      ["claude-profiles.remove", "work"],
+      ["limits.sessions", "9999"],
     ] as const)
       expect(await changeSetting(inside, key, value)).toMatchObject({ ok: false });
     for (const line of [
@@ -286,11 +288,18 @@ describe("what agents may do here", () => {
       "settings sources all",
       "screen",
       "pair --screen",
+      "pair --force --cloud https://example.com",
+      "login",
+      "team enable --yes",
+      "update --from /x --unsigned",
+      "something-new",
     ])
       expect(await commandOpensMore(inside, line.split(" "))).toBe(true);
     // To take something back is never refused.
     expect(await changeSetting(inside, "permissions.level", "ask")).toEqual({ ok: true });
-    expect(await commandOpensMore(inside, ["permissions", "ceiling", "ask"])).toBe(false);
+    for (const line of ["permissions ceiling ask", "status", "login --check", "team disable"])
+      expect(await commandOpensMore(inside, line.split(" "))).toBe(false);
+    expect(await changeSetting(inside, "limits.sessions", "1")).toMatchObject({ ok: true });
     await changeSetting(ctx, "permissions.level", "default");
     const list = new AllowList(ctx.paths.allowlist, ctx.paths.home);
     await list.load();
@@ -377,13 +386,13 @@ deaf() { claude; }
       });
       expect(await accounts.test("My-GLM")).toEqual({ ok: true, name: "My-GLM" });
       expect(await row()).toMatchObject({ state: "tested" });
-      expect(await accounts.setCommand("My-GLM", "other", "'a b' c", false)).toMatchObject({
+      expect(await accounts.setCommand("My-GLM", "other", "--model 'a b'", false)).toMatchObject({
         ok: true,
       });
       expect(await row()).toMatchObject({
         state: "untested",
         folder: join(dir, ".claude-other"),
-        command: { line: "other", args: '"a b" c', skips: false },
+        command: { line: "other", args: '--model "a b"', skips: false },
       });
     });
 
@@ -419,7 +428,7 @@ deaf() { claude; }
       );
       expect(again.env).toMatchObject({
         CLAUDE_CONFIG_DIR: join(dir, ".claude-glm"),
-        DEVPIT_ACCOUNT_PROGRAM: join(ctx.paths.home, "commands", "zed", "run"),
+        DEVPIT_ACCOUNT_PROGRAM: expect.stringContaining(join(ctx.paths.home, "commands", "zed")),
       });
       expect(await accounts.setDefault("claude")).toMatchObject({ ok: true });
       const back = await createContext(

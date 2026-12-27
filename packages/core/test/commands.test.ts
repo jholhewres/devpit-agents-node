@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AllowList } from "../src/allowlist.ts";
 import {
   ACCOUNT_VAR,
   type ClaudeCommand,
@@ -22,6 +23,7 @@ import {
 import { ClaudeProfiles, profileEnv } from "../src/claude/profiles.ts";
 import { changeConfig } from "../src/config.ts";
 import { exec } from "../src/exec.ts";
+import { nodePaths } from "../src/paths.ts";
 import { fakeBin } from "./fake-bin.ts";
 import { eventually } from "./fake-cloud.ts";
 
@@ -36,6 +38,13 @@ last() { claude --continue "$@"; }
 sets() { claude --settings '{}' "$@"; }
 whole() { "$HOME/bin/claude" "$@"; }
 late() { sleep 20; claude "$@"; }
+tools() { claude --tools Bash,Read "$@"; }
+says() { echo "Using it"; claude "$@"; }
+traced() { set -x; ANTHROPIC_AUTH_TOKEN=${KEY} claude "$@"; }
+after() { claude "$@"; true; }
+twice() { claude "$@"; claude "$@"; }
+near() { CLAUDE_CONFIG_DIR=.claude-glm claude "$@"; }
+round() { CLAUDE_CONFIG_DIR="$HOME/bin/../.claude-glm//" claude "$@"; }
 mode() { claude --permission-mode bypassPermissions --allowedTools Bash Edit --verbose "$@"; }
 `;
 const shells = ["zsh", "bash"].flatMap((name) => {
@@ -89,8 +98,8 @@ exit 7`,
   });
 
   test("may be a script with a space in its path, with arguments of its own", async () => {
-    const script = join(home, "my scripts", "open it");
-    await mkdir(join(home, "my scripts"));
+    const script = join(home, ".my scripts", "open it");
+    await mkdir(join(home, ".my scripts"));
     await writeFile(
       script,
       '#!/bin/sh\nwhere=$1; shift\nCLAUDE_CONFIG_DIR="$HOME/$where" exec claude "$@"\n',
@@ -100,7 +109,62 @@ exit 7`,
       ok: true,
       dir: join(home, ".claude-work"),
     });
-    expect(await probe("~/my scripts/open it", [".claude-glm"])).toMatchObject({ ok: true });
+    expect(await probe("~/.my scripts/open it", [".claude-glm"])).toMatchObject({ ok: true });
+  });
+
+  test("nothing it adds widens what a run may do, and only Claude Code answers", async () => {
+    expect(await probe("tools")).toEqual({ ok: false, why: "option", option: "--tools" });
+    expect(await probe("glm", ["--add-dir=/"])).toMatchObject({ option: "--add-dir" });
+    expect(await probe("glm", ["do this"])).toEqual({ ok: false, why: "option" });
+    expect(await probe("glm", ["--effort", "--tools"])).toMatchObject({ ok: true });
+    for (const each of ["says", "traced"])
+      expect(await probe(each)).toEqual({ ok: false, why: "says" });
+    for (const each of ["after", "twice"])
+      expect(await probe(each)).toEqual({ ok: false, why: "last" });
+    expect(await probe("near")).toEqual({ ok: false, why: "relative" });
+    for (const rc of [".zshrc", ".bashrc", ".bash_profile"])
+      await writeFile(join(home, rc), `${RC}\nset -x`);
+    const glm = envOf("glm", { command: "glm" }, ".claude-glm");
+    const ran = await exec([glm.program, "-p"], { env: glm.env });
+    expect(ran.stdout).toStartWith("dir=");
+    expect(ran.stderr).toBe("");
+  });
+
+  test("a folder written another way is the same one", async () => {
+    expect(await probe("round")).toMatchObject({ ok: true, dir: join(home, ".claude-glm") });
+    const round = envOf("round", { command: "round" }, ".claude-glm");
+    expect((await exec([round.program, "-p"], { env: round.env })).code).toBe(7);
+  });
+
+  test("abuse case: a script agents may edit is no account, nor one other accounts may", async () => {
+    const at = join(home, ".tools");
+    const script = join(at, "open");
+    await mkdir(at, { mode: 0o700 });
+    await writeFile(script, '#!/bin/sh\nexec claude "$@"\n', { mode: 0o700 });
+    expect(await probe(script)).toMatchObject({ ok: true });
+    const path = join(node, "config.json");
+    await changeConfig(path, {
+      claudeProfiles: { it: join(home, ".claude") },
+      claudeCommands: { it: { command: script } },
+    });
+    const profiles = new ClaudeProfiles({ path, bin: () => join(home, "bin/claude"), env });
+    expect(await profiles.list()).toHaveLength(1);
+    const list = new AllowList(nodePaths(node).allowlist, node, home);
+    await list.load();
+    expect(await list.add(at)).toMatchObject({ ok: true });
+    expect(await probe(script)).toEqual({ ok: false, why: "agents" });
+    expect(await profiles.list()).toEqual([]);
+    await list.remove(at);
+    await chmod(script, 0o777);
+    expect(await probe(script)).toEqual({ ok: false, why: "others" });
+  });
+
+  test("abuse case: what runs with an account goes on with its command, whatever it becomes", async () => {
+    const before = envOf("glm", { command: "glm" }, ".claude-glm");
+    const after = envOf("glm", { command: "work" }, ".claude-work");
+    expect(after.program).not.toBe(before.program);
+    const said = (await exec([before.program, "-p"], { env: before.env })).stdout;
+    expect(said).toStartWith(`dir=${join(home, ".claude-glm")}\n`);
   });
 
   test("one that cannot be used is told apart, and runs nothing it was not asked to", async () => {

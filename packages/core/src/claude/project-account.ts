@@ -40,7 +40,7 @@ export const ADDRESS = [
   "NODE_TLS_REJECT_UNAUTHORIZED",
 ];
 /** What it presents there. The node never copies the operator's (ADR-0004). */
-export const SECRET = [
+const SECRET = [
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_AWS_API_KEY",
   "ANTHROPIC_CUSTOM_HEADERS",
@@ -52,11 +52,11 @@ export const SECRET = [
  * Claude Code asks before it takes this one, and takes none written while it is open.
  * A project's own programs read it too, so it is held only where the project sets it.
  */
-export const ASKED = "ANTHROPIC_API_KEY";
+const ASKED = "ANTHROPIC_API_KEY";
 const HELPER = "apiKeyHelper";
-const NAMES = new Set([...ADDRESS, ...SECRET, ASKED]);
+export const NAMES = new Set([...ADDRESS, ...SECRET, ASKED]);
 /** Others of their kind, so that one not known here is held where a project sets it. */
-const ALIKE =
+export const ALIKE =
   /^(ANTHROPIC_(?!\w*MODEL|BETAS$|LOG$)|CLAUDE_CODE_(USE|SKIP)_\w*(AUTH|AWS|BEDROCK|CLOUD|FOUNDRY|GATEWAY|MANTLE|VERTEX))/;
 /** No settings file is near this. */
 const MAX_BYTES = 4_000_000;

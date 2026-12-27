@@ -6,7 +6,7 @@ import { type EngineLogin as ClaudeLogin, ProfileUnavailable } from "../engine.t
 import { exec as defaultExec, type Exec } from "../exec.ts";
 import { ownProfile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { ACCOUNT_VAR, programIn, putCommand } from "./commands.ts";
+import { ACCOUNT_VAR, fileTrouble, programIn, putCommand } from "./commands.ts";
 import { claudeConfigDir, underConfigDir } from "./config-dir.ts";
 import { CliServers } from "./servers.ts";
 
@@ -84,13 +84,14 @@ export class ClaudeProfiles {
   }
 
   /** The first of `names` that is here and logged in. Never another: it could be another account. */
-  async choose(names: string[]): Promise<ClaudeLogin> {
+  async choose(names: string[], { byCommand = true } = {}): Promise<ClaudeLogin> {
     const named = await this.named();
     const why: string[] = [];
     for (const name of names) {
       const own = name === DEFAULT_PROFILE;
       const { dir, program } = (!own && Object.hasOwn(named, name) && named[name]) || {};
       if (!own && !dir) why.push(`${name} is not on this computer`);
+      else if (program && !byCommand) why.push(`${name} is opened by a command, which this cannot`);
       else if (dir && !(await this.usable(name, dir))) why.push(`${name} cannot be used`);
       else {
         const env = dir ? profileEnv(this.options.env, dir, program) : this.options.env;
@@ -115,15 +116,29 @@ export class ClaudeProfiles {
     const config = await loadConfig(this.options.path);
     const byCommand = commandAccounts(config);
     const home = dirname(this.options.path);
-    return Object.fromEntries(
-      Object.entries(config.claudeProfiles ?? {}).flatMap(([name, dir]) => {
+    const each = Object.entries(config.claudeProfiles ?? {}).map(
+      async ([name, dir]): Promise<[string, { dir: string; program?: string }][]> => {
         const command = Object.hasOwn(byCommand, name) ? byCommand[name] : undefined;
         if (!command) return [[name, { dir }]];
+        const trouble = await fileTrouble(home, this.options.env, command);
+        if (trouble) {
+          this.log.warn("an account's command is a file others may change: not used", {
+            profile: name,
+            by: trouble,
+          });
+          return [];
+        }
         const program = putCommand(home, this.options.env, name, command, this.options.bin());
         // Never opened by its folder alone: that would be another account.
         return program ? [[name, { dir, program }]] : [];
-      }),
+      },
     );
+    return Object.fromEntries((await Promise.all(each)).flat());
+  }
+
+  /** Has what opens the accounts of commands in place, the default one's among them. */
+  async prepare(): Promise<void> {
+    await this.named();
   }
 
   /** Claude Code runs the hooks a profile names: one another account could change is not used. */
@@ -185,6 +200,8 @@ export async function loginFor(
   names: string[] | undefined,
   node: {
     profiles?: Pick<ClaudeProfiles, "choose"> | undefined;
+    /** Whether an account a command opens will do. */
+    byCommand?: boolean;
     env?: Env | undefined;
     cliServers?: NonNullable<ClaudeLogin["cliServers"]> | undefined;
   },
@@ -192,7 +209,10 @@ export async function loginFor(
   const own = node.cliServers ? { cliServers: node.cliServers } : {};
   if (names?.length) {
     if (!node.profiles) throw new ProfileUnavailable("This node has no Claude Code profiles.");
-    return { ...own, ...(await node.profiles.choose(names)) };
+    return {
+      ...own,
+      ...(await node.profiles.choose(names, { byCommand: node.byCommand ?? true })),
+    };
   }
   const env = node.env ?? process.env;
   return { configDir: claudeConfigDir(env), env, ...own };

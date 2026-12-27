@@ -425,6 +425,9 @@ export async function features(
     env: childEnv(ctx.env),
     logger,
   });
+  await profiles
+    .prepare()
+    .catch((error: Error) => logger.warn("accounts not read", { error: error.message }));
   node.announce("cli_profiles");
   // The node is often paired before Claude Code or tmux is installed, or logged in to.
   let looking = false;

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import {
+  ACCOUNT_VAR,
   type AcpFound,
   claudeMissing,
   cloudEndpoint,
@@ -368,7 +369,9 @@ export async function checksOf(ctx: CommandContext): Promise<Check[]> {
             ? "not logged in"
             : "unknown",
       required: true,
-      fix: `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
+      fix: ctx.env[ACCOUNT_VAR]
+        ? "log in with the command that opens the default account"
+        : `${ctx.env.CLAUDE_CONFIG_DIR ? "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR " : ""}claude auth login`,
     },
     // Only for who gave this computer a key for it: no other needs it.
     ...(codex?.loggedIn ? [checkCodex(codex)] : []),

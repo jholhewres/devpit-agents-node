@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { cliProfileName, DEFAULT_PROFILE, NODE_WS_PATH } from "@devpit/protocol";
 import { z } from "zod";
-import type { ClaudeCommand } from "./claude/commands.ts";
+import type { CommandAccount } from "./claude/commands.ts";
 import { claudeConfigDir } from "./claude/config-dir.ts";
 import { readJson, writePrivateFile } from "./files.ts";
 import type { NodeEnv } from "./paths.ts";
@@ -71,7 +71,7 @@ export function profileFolders(path: string, env: Record<string, string | undefi
 export function commandAccounts({
   claudeCommands = {},
   claudeProfiles = {},
-}: NodeConfig): Record<string, ClaudeCommand & { dir: string }> {
+}: NodeConfig): Record<string, CommandAccount> {
   return Object.fromEntries(
     Object.entries(claudeCommands).flatMap(([name, command]) => {
       const dir = Object.hasOwn(claudeProfiles, name) ? claudeProfiles[name] : undefined;

@@ -519,7 +519,11 @@ export class Specialists {
     if (lacks || !needs.ready)
       throw new SpecialistRefused(lacks?.code ?? "tool", lacks?.message ?? "Something is missing.");
     const { binary, claude, runtime, test, dockerAt } = needs.ready;
-    const login = await loginFor(order.cliProfiles, { profiles, env: this.options.env });
+    const login = await loginFor(order.cliProfiles, {
+      profiles,
+      byCommand: false,
+      env: this.options.env,
+    });
     const env = childEnv(login.env);
     if (env[ACCOUNT_VAR])
       throw new ProfileUnavailable(

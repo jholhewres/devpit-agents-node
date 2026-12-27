@@ -1,4 +1,4 @@
-import { above, PermissionPolicy } from "@devpit/node-core";
+import { above, Ceilings, PermissionPolicy } from "@devpit/node-core";
 import { permissionLevel } from "@devpit/protocol";
 import type { CommandContext } from "./context.ts";
 
@@ -6,13 +6,23 @@ import type { CommandContext } from "./context.ts";
 export const IN_SESSION = "Run this in a terminal of your own, not in a session.";
 
 /** Settings whose every value may open more. */
-const ALWAYS = /^(?:claude-profile|claude-profiles\.add|.+\.add)$/;
+const ALWAYS = /^(?:claude-profile|claude-profiles\..+|.+\.add)$/;
 /** Those that open more when turned on. */
 const ON = new Set([
   "folders.automatic",
   "folders.suggest-outside",
   "terminal-input",
   "mcp.cli-servers",
+]);
+
+const LIMITS: Record<string, "maxSessions" | "maxTurns" | "maxExtractions"> = {
+  "limits.sessions": "maxSessions",
+  "limits.turns": "maxTurns",
+  "limits.extractions": "maxExtractions",
+};
+/** What only says, stops or takes back, or changes settings one by one, each judged above. */
+const HARMLESS = new Set([
+  ...["config", "diagnose", "doctor", "folders", "run", "service", "status", "unpair"],
 ]);
 
 /**
@@ -30,6 +40,8 @@ export async function opensMore(
   if (key === "folders.mode") return value !== "list";
   if (key === "setting-sources") return value !== "user";
   if (key === "assistant-answers") return value !== "deny";
+  const limit = LIMITS[key];
+  if (limit) return !(Number(value) <= (await new Ceilings(paths.ceilings).get())[limit]);
   if (!key.startsWith("permissions.")) return false;
   const level = permissionLevel.safeParse(value);
   if (!level.success) return false;
@@ -41,7 +53,6 @@ export async function opensMore(
 export async function commandOpensMore(ctx: CommandContext, args: string[]): Promise<boolean> {
   if (!ctx.env.DEVPIT_SESSION_ID) return false;
   const [command = "", action = "", value = ""] = args;
-  if (command === "screen" || (command === "pair" && args.includes("--screen"))) return true;
   if (command === "mcp")
     return (
       ["allow", "allow-origin"].includes(action) || (action === "cli-servers" && value === "allow")
@@ -52,5 +63,9 @@ export async function commandOpensMore(ctx: CommandContext, args: string[]): Pro
   if (command === "settings") return value === "all";
   if (command === "permissions" && value)
     return opensMore(ctx, action === "assistant-answers" ? action : `permissions.${action}`, value);
-  return false;
+  if (command === "permissions") return false;
+  if (command === "login" || command === "update") return !args.includes("--check");
+  if (command === "team") return !["", "status", "disable"].includes(action);
+  // Another account of devpit Agents, a page that changes all, or a command not known here.
+  return !HARMLESS.has(command);
 }

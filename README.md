@@ -499,8 +499,9 @@ devpit-node config set claude-profiles.remove work
 
 An account may also be a command that opens Claude Code in your terminal: a function, an alias,
 a script or a program. The node runs it in your shell, with the arguments it needs, and never
-reads what it does. The command must call `claude` by its name and end with `"$@"`; it cannot
-use `--settings`, `--continue` or `--resume`. This is for Linux and Mac.
+reads what it does. The command must call `claude` by its name and end with `"$@"`; of
+Claude Code's options it may use only `--model`, `--effort`, `--fallback-model` and `--verbose`;
+one that skips permissions is left out. A script must be in a folder your agents cannot edit. This is for Linux and Mac.
 
 devpit Agents is told the names and whether each is logged in, never the folder
 or the account. When it asks for profiles and none is logged in, the work is

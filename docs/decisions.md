@@ -2459,7 +2459,12 @@ ADRs in `docs/adr/`. Newest last.
     it opens is dropped.
   - A `claude` of the node's stands first in `PATH` while the command runs. It sees that the arguments
     came whole and which folder is used, drops what the command says of permissions and settings
-    sources, and opens the real one. Another folder than the one tested opens nothing.
+    sources, and opens the real one. Of its other options only the model and the effort go along:
+    one more tool, folder or server would be what this computer did not allow. Another folder than
+    the one tested opens nothing.
+  - A script agents may edit, or another account of the computer may, is refused, and looked at again
+    before each use; not where the person opened the whole computer. A shell's own files are not
+    looked at: every terminal of the person's runs them.
   - Kept: the name, its arguments, the folder, and whether it skips permissions. Before a session that
     loads a project's settings, the command is run once more with nothing asked: the addresses it sets
     are held for that session as any account's are, and of a key only that there is one is told.
