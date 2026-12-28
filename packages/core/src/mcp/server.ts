@@ -24,6 +24,7 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import { type Logger, silentLogger } from "../logger.ts";
+import type { ServedCall } from "../told-tools.ts";
 import { McpConfigError } from "./config.ts";
 import type { ConnectionRelay } from "./connections.ts";
 import { markData } from "./data.ts";
@@ -315,6 +316,7 @@ export class McpServer {
   private inFlight = new Map<string, number>();
   private hookHandler: HookHandler | undefined;
   private runHandler: ((req: Request, path: string) => Promise<Response>) | undefined;
+  private servedHandler: ((identity: ProcessIdentity, call: ServedCall) => void) | undefined;
   private connectorHandler:
     | ((identity: ProcessIdentity, call: ConnectorCall) => Promise<ConnectorAnswer>)
     | undefined;
@@ -497,6 +499,11 @@ export class McpServer {
   }
 
   /** Answers a local tool on the node. */
+  /** Told of each call of the node's own tools as it comes; `text` is there once answered. */
+  onServed(handler: (identity: ProcessIdentity, call: ServedCall) => void): void {
+    this.servedHandler = handler;
+  }
+
   register(name: ToolName, handler: LocalTool): void {
     if (!TOOLS[name].local)
       throw new Error(`${name} is forwarded to the cloud, not answered locally`);
@@ -845,6 +852,14 @@ export class McpServer {
           });
           return rpcError(id, -32602, `Unknown tool: ${requested.slice(0, 64)}`);
         }
+        const meta = params._meta as Record<string, unknown> | undefined;
+        const useId = meta?.["claudecode/toolUseId"];
+        const served: ServedCall = {
+          ...(typeof useId === "string" ? { id: useId.slice(0, 128) } : {}),
+          tool: name,
+          args: params.arguments ?? {},
+        };
+        this.servedHandler?.(identity, served);
         const outcome = await this.call(name, params.arguments, identity, token);
         if (outcome.ok) {
           const parsed = this.argsOf(name).safeParse(params.arguments ?? {});
@@ -863,16 +878,18 @@ export class McpServer {
         const content = textless
           ? [{ type: "text" as const, text: refusalText(name, outcome.error) }]
           : outcome.content;
+        const parts = [
+          ...content.map((c) => ({
+            type: "text",
+            // An error from a data tool may still carry its text: marked either way.
+            // An error may quote what others wrote, whatever the tool: marked as data too.
+            text: data || !outcome.ok ? markData(c.text, `devpit:${name}`) : c.text,
+          })),
+          ...(outcome.next ? [{ type: "text", text: outcome.next }] : []),
+        ];
+        served.text = parts.flatMap(({ text }) => text || []).join("\n");
         return rpcResult(id, {
-          content: [
-            ...content.map((c) => ({
-              type: "text",
-              // An error from a data tool may still carry its text: marked either way.
-              // An error may quote what others wrote, whatever the tool: marked as data too.
-              text: data || !outcome.ok ? markData(c.text, `devpit:${name}`) : c.text,
-            })),
-            ...(outcome.next ? [{ type: "text", text: outcome.next }] : []),
-          ],
+          content: parts,
           isError: !outcome.ok,
         });
       }

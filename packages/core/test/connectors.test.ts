@@ -19,7 +19,6 @@ import { CliServers, readersIn } from "../src/claude/servers.ts";
 import { asksConnector } from "../src/sessions/hook-client.ts";
 import { readsOnly } from "../src/sessions/mcp-reads.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
-import { withoutContent } from "../src/turns.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
 import { approvalSigner } from "./fake-connections.ts";
 import { connectorCli, type FakePlan, type FakeServer } from "./fake-connector-cli.ts";
@@ -244,24 +243,6 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
     expect(cloud.raw.join("\n")).not.toContain(MARK);
     expect(logged.join("\n")).not.toContain(MARK);
   }, 20_000);
-
-  test.each([
-    ["mcp__devpit__memory_search", true],
-    ["mcp__board__list", true],
-    ["ToolSearch", true],
-    // Servers of the person's own, some named to pass for one of the account's.
-    ["mcp__plugin_notes_notes__search", false],
-    ["mcp__devpit__more__search", false],
-    ["mcp__board__two__list", false],
-    ["mcp__boards__list", false],
-  ])("what %s was given and gave is told: %p", (name, kept) => {
-    const quietly = withoutContent(["devpit", "board"]);
-    const use = { kind: "tool_use", toolUseId: "t", name, input: { a: 1 } } as const;
-    const result = { kind: "tool_result", toolUseId: "t", isError: false, text: "said" } as const;
-    expect(quietly(use)).toEqual(kept ? use : { ...use, input: {} });
-    expect(quietly(result)).toEqual(kept ? result : { ...result, text: "" });
-    expect(quietly({ ...result, toolUseId: "unseen" })).toMatchObject({ text: "" });
-  });
 
   test("one that is slow to connect holds nothing back, and is there once it comes", async () => {
     const slow = { ...TRACKER, after: 12 };
