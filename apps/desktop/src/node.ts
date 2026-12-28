@@ -189,7 +189,8 @@ export class LocalNode {
     outdated: () => void = () => {},
   ): Promise<Page> {
     // The page looks for Claude Code and opens accounts too: where the node, or a terminal, finds it.
-    const PATH = (await this.held())?.env.PATH ?? (await this.terminalPath());
+    const PATH =
+      (await this.held().catch(() => undefined))?.env.PATH ?? (await this.terminalPath());
     const binary = this.binary();
     if (!binary) throw new Error("devpit-node is not installed");
     const ran = Bun.spawn([binary, "screen"], {

@@ -260,7 +260,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         // A server's is root's to change.
         ...(seen.version && layout && !(await ours(layout)) ? { byRoot: true } : {}),
         ...(installing ? { installing: installing.to } : {}),
-        ...(notInstalled && !seen.failed ? { error: notInstalled } : {}),
+        ...(notInstalled && !seen.failed && !seen.done ? { error: notInstalled } : {}),
         ...(window ? { window } : {}),
       },
     };
