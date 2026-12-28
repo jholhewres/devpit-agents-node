@@ -658,7 +658,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       const [first] = told();
       expect(first?.state).toBe("waiting");
       expect(first?.question).toContain("may still be working");
-      expect(first?.question).toContain("please-work");
+      expect(first?.question).not.toContain("please-work");
       const before = await screen("dp-s1");
       await sleep(4000);
       expect(told()).toHaveLength(1);

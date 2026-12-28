@@ -139,6 +139,7 @@ import {
   sayScreen,
   TRUST_PROMPT,
   usualTheme,
+  withoutAccount,
 } from "./held-screen.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
@@ -3244,8 +3245,8 @@ export class Sessions {
     const written = async () =>
       !path || begun === undefined
         ? undefined
-        : wasPrompted(path, typed, begun).catch((error: NodeJS.ErrnoException) =>
-            error.code === "ENOENT" ? false : undefined,
+        : wasPrompted(path, typed, begun, message.fold ?? typed).catch(
+            (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? false : undefined),
           );
     const found = await written();
     if (found) return false;
@@ -3254,7 +3255,11 @@ export class Sessions {
     const waited = Date.now() - prompted >= (this.options.answerMs ?? TAKEN_MS);
     const squeezed = (words: string) => words.replace(/\s+/g, "");
     const start = squeezed(typed).slice(0, 24);
-    const shows = (lines: string[]) => squeezed(lines.join("")).includes(start);
+    const fold = message.fold && squeezed(message.fold);
+    const shows = (lines: string[]) => {
+      const screen = squeezed(lines.join(""));
+      return screen.includes(start) || (!!fold && screen.includes(fold));
+    };
     if (!waited || message.again || found === undefined || inputAtRest(screen) !== "") return true;
     if (shows(screen) || (begun !== undefined && (await this.touchedSince(s, begun)))) return true;
     // All of it once more, last thing before: a slow hook may have come in while the node looked.
@@ -4304,7 +4309,7 @@ export class Sessions {
       await this.lostMessage(s, sent ?? 0, lines);
       if (s.promptedAt !== sent || s.state !== "busy") return true;
     }
-    const { screen, question } = noSignal(last, unanswered, lines);
+    const { screen, question } = noSignal(last, unanswered);
     s.screen = screen;
     this.state(s, "waiting", "no_signal", question);
     return true;
@@ -4447,7 +4452,9 @@ export class Sessions {
     if (reason !== "lost") {
       // Its last lines are worth a moment, not the seconds of a tmux that is stuck.
       const lines = (await atMost(1000, this.options.tmux.capture(s.name, TAIL_LINES))) ?? [];
-      tail = stripControl(lines.join("\n")).slice(-(TAIL_CHARS - 400));
+      tail = withoutAccount(lines)
+        .join("\n")
+        .slice(-(TAIL_CHARS - 400));
     }
     if (reason === "stopped" && !how.revoked) await this.keepReply(s);
     const closed = await this.close(s.start.sessionId, s.name, {

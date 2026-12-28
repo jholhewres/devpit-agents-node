@@ -19,10 +19,6 @@ const KINDS: [kind: string, shows: RegExp][] = [
   ["trust_folder", TRUST_PROMPT],
   ["theme", /choose the text style/i],
   ["security_notes", /security notes:[\s\S]*press enter to continue/i],
-  [
-    "login",
-    /select login method|paste code here|\/oauth\/authorize|login successful|logged in as/i,
-  ],
 ];
 
 const SAYS: Record<string, string> = {
@@ -38,20 +34,63 @@ const SAYS: Record<string, string> = {
     "Claude Code shows a screen of its own before it starts, so what was asked was not typed yet. Read it and answer in the session's terminal.",
 };
 
+/** What it says with no space and no border: a narrow terminal breaks a line anywhere. */
+const joined = (lines: string[]) => stripControl(lines.join("")).replace(/[\s\u2500-\u259f]+/g, "");
+
+/** Whether a login shows, whatever else does. */
+export const showsLogin = (lines: string[]): boolean =>
+  /selectloginmethod|pastecodehere|\/oauth\/authorize|loginsuccessful|loggedinas/i.test(
+    joined(lines),
+  );
+
 const kindOf = (lines: string[]): string => {
+  if (showsLogin(lines)) return "login";
   const screen = lines.join("\n");
   return KINDS.find(([, shows]) => shows.test(screen))?.[0] ?? (menuOn(lines) ? "menu" : "unknown");
 };
 
 const EMAIL = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
-/** Where the CLI draws the account it is on: its plan, and whose it is. */
-const ACCOUNT = /\u00b7\s*(?:Claude (?:Max|Pro|Team|Enterprise|API)|API Usage Billing)/i;
+/** The CLI's own logo, over the account it is on. */
+const LOGO = /[\u2580-\u259f]{2}/;
+/** What stands beside the account, with no space. */
+const ACCOUNT =
+  /organi[sz]ation|welcomeback|claudecodev\d|claude(?:max|pro|team|enterprise|api)|usagebilling/i;
+const EDGES = /^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$/g;
 
-/** What a screen says, without the account: that stays on this computer. */
+/** Runs of lines with no empty one between, or a box: a name may be broken over several. */
+function blocks(lines: string[]): string[][] {
+  const all: string[][] = [[]];
+  for (const line of lines) {
+    all.at(-1)?.push(line);
+    if (line.trim() === "" || line.includes("\u2570")) all.push([]);
+  }
+  return all;
+}
+
+/**
+ * What a screen says, without the account: that stays on this computer. A block that names it is
+ * left out whole, and all of it when a login shows.
+ */
+export function withoutAccount(lines: string[]): string[] {
+  if (showsLogin(lines)) return [];
+  return blocks(lines.map((l) => stripControl(l).trimEnd())).flatMap((block) => {
+    if (LOGO.test(block.join("\n")) || ACCOUNT.test(joined(block))) return [];
+    const bare = block.map((l) => l.replace(EDGES, "")).filter(Boolean);
+    // At a line's edge, or only there once the lines are joined, it may go on in the next.
+    const broken = bare.some((line, at) =>
+      [...line.matchAll(EMAIL)].some(
+        ({ index, 0: found }) =>
+          (at > 0 && index === 0) || (at < bare.length - 1 && index + found.length === line.length),
+      ),
+    );
+    const said = block.map((l) => l.replace(EMAIL, "[e-mail]"));
+    const whole = bare.map((l) => l.replace(EMAIL, " ")).join("");
+    return broken || /[^\s@]@[\p{L}\p{N}-]+\.\p{L}/u.test(whole) ? [] : said;
+  });
+}
+
 const textOf = (lines: string[]): string[] =>
-  lines
-    .map((l) => stripControl(l).trimEnd().replace(EMAIL, "[e-mail]"))
-    .filter((l) => /[\p{L}\p{N}]/u.test(l) && !ACCOUNT.test(l));
+  withoutAccount(lines).filter((l) => /[\p{L}\p{N}]/u.test(l));
 
 /** The screen that shows, the same as `before` while only its numbers change, as a countdown's do. */
 export function holdScreen(lines: string[], before: HeldScreen | undefined): HeldScreen {
@@ -68,20 +107,15 @@ export function holdScreen(lines: string[], before: HeldScreen | undefined): Hel
 export const knownScreen = (lines: string[]): boolean =>
   !["unknown", "trust_folder"].includes(kindOf(lines));
 
-/** A CLI that says nothing: since when, and what its screen shows. It may only be slow. */
+/** A CLI that says nothing, and since when. It may only be slow. What it shows is not told. */
 export function noSignal(
   since: number,
   unanswered: boolean,
-  lines: string[],
 ): { screen: HeldScreen; question: string } {
-  const text = kindOf(lines) === "login" ? [] : textOf(lines);
-  const says = unanswered
+  const question = unanswered
     ? "Claude Code did not say that it took the last message, and its screen does not change. The message may not have arrived: look at the session's terminal before sending it again."
     : "Claude Code has said nothing for some minutes, and its screen does not change. It may still be working: look at the session's terminal.";
-  return {
-    screen: { id: randomUUID(), kind: "no_signal", since, print: "" },
-    question: `${says}\n\n${text.slice(-30).join("\n")}`.trimEnd().slice(0, 3000),
-  };
+  return { screen: { id: randomUUID(), kind: "no_signal", since, print: "" }, question };
 }
 
 /** Whether it is the choice of colors, on the one that follows the terminal: an Enter grants nothing. */
