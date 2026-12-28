@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 env:
-  # The version of this build's installer: above any release there is.
-  SETUP_VERSION: 0.3.30
+  # The version of this build's installer.
+  SETUP_VERSION: 0.8.1
 
 jobs:
   node:
@@ -67,6 +67,37 @@ jobs:
         run: |
           $env:DEVPIT_TEST_SETUP = "$pwd\dist\devpit-agents-setup.exe"
           bun test apps/daemon/test/windows
+  last-page:
+    needs: node
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [new, update, no-link]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: devpit-agents-setup
+          path: dist
+      - name: Claude Code, as its makers install it
+        shell: pwsh
+        run: irm https://claude.ai/install.ps1 | iex
+      - name: Both options of the installer's last page open
+        shell: pwsh
+        run: |
+          $more = @{}
+          if ("${{ matrix.case }}" -ne "new") {
+            gh release download v0.7.0 --pattern devpit-agents-setup.exe --dir before
+            $more.From = "$pwd\before\devpit-agents-setup.exe"
+          }
+          if ("${{ matrix.case }}" -eq "no-link") { $more.NoLink = $true }
+          ./install/windows/last-page.ps1 -Setup "$pwd\dist\devpit-agents-setup.exe" @more
+        env:
+          GH_TOKEN: ${{ github.token }}
   # Apart from the installer: it holds nothing of it up.
   proof:
     runs-on: windows-latest

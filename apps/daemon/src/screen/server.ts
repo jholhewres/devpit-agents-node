@@ -30,7 +30,7 @@ import type { CommandContext } from "../context.ts";
 import { EngineStore } from "../engines.ts";
 import { inUse, isCompiled, layoutOf, selfCommand } from "../install.ts";
 import { readLocalState } from "../local.ts";
-import { changeSetting, readSettings } from "../local-settings.ts";
+import { changeSetting, opensLogins, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
 import { defaultName } from "../platform.ts";
 import { APP_WINDOW, compareVersions, RELEASES, VERSION_PATTERN } from "../release.ts";
@@ -362,6 +362,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       login: accounts.loginNow(),
       engines: await engines.list(),
     }),
+    "GET /api/engines/logins": () => engines.logins(),
     "POST /api/accounts/add": (body) =>
       changing("an account was added", accounts.add(needed(body, "name"), field(body, "folder"))),
     "POST /api/accounts/command": (body) => {
@@ -519,6 +520,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     "POST /api/settings": async (body) => {
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
+      // Asked first: the page says what it opens, and sends it again once the person is sure.
+      const kept =
+        key === "folders.add" && field(body, "sure") !== "yes" && opensLogins(ctx, value);
+      if (kept) return { ok: false, reason: "This folder keeps keys or logins.", logins: kept };
       autostart = undefined;
       const changed = await (key === "autostart"
         ? (await held())

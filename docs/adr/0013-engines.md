@@ -60,7 +60,8 @@ to `yes` with the code that uses it and its test.
 - Its login is the person's own OpenAI API key, a local secret named
   `CODEX_API_KEY`. It is given to the process in its environment, and the
   node writes it nowhere else. Codex keeps what a provider answers with the
-  conversation, in the node's own folder: a key too, if the provider repeats it whole. A ChatGPT login is never used, looked at or asked for.
+  conversation, in the node's own folder: a key too, if the provider repeats it whole. A ChatGPT login is never used for this; the page
+  says only whether there is one, as `codex login status` answers (ADR-0004, 2026-12-28).
 - A key that is kept or removed is told to the cloud by a new connection, once nothing
   runs, waits or has its end to tell. On a node that always has work this may take long,
   with no limit: nothing is cut for it. What already runs goes on with the key it had.
@@ -100,6 +101,10 @@ to `yes` with the code that uses it and its test.
 when it can be used (docs/protocol.md, Engines).
 
 ## Left for later: sessions in the terminal
+A session opens the CLI with the login the person already has in it (ADR-0004, 2026-12-28), and is
+held as well as one of Claude Code's. On a system where a CLI cannot be, it does not open there, and
+the page says why.
+
 `sessions/sessions.ts` still knows Claude Code. An engine for sessions needs
 these apart first:
 

@@ -8,13 +8,14 @@ import {
   tryCanonical,
 } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
+import { careful, opensLogins } from "../local-settings.ts";
 
 const USAGE =
   "Usage: devpit-node folders <list | free | auto | only | add PATH | remove PATH | suggest [allow|deny]>";
 const AUTOMATIC =
   "Sessions open in any common folder of your home, with nothing to add. Not in the home folder itself, hidden folders, the system's or the node's own.";
 const FREE =
-  "Sessions open in any folder of this computer. Not in the whole disk or home, nor where the node or your CLIs keep keys and logins.";
+  "Sessions open in any folder of this computer. Not in the whole disk or home, nor in the node's own folder. One known to keep keys or logins opens only if you add it.";
 
 const CLIS = { claude: "Claude Code", codex: "Codex" };
 
@@ -110,12 +111,14 @@ export const foldersCommand: Command = async (args, ctx) => {
     }
     case "add": {
       if (!folder) break;
+      const logins = opensLogins(ctx, resolve(folder));
       const result = await list.add(folder);
       if (!result.ok) {
         ctx.err(result.reason);
         return 1;
       }
       ctx.out(`Allowed: ${result.path}`);
+      if (logins) ctx.err(careful(logins));
       ctx.out("Sessions in it load its own settings, hooks and MCP servers.");
       if (list.automatic)
         ctx.out(

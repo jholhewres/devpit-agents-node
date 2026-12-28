@@ -25,8 +25,10 @@ import {
   ownProfile,
   PermissionPolicy,
   ProjectAccounts,
+  profileFolders,
   SecretStore,
   SettingSources,
+  shellQuote,
   sourceChoice,
   TerminalInputConsent,
   tryCanonical,
@@ -165,6 +167,27 @@ export async function profileProblem({ env }: CommandContext): Promise<string | 
 export type Changed = { ok: true; note?: string } | { ok: false; reason: string };
 
 const no = (reason: string): Changed => ({ ok: false, reason });
+
+/** The real path of a folder that, added, opens keys or logins to agents: a person is told before. */
+export function opensLogins({ env, paths }: CommandContext, folder: string): string | undefined {
+  if (!isAbsolute(folder)) return undefined;
+  const list = new AllowList(paths.allowlist, paths.home, env.HOME || homedir(), undefined, () =>
+    profileFolders(paths.config, env),
+  );
+  const found = list.validate(folder);
+  // One that is refused is not asked about.
+  if (!found.ok) return undefined;
+  try {
+    return list.keepsLogins(found.path) ? found.path : undefined;
+  } catch {
+    // Which folders have an account in them cannot be read.
+    return found.path;
+  }
+}
+
+/** What a terminal says once such a folder was added. */
+export const careful = (path: string): string =>
+  `Careful: this folder is known to keep keys or logins, and agents may now read and change them. To undo: devpit-node folders remove ${shellQuote(path)}`;
 
 /** How far the Assistant may approve; `allow` is what plain reads were called before. */
 export const answersLevel = (value: string): AssistantLevel | undefined =>

@@ -406,7 +406,9 @@ Nobody is moved to it by an update, and a new computer is asked with nothing cho
 **What stays closed.** The disk itself, the home and what holds it, the node's own folder, any
 folder of Claude Code's with an account in it, known here or not, and the places known to keep
 keys and logins (`allowlist.ts`, `LOGINS`), judged on the real path. That list is of known names:
-a key kept elsewhere is not found by it. This is about where a session opens. At `full` its commands run as the
+a key kept elsewhere is not found by it. The person may still list one of these places on the node,
+as decided on 2026-12-19, except the disk, the home and the node's own: the page asks again and a
+terminal warns (2026-12-28). This is about where a session opens. At `full` its commands run as the
 person's account and read what that account reads, those places included; the page says so where
 the level is chosen. Keeping them from it takes a session closed in by the system, which no
 session is today.

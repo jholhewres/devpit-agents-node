@@ -139,6 +139,20 @@ type Tested = { at: number; mark: string; ok: boolean; why?: string };
 export const accountName = (typed: string): string =>
   typed.normalize("NFD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, "-");
 
+/**
+ * What Claude Code answered, in its JSON: the answer alone or, with `verbose` on in the person's
+ * settings or command, a list of all it did with the answer last. Empty when it is neither.
+ */
+function answerOf(stdout: string): Record<string, unknown> {
+  try {
+    const said: unknown = JSON.parse(stdout);
+    if (!Array.isArray(said)) return record(said);
+    return record(said.findLast((each) => record(each).type === "result"));
+  } catch {
+    return {};
+  }
+}
+
 /** An address a key may be sent to. */
 function providerUrl(typed: string): string | undefined {
   const url = URL.parse(typed.trim());
@@ -614,19 +628,18 @@ export class Accounts {
       { env, cwd, timeoutMs: TEST_MS },
     ).catch(() => undefined);
     if (!said || said.timedOut) return "It did not answer in time.";
-    let answer: Record<string, unknown> = {};
-    try {
-      answer = record(JSON.parse(said.stdout));
-    } catch {
-      // It failed before it could answer in its format.
-    }
+    const answer = answerOf(said.stdout);
     if (said.code === 0 && answer.is_error === false) return undefined;
+    const errors = Array.isArray(answer.errors) ? answer.errors.filter(text).join(" ") : "";
     // The provider may repeat what it was given: taken out whole, before anything is cut.
-    const told = text(answer.result) ?? said.stderr.trim();
+    const told = text(answer.result) || errors || said.stderr.trim();
     const why = keys
       ? keys.reduce((left, key) => left.replaceAll(key, "***"), told)
       : told.replaceAll(/[\w.+/=~-]{16,}/g, "***");
-    return why.replaceAll(/\s+/g, " ").slice(0, 300) || "It did not answer.";
+    const silent = said.stdout.trim() ? "said something else" : "said nothing";
+    return (
+      why.replaceAll(/\s+/g, " ").slice(0, 300) || `Claude Code ${silent} (code ${said.code}).`
+    );
   }
 
   private async readTests(): Promise<Record<string, Tested>> {

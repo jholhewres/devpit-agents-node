@@ -33,6 +33,8 @@ case "$*" in
   "auth status --json") [ -e "$at/in" ] && echo '{"loggedIn":true}' || echo '{"loggedIn":false}' ;;
   "auth login") [ -e "$HOME/slow" ] && exec sleep 60; touch "$at/in" ;;
   -p*) echo "$*" >> "$HOME/asked"
+    echo "\${CLAUDE_CONFIG_DIR-none}" > "$HOME/ran-in"
+    [ -e "$HOME/said" ] && { cat "$HOME/said"; exit "$(cat "$HOME/code")"; }
     if [ -e "$HOME/broken" ]; then echo '{"is_error":true,"result":"${"long ".repeat(54)}401 bad key ${KEY}"}'; else echo '{"is_error":false,"result":"OK"}'; fi ;;
 esac`,
   );
@@ -218,6 +220,35 @@ describe("the engines of this computer", () => {
     // Only the engines' own keys go this way.
     await new SecretStore(ctx.paths.secrets).set("NOTES", "x");
     expect(await engines.removeKey("opencode", "../NOTES")).toMatchObject({ ok: false });
+  });
+
+  test("whether the person is logged in to a CLI is asked of it, and nothing more is told", async () => {
+    const says = async (codex: string, openCode: string) => {
+      for (const [name, asked, does, version] of [
+        ["codex", "login status", codex, "codex-cli 0.177.4"],
+        ["opencode", "auth list --standalone --format json", openCode, "opencode v2.6.7"],
+      ] as const)
+        await fakeBin(
+          join(dir, "bin"),
+          name,
+          `[ "$*" = "${asked}" ] && { ls -A | wc -l >> '${dir}/beside'; ${does}; }\necho "${version}"`,
+        );
+      return new EngineStore(ctx).logins();
+    };
+    const of = (type: string) =>
+      `echo '[{"id":"x","connections":[{"type":"${type}","name":"me@x"}]}]'; exit 0`;
+    // Exactly this: neither the name nor the address each one says.
+    const both = await says('echo "Logged in as me@x"; exit 0', of("oauth"));
+    expect(both).toEqual({ codex: true, opencode: true });
+    // Logged in to it, agents still need a key.
+    expect((await new EngineStore(ctx).list()).codex.missing).toEqual(["key"]);
+    const none = await says("echo Not logged in >&2; exit 1", of("env"));
+    expect(none).toEqual({ codex: false, opencode: false });
+    // What went wrong is no answer.
+    expect(await says("echo broken config >&2; exit 1", "echo what; exit 0")).toEqual({});
+    // Each ran in an empty folder, where no project brings anything.
+    const beside = (await readFile(join(dir, "beside"), "utf8")).split("\n").map((n) => n.trim());
+    expect(beside).toEqual(["0", "0", "0", "0", "0", "0", ""]);
   });
 
   test("a CLI updates itself, and what it could not do is told", async () => {
@@ -420,6 +451,58 @@ deaf() { claude; }
         reason: expect.stringContaining("No command of that name"),
       });
       expect(await readFile(ctx.paths.config, "utf8")).not.toContain(KEY);
+    });
+
+    const two = '"$HOME/.claude-two"';
+    for (const [name, rc, folder, given = {}] of [
+      ["alone", "", "none"],
+      ["the app opened with another folder", "", "none", { CLAUDE_CONFIG_DIR: "/elsewhere" }],
+      ["the shell sets another folder", `export CLAUDE_CONFIG_DIR=${two}`, ".claude-two"],
+      ["an alias", `alias claude='CLAUDE_CONFIG_DIR=${two} claude'`, ".claude-two"],
+      ["a function", `claude() { CLAUDE_CONFIG_DIR=${two} command claude "$@"; }`, ".claude-two"],
+    ] as [string, string, string, object?][])
+      test(`\`claude\` opens what it does in a new terminal: ${name}`, async () => {
+        await mkdir(join(dir, ".claude-two"), { mode: 0o700 });
+        for (const file of [".bashrc", ".bash_profile"])
+          await writeFile(join(dir, file), `${rc}\n`);
+        Object.assign(ctx.env, given);
+        // The same folder may be another account's already.
+        expect(await accounts.add("same", join(dir, ".claude"))).toMatchObject({ ok: true });
+        expect(await accounts.setCommand("main", "claude", "", true)).toMatchObject({ ok: true });
+        expect(await accounts.test("main")).toMatchObject({ ok: true });
+        expect((await readFile(join(dir, "ran-in"), "utf8")).trim()).toBe(
+          folder === "none" ? folder : join(dir, folder),
+        );
+      });
+
+    test("`claude` by its whole path in an alias is refused, and says what to change", async () => {
+      const rc = `alias claude='${join(dir, "bin", "claude")}'\n`;
+      for (const file of [".bashrc", ".bash_profile"]) await writeFile(join(dir, file), rc);
+      expect(await accounts.setCommand("main", "claude", "", true)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining("not its whole path"),
+      });
+    });
+
+    test("the answer of one with `verbose` on, a list, is understood", async () => {
+      await accounts.setCommand("glm", "glm", "", true);
+      const says = async (result: object, code = 0) => {
+        await writeFile(join(dir, "said"), JSON.stringify([{ type: "system" }, result]));
+        await writeFile(join(dir, "code"), `${code}`);
+        return accounts.test("glm");
+      };
+      expect(await says({ type: "result", is_error: false, result: "OK" })).toMatchObject({
+        ok: true,
+      });
+      const login = { type: "result", is_error: true, result: "Not logged in" };
+      expect(await says(login, 1)).toEqual({ ok: false, reason: "Not logged in" });
+      const broke = { type: "result", is_error: true, errors: ["It broke"] };
+      expect(await says(broke, 1)).toEqual({ ok: false, reason: "It broke" });
+      await writeFile(join(dir, "said"), "");
+      expect(await accounts.test("glm")).toEqual({
+        ok: false,
+        reason: "Claude Code said nothing (code 1).",
+      });
     });
 
     test("may be the default, be renamed and be removed", async () => {

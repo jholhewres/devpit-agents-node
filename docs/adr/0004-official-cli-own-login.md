@@ -25,6 +25,19 @@ Agents run on Codex only with an OpenAI API key that the person keeps on their o
 computer as a local secret. The node gives it to Codex and to nothing else; it never
 reads, copies or uses the login of the person's own Codex.
 
+## Amendment (2026-12-28): whose login each use takes
+- **Sessions in the terminal** open the official CLI as the person would, with the login it already
+  has, whichever that is. The node does not log in for the person, nor reads, copies or keeps the
+  login. With none, it opens the CLI's own login, in the browser.
+- **Agents' turns, scheduled work and NanoBots on Codex** keep to an OpenAI API key, until OpenAI
+  says in writing that a product such as this one may use a ChatGPT login for them.
+- **Agents on OpenCode** may use a provider's login only where its terms allow it and the node can
+  use it without opening the person's conversations. Until then, a key.
+- The node asks each CLI whether there is a login with its own status command (`codex login status`,
+  `opencode auth list`), keeps the yes or no, and drops the rest of what it says.
+
+Sessions on Codex and OpenCode are decided here and not built yet: ADR-0013 says what is missing.
+
 ## Why
 Subscription terms allow the operator to use their own CLI on their own
 computer; they do not allow a third-party service to use their login.

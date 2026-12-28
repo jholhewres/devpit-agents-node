@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type AcpFound,
   CODEX_KEY,
@@ -28,6 +31,8 @@ export type Engines = {
   codex: Engine & { checked: boolean };
   opencode: Engine & { providers: string[] };
 };
+/** Whether the person is logged in to each, as its own status command says; none when it does not. */
+export type Logins = { codex?: boolean; opencode?: boolean };
 export type Updatable = "claude" | "codex" | "opencode";
 
 /** Each CLI's own way to update itself: the node never replaces one. */
@@ -36,6 +41,12 @@ const UPDATE: Record<Updatable, string[]> = {
   codex: ["update"],
   opencode: ["upgrade"],
 };
+/** Asks each whether there is a login: `opencode` in a server of its own, so that none stays. */
+const LOGIN = {
+  codex: ["login", "status"],
+  opencode: ["auth", "list", "--standalone", "--format", "json"],
+};
+const LOGIN_MS = 30_000;
 const UPDATE_MS = 4 * 60_000;
 const FRESH_MS = 30_000;
 const MODELS = "https://api.openai.com/v1/models";
@@ -52,6 +63,8 @@ const BAD_KEY = "The key has a space or a line break in it.";
  */
 export class EngineStore {
   private seen: { at: number; engines: Promise<Engines> } | undefined;
+  /** `at` is when they answered: none while they are asked. */
+  private told: { at?: number; logins: Promise<Logins> } | undefined;
   private readonly openCode;
   /** Whether OpenAI took the key that is kept, asked since this page started. */
   private checked = false;
@@ -126,6 +139,65 @@ export class EngineStore {
     });
   }
 
+  /** Apart from `list`: OpenCode takes seconds to say it. */
+  logins(): Promise<Logins> {
+    const { told } = this;
+    if (told && (told.at === undefined || Date.now() - told.at < FRESH_MS)) return told.logins;
+    const asked: typeof this.told = { logins: this.askLogins() };
+    this.told = asked;
+    asked.logins.then(
+      () => {
+        asked.at = Date.now();
+      },
+      () => {
+        this.told = undefined;
+      },
+    );
+    return asked.logins;
+  }
+
+  private async askLogins(): Promise<Logins> {
+    const { codex, opencode } = await this.list();
+    // An empty folder: a CLI loads what the project it runs in brings.
+    const empty = await mkdtemp(join(tmpdir(), "devpit-login-"));
+    try {
+      const [inCodex, inOpenCode] = await Promise.all([
+        this.login("codex", codex.path, empty),
+        this.login("opencode", opencode.path, empty),
+      ]);
+      return plain({ codex: inCodex, opencode: inOpenCode });
+    } finally {
+      await rm(empty, { recursive: true, force: true });
+    }
+  }
+
+  /** Yes, no or not known: whatever else the program says of it is dropped here (ADR-0004). */
+  private async login(
+    which: keyof typeof LOGIN,
+    path: string | undefined,
+    cwd: string,
+  ): Promise<boolean | undefined> {
+    if (!path) return undefined;
+    const ran = await exec([path, ...LOGIN[which]], {
+      env: this.ctx.env,
+      cwd,
+      timeoutMs: LOGIN_MS,
+    }).catch(() => undefined);
+    if (!ran || ran.timedOut) return undefined;
+    // It ends with 1 for a broken config too.
+    if (which === "codex")
+      return (
+        ran.code === 0 || (/^Not logged in/m.test(ran.stdout + ran.stderr) ? false : undefined)
+      );
+    try {
+      const all = JSON.parse(ran.stdout) as { connections?: { type?: string }[] }[];
+      // A key in the environment is no login.
+      return all.some(({ connections }) => connections?.some(({ type }) => type !== "env"));
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Keeps the person's OpenAI key; one that OpenAI refuses is not kept. */
   async setCodexKey(typed: string): Promise<Done> {
     const key = typed.trim();
@@ -195,4 +267,4 @@ export class EngineStore {
 }
 
 /** With no key whose value is undefined, as the page reads it. */
-const plain = (engines: Engines): Engines => JSON.parse(JSON.stringify(engines));
+const plain = <T>(engines: T): T => JSON.parse(JSON.stringify(engines));

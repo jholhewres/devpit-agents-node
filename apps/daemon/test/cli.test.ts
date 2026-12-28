@@ -684,6 +684,11 @@ describe("folders", () => {
     expect(cli(["folders", "list"]).out.trim()).toBe(work);
     expect(cli(["folders", "add", "/"]).code).toBe(1);
     expect(cli(["folders", "remove", work]).code).toBe(0);
+    await Bun.write(join(dir, ".ssh", "config"), "");
+    expect(cli(["folders", "add", work]).err).toBe("");
+    expect(cli(["folders", "add", join(dir, ".ssh")]).err).toContain("keep keys or logins");
+    const set = cli(["config", "set", "folders.add", join(dir, ".ssh")]);
+    expect(set).toMatchObject({ code: 0, err: expect.stringContaining("keep keys or logins") });
   });
 
   test("folders suggest lists those used in the CLIs; the web gets the others' paths only once allowed", async () => {

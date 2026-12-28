@@ -1,6 +1,12 @@
 import { resolve } from "node:path";
 import type { Command } from "../context.ts";
-import { changeSetting, readSettings, SETTING_KEYS } from "../local-settings.ts";
+import {
+  careful,
+  changeSetting,
+  opensLogins,
+  readSettings,
+  SETTING_KEYS,
+} from "../local-settings.ts";
 import { setAutostart } from "./service.ts";
 
 const USAGE = `Usage: devpit-node config <show [--json] | set KEY VALUE>
@@ -39,6 +45,7 @@ export const configCommand: Command = async (args, ctx) => {
     : named
       ? value.slice(0, named) + resolve(value.slice(named))
       : value;
+  const logins = key === "folders.add" ? opensLogins(ctx, given) : undefined;
   // The system keeps this one, not a file of the node's.
   const result =
     key === "autostart" ? await setAutostart(ctx, given) : await changeSetting(ctx, key, given);
@@ -47,5 +54,6 @@ export const configCommand: Command = async (args, ctx) => {
     return 1;
   }
   ctx.out(`Set ${key}.${result.note ? ` ${result.note}` : ""}`);
+  if (logins) ctx.err(careful(logins));
   return 0;
 };

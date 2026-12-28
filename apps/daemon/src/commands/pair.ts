@@ -59,8 +59,7 @@ export const pairCommand: Command = async (args, ctx) => {
         ctx.out(`Approve it, from any device, at ${link}`);
         if (values.open && !(hasDesktop(ctx) && openLink(ctx, link)))
           ctx.out("No browser to open here: use the link.");
-        else if (values.open)
-          ctx.out("The page opens in your browser: check that it shows this code.");
+        else if (values.open) ctx.out("The page opens in your browser: type this code there.");
         ctx.out(`Waiting for approval (expires in ${Math.round(code.expiresIn / 60)} min)...`);
       },
     });

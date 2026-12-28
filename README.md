@@ -168,9 +168,10 @@ A session's state reaches the web as it changes:
 </picture>
 
 - **The folders you choose, and nothing else.** Any folder of the computer, or only those
-  you list. Until you choose, the common folders of your home. The home itself, the folders
-  that keep keys and logins (`.ssh`, Claude Code's own) and the node's never open, whatever
-  the cloud asks. [How to choose](#choose-the-folders).
+  you list. Until you choose, the common folders of your home. The home itself and the
+  node's own folder never open, whatever the cloud asks. The folders known to keep keys and
+  logins (`.ssh`, Claude Code's own) open only if you add them on this computer, which we
+  recommend against. [How to choose](#choose-the-folders).
 - **Levels this computer sets.** Each session runs at a level from `ask`
   to `full`, never above the ceiling set here. At the levels that ask, a guard
   checks every call: a plain read in the session's folder goes
@@ -336,10 +337,11 @@ Until you choose, sessions open in the common folders of your home, and in any t
 `folders add` names, such as `/srv/app` or `/mnt/c/projects`. `folders auto` goes back to that;
 the list is kept.
 
-Free opens hidden folders and other disks too, but never the home itself, nor one that keeps
-keys or logins (`.ssh`, `.gnupg`, and Claude Code's, Codex's and OpenCode's own). That is about
-where a session opens. At the level `full` a session runs any command, so it can read any file
-your account can.
+Free opens hidden folders and other disks too, but never the home itself. One that keeps keys
+or logins (`.ssh`, `.gnupg`, and Claude Code's, Codex's and OpenCode's own) opens only if you
+list it, which we recommend against: the page asks you first, and the terminal warns you. That
+is about where a session opens. At the level `full` a session runs any command, so it can read
+any file your account can.
 
 A project can bring settings, hooks and MCP servers that run on your computer. They load
 in the folders you listed and in those you trust in Claude Code. In any other, Claude Code
