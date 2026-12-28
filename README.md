@@ -564,6 +564,8 @@ devpit-node mcp allow-origin https://mcp.example.com
 # it cannot tell every tool that does. A NanoBot's mission may use exact tools of them: those named as reads, and those you
 # approve on the web. It reads no skills.
 devpit-node mcp cli-servers allow
+# The servers without the skills.
+devpit-node mcp cli-skills deny
 ```
 
 A launch that needs one of these fails with a message naming the command to

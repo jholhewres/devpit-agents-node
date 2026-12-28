@@ -324,14 +324,16 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
   }, 20_000);
 
   test("abuse case: a turn the operator is not behind deletes nothing, whatever the CLI's rules let run", async () => {
-    const rules = [`${T}createIssue`, `${T}deleteIssue`];
+    const rules = [`${T}createIssue`, `${T}deleteIssue`, `${C}send_chat_message`];
     const calls = [
       call(`${T}createIssue`),
       call(`${T}deleteIssue`),
       call(`${T}createIssue`, { action: "delete" }),
       call(`${T}moveIssue`),
+      // Only its server says that it deletes.
+      call(`${C}send_chat_message`),
     ];
-    const plan = { servers: [TRACKER], calls, rules };
+    const plan = { servers: [TRACKER, CHAT], calls, rules };
     const asked = cards();
     const peer = {
       source: "peer" as const,

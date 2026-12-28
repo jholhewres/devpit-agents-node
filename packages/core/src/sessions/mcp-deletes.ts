@@ -37,7 +37,7 @@ const TEXT = /^(?:body|command|cmd|graphql|mutation|q|query|queries|script|sql|s
 const STATEMENT = new RegExp(
   `(?:^|[;()/]|\\b(?:analyze|as|begin|do|then)\\b)[ \\t]*(?:${[
     // One table, or those of a join by their short names.
-    "delete\\s+(?:[\\w.]{1,64}\\s+)?from\\b",
+    "delete\\s+(?:[\\w.]{1,64}\\s+)?(?:from|where)\\b",
     'truncate\\s+(?:table\\s+)?["`[\\w]',
     "drop\\s+(?:(?:external|foreign|materialized|temp|temporary)\\s+)?(?:collection|column|database|extension|function|index|keyspace|partition|policy|procedure|role|schema|sequence|table|tablespace|trigger|type|user|view)\\b",
     "alter\\s+table\\b[^;]{0,200}\\bdrop\\b",
@@ -56,20 +56,37 @@ function saysWhich(key: string[]): boolean {
 }
 /** One word or path that names an operation, not a sentence that only has the word. */
 const ONE_NAME = /^[\w.:/-]{1,128}$/;
+/** What a command line starts with: `rm -rf build`, `delete pod web`. */
+const FIRST = /^\s{0,16}(\w{1,32})\s/;
+
+/** What the name of an argument says of the texts in it; worked out once for all of a list. */
+type Told = { which: boolean; line: boolean; text: boolean };
+function toldBy(name: string): Told {
+  const key = wordsOf(name);
+  return {
+    which: saysWhich(key),
+    line: /^(?:command|cmd)$/.test(key.at(-1) ?? ""),
+    text: key.some((word) => TEXT.test(word)),
+  };
+}
 
 /** Whether what a call was given says plainly that it deletes. */
 function toldSo(args: unknown): boolean {
   // No recursion: how deep it goes is the caller's to say.
-  const left: [key: string, value: unknown][] = [["", args]];
+  const left: [told: Told, value: unknown][] = [[toldBy(""), args]];
   for (let next = left.pop(); next; next = left.pop()) {
-    const [key, value] = next;
+    const [told, value] = next;
     if (typeof value === "string") {
-      const name = wordsOf(key);
-      if (ONE_NAME.test(value) && saysWhich(name) && namedSo(value)) return true;
-      if (name.some((word) => TEXT.test(word)) && states(value)) return true;
-    } else if (Array.isArray(value)) for (const one of value) left.push([key, one]);
+      if (told.which && ONE_NAME.test(value) && namedSo(value)) return true;
+      if (told.line && DELETES.has(FIRST.exec(value)?.[1]?.toLowerCase() ?? "")) return true;
+      if (told.text && states(value)) return true;
+    } else if (Array.isArray(value)) for (const one of value) left.push([told, one]);
     else if (typeof value === "object" && value !== null)
-      for (const entry of Object.entries(value)) left.push(entry);
+      for (const [key, one] of Object.entries(value)) {
+        // `delete: true`, and not `deleted` nor `removeDuplicates`.
+        if (one === true && DELETES.has(key.toLowerCase())) return true;
+        if (typeof one === "string" || typeof one === "object") left.push([toldBy(key), one]);
+      }
   }
   return false;
 }

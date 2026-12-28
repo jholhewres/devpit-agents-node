@@ -6,7 +6,9 @@
   installation from before stays as it is, and the window asks you once.
 - The same switch lets your agents read the skills of your Claude Code. The node does not
   send the text of a skill to devpit Agents, but an agent may quote what it read in an answer. The
-  window says what is sent.
+  window says what is sent. If you had the switch on already, agents read them only once you say so,
+  and you may keep the servers alone.
+- Access shows which skills your agents do not read, and why.
 - What deletes with one of those servers asks you first, also with full access. The node goes by the
   tool's name, what its server says of it and what it is given.
 

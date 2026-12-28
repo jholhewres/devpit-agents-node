@@ -2049,7 +2049,7 @@ export class Sessions {
         matcher: `^(?!(?:${theirs})(?!_)(?!.*__))mcp__.*`,
         hooks: [{ type: "command", command: asks, timeout: 60, onFailure: "block" }],
       };
-      Object.assign(hooks, { PreToolUse: [entry, ...(hooks.PreToolUse ?? [])] });
+      Object.assign(hooks, { PreToolUse: [...(hooks.PreToolUse ?? []), entry] });
       const chosen = (await this.options.sources?.get()) ?? "user";
       // A folder that opened by itself is nobody's word that what it brings may run.
       const untrusted = async () =>

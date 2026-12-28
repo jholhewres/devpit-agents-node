@@ -42,6 +42,12 @@ test.each<[object, boolean]>([
   [{ http_method: "DELETE" }, true],
   [{ actionType: "remove" }, true],
   [{ toolSlug: "GMAIL_DELETE_MESSAGE" }, true],
+  [{ command: "rm -rf /x" }, true],
+  [{ cmd: "delete pod web" }, true],
+  [{ delete: true }, true],
+  [{ sql: "DELETE users WHERE 1=1" }, true],
+  [{ command: "ls -la rm" }, false],
+  [{ delete: false, deleted: true, removeDuplicates: true }, false],
   [{ file_name: "delete-me.txt" }, false],
   [{ query: "query { removedItems(id: 1) { id } }" }, false],
   [{ query: "mutation { issueCreate(title: 1) { removedAt } }" }, false],
@@ -67,6 +73,9 @@ test("abuse case: arguments with no end hold nothing up", () => {
   deletes("run", deep);
   deletes("run", { query: `mutation {${"delete ".repeat(200_000)}` });
   deletes("run", { list: Array(200_000).fill({ action: "x" }) });
+  deletes("run", { ["k".repeat(100_000)]: Array(100_000).fill("x") });
+  deletes("run", { ["aB".repeat(50_000)]: Array(100_000).fill("x") });
+  deletes("run", Object.fromEntries(Array.from({ length: 50_000 }, (_, i) => [`aB_c${i}`, "x"])));
   for (const text of [
     "mutation {",
     "\n",

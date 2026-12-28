@@ -18,6 +18,7 @@ export * from "./claude/missing.ts";
 export * from "./claude/profiles.ts";
 export * from "./claude/project-account.ts";
 export * from "./claude/servers.ts";
+export * from "./claude/skills.ts";
 export * from "./claude/stream.ts";
 export * from "./claude/tool-refresh.ts";
 export * from "./claude/trust.ts";

@@ -219,8 +219,37 @@ esac`,
       const before = { commands: [], origins: [], cliServers: true };
       await writeFile(join(home, "mcp-commands.json"), JSON.stringify(before), { mode: 0o600 });
       expect(await servers(page)).toEqual([true, "on_before_skills"]);
+      await page.set("mcp.cli-skills", "deny");
+      expect(await servers(page)).toEqual([true, "servers_only"]);
+      // Off and on again, the servers bring back no skills that were refused.
+      await page.set("mcp.cli-servers", "deny");
+      expect(await servers(page)).toEqual([false, "off"]);
       await page.set("mcp.cli-servers", "allow");
+      expect(await servers(page)).toEqual([true, "servers_only"]);
+      await page.set("mcp.cli-skills", "allow");
       expect(await servers(page)).toEqual([true, "on"]);
+    });
+
+    test("a word on the skills alone leaves a new installation new, its servers on once connected", async () => {
+      const page = await open();
+      await page.set("mcp.cli-skills", "deny");
+      expect(await servers(page)).toEqual([false, "new"]);
+      await pairs(page);
+      expect(await servers(page)).toEqual([true, "servers_only"]);
+    }, 20_000);
+
+    test("the skills left out are said with why, never where a link leads", async () => {
+      const page = await open();
+      const skills = join(dir, ".claude", "skills");
+      await mkdir(join(skills, "own"), { recursive: true });
+      await writeFile(join(skills, "own", "SKILL.md"), "# own");
+      await mkdir(join(skills, "unfinished"));
+      await symlink(join(dir, "secret-place"), join(skills, "gone"));
+      const answer = await (await page.call("/api/skills")).text();
+      expect(JSON.parse(answer)).toEqual({
+        accounts: [{ name: "", left: [{ name: "gone", out: "The folder it links to is gone." }] }],
+      });
+      expect(answer).not.toContain("secret-place");
     });
 
     test.each(["settings.json", "mcp-commands.json"])(
@@ -365,6 +394,7 @@ esac`,
       "setting-sources": "user",
       "mcp.cli-servers": true,
       "mcp.cli-servers.choice": "on",
+      "mcp.cli-skills": true,
       "mcp.origins": ["https://mcp.example.com"],
       "mcp.reads": ["mcp__notes__search"],
       "claude-profile": join(dir, "profile"),
@@ -729,7 +759,7 @@ esac`,
     await log.look();
     await log.look();
     const said = lines.join("\n");
-    expect(said.match(/cannot be read/g)?.length).toBe(3);
+    expect(said.match(/cannot be read/g)?.length).toBe(4);
     expect(said).toMatch(/choice="?terminal-input"? .*true/);
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AllowList } from "../src/allowlist.ts";
 import { ProfileSkills } from "../src/claude/skills.ts";
@@ -87,10 +87,33 @@ describe("the skills of a profile", () => {
     await put("skills/huge/SKILL.md", "x".repeat(128 * 1024 + 1));
     await put("skills/deploy/bin", "a\0b");
     Bun.spawnSync(["mkfifo", join(profile, "skills/deploy/pipe")]);
-    expect(await names()).toEqual(["deploy"]);
+    expect((await skills.list()).filter(({ out }) => out)).toEqual([
+      { name: "huge", description: "", out: "The file is over 128 KB." },
+    ]);
     for (const file of ["bin", "pipe"])
       expect(await skills.read("deploy", file)).toMatchObject({ ok: false });
   });
+
+  test.skipIf(!process.getuid)(
+    "abuse case: what another account could change is not read, wherever on the way it is",
+    async () => {
+      const why = "Other accounts can change the file.";
+      await put("skills/open/SKILL.md", "x");
+      await put("skills/deploy/ref/a.md", "x");
+      const at = (path: string) => join(profile, path);
+      for (const path of ["skills/open", "skills/open/SKILL.md", "skills", "."]) {
+        const { mode } = await stat(at(path));
+        await chmod(at(path), 0o777);
+        const got = (await skills.list()).find(({ name }) => name === "open");
+        expect([path, got?.out]).toEqual([path, why]);
+        expect(await skills.read("open")).toEqual({ ok: false, reason: why });
+        await chmod(at(path), mode & 0o777);
+      }
+      await chmod(at("skills/deploy/ref"), 0o777);
+      expect(await skills.read("deploy", "ref/a.md")).toEqual({ ok: false, reason: why });
+      expect(await skills.read("deploy")).toMatchObject({ ok: true });
+    },
+  );
 
   test("another profile has its own", async () => {
     const other = new ProfileSkills(join(home.home, "other"));

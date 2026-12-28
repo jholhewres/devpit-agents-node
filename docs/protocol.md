@@ -655,7 +655,8 @@ from running code or moving secrets on its own (ADR-0003):
   deleting with one of them asks at every level and choice, in a turn (`approval.request`) and in
   a session opened since (the CLI's own question). It goes by a verb in the tool's name, by
   `destructiveHint: true` (turns only: a session's hook is not told it) and by arguments that
-  plainly say so (`action: "delete"`, `DELETE FROM`). A tool that deletes and says it in none of
+  plainly say so (`action: "delete"`, `DELETE FROM`). A turn that began anywhere but with the
+  operator has nobody to ask: there it is refused, and the agent told why. A tool that deletes and says it in none of
   these is not recognised, and follows the rules above: do not promise that every delete asks.
 - With them, on Claude Code and not for a team's person, a turn has `skills_list` and
   `skill_read` (`docs/mcp-tools.md`). Their steps carry the arguments and an empty result, an

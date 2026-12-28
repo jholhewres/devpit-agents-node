@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { type FileHandle, lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { join, normalize, relative, sep } from "node:path";
 import { z } from "zod";
-import { ownEntry } from "../files.ts";
+import { changeable, ownEntry } from "../files.ts";
 import { flatten } from "../mcp/data.ts";
 
 /** One an agent may read: `plugin:name` when a plugin brings it. */
@@ -25,6 +25,7 @@ const MAX_DEPTH = 4;
 const MAX_DESCRIPTION = 400;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u;
 const MAIN = "SKILL.md";
+const NONE = "The skill has no such file.";
 
 const plugins = z.object({
   plugins: z.record(
@@ -34,12 +35,32 @@ const plugins = z.object({
 });
 const enabled = z.object({ enabledPlugins: z.record(z.string(), z.unknown()).optional() });
 
-type Found = { name: string; link?: true } & ({ folder: string } | { out: string });
+/** `from` is the folder above it that was looked at whole, with the way to it. */
+type Place = { folder: string; from: string };
+type Found = { name: string; link?: true } & (Place | { out: string });
 
 const inside = (folder: string, path: string): boolean => {
   const way = relative(folder, path);
   return way !== "" && way !== ".." && !way.startsWith(`..${sep}`);
 };
+
+/** Each folder and file from below `from` down to `path`. */
+function steps(from: string, path: string): string[] {
+  const parts = relative(from, path).split(sep);
+  return parts.map((_, at) => join(from, ...parts.slice(0, at + 1)));
+}
+
+const OTHERS = "Other accounts can change the file.";
+
+/** Whether no other account can change a folder nor the way to it. */
+const ours = (folder: string): Promise<boolean> =>
+  // On Windows a folder has the rules of the one it is in, which was looked at.
+  process.getuid
+    ? ownEntry(folder).then(
+        () => true,
+        () => false,
+      )
+    : Promise.resolve(true);
 
 /** A folder of `root`, a real one, when it is no link itself. */
 async function unlinked(root: string, name: string): Promise<string | undefined> {
@@ -55,20 +76,21 @@ async function opened(file: FileHandle, path: string): Promise<boolean> {
 }
 
 /** A text file of a real folder, with no link on the way. */
-async function textOf(folder: string, name: string): Promise<{ text: string } | { why: string }> {
+async function textOf(
+  { folder, from }: Place,
+  name: string,
+  /** Those another account could change, when already known. */
+  known?: Set<string>,
+): Promise<{ text: string } | { why: string }> {
   const path = join(folder, name);
-  const none = { why: "The skill has no such file." };
+  const none = { why: NONE };
   if (!inside(folder, path) || path.includes("\0")) return none;
   const parts = relative(folder, path).split(sep);
   // What a repository or a tool keeps beside it, keys among them.
   if (parts.some((part) => part.startsWith("."))) return none;
-  try {
-    // On Windows a folder has the rules of the one it is in, which was looked at.
-    if (process.getuid)
-      for (const at of parts.keys()) await ownEntry(join(folder, ...parts.slice(0, at + 1)));
-  } catch {
-    return { why: "Other accounts can change the file." };
-  }
+  const way = steps(from, path);
+  const others = known ?? (await changeable(way));
+  if (way.some((one) => others.has(one))) return { why: OTHERS };
   // Never waits on a pipe.
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const file = await open(path, flags).catch(() => undefined);
@@ -78,7 +100,7 @@ async function textOf(folder: string, name: string): Promise<{ text: string } | 
     if (!about.isFile() || !(await opened(file, path))) return none;
     const uid = process.getuid?.();
     if (uid !== undefined && ((about.uid !== uid && about.uid !== 0) || about.mode & 0o002))
-      return { why: "Other accounts can change the file." };
+      return { why: OTHERS };
     if (about.size > MAX_BYTES) return { why: `The file is over ${MAX_BYTES / 1024} KB.` };
     const bytes = Buffer.alloc(MAX_BYTES + 1);
     let read = 0;
@@ -135,13 +157,18 @@ export class ProfileSkills {
   ) {}
 
   async list(): Promise<Skill[]> {
+    const found = await this.found();
+    const others = await changeable(
+      found.flatMap((one) => ("out" in one ? [] : steps(one.from, join(one.folder, MAIN)))),
+    );
     const all = await Promise.all(
-      (await this.found()).map(async (skill): Promise<Skill[]> => {
+      found.map(async (skill): Promise<Skill[]> => {
         const said = { name: skill.name, ...(skill.link ? { link: skill.link } : {}) };
         if ("out" in skill) return [{ ...said, description: "", out: skill.out }];
-        const got = await textOf(skill.folder, MAIN);
+        const got = await textOf(skill, MAIN, others);
         // A folder of something else, or one not finished.
-        if ("why" in got) return [];
+        if ("why" in got)
+          return got.why === NONE ? [] : [{ ...said, description: "", out: got.why }];
         const { description, personOnly } = parted(got.text);
         return personOnly ? [] : [{ ...said, description }];
       }),
@@ -154,13 +181,13 @@ export class ProfileSkills {
     const skill = (await this.found(name)).find((one) => one.name === name);
     if (!skill) return { ok: false, reason: "No skill of that name in this agent's profile." };
     if ("out" in skill) return { ok: false, reason: skill.out };
-    const main = await textOf(skill.folder, MAIN);
+    const main = await textOf(skill, MAIN);
     if ("why" in main) return { ok: false, reason: main.why };
     const { personOnly, body } = parted(main.text);
     if (personOnly) return { ok: false, reason: "That skill is kept for the person." };
     if (normalize(file) === MAIN)
       return { ok: true, text: body, files: await filesOf(skill.folder) };
-    const got = await textOf(skill.folder, file);
+    const got = await textOf(skill, file);
     return "why" in got
       ? { ok: false, reason: got.why }
       : { ok: true, text: got.text, files: await filesOf(skill.folder) };
@@ -170,17 +197,24 @@ export class ProfileSkills {
   private async found(only?: string): Promise<Found[]> {
     const base = await realpath(this.configDir).catch(() => undefined);
     if (!base) return [];
+    const safe = await ours(base);
     const own = await unlinked(base, "skills");
-    const out: Found[] = own ? await this.skillsIn(own, "", only) : [];
-    for (const { name, folder } of await this.pluginsOn(base)) {
+    const out: Found[] = own ? await this.skillsIn(own, "", safe ? base : undefined, only) : [];
+    for (const { name, folder } of safe ? await this.pluginsOn(base) : []) {
       const theirs = await unlinked(folder, "skills");
-      if (theirs) out.push(...(await this.skillsIn(theirs, `${name}:`, only)));
+      if (theirs) out.push(...(await this.skillsIn(theirs, `${name}:`, base, only)));
     }
     const names = new Set<string>();
     return out.filter(({ name }) => !names.has(name) && names.add(name)).slice(0, MAX_SKILLS);
   }
 
-  private async skillsIn(root: string, prefix: string, only?: string): Promise<Found[]> {
+  private async skillsIn(
+    root: string,
+    prefix: string,
+    /** The profile's folder, unless another account could change it. */
+    from: string | undefined,
+    only?: string,
+  ): Promise<Found[]> {
     const names = (await readdir(root).catch(() => [])).filter(
       (name) => NAME.test(name) && (only === undefined || prefix + name === only),
     );
@@ -188,7 +222,8 @@ export class ProfileSkills {
       names.sort().map(async (each): Promise<Found[]> => {
         const name = prefix + each;
         const about = await lstat(join(root, each)).catch(() => undefined);
-        if (about?.isDirectory()) return [{ name, folder: join(root, each) }];
+        if (about?.isDirectory())
+          return [{ name, ...(from ? { folder: join(root, each), from } : { out: OTHERS }) }];
         // Only the person's own folder of skills may have links, and only at its top.
         if (!about?.isSymbolicLink() || prefix) return [];
         return [{ name, link: true, ...(await this.linked(root, each)) }];
@@ -198,7 +233,7 @@ export class ProfileSkills {
   }
 
   /** Where a link leads now, when that is a folder of the person's alone that may be read. */
-  private async linked(root: string, name: string): Promise<{ folder: string } | { out: string }> {
+  private async linked(root: string, name: string): Promise<Place | { out: string }> {
     const path = join(root, name);
     const folder = await realpath(path).catch(() => undefined);
     const about = folder && (await stat(folder).catch(() => undefined));
@@ -211,13 +246,13 @@ export class ProfileSkills {
       return { out: "Other accounts can change the folder it links to." };
     }
     const why = inside(root, folder) ? undefined : this.refuses(folder);
-    return why ? { out: why } : { folder };
+    return why ? { out: why } : { folder, from: folder };
   }
 
   /** Those installed for the person, not for one repository, and turned on in the profile. */
   private async pluginsOn(base: string): Promise<{ name: string; folder: string }[]> {
     const read = async <T>(shape: z.ZodType<T>, path: string): Promise<T | undefined> => {
-      const got = await textOf(base, path);
+      const got = await textOf({ folder: base, from: base }, path);
       try {
         return "text" in got ? shape.parse(JSON.parse(got.text)) : undefined;
       } catch {

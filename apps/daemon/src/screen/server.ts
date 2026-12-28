@@ -69,6 +69,7 @@ const UPDATE_END_MS = 60 * 60_000;
 const SLOW = new Set([
   "GET /api/check",
   "GET /api/accounts/logins",
+  "GET /api/skills",
   "POST /api/accounts/look",
   "POST /api/accounts/command",
   "POST /api/accounts/test",
@@ -366,6 +367,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     }),
     // For the page alone, which only this computer opens: whose login each one is.
     "GET /api/accounts/logins": () => accounts.logins(),
+    "GET /api/skills": async () => ({ accounts: await accounts.skills() }),
     "POST /api/accounts/look": (body) =>
       accounts.lookFirst(needed(body, "name"), field(body, "folder")),
     "GET /api/engines/logins": () => engines.logins(),

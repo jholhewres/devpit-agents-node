@@ -246,6 +246,8 @@ type Running = {
   openTools: Set<string>;
   /** How it uses the CLI's own servers, when the operator's request is behind it. */
   connectors?: { use: ConnectorUse; now?: Connectors; cliProfile?: string };
+  /** What the CLI said of its servers as the turn began. */
+  servers?: Connectors;
   /** Its connection dropped and the cloud waits for it no more: nothing more is sent. */
   lost?: boolean;
   /**
@@ -428,7 +430,8 @@ export class Turns {
     const no = (reason: string): ConnectorAnswer => ({ allow: false, reason });
     if (running && turnId && !connectors && !running.cancelled && !running.lost) {
       const named = call.tool.slice(call.tool.indexOf("__", "mcp__".length) + 2);
-      if (!deletes(named, call.args))
+      const known = running.servers?.of(call.tool, call.server);
+      if (!deletes(named, call.args, known?.server.tools.get(known.tool)))
         return { ...no("The rules of the CLI decide."), byRules: true };
       this.log.info("connector call", { turnId, tool: named, deletes: true, allow: false });
       return no(
@@ -1098,6 +1101,7 @@ export class Turns {
           if (halted()) this.end(running);
           else {
             if (asked && running.connectors) running.connectors.now = asked;
+            running.servers = asked;
             given = true;
             proc.say(userOf(resumeId), [...(pictures?.blocks ?? []), ...files.blocks]);
           }

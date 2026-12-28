@@ -428,7 +428,9 @@ two stay apart in Advanced and in the terminal. The cloud may only choose less, 
 - **Skills come with it.** An agent's turn on Claude Code reads the skills of its profile, and of the
   plugins turned on there, as text. Nothing in them runs, none gives a leave, and their text is not
   sent to the cloud. A repository's are left out, and so are those kept for the person. Who had the
-  switch on from before is asked, and until they say so agents read none.
+  switch on from before is asked, and until they say so agents read none. They may also keep the
+  servers without the skills, with a switch of its own. The window says which skills are left out
+  and why; the reason goes to the agent too, never where a link leads.
 - **A skill that is a link** is read where it leads, looked at again at each read: a folder of the
   person's alone, not one that agents work in, that keeps logins, or that holds more than a skill.
   Inside a skill no link is followed.
