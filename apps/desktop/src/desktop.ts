@@ -31,7 +31,8 @@ export async function notify(env: Env, title: string, body: string): Promise<boo
         ...["--method", "org.freedesktop.Notifications.Notify"],
         ...['"devpit Agents"', "uint32 0", '"devpit-agents"'],
         ...[JSON.stringify(title), JSON.stringify(body)],
-        ...["@as []", "{'desktop-entry': <'devpit-agents'>}", "int32 -1"],
+        // Tied to the app, GNOME would take it back at once: when who sent it, `gdbus`, ends.
+        ...["@as []", "@a{sv} {}", "int32 -1"],
       ],
       { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
     );

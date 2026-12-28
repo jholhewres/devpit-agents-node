@@ -359,7 +359,7 @@ describe("the desktop", () => {
     const told = (await readFile(join(home, "told"), "utf8")).trim().split("\n");
     expect(told.slice(-8)).toEqual([
       ...['"devpit Agents"', "uint32 0", '"devpit-agents"', '"Version \\"9\\""', '"Open it."'],
-      ...["@as []", "{'desktop-entry': <'devpit-agents'>}", "int32 -1"],
+      ...["@as []", "@a{sv} {}", "int32 -1"],
     ]);
     await fakeBin(home, "gdbus", "exit 1");
     expect(await notify(env, "a", "b")).toBe(false);
