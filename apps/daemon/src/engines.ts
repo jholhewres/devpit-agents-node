@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type AcpFound,
   CODEX_KEY,
@@ -21,8 +24,6 @@ export type Engine = {
   missing: Missing[];
   /** The oldest version agents run on. */
   min: string;
-  /** Whether the person is logged in to it, as its own status command says; none when it does not. */
-  login?: boolean;
 };
 export type Engines = {
   /** `late`: this version lets an action go when the node's check of it takes too long. */
@@ -30,6 +31,8 @@ export type Engines = {
   codex: Engine & { checked: boolean };
   opencode: Engine & { providers: string[] };
 };
+/** Whether the person is logged in to each, as its own status command says; none when it does not. */
+export type Logins = { codex?: boolean; opencode?: boolean };
 export type Updatable = "claude" | "codex" | "opencode";
 
 /** Each CLI's own way to update itself: the node never replaces one. */
@@ -43,7 +46,7 @@ const LOGIN = {
   codex: ["login", "status"],
   opencode: ["auth", "list", "--standalone", "--format", "json"],
 };
-const LOGIN_MS = 10_000;
+const LOGIN_MS = 30_000;
 const UPDATE_MS = 4 * 60_000;
 const FRESH_MS = 30_000;
 const MODELS = "https://api.openai.com/v1/models";
@@ -60,6 +63,7 @@ const BAD_KEY = "The key has a space or a line break in it.";
  */
 export class EngineStore {
   private seen: { at: number; engines: Promise<Engines> } | undefined;
+  private told: { at: number; logins: Promise<Logins> } | undefined;
   private readonly openCode;
   /** Whether OpenAI took the key that is kept, asked since this page started. */
   private checked = false;
@@ -98,10 +102,6 @@ export class EngineStore {
       return found && { version: found.version, path: found.path };
     };
     const codex = of("codex");
-    const [inCodex, inOpenCode] = await Promise.all([
-      this.login("codex", codex?.path),
-      this.login("opencode", own?.path),
-    ]);
     const old =
       codex !== undefined && (!codex.version || Bun.semver.order(codex.version, MIN_CODEX) < 0);
     const providers = names
@@ -120,7 +120,6 @@ export class EngineStore {
       codex: {
         ...codex,
         min: MIN_CODEX,
-        login: inCodex,
         checked: key && this.checked,
         missing: [
           ...(codex ? (old ? ["version" as const] : []) : ["program" as const]),
@@ -130,7 +129,6 @@ export class EngineStore {
       opencode: {
         ...(own && { version: own.version, path: own.path }),
         min: OPENCODE.min,
-        login: inOpenCode,
         providers,
         missing: [
           ...(own ? (own.why === "old" ? ["version" as const] : isolated) : ["program" as const]),
@@ -140,15 +138,50 @@ export class EngineStore {
     });
   }
 
+  /** Apart from `list`: OpenCode takes seconds to say it. */
+  logins(): Promise<Logins> {
+    if (this.told && Date.now() - this.told.at < FRESH_MS) return this.told.logins;
+    const logins = this.askLogins();
+    this.told = { at: Date.now(), logins };
+    logins.catch(() => {
+      this.told = undefined;
+    });
+    return logins;
+  }
+
+  private async askLogins(): Promise<Logins> {
+    const { codex, opencode } = await this.list();
+    // An empty folder: a CLI loads what the project it runs in brings.
+    const empty = await mkdtemp(join(tmpdir(), "devpit-login-"));
+    try {
+      const [inCodex, inOpenCode] = await Promise.all([
+        this.login("codex", codex.path, empty),
+        this.login("opencode", opencode.path, empty),
+      ]);
+      return plain({ codex: inCodex, opencode: inOpenCode });
+    } finally {
+      await rm(empty, { recursive: true, force: true });
+    }
+  }
+
   /** Yes, no or not known: whatever else the program says of it is dropped here (ADR-0004). */
-  private async login(which: keyof typeof LOGIN, path?: string): Promise<boolean | undefined> {
+  private async login(
+    which: keyof typeof LOGIN,
+    path: string | undefined,
+    cwd: string,
+  ): Promise<boolean | undefined> {
     if (!path) return undefined;
     const ran = await exec([path, ...LOGIN[which]], {
       env: this.ctx.env,
+      cwd,
       timeoutMs: LOGIN_MS,
     }).catch(() => undefined);
     if (!ran || ran.timedOut) return undefined;
-    if (which === "codex") return ran.code === 0 ? true : ran.code === 1 ? false : undefined;
+    // It ends with 1 for a broken config too.
+    if (which === "codex")
+      return (
+        ran.code === 0 || (/^Not logged in/m.test(ran.stdout + ran.stderr) ? false : undefined)
+      );
     try {
       const all = JSON.parse(ran.stdout) as { connections?: { type?: string }[] }[];
       // A key in the environment is no login.
@@ -227,4 +260,4 @@ export class EngineStore {
 }
 
 /** With no key whose value is undefined, as the page reads it. */
-const plain = (engines: Engines): Engines => JSON.parse(JSON.stringify(engines));
+const plain = <T>(engines: T): T => JSON.parse(JSON.stringify(engines));

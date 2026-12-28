@@ -5,10 +5,10 @@ import {
   FolderTrust,
   OutsideFoldersConsent,
   profileFolders,
-  shellQuote,
   tryCanonical,
 } from "@devpit/node-core";
 import type { Command, CommandContext } from "../context.ts";
+import { careful, opensLogins } from "../local-settings.ts";
 
 const USAGE =
   "Usage: devpit-node folders <list | free | auto | only | add PATH | remove PATH | suggest [allow|deny]>";
@@ -111,17 +111,14 @@ export const foldersCommand: Command = async (args, ctx) => {
     }
     case "add": {
       if (!folder) break;
-      const logins = list.keepsLogins(folder);
+      const logins = opensLogins(ctx, resolve(folder));
       const result = await list.add(folder);
       if (!result.ok) {
         ctx.err(result.reason);
         return 1;
       }
       ctx.out(`Allowed: ${result.path}`);
-      if (logins)
-        ctx.err(
-          `Careful: this folder is known to keep keys or logins, and agents may now read and change them. To undo: devpit-node folders remove ${shellQuote(result.path)}`,
-        );
+      if (logins) ctx.err(careful(logins));
       ctx.out("Sessions in it load its own settings, hooks and MCP servers.");
       if (list.automatic)
         ctx.out(

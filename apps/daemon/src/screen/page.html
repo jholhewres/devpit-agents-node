@@ -407,7 +407,7 @@ const TEXTS = {
     chooseNow: "Choose now", chooseLead: "Say which folders your agents may open and how much they do without asking.",
     folderModes: { free: ["Free", "Agents may open any folder of this computer, hidden ones and other disks too. On the web you can still limit each agent."], list: ["Only these folders", "Agents open sessions only in the folders you add, and in those inside them."], auto: ["My common folders", "What you have today: any common folder of yours, but no hidden one nor the system's."] },
     cliIn: (name) => "You are logged in to " + name + " on this computer.", cliOut: (name) => "You are not logged in to " + name + " on this computer.",
-    cliKey: { codex: "Agents still need a key: OpenAI does not let a ChatGPT login be used the way they run Codex.", opencode: "Agents still need a key: they run apart from your OpenCode and do not see its login." },
+    cliKey: { codex: "Agents still need a key: they will use a ChatGPT login only if OpenAI says in writing that they may.", opencode: "Agents still need a key: they run apart from your OpenCode and do not see its login." },
     freeNever: "Your whole home folder never opens as a session's folder. The places known to keep keys and logins open only if you add them to the list yourself.",
     loginsAsk: "Open a folder that keeps keys?", loginsTell: (path) => path + " is, holds or is in a folder known to keep keys or logins. If you add it, agents may read and change them. Add it only if you need an agent to work there.", loginsYes: "Add it anyway",
     levelTitle: "Most your agents may do", levelLead: "A session runs at this level unless you choose a lower one.",
@@ -570,7 +570,7 @@ const TEXTS = {
     chooseNow: "Escolher agora", chooseLead: "Diga em que pastas os seus agentes podem abrir e quanto fazem sem perguntar.",
     folderModes: { free: ["Livre", "Os agentes podem abrir qualquer pasta deste computador, também as ocultas e as de outros discos. Na web você ainda pode limitar cada agente."], list: ["Só estas pastas", "Os agentes só abrem sessões nas pastas que você adicionar, e nas que ficam dentro delas."], auto: ["Minhas pastas comuns", "O que você tem hoje: qualquer pasta comum sua, menos as ocultas e as do sistema."] },
     cliIn: (name) => "Você já entrou no " + name + " neste computador.", cliOut: (name) => "Você ainda não entrou no " + name + " neste computador.",
-    cliKey: { codex: "Os agentes ainda precisam de uma chave: a OpenAI não permite usar o login do ChatGPT do jeito que eles rodam o Codex.", opencode: "Os agentes ainda precisam de uma chave: eles rodam separados do seu OpenCode e não veem o login dele." },
+    cliKey: { codex: "Os agentes ainda precisam de uma chave: só vão usar o login do ChatGPT se a OpenAI autorizar por escrito.", opencode: "Os agentes ainda precisam de uma chave: eles rodam separados do seu OpenCode e não veem o login dele." },
     freeNever: "A sua pasta pessoal inteira nunca abre como pasta de uma sessão. Os lugares conhecidos que guardam chaves e logins só abrem se você mesmo os adicionar à lista.",
     loginsAsk: "Abrir uma pasta que guarda chaves?", loginsTell: (path) => path + " guarda chaves ou logins, contém uma pasta que guarda ou fica dentro de uma. Se você adicionar, os agentes podem ler e mudar o que há nela. Adicione só se precisar que um agente trabalhe ali.", loginsYes: "Adicionar mesmo assim",
     levelTitle: "O máximo que os agentes podem fazer", levelLead: "Uma sessão roda neste nível, a não ser que você escolha um menor.",
@@ -695,6 +695,8 @@ for (const [starts, en, pt, rest] of [
   ["The key is missing.", "The key is missing.", "Falta a chave."],
   ["The key has a space", "The key has a space or a line break in it.", "A chave tem um espaço ou uma quebra de linha."],
   ["Claude Code is not installed.", "Claude Code is not installed.", "O Claude Code não está instalado."],
+  ["It did not answer.", "Claude Code answered in a way this version did not understand. Test again.", "O Claude Code respondeu de um jeito que aquela versão não entendeu. Teste de novo."],
+  ["Claude Code said something else", "Claude Code answered something the test does not understand. Open this account in a terminal, see what it says there, and test again.", "O Claude Code respondeu algo que o teste não entende. Abra esta conta em um terminal, veja o que ele diz lá e teste de novo."],
   ["It did not answer in time.", "It did not answer in time.", "Não respondeu a tempo."],
   ["Claude Code said nothing", "Claude Code ended and said nothing. Open this account in a terminal, see what it says there, and test again.", "O Claude Code terminou sem dizer nada. Abra esta conta em um terminal, veja o que ele diz lá e teste de novo."],
   ["Choose another default account first.", "Choose another default account first.", "Escolha antes outra conta padrão."],
@@ -944,6 +946,8 @@ function option(key, settings) {
 /** What the accounts and engines were when last asked; undefined until they are known. */
 let accounts;
 let asked;
+/** Whether the person is logged in to Codex and OpenCode, once each has said it. */
+let logins = {};
 /** Told of each new answer while a dialog waits for one. */
 let waiting;
 async function loadAccounts(anew) {
@@ -955,6 +959,10 @@ async function loadAccounts(anew) {
   if (!next?.accounts || closed) return;
   accounts = next;
   waiting?.(next);
+  render();
+  const told = await ask("/api/engines/logins");
+  if (!told || told.ok === false || closed) return;
+  logins = told;
   render();
 }
 const day = (at) => new Date(at).toLocaleString(look.lang, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -1206,7 +1214,7 @@ const INSTALL = { codex: "https://developers.openai.com/codex/cli", opencode: "h
 const outLink = (id, href, text) => h("a", { id, class: "btn", href, target: "_blank", rel: "noreferrer" }, text, icon("out"));
 function engineRow(engine, name, now) {
   const [lack] = now.missing;
-  const tell = [lack === "program" ? T.notInstalled : lack === "version" ? T.versionLead(now.version, now.min) : lack === "isolation" ? T.isolationLead : "", T.engineLead[engine], now.login !== undefined && (now.login ? T.cliIn(name) + (now.missing.includes("key") ? " " + T.cliKey[engine] : "") : T.cliOut(name)), now.providers?.length && now.providers.join(", ")];
+  const tell = [lack === "program" ? T.notInstalled : lack === "version" ? T.versionLead(now.version, now.min) : lack === "isolation" ? T.isolationLead : "", T.engineLead[engine], logins[engine] !== undefined && (logins[engine] ? T.cliIn(name) + (now.missing.includes("key") ? " " + T.cliKey[engine] : "") : T.cliOut(name)), now.providers?.length && now.providers.join(", ")];
   const keyed = !now.missing.includes("key");
   const items = [
     lack !== "program" && { text: T.update, run: () => askUpdate(engine, name) },
@@ -1540,7 +1548,7 @@ async function save(key, value, how = "") {
   const answer = await ask("/api/settings", { key: key + how, value });
   if (!answer) return;
   if (answer.logins)
-    return void sure(T.loginsAsk, T.loginsTell(value), T.loginsYes, "/api/settings", { key: key + how, value, sure: "yes" }, "danger");
+    return void sure(T.loginsAsk, T.loginsTell(answer.logins), T.loginsYes, "/api/settings", { key: key + how, value: answer.logins, sure: "yes" }, "danger");
   wrong = answer.ok ? undefined : { key, text: said(answer.reason) };
   if (answer.ok) {
     toast(T.saved, answer.note && said(answer.note));

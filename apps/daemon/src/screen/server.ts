@@ -362,6 +362,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       login: accounts.loginNow(),
       engines: await engines.list(),
     }),
+    "GET /api/engines/logins": () => engines.logins(),
     "POST /api/accounts/add": (body) =>
       changing("an account was added", accounts.add(needed(body, "name"), field(body, "folder"))),
     "POST /api/accounts/command": (body) => {
@@ -520,8 +521,9 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
       // Asked first: the page says what it opens, and sends it again once the person is sure.
-      if (key === "folders.add" && field(body, "sure") !== "yes" && opensLogins(ctx, value))
-        return { ok: false, reason: "This folder keeps keys or logins.", logins: true };
+      const kept =
+        key === "folders.add" && field(body, "sure") !== "yes" && opensLogins(ctx, value);
+      if (kept) return { ok: false, reason: "This folder keeps keys or logins.", logins: kept };
       autostart = undefined;
       const changed = await (key === "autostart"
         ? (await held())

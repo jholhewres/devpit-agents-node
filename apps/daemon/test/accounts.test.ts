@@ -224,30 +224,31 @@ describe("the engines of this computer", () => {
 
   test("whether the person is logged in to a CLI is asked of it, and nothing more is told", async () => {
     const says = async (codex: string, openCode: string) => {
-      await fakeBin(
-        join(dir, "bin"),
-        "codex",
-        `[ "$*" = "login status" ] && { ${codex}; }\necho "codex-cli 0.177.4"`,
-      );
-      await fakeBin(
-        join(dir, "bin"),
-        "opencode",
-        `[ "$*" = "auth list --standalone --format json" ] && { ${openCode}; }\necho "opencode v2.6.7"`,
-      );
-      return new EngineStore(ctx).list();
+      for (const [name, asked, does, version] of [
+        ["codex", "login status", codex, "codex-cli 0.177.4"],
+        ["opencode", "auth list --standalone --format json", openCode, "opencode v2.6.7"],
+      ] as const)
+        await fakeBin(
+          join(dir, "bin"),
+          name,
+          `[ "$*" = "${asked}" ] && { ls -A | wc -l >> '${dir}/beside'; ${does}; }\necho "${version}"`,
+        );
+      return new EngineStore(ctx).logins();
     };
     const of = (type: string) =>
       `echo '[{"id":"x","connections":[{"type":"${type}","name":"me@x"}]}]'; exit 0`;
-    const both = await says(`echo "Logged in as me@x"; exit 0`, of("oauth"));
-    expect([both.codex.login, both.opencode.login]).toEqual([true, true]);
-    expect(JSON.stringify(both)).not.toContain("me@x");
+    // Exactly this: neither the name nor the address each one says.
+    const both = await says('echo "Logged in as me@x"; exit 0', of("oauth"));
+    expect(both).toEqual({ codex: true, opencode: true });
     // Logged in to it, agents still need a key.
-    expect(both.codex.missing).toEqual(["key"]);
-    const none = await says("exit 1", of("env"));
-    expect([none.codex.login, none.opencode.login]).toEqual([false, false]);
-    const odd = await says("exit 2", "echo what; exit 0");
-    expect(odd.codex).not.toHaveProperty("login");
-    expect(odd.opencode).not.toHaveProperty("login");
+    expect((await new EngineStore(ctx).list()).codex.missing).toEqual(["key"]);
+    const none = await says("echo Not logged in >&2; exit 1", of("env"));
+    expect(none).toEqual({ codex: false, opencode: false });
+    // What went wrong is no answer.
+    expect(await says("echo broken config >&2; exit 1", "echo what; exit 0")).toEqual({});
+    // Each ran in an empty folder, where no project brings anything.
+    const beside = (await readFile(join(dir, "beside"), "utf8")).split("\n").map((n) => n.trim());
+    expect(beside).toEqual(["0", "0", "0", "0", "0", "0", ""]);
   });
 
   test("a CLI updates itself, and what it could not do is told", async () => {

@@ -240,8 +240,17 @@ esac`,
     const keys = join(dir, ".ssh");
     await mkdir(keys);
     const listed = async () => (await state()).settings.folders;
-    expect(await set("folders.add", keys)).toMatchObject({ ok: false, logins: true });
+    expect(await set("folders.add", keys)).toMatchObject({ ok: false, logins: keys });
     expect(await listed()).toEqual([]);
+    // One that leads there, or that holds the folder of an account, is asked about by its real path.
+    await symlink(keys, join(dir, "link"));
+    expect(await set("folders.add", join(dir, "link"))).toMatchObject({ logins: keys });
+    const deep = join(dir, "work", "claude", "acme");
+    await mkdir(deep, { recursive: true, mode: 0o700 });
+    expect(await set("claude-profiles.add", `acme=${deep}`)).toMatchObject({ ok: true });
+    expect(await set("folders.add", join(dir, "work"))).toMatchObject({
+      logins: join(dir, "work"),
+    });
     expect(await set("folders.add", dir)).not.toHaveProperty("logins");
     const sure = { key: "folders.add", value: keys, sure: "yes" };
     expect(await (await call("/api/settings", sure)).json()).toMatchObject({ ok: true });

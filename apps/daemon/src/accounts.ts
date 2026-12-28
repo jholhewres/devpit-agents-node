@@ -636,8 +636,9 @@ export class Accounts {
     const why = keys
       ? keys.reduce((left, key) => left.replaceAll(key, "***"), told)
       : told.replaceAll(/[\w.+/=~-]{16,}/g, "***");
+    const silent = said.stdout.trim() ? "said something else" : "said nothing";
     return (
-      why.replaceAll(/\s+/g, " ").slice(0, 300) || `Claude Code said nothing (code ${said.code}).`
+      why.replaceAll(/\s+/g, " ").slice(0, 300) || `Claude Code ${silent} (code ${said.code}).`
     );
   }
 

@@ -4,7 +4,7 @@
 
 - Testing an account opened by a command, or any other, understands the answer of a Claude Code
   with `verbose` on. Before, the test failed with "It did not answer" though the account worked.
-  When Claude Code says nothing, the page now says what to do.
+  When Claude Code says nothing, or something else, the page now says what to do.
 - **Accounts and engines** says whether you are logged in to Codex and OpenCode on this computer,
   as each program tells, and why agents still need a key there. The login itself is never read.
 - Adding a folder known to keep keys or logins asks first, on the page, and warns in the terminal.
@@ -12,7 +12,7 @@
   texts that said it never opens are corrected.
 - On Windows, the options of the installer's last page open the version it just installed, and no
   longer depend on a link that may be changing at that moment. A test clicks through the installer,
-  new and over an older version, and checks that both open.
+  new and over an older version, and checks that Windows finds and starts both.
 - When the processor is busy, the page explains that what you ask for runs as usual, that what
   agents start by themselves waits, and that it passes by itself.
 

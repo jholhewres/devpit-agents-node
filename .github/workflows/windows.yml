@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  # The version of this build's installer: above any release there is.
+  # The version of this build's installer.
   SETUP_VERSION: 0.8.1
 
 jobs:

@@ -337,9 +337,9 @@ Until you choose, sessions open in the common folders of your home, and in any t
 `folders add` names, such as `/srv/app` or `/mnt/c/projects`. `folders auto` goes back to that;
 the list is kept.
 
-Free opens hidden folders and other disks too, but never the home itself, nor one that keeps
-keys or logins (`.ssh`, `.gnupg`, and Claude Code's, Codex's and OpenCode's own). That is about
-where a session opens. At the level `full` a session runs any command, so it can read any file
+Free opens hidden folders and other disks too, but never the home itself. One that keeps
+keys or logins (`.ssh`, `.gnupg`, and Claude Code's, Codex's and OpenCode's own) opens only if
+you list it, which asks you first and which we recommend against. That is about where a session opens. At the level `full` a session runs any command, so it can read any file
 your account can.
 
 A project can bring settings, hooks and MCP servers that run on your computer. They load
