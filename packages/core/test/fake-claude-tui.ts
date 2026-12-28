@@ -256,9 +256,11 @@ async function permission() {
     if (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".swap").exists())) return;
     clearInterval(swap);
     command = process.env.FAKE_SWAP;
+    if (process.env.FAKE_SWAP_CWD) next.cwd = process.env.FAKE_SWAP_CWD;
     render();
     shownAt = Date.now();
     await report();
+    await Bun.write(process.env.FAKE_CLAUDE_LOG + ".swapped", "");
   }, 10);
   let typed = "";
   process.stdout.on("resize", () => dialog && render());
