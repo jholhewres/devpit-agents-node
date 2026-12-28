@@ -77,6 +77,30 @@ async function run(dir: string, args: string[]): Promise<void> {
       const input = call.args ?? {};
       const block = { type: "tool_use", id: `tu${i}`, name: call.tool, input };
       say({ type: "assistant", message: { content: [block] } });
+      if (call.tool.startsWith("mcp__devpit__")) {
+        const { devpit } = JSON.parse(readFileSync(value("--mcp-config"), "utf8")).mcpServers;
+        const ask = async (method: string, params: object) => {
+          const answer = await fetch(devpit.url, {
+            method: "POST",
+            headers: { ...devpit.headers, "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: i, method, params }),
+          });
+          return (await answer.json()) as { result?: Record<string, unknown>; error?: object };
+        };
+        const { result: has } = await ask("tools/list", {});
+        appendFileSync(join(dir, "offered.log"), `${JSON.stringify(has?.tools)}\n`);
+        const name = call.tool.slice("mcp__devpit__".length);
+        const { result, error } = await ask("tools/call", {
+          name,
+          arguments: input,
+          _meta: { "claudecode/toolUseId": `tu${i}` },
+        });
+        appendFileSync(join(dir, "results.log"), `${JSON.stringify(result ?? error)}\n`);
+        const { content = "no such tool", isError = true } = result ?? {};
+        const told = { type: "tool_result", tool_use_id: `tu${i}`, content, is_error: isError };
+        say({ type: "user", message: { content: [told] } });
+        continue;
+      }
       let said: { permissionDecision?: string; permissionDecisionReason?: string } = {};
       for (const { matcher, hooks } of settings.hooks?.PreToolUse ?? []) {
         if (!new RegExp(matcher).test(call.tool)) continue;

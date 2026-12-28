@@ -284,6 +284,11 @@ export const cliServer = z.object({
  * `CLI_SERVERS_BEFORE` servers (since 1.2).
  */
 export const CLI_CONNECTORS = "cli_connectors";
+/**
+ * Since 1.2, in `hello.capabilities`: what the node recognises as deleting with a server of the
+ * CLI's own asks the operator, whatever `connectors` and `connectorWrites` say.
+ */
+export const CONNECTORS_DELETES_ASK = "connectors.deletes_ask";
 /** Announced by a node that takes `session.start.worktreeOf` (since 1.2). */
 export const WORKTREES = "worktrees";
 /** @deprecated Announced by a node that still opened sessions that only read. */

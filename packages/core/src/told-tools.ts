@@ -13,8 +13,11 @@ export type ServedCall = {
 };
 
 const PREFIX = toolPrefix(DEVPIT_MCP_NAME);
-/** Tools of the node's that quote a session, and with it what any other server gave there. */
-const QUOTE = new Set(["session_screen", "session_transcript"]);
+/**
+ * Tools of the node's that quote a session, and with it what any other server gave there, or the
+ * person's own skills: their text stays on this computer, and so do the errors.
+ */
+const QUOTE = new Set(["session_screen", "session_transcript", "skills_list", "skill_read"]);
 
 /**
  * What the cloud is told of a turn's tools. Which one was used and whether it failed always

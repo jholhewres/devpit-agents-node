@@ -49,6 +49,8 @@ export type ProcessIdentity = {
   workspaceId?: string;
   /** A direct status check may inspect existing work and answer, not start or change it. */
   checkOnly?: boolean;
+  /** Its CLI's own servers are on for it, and the skills of that profile with them. */
+  skills?: boolean;
 };
 
 const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
@@ -104,6 +106,8 @@ export const atHand = (category: ToolCategory, names: ToolName[]): ToolName[] =>
 const OPTIONAL: ReadonlySet<ToolName> = new Set<ToolName>(["devflow_status"]);
 /** Tools only some clouds answer: offered to a process whose cloud announced them. */
 const STANDING: ReadonlySet<ToolName> = new Set<ToolName>(STANDING_TOOLS);
+/** Tools of the CLI's own skills: only for a turn that has them. */
+export const SKILL_TOOLS: readonly ToolName[] = ["skills_list", "skill_read"];
 /** Arguments only some clouds take, by what a cloud announces when it does. */
 const SINCE_ARGS: [string, Partial<Record<ToolName, readonly string[]>>][] = [
   [AGENTS_PLACEMENT, PLACEMENT_ARGS],
@@ -118,10 +122,14 @@ export function processTools(
   checkOnly = false,
   /** Whether the cloud answers `chat_search`. */
   searchesChat = false,
+  skills = false,
 ): ToolName[] {
   const names = toolsFor(category).filter(
     (name) =>
-      (searchesChat || name !== "chat_search") && !OPTIONAL.has(name) && !STANDING.has(name),
+      (searchesChat || name !== "chat_search") &&
+      (skills || !SKILL_TOOLS.includes(name)) &&
+      !OPTIONAL.has(name) &&
+      !STANDING.has(name),
   );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
@@ -413,10 +421,17 @@ export class McpServer {
     );
   }
 
-  private toolsOf(identity: Pick<ProcessIdentity, "category" | "checkOnly">): ToolName[] {
+  private toolsOf(
+    identity: Pick<ProcessIdentity, "category" | "checkOnly" | "skills">,
+  ): ToolName[] {
     const optional = toolsFor(identity.category).filter((name) => this.installed.get(name)?.());
     return [
-      ...processTools(identity.category, identity.checkOnly, this.options.cloudCan?.(CHAT_SEARCH)),
+      ...processTools(
+        identity.category,
+        identity.checkOnly,
+        this.options.cloudCan?.(CHAT_SEARCH),
+        identity.skills,
+      ),
       ...optional,
       ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
         ? toolsFor(identity.category).filter((name) => STANDING.has(name))
@@ -425,7 +440,7 @@ export class McpServer {
   }
 
   /** The devpit tools a process is offered, as it is told of them. */
-  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly">) {
+  offered(identity: Pick<ProcessIdentity, "category" | "checkOnly" | "skills">) {
     return this.toolsOf(identity).map((name) => ({
       name: name as string,
       description: TOOLS[name].description as string,

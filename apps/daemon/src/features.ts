@@ -80,6 +80,7 @@ import {
 import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
+  CONNECTORS_DELETES_ASK,
   ENGINE_CODEX,
   ENGINE_OPENCODE,
   MEMORY_CLOUD,
@@ -777,6 +778,7 @@ export async function features(
   );
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
+  node.announce(CONNECTORS_DELETES_ASK);
   node.announce(WORKTREES);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   node.announce(TERMINAL_HISTORY);

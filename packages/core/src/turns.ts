@@ -29,6 +29,7 @@ import { type Connectors, connectorsSaid } from "./claude/connectors.ts";
 import { ClaudeEngine } from "./claude/engine.ts";
 import type { ClaudeProfiles } from "./claude/profiles.ts";
 import { type CliServers, leftOut, straysIn } from "./claude/servers.ts";
+import { ProfileSkills } from "./claude/skills.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { Conversations } from "./conversations.ts";
@@ -53,7 +54,14 @@ import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import { toolPrefix } from "./mcp/names.ts";
 import type { McpReads } from "./mcp/reads.ts";
-import type { ConnectorAnswer, ConnectorCall, McpServer, ProcessIdentity } from "./mcp/server.ts";
+import {
+  type ConnectorAnswer,
+  type ConnectorCall,
+  errorOutcome,
+  type McpServer,
+  type ProcessIdentity,
+  textOutcome,
+} from "./mcp/server.ts";
 import { type CloudMemory, readsOutside } from "./memory/cloud.ts";
 import { OutsideMarks } from "./memory/outside.ts";
 import type { DevpitNode } from "./node.ts";
@@ -247,6 +255,8 @@ type Running = {
   outside?: boolean;
   /** Its message came with documents. */
   files?: boolean;
+  /** Those of the profile it runs under, when it has what the CLI has of its own. */
+  skills?: ProfileSkills;
 };
 
 /**
@@ -378,6 +388,23 @@ export class Turns {
         this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
     });
     options.node.announce(INPUT_FILES);
+    const { mcp } = options;
+    mcp.register("skills_list", async (_args, { turnId }) => {
+      const list = await this.skillsOf(turnId)?.list();
+      if (!list) return errorOutcome("This turn has no skills.", "refused");
+      const lines = list.map(({ name, description, link, out }) => {
+        const said = out ? `cannot be read: ${out}` : description || "(it does not say)";
+        return `- ${name}${link ? " (a link)" : ""}: ${said}`;
+      });
+      return textOutcome(lines.join("\n") || "The operator's profile has no skills.");
+    });
+    mcp.register("skill_read", async ({ name, file }, { turnId }) => {
+      const given = typeof file === "string" ? file : undefined;
+      const got = await this.skillsOf(turnId)?.read(String(name), given);
+      if (!got?.ok) return errorOutcome(got?.reason ?? "This turn has no skills.", "refused");
+      const more = got.files.length ? `\n\nOther files of it:\n${got.files.join("\n")}` : "";
+      return textOutcome(given ? got.text : `${got.text}${more}`);
+    });
     options.node.on("turn.file", (m) => this.files.keep(m));
     options.node.on("turn.withdraw", (m) => this.withdraw(m));
     options.node.announce(TURN_WITHDRAW);
@@ -447,6 +474,12 @@ export class Turns {
     return ended()
       ? said(false, `${tool} did not run: this turn has ended.`)
       : said(true, "The operator approved this call.");
+  }
+
+  /** Until the turn ends: its token goes with it, and a call may be in hand. */
+  private skillsOf(turnId: string | undefined): ProfileSkills | undefined {
+    const running = turnId ? this.running.get(turnId) : undefined;
+    return running?.cancelled || running?.lost ? undefined : running?.skills;
   }
 
   /** Those that run; what waits to is the supervisor's to count. */
@@ -795,8 +828,21 @@ export class Turns {
           : work.spawn(cmd, { cwd: dir, env });
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(filesDir, { recursive: true, mode: 0o700 });
+      // The Assistant's reports and results need none of the CLI's own servers, which are for
+      // what the operator asks of it.
+      const profile =
+        agent.type === "assistant" && message.input.source !== "operator" && !use
+          ? { ...message.mcp, loadCliServers: false }
+          : message.mcp;
+      // One switch for both: what the CLI has of its own. Not the owner's for a team's person.
+      const skills = engine.capabilities.ownServers && profile.loadCliServers && !personId;
+      if (skills)
+        running.skills = new ProfileSkills(login.configDir, (real) =>
+          this.options.node.allowList.refusesText(real),
+        );
       const identity: ProcessIdentity = {
         category: agent.type,
+        ...(skills ? { skills } : {}),
         accountId: this.options.accountId,
         agentId: agent.id,
         ...(personId ? { personId } : {}),
@@ -813,12 +859,7 @@ export class Turns {
       prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
-        // The Assistant's reports and results need none of the CLI's own servers, which are for
-        // what the operator asks of it.
-        profile:
-          agent.type === "assistant" && message.input.source !== "operator" && !use
-            ? { ...message.mcp, loadCliServers: false }
-            : message.mcp,
+        profile,
         secretAddresses: engine.capabilities.secretAddresses,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
@@ -829,6 +870,7 @@ export class Turns {
           {
             finds: engine.capabilities.turnTools.length > 0,
             searchesChat: this.options.node.cloudCan(CHAT_SEARCH),
+            skills,
           },
         ),
         logger: this.log,
