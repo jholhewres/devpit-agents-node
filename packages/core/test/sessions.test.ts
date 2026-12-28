@@ -728,6 +728,9 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await sleep(4000);
       expect(await vanished()).toBe(2);
       expect(told()).toHaveLength(1);
+      // The next node knows it was typed twice.
+      const state = await Bun.file(join(root, "node", "sessions", "s1", "state.json")).json();
+      for (const m of state.messages ?? []) expect(m.again).toBe(true);
     }, 70_000);
 
     test("abuse case: one the conversation has is never typed again, though no hook told of it", async () => {
@@ -2379,10 +2382,26 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect((await kept.json()).readers).toEqual([]);
     await sessions.detach();
     await Bun.write(kept.name as string, JSON.stringify({ folders: [work] }));
+    const meta = Bun.file(join(root, "node", "sessions", "s1", "meta.json"));
+    const { readers: _, ...older } = await meta.json();
+    await Bun.write(meta.name as string, JSON.stringify(older));
     restarted({ readers: ["anchored"] });
     await sessions.restore();
     await eventually(async () => (await kept.json()).readers?.[0] === "anchored", 5000);
     expect(await kept.json()).toMatchObject({ folder: work, brought: [], readers: ["anchored"] });
+  }, 30_000);
+
+  test("abuse case: after a restart, a server the session was not opened with is not trusted", async () => {
+    const kept = Bun.file(join(root, "node", "sessions", "s1", "folders.json"));
+    const mcp = { servers: [], loadCliServers: true };
+    cloud.send(start({ connectorWrites: "ask", mcp }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    await sessions.detach();
+    await Bun.write(kept.name as string, JSON.stringify({ folders: [work] }));
+    restarted({ readers: ["anchored"] });
+    await sessions.restore();
+    await eventually(async () => (await kept.json()).readers !== undefined, 5000);
+    expect((await kept.json()).readers).toEqual([]);
   }, 30_000);
 
   test("after a restart, a session whose folder left the allow-list is not taken back", async () => {

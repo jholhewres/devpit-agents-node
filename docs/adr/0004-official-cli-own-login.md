@@ -25,6 +25,13 @@ Agents run on Codex only with an OpenAI API key that the person keeps on their o
 computer as a local secret. The node gives it to Codex and to nothing else; it never
 reads, copies or uses the login of the person's own Codex.
 
+## Amendment (2026-12-28): one mark is written
+Claude Code shows its security notes once per account, before it takes any text, and that holds a
+session nobody looks at. When the person reads them on the node's own page and says so, the node sets
+`hasCompletedOnboarding` in that account's `.claude.json`: this mark only, only on that click, and
+never by a word of the cloud. The rest of the file stays as it was. A link, a file that cannot be
+read, or one that changed meanwhile is left alone, and the CLI shows its own screens.
+
 ## Amendment (2026-12-28): whose login each use takes
 - **Sessions in the terminal** open the official CLI as the person would, with the login it already
   has, whichever that is. The node does not log in for the person, nor reads, copies or keeps the

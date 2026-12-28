@@ -412,6 +412,8 @@ const meta = z.object({
   /** The settings it was opened with, and the servers that may pass for the person's own. */
   sources: sourceChoice.optional().catch(undefined),
   brought: z.array(z.string()).optional().catch(undefined),
+  /** The known servers it was opened with. */
+  readers: z.array(z.string()).optional().catch(undefined),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -419,6 +421,8 @@ const meta = z.object({
 type Live = {
   /** The known servers found to be themselves, when its agent asks before it writes. */
   readers?: string[];
+  /** Those it was opened with: after a restart none is added to them. */
+  opened?: string[];
   sources?: SourceChoice;
   brought?: string[];
   /** The Claude Code profile it runs with, when the cloud asked for one. */
@@ -991,13 +995,14 @@ export class Sessions {
    * what it holds to type is the node's to deliver. Answers whether it is on disk.
    */
   private save(s: Live): Promise<boolean> {
-    const kept = ({ id, text, begun, fold, now }: Message, first: boolean) => ({
+    const kept = ({ id, text, begun, fold, now, again }: Message, first: boolean) => ({
       ...(id ? { id } : {}),
       text,
       ...(begun ? { begun } : {}),
       ...(begun && fold ? { fold } : {}),
       ...(first ? { first } : {}),
       ...(now ? { now } : {}),
+      ...(again ? { again } : {}),
     });
     const messages = [
       ...[...s.going, ...s.untyped].map((m) => kept(m, true)),
@@ -1365,6 +1370,7 @@ export class Sessions {
         ...(data.noServers ? { noServers: true } : {}),
         ...(data.sources ? { sources: data.sources } : {}),
         ...(data.brought ? { brought: data.brought } : {}),
+        ...(data.readers ? { opened: data.readers } : {}),
         ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: wholeLevel(data.level ?? "default"),
@@ -1611,7 +1617,12 @@ export class Sessions {
     // While tmux holds the text, none of it reached the CLI.
     const typed = begun.length > 0 && !(pane && (await this.options.tmux.unpasted(pane)));
     const toType = messages.filter((m) => !(typed && m.begun));
-    const bare = ({ id, text, now }: Message): Message => ({ id, text, ...(now ? { now } : {}) });
+    const bare = ({ id, text, now, again }: Message): Message => ({
+      id,
+      text,
+      ...(now ? { now } : {}),
+      ...(again ? { again } : {}),
+    });
     // Where one may still be in the input, no other is typed before the next prompt.
     const now = (m: { first?: boolean | undefined }) => m.first === true && !typed;
     const held = {
@@ -1738,7 +1749,7 @@ export class Sessions {
       own?.readers?.(folderOf(s), sources),
       Bun.sleep(READERS_MS),
     ]).catch(() => {});
-    s.readers = readers ?? [];
+    s.readers = (readers ?? []).filter((name) => s.opened?.includes(name) ?? true);
     await this.tellGuard(s);
   }
 
@@ -2166,6 +2177,7 @@ export class Sessions {
           ...(live.noServers ? { noServers: true } : {}),
           ...(live.sources ? { sources: live.sources } : {}),
           brought,
+          ...(live.readers ? { readers: live.readers } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -2209,12 +2221,17 @@ export class Sessions {
         ...places,
       };
       // Much may have gone by since it was decided: the folder may even be a link elsewhere now.
-      const at = this.admissible(start);
-      if ("code" in at) throw new FolderChanged(at.code, at.reason);
-      if (at.folder !== folder) throw new FolderChanged();
+      const sameFolder = () => {
+        const at = this.admissible(start);
+        if ("code" in at) throw new FolderChanged(at.code, at.reason);
+        if (at.folder !== folder) throw new FolderChanged();
+      };
+      sameFolder();
       const now = await untrusted();
       if (live.asks ? !(now && (await asking())) : !Bun.deepEquals(now, live.untrusted))
         throw new TrustChanged();
+      // Last of all, as asking about its trust took a while too.
+      sameFolder();
       await this.options.tmux.launch({
         name,
         cwd: folder,
@@ -3876,6 +3893,7 @@ export class Sessions {
           ...(s.noServers ? { noServers: true } : {}),
           ...(s.sources ? { sources: s.sources } : {}),
           ...(s.brought ? { brought: s.brought } : {}),
+          ...((s.opened ?? s.readers) ? { readers: s.opened ?? s.readers } : {}),
           ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),

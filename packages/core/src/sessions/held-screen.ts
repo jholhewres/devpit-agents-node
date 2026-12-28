@@ -19,7 +19,10 @@ const KINDS: [kind: string, shows: RegExp][] = [
   ["trust_folder", TRUST_PROMPT],
   ["theme", /choose the text style/i],
   ["security_notes", /security notes:[\s\S]*press enter to continue/i],
-  ["login", /select login method|paste code here|\/oauth\/authorize/i],
+  [
+    "login",
+    /select login method|paste code here|\/oauth\/authorize|login successful|logged in as/i,
+  ],
 ];
 
 const SAYS: Record<string, string> = {
@@ -39,6 +42,16 @@ const kindOf = (lines: string[]): string => {
   const screen = lines.join("\n");
   return KINDS.find(([, shows]) => shows.test(screen))?.[0] ?? (menuOn(lines) ? "menu" : "unknown");
 };
+
+const EMAIL = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** Where the CLI draws the account it is on: its plan, and whose it is. */
+const ACCOUNT = /\u00b7\s*(?:Claude (?:Max|Pro|Team|Enterprise|API)|API Usage Billing)/i;
+
+/** What a screen says, without the account: that stays on this computer. */
+const textOf = (lines: string[]): string[] =>
+  lines
+    .map((l) => stripControl(l).trimEnd().replace(EMAIL, "[e-mail]"))
+    .filter((l) => /[\p{L}\p{N}]/u.test(l) && !ACCOUNT.test(l));
 
 /** The screen that shows, the same as `before` while only its numbers change, as a countdown's do. */
 export function holdScreen(lines: string[], before: HeldScreen | undefined): HeldScreen {
@@ -61,13 +74,13 @@ export function noSignal(
   unanswered: boolean,
   lines: string[],
 ): { screen: HeldScreen; question: string } {
-  const text = lines.map((l) => stripControl(l).trimEnd()).filter((l) => /[\p{L}\p{N}]/u.test(l));
+  const text = kindOf(lines) === "login" ? [] : textOf(lines);
   const says = unanswered
     ? "Claude Code did not say that it took the last message, and its screen does not change. The message may not have arrived: look at the session's terminal before sending it again."
     : "Claude Code has said nothing for some minutes, and its screen does not change. It may still be working: look at the session's terminal.";
   return {
     screen: { id: randomUUID(), kind: "no_signal", since, print: "" },
-    question: `${says}\n\n${text.slice(-30).join("\n")}`.slice(0, 3000),
+    question: `${says}\n\n${text.slice(-30).join("\n")}`.trimEnd().slice(0, 3000),
   };
 }
 
@@ -81,6 +94,5 @@ export const usualTheme = (lines: string[]): boolean =>
 export function sayScreen(kind: string, lines: string[]): string {
   const says = SAYS[kind] ?? SAYS.unknown ?? "";
   if (kind === "login") return says;
-  const text = lines.map((l) => stripControl(l).trimEnd()).filter((l) => /[\p{L}\p{N}]/u.test(l));
-  return `${says}\n\n${text.join("\n")}`.slice(0, 3000);
+  return `${says}\n\n${textOf(lines).join("\n")}`.slice(0, 3000);
 }

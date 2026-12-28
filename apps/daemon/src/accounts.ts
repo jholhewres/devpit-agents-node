@@ -309,7 +309,15 @@ export class Accounts {
       const at = await this.folderOf(name);
       if (!at) return no("There is no account of that name.");
       const path = this.begunFile(at.dir, at.isDefault);
+      const mark = () =>
+        lstat(path).then(
+          (s) => `${s.ino} ${s.size} ${s.mtimeMs}`,
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          },
+        );
       try {
+        const before = await mark();
         const kept = await readJson(path);
         if (kept !== undefined && (!kept || typeof kept !== "object" || Array.isArray(kept)))
           throw new Error("not an object");
@@ -318,6 +326,9 @@ export class Accounts {
         const next = `${path}.${randomUUID()}.tmp`;
         try {
           await writeFile(next, `${JSON.stringify(now, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+          // A Claude Code at work keeps things there too: what it just wrote is not lost.
+          if ((await mark()) !== before)
+            return no("Claude Code was writing in this account's file. Try again.");
           await rename(next, path);
         } finally {
           await rm(next, { force: true });
