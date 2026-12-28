@@ -24,11 +24,16 @@ async function main(args: string[]): Promise<number> {
       const call = guardCall(rest[0] ?? "", rest[1] ?? "", await stdin(), rest.slice(2));
       if (call) process.stdout.write(`${JSON.stringify(call.answer)}\n`);
       if (call?.barred) await postBarred(process.env, call.barred);
-    } else if (event === "Connector" || event === "ConnectorWrite") {
+    } else if (["Connector", "ConnectorWrite", "ConnectorDelete"].includes(event ?? "")) {
       const answer =
         event === "Connector"
           ? await askConnector(rest[0] ?? "", await stdin())
-          : asksConnector(await stdin(), rest, process.env.DEVPIT_SESSION_DIR);
+          : asksConnector(
+              await stdin(),
+              rest,
+              process.env.DEVPIT_SESSION_DIR,
+              event === "ConnectorDelete" ? "deletes" : undefined,
+            );
       if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
     } else {
       // Called by a session's Claude Code hooks; never fails the CLI.

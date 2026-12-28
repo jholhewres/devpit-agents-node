@@ -2037,16 +2037,16 @@ export class Sessions {
             told,
           ],
         });
-      // The agent's choice for its CLI's own connectors holds where the CLI would decide alone.
-      if (start.connectorWrites === "ask") {
-        const given = prepared.servers.map(shellQuote).join(" ");
-        const asks = orRefused(guarded(`${program} ConnectorWrite ${given}`));
-        const entry = {
-          matcher: "mcp__.*",
-          hooks: [{ type: "command", command: asks, timeout: 60, onFailure: "block" }],
-        };
-        Object.assign(hooks, { PreToolUse: [entry, ...(hooks.PreToolUse ?? [])] });
-      }
+      // The agent's choice for its CLI's own connectors holds where the CLI would decide alone,
+      // and what deletes with one asks whatever was chosen.
+      const about = start.connectorWrites === "ask" ? "ConnectorWrite" : "ConnectorDelete";
+      const given = prepared.servers.map(shellQuote).join(" ");
+      const asks = orRefused(guarded(`${program} ${about} ${given}`));
+      const entry = {
+        matcher: "mcp__.*",
+        hooks: [{ type: "command", command: asks, timeout: 60, onFailure: "block" }],
+      };
+      Object.assign(hooks, { PreToolUse: [entry, ...(hooks.PreToolUse ?? [])] });
       const chosen = (await this.options.sources?.get()) ?? "user";
       // A folder that opened by itself is nobody's word that what it brings may run.
       const untrusted = async () =>

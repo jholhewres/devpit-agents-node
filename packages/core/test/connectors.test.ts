@@ -288,8 +288,25 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
     expect(linesOf("calls.log")).toHaveLength(1);
   }, 40_000);
 
+  test("what deletes is asked about at full with free writes too, by its name, its server's word or its arguments", async () => {
+    const plan = {
+      servers: [TRACKER],
+      calls: [
+        call(`${T}createIssue`),
+        call(`${T}deleteIssue`),
+        call(`${T}createIssue`, { action: "issue.delete" }),
+        call(`${T}createIssue`, { title: "Delete the old logs" }),
+      ],
+    };
+    const asked = cards();
+    await turn(plan, { connectors: { level: "full", writes: "free" } });
+    asked.stop();
+    expect(linesOf("calls.log")).toEqual([`${T}createIssue`, `${T}createIssue`]);
+    expect(asked.seen.map((r) => r.action.tool)).toEqual(["deleteIssue", "createIssue"]);
+  }, 40_000);
+
   test("at full with free writes nobody is asked; with either less, somebody is", async () => {
-    const plan = { servers: [TRACKER], calls: [call(`${T}deleteIssue`)] };
+    const plan = { servers: [TRACKER], calls: [call(`${T}createIssue`)] };
     const with_ = (level: "full" | "auto", writes: "free" | "ask") => ({
       connectors: { level, writes },
     });
@@ -513,6 +530,21 @@ describe("what only reads", () => {
       "find_unpublish",
     ])
       expect(readsOnly(tool)).toBe(false);
+  });
+
+  test("a session asks about what deletes, whatever its agent may do", () => {
+    const ask = (tool_name: unknown, tool_input: unknown = {}) =>
+      asksConnector(JSON.stringify({ tool_name, tool_input }), ["devpit"], undefined, "deletes");
+    for (const tool of ["delete_page", "devpit_comment_delete", "anchored_forget", "gw__repo__rm"])
+      expect([tool, ask(`mcp__a__${tool}`) === undefined]).toEqual([tool, tool.endsWith("rm")]);
+    expect(ask(`${T}deleteIssue`)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "ask" },
+    });
+    expect(ask(`${T}createIssue`)).toBeUndefined();
+    expect(ask("mcp__db__run", { sql: "DELETE FROM users" })).toBeDefined();
+    expect(ask("mcp__devpit__memory_delete")).toBeUndefined();
+    expect(ask("mcp__devpit__x__delete")).toBeDefined();
+    expect(ask("Bash", { command: "rm x" })).toBeUndefined();
   });
 
   test("a session whose agent asks before it writes asks at any level, but not to read", () => {

@@ -65,6 +65,7 @@ import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
+import { deletes } from "./sessions/mcp-deletes.ts";
 import { mayReadUnasked, readsOnly, unaskedTools } from "./sessions/mcp-reads.ts";
 import type { PermissionPolicy } from "./sessions/permissions.ts";
 import type { SourceChoice } from "./sessions/sources.ts";
@@ -410,7 +411,9 @@ export class Turns {
     const { server, tool } = found;
     const hints = [...server.tools.values()];
     const marks = hints.some((hint) => hint.readOnly || hint.destructive);
-    const reads = readsOnly(tool, server.tools.get(tool), marks);
+    // One that deletes always asks, whatever the agent and the computer let it do.
+    const erases = deletes(tool, call.args, server.tools.get(tool));
+    const reads = !erases && readsOnly(tool, server.tools.get(tool), marks);
     const ended = () => running.cancelled || running.lost || this.running.get(turnId) !== running;
     const said = (allow: boolean, reason: string): ConnectorAnswer => {
       this.log.info("connector call", {
@@ -419,6 +422,7 @@ export class Turns {
         server: server.name,
         tool,
         reads,
+        ...(erases ? { deletes: erases } : {}),
         allow,
       });
       return { allow, reason };
@@ -428,8 +432,8 @@ export class Turns {
     if (identity.checkOnly) return said(false, `${tool} did not run: a status check only reads.`);
     const { ceiling } = await own.permissions.get();
     // What a document says may have asked for it: the person is there, and is asked.
-    if (use.level === "full" && use.writes === "free" && ceiling === "full" && !running.files)
-      return said(true, "The agent's level lets it write.");
+    const free = use.level === "full" && use.writes === "free" && ceiling === "full";
+    if (free && !erases && !running.files) return said(true, "The agent's level lets it write.");
     const permit = await own.permit({
       agentId,
       turnId,
