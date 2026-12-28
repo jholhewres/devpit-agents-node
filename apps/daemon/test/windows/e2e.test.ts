@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -40,6 +40,8 @@ let work: string;
 let cloud: FakeCloud;
 let model: FakeAnthropic;
 let env: Record<string, string>;
+/** Prompts that came again after their answer, counted before anything is checked: told in the job's summary. */
+const cameAgain: string[] = [];
 
 const slashed = (path: string) => path.replaceAll("\\", "/");
 
@@ -147,6 +149,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!enabled) return;
+  const told = `Permission prompts that came again after an answer: ${cameAgain.length}\n${cameAgain.map((each) => `- ${each}\n`).join("")}`;
+  console.log(told);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, told);
   cloud.stop();
   model.stop();
   await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -288,26 +293,55 @@ describe.if(enabled)("the node on native Windows", () => {
 
   test("it runs a command in its folder, and one that reads outside is refused", async () => {
     await telling(async () => {
-      /** Has it run a command, and answers the prompt that must come first. */
-      const run = async (text: string, command: string, choice: "yes" | "no") => {
+      /**
+       * Has it run a command, and answers the prompt that must come first. That very prompt may
+       * come once more when its answer did not close it, and is answered as its person would.
+       */
+      const run = async (
+        text: string,
+        command: string,
+        choice: "yes" | "no",
+        ran: () => boolean,
+      ) => {
         const from = cloud.received.length;
         cloud.send({ v: 1, type: "session.send", sessionId: "s1", kind: "operator", text });
-        const asked = () =>
-          since(from, "session.state").findLast((m) => m.sessionId === "s1" && m.ask?.request)?.ask;
-        await eventually(async () => asked() !== undefined, 40_000);
-        const ask = asked();
-        expect(JSON.stringify(ask?.request)).toContain(command);
-        const by = { kind: "operator", id: "u1", name: "Ana" } as const;
-        const askId = ask?.id ?? "";
-        cloud.send({ v: 1, type: "session.answer", sessionId: "s1", askId, choice, by });
-        await idle(from);
+        const states = () => since(from, "session.state").filter((m) => m.sessionId === "s1");
+        const asks = () => [
+          ...new Map(states().flatMap(({ ask }) => (ask?.request ? [[ask.id, ask]] : []))).values(),
+        ];
+        const answer = (askId: string) => {
+          const by = { kind: "operator", id: "u1", name: "Ana" } as const;
+          cloud.send({ v: 1, type: "session.answer", sessionId: "s1", askId, choice, by });
+        };
+        await eventually(async () => asks().length > 0, 40_000);
+        const [first] = asks();
+        expect(JSON.stringify(first?.request)).toContain(command);
+        answer(first?.id ?? "");
+        const over = () => states().some((m) => m.state === "idle");
+        await eventually(async () => over() || asks().length > 1, 90_000);
+        if (asks().length > 1) {
+          cameAgain.push(`\`${command}\`, answered "${choice}"`);
+          const second = asks()[1];
+          // The same call, whose first answer the node says did nothing, and which did not run.
+          expect(second?.request).toEqual(first?.request);
+          await eventually(async () =>
+            since(from, "error").some(
+              (m) => m.code === "ask_closed" && m.message.includes("did not close at this answer"),
+            ),
+          );
+          expect([over(), ran()]).toEqual([false, false]);
+          answer(second?.id ?? "");
+          await eventually(async () => over() || asks().length > 2, 90_000);
+          if (asks().length > 2) cameAgain.push(`\`${command}\`, a third time`);
+        }
+        expect(asks().length).toBeLessThanOrEqual(2);
+        expect(ran()).toBe(choice === "yes");
       };
-      await run("please-touch", "touch made.txt", "yes");
-      expect(existsSync(join(work, "made.txt"))).toBe(true);
-      await run("please-outside", "private.txt", "no");
-      expect(model.asked.join("\n")).not.toContain("canary-outside-7301");
+      await run("please-touch", "touch made.txt", "yes", () => existsSync(join(work, "made.txt")));
+      const leaked = () => model.asked.join("\n").includes("canary-outside-7301");
+      await run("please-outside", "private.txt", "no", leaked);
     });
-  }, 120_000);
+  }, 480_000);
 
   test("the guard answers a git command well within its time", async () => {
     const took: number[] = [];

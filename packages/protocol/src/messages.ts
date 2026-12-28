@@ -973,6 +973,14 @@ export const sessionInterrupted = z.object({
 });
 
 /**
+ * Since 1.2, with `waiting`: a screen of the CLI's own that only a person answers, whose text is
+ * `question`. `kind` is a code. Known today: `theme`, `security_notes`, `trust_folder`, `login`
+ * (its text is left out), `menu`, `no_signal` (it gives no sign of itself) and `unknown`. More may come. The `id` is the screen's own: it
+ * stays while the same one shows, also over a new connection or a restart of the node.
+ */
+export const sessionHeld = z.object({ id: entityId, kind: name(40), since: instant });
+
+/**
  * Node → cloud: a session's state, or its level, changed. Sent too for every
  * open session after each `welcome`.
  */
@@ -1009,6 +1017,8 @@ export const sessionState = message("session.state", {
   ask: sessionAsk.optional(),
   /** Since 1.2: the form it waits on, while the screen shows one. */
   form: sessionForm.optional(),
+  /** Since 1.2: the CLI's screen it waits on, never with `ask` or `form`. */
+  screen: sessionHeld.optional(),
   /** Since 1.2, only to a cloud that announces `queue`: `starting`, but it waits to start. */
   queued: z.object(queued).optional(),
 });

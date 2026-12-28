@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, realpath, symlink } from "node:fs/promises";
+import { chmod, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AllowList, McpServer, type ProcessIdentity, textOutcome } from "@devpit/node-core";
 import { AGENTS_PLACEMENT, WORK_STANDING } from "@devpit/protocol";
@@ -14,6 +14,9 @@ let mcp: McpServer;
 const forwarded: string[] = [];
 let standing = false;
 let placement = false;
+/** What the cloud says of the account's projects; as text, an answer that is no list. */
+let projects: { id: string; nodeId: string; folder?: string }[] | string = [];
+const asked: ProcessIdentity[] = [];
 
 const technical: ProcessIdentity = { category: "technical", accountId: "acc1", agentId: "ag1" };
 
@@ -26,13 +29,21 @@ beforeEach(async () => {
   list = new AllowList(join(nodeHome, "allowlist.json"), nodeHome, join(root, "user"));
   await list.setAutomatic(false);
   forwarded.length = 0;
+  asked.length = 0;
+  projects = [];
   placement = false;
   standing = false;
   mcp = new McpServer({
     version: "0.1.0",
     cloudCan: (capability) =>
       (placement && capability === AGENTS_PLACEMENT) || (standing && capability === WORK_STANDING),
-    forward: async ({ tool }) => {
+    forward: async ({ tool, identity }) => {
+      if (tool === "projects_list") {
+        asked.push(identity);
+        return textOutcome(
+          typeof projects === "string" ? projects : JSON.stringify({ companies: [], projects }),
+        );
+      }
       forwarded.push(tool);
       return textOutcome("started");
     },
@@ -254,6 +265,77 @@ describe("an agent's scope", () => {
     expect(forwarded).toEqual([]);
     await call("project_learn", { projectId: "p1" }, { ...scoped(), category: "assistant" });
     expect(forwarded).toEqual(["project_learn"]);
+  });
+
+  test("a project whose folder is inside the caller's scope is one of it, though the scope does not name it", async () => {
+    await list.add(join(root, "work"));
+    await mkdir(join(root, "work", "app", "repo"));
+    projects = [{ id: "p9", nodeId: "node-here", folder: join(root, "work", "app", "repo") }];
+    const session = { folder: join(root, "work", "app", "repo"), brief: "x", projectId: "p9" };
+    expect(await call("session_start", session, scoped())).toMatchObject({ isError: false });
+    const assistant: ProcessIdentity = { ...scoped(), category: "assistant" };
+    const work = { agentId: "a2", request: "x", projectId: "p9" };
+    expect(await call("delegate", work, assistant)).toMatchObject({ isError: false });
+    expect(await call("project_learn", { projectId: "p9" }, assistant)).toMatchObject({
+      isError: false,
+    });
+    expect(forwarded).toEqual(["session_start", "delegate", "project_learn"]);
+    expect(asked.map(({ agentId }) => agentId)).toEqual(["ag1", "ag1", "ag1"]);
+    // Not there now, it is still a place inside the scope.
+    projects = [{ id: "p9", nodeId: "node-here", folder: join(root, "work", "app", "gone") }];
+    expect(await call("delegate", work, assistant)).toMatchObject({ isError: false });
+    // One the scope names, and a caller with none, ask nothing.
+    asked.length = 0;
+    await call("session_start", { ...session, projectId: "p1" }, scoped());
+    await call("session_start", session);
+    expect(asked).toEqual([]);
+  });
+
+  test("abuse case: a project leads nowhere outside the scope, whatever its folder is said or made to be", async () => {
+    await list.add(join(root, "work"));
+    const [inside, api] = [join(root, "work", "app"), join(root, "work", "api")];
+    await mkdir(api, { recursive: true });
+    await symlink(api, join(inside, "out"));
+    // Registered as a folder of its own, and changed for a link since.
+    await mkdir(join(inside, "moved"));
+    await rm(join(inside, "moved"), { recursive: true });
+    await symlink(api, join(inside, "moved"));
+    await mkdir(join(root, "elsewhere"));
+    const wide = { kind: "folders" as const, folders: [root] };
+    const cases: [typeof projects, string, ProcessIdentity?][] = [
+      [[{ id: "p9", nodeId: "node-here", folder: api }], api],
+      [[{ id: "p9", nodeId: "node-here", folder: `${inside}/../api` }], "api"],
+      [[{ id: "p9", nodeId: "node-here", folder: `${inside}2` }], `${inside}2`],
+      [[{ id: "p9", nodeId: "node-here", folder: join(inside, "out") }], "out"],
+      [[{ id: "p9", nodeId: "node-here", folder: join(inside, "moved") }], "moved"],
+      [[{ id: "p9", nodeId: "node-far", folder: inside }], "another computer"],
+      [[{ id: "p9", nodeId: "node-far" }], "another computer"],
+      [[{ id: "p9", nodeId: "node-here", folder: "app" }], "p9"],
+      [[{ id: "p9", nodeId: "node-here" }], "p9"],
+      [[{ id: "p8", nodeId: "node-here", folder: inside }], "p9"],
+      [[], "p9"],
+      ["not a list", "p9"],
+      ['{"projects":[null,7,{"id":"p9"}]}', "p9"],
+      // The scope never opens what this computer does not.
+      [
+        [{ id: "p9", nodeId: "node-here", folder: join(root, "elsewhere") }],
+        "elsewhere",
+        { ...technical, scope: wide },
+      ],
+    ];
+    for (const [told, says, identity = scoped()] of cases) {
+      projects = told;
+      const refused = await call(
+        "session_start",
+        // What the caller writes of the project's folder counts for nothing.
+        { folder: inside, brief: "x", projectId: "p9", projectFolder: inside },
+        identity,
+      );
+      expect([says, refused.isError]).toEqual([says, true]);
+      expect(refused.content[0]?.text).toContain("outside_scope");
+      expect(refused.content[0]?.text).toContain(says);
+    }
+    expect(forwarded).toEqual([]);
   });
 
   test("abuse case: a scoped caller never gives an agent more than its own scope", async () => {

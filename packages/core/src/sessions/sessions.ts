@@ -130,6 +130,17 @@ import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } 
 import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, FOLDERS, GUARDED, guard, summary } from "./guard.ts";
+import {
+  type HeldScreen,
+  heldScreen,
+  holdScreen,
+  knownScreen,
+  noSignal,
+  sayScreen,
+  TRUST_PROMPT,
+  usualTheme,
+  withoutAccount,
+} from "./held-screen.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import { inToolName, serversOf } from "./mcp-reads.ts";
@@ -159,8 +170,6 @@ const orRefused = (command: string): string =>
   `{ said=$({ cd / && (${command}); } 2>&1 >&3 3>&-); } 3>&1 || { printf '%s\\n' ${shellQuote(UNCHECKED)} "$said" >&2; exit 2; }`;
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
-const TRUST_PROMPT =
-  /trust the files in this folder|one you trust|Do you trust|^\s*Trust this (?:folder|repository)\?\s*$/im;
 /** The two options of the folder trust menu, alone on their lines, and the one selected. */
 const TRUST_YES = /^\s*(\u276f)?\s*(?:\d\.\s*)?Yes, I trust this (?:folder|repository)\s*$/;
 const TRUST_NO = /^\s*(\u276f)?\s*(?:\d\.\s*)?No, exit\s*$/;
@@ -181,6 +190,11 @@ const MISSED = "hook-missed.json";
 const INPUT_MS = 10_000;
 /** How long a session waits to start for which of its CLI's servers are known to it. */
 const READERS_MS = 15_000;
+/** How long a screen that waits for a person stands still before it is told. */
+const SCREEN_MS = 3000;
+/** How long the CLI may take to say it took a message, and to say or draw anything while it works. */
+const TAKEN_MS = 30_000;
+const QUIET_MS = 5 * 60_000;
 /** How long the CLI may take to run its first hook, its input drawn or not, in times the brief's own wait. */
 const HOOK_WAITS = { drawn: 2, undrawn: 9 };
 const MINUTE_MS = 60_000;
@@ -318,6 +332,7 @@ const savedState = z.object({
   question: z.string().max(4000).optional(),
   briefed: z.boolean().optional(),
   hooked: z.boolean().optional(),
+  screen: heldScreen.optional().catch(undefined),
   /** Written by older nodes, which kept no messages. */
   unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
@@ -395,6 +410,8 @@ const meta = z.object({
   /** The settings it was opened with, and the servers that may pass for the person's own. */
   sources: sourceChoice.optional().catch(undefined),
   brought: z.array(z.string()).optional().catch(undefined),
+  /** The known servers it was opened with. */
+  readers: z.array(z.string()).optional().catch(undefined),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -402,6 +419,8 @@ const meta = z.object({
 type Live = {
   /** The known servers found to be themselves, when its agent asks before it writes. */
   readers?: string[];
+  /** Those it was opened with: after a restart none is added to them. */
+  opened?: string[];
   sources?: SourceChoice;
   brought?: string[];
   /** The Claude Code profile it runs with, when the cloud asked for one. */
@@ -556,6 +575,16 @@ type Live = {
   askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
   menuSince?: number;
+  /** The screen of the CLI's own that waits for a person, once it stood still. */
+  screen?: HeldScreen | undefined;
+  /** When a hook of its own last reached the node. */
+  heardAt?: number;
+  /** The node looks at what it shows as it starts: no other look begins. */
+  looked?: boolean;
+  /** The one that shows now, told or not. */
+  shows?: HeldScreen | undefined;
+  /** The choice of colors the node answered: once, as a second Enter would be for what comes next. */
+  themed?: string;
   /** When a startup menu was last seen. */
   menuAt?: number;
   /** One of its hooks reached the node: the CLI runs them, the guard among them. */
@@ -576,6 +605,16 @@ export async function quietIn(folder: string, env: Record<string, string>) {
   const inside = await gitAwayInside(root);
   if (typeof inside === "object") throw new GitAway(inside.away);
   return quietGit(root, env, inside === "unknown");
+}
+
+/** The folder a session was let open is another one by the time it opens, or may not be opened now. */
+class FolderChanged extends Error {
+  constructor(
+    readonly code = "folder_changed",
+    reason = "This folder became another one while the session was opening. Open it again.",
+  ) {
+    super(reason);
+  }
 }
 
 /** A session is not opened in a folder whose repository leads away. */
@@ -639,6 +678,9 @@ export type SessionsOptions = {
   keptOpenMinutes?: number;
   /** Paste the brief this long after start when no SessionStart hook came. */
   briefFallbackMs?: number;
+  /** How long a CLI may say nothing before the person is told: to a message, and as it works. */
+  answerMs?: number;
+  quietMs?: number;
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
   permissions: PermissionPolicy;
   /** The operator's consent to the Assistant answering prompts for them; without it, never. */
@@ -928,6 +970,7 @@ export class Sessions {
     s.unkept = false;
     if (state === "waiting") this.attend(s, WAITING_MS);
     s.question = question;
+    if (!["startup_menu", "no_signal", "taken_back"].includes(why)) s.screen = undefined;
     s.reported = (s.reported ?? 0) + 1;
     this.save(s);
     this.report(s);
@@ -964,6 +1007,7 @@ export class Sessions {
       state: s.state,
       briefed: s.briefed,
       ...(s.hooked ? { hooked: true } : {}),
+      ...(s.screen ? { screen: s.screen } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
       ...(s.interrupted ? { interrupted: s.interrupted } : {}),
@@ -1013,6 +1057,15 @@ export class Sessions {
       ...(s.state === "idle" && s.background ? { background: s.background } : {}),
       ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
+      ...(s.state === "waiting" && s.screen && !s.ask && !s.form
+        ? {
+            screen: {
+              id: s.screen.id,
+              kind: s.screen.kind,
+              since: new Date(s.screen.since).toISOString(),
+            },
+          }
+        : {}),
       ...(s.ask
         ? {
             ask: {
@@ -1296,6 +1349,7 @@ export class Sessions {
         compacted: last.compacted,
         briefed: last.briefed,
         ...(hooked ? { hooked } : {}),
+        ...(last.screen ? { screen: last.screen } : {}),
         queue: last.queue,
         going: last.begun ? [last.begun] : [],
         taken: last.taken,
@@ -1311,6 +1365,7 @@ export class Sessions {
         ...(data.noServers ? { noServers: true } : {}),
         ...(data.sources ? { sources: data.sources } : {}),
         ...(data.brought ? { brought: data.brought } : {}),
+        ...(data.readers ? { opened: data.readers } : {}),
         ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: wholeLevel(data.level ?? "default"),
@@ -1543,7 +1598,7 @@ export class Sessions {
       begun?: Message | undefined;
       /** A hook no node took said the state. */
       missed?: boolean;
-    } & Pick<Live, "queue" | "untyped" | "taken" | "left" | "newest" | "compacted">
+    } & Pick<Live, "queue" | "untyped" | "taken" | "left" | "newest" | "compacted" | "screen">
   > {
     const dir = join(this.options.sessionsDir, id);
     const read = savedState.safeParse(
@@ -1566,6 +1621,7 @@ export class Sessions {
       taken: saved?.taken ?? [],
       hooked: saved?.hooked === true,
       left: saved?.left,
+      ...(saved?.screen ? { screen: saved.screen } : {}),
       ...(typed ? { begun: begun.at(-1) } : {}),
     };
     const newest = messages.findLast((m) => m.id)?.id ?? held.taken.at(-1);
@@ -1683,7 +1739,7 @@ export class Sessions {
       own?.readers?.(folderOf(s), sources),
       Bun.sleep(READERS_MS),
     ]).catch(() => {});
-    s.readers = readers ?? [];
+    s.readers = (readers ?? []).filter((name) => s.opened?.includes(name) ?? true);
     await this.tellGuard(s);
   }
 
@@ -2111,6 +2167,7 @@ export class Sessions {
           ...(live.noServers ? { noServers: true } : {}),
           ...(live.sources ? { sources: live.sources } : {}),
           brought,
+          ...(live.readers ? { readers: live.readers } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -2153,10 +2210,18 @@ export class Sessions {
         [SESSION_DIR]: dir,
         ...places,
       };
-      // Much may have gone by since it was decided.
+      // Much may have gone by since it was decided: the folder may even be a link elsewhere now.
+      const sameFolder = () => {
+        const at = this.admissible(start);
+        if ("code" in at) throw new FolderChanged(at.code, at.reason);
+        if (at.folder !== folder) throw new FolderChanged();
+      };
+      sameFolder();
       const now = await untrusted();
       if (live.asks ? !(now && (await asking())) : !Bun.deepEquals(now, live.untrusted))
         throw new TrustChanged();
+      // Last of all, as asking about its trust took a while too.
+      sameFolder();
       await this.options.tmux.launch({
         name,
         cwd: folder,
@@ -2182,9 +2247,12 @@ export class Sessions {
       });
       this.options.onFolder?.(folder);
       this.watch();
-      this.clock.after(this.options.briefFallbackMs ?? 20_000, () =>
-        this.briefWhenReady(live).catch(() => {}),
-      );
+      const wait = this.options.briefFallbackMs ?? 20_000;
+      const due = Date.now() + wait;
+      this.clock.after(wait, () => {
+        if (!live.looked) this.briefWhenReady(live).catch(() => {});
+      });
+      this.clock.after(2000, () => this.glimpse(live, due).catch(() => {}));
     } catch (error) {
       this.live.delete(start.sessionId);
       await work.close();
@@ -2199,6 +2267,7 @@ export class Sessions {
         error instanceof TrustChanged ||
         error instanceof PeopleError ||
         error instanceof GitAway ||
+        error instanceof FolderChanged ||
         error instanceof ConfigNotRead ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
@@ -2242,26 +2311,21 @@ export class Sessions {
    * Types the brief once no menu shows: its Enter would choose the highlighted
    * option of the trust menu or any other startup menu (a project's MCP servers).
    * The node answers only the trust menu; the operator answers the rest in the terminal.
+   * So does a screen from before the CLI starts, as a new profile's theme and security notes:
+   * with no hook yet and no input drawn, an Enter would accept it in the person's name.
    */
   private async briefWhenReady(s: Live): Promise<void> {
     if (s.briefed || s.ending || this.detached) return;
     const lines = await this.options.tmux.screen(s.name);
     const screen = lines.join("\n");
-    if (TRUST_PROMPT.test(screen) || menuOn(lines)) {
+    const menu = TRUST_PROMPT.test(screen) || menuOn(lines);
+    const early = !menu && !s.hooked && inputText(lines) === undefined && screen.trim() !== "";
+    if (menu || early) {
       s.menuAt = Date.now();
       s.awaited = undefined;
       if (!trustKey(lines) || s.trustLeft) {
         s.menuSince ??= Date.now();
-        // The cloud shows why the session does not start: the operator answers in the terminal.
-        if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
-          this.state(
-            s,
-            "waiting",
-            "startup_menu",
-            TRUST_PROMPT.test(screen)
-              ? "Claude Code asks whether you trust this folder, as it loads the project's settings, hooks and MCP servers. Answer in the session's terminal, or trust the folder in the node's app on that computer."
-              : "Claude Code shows a menu in the session's terminal.",
-          );
+        await this.sayScreen(s, lines);
       }
       // They may say on this computer, meanwhile, that they trust it.
       if (s.state === "waiting" && trustKey(lines)) await this.trustFolder(s);
@@ -2283,6 +2347,37 @@ export class Sessions {
     }
     if (unguarded(s)) return this.awaitHook(s, inputAtRest(lines) !== undefined);
     await this.deliverBrief(s);
+  }
+
+  /** Before the brief is due: a screen of the CLI's own is told of as soon as it shows. */
+  private async glimpse(s: Live, due: number): Promise<void> {
+    const over = () => s.hooked || s.briefed || s.ending || this.detached || Date.now() >= due;
+    if (over()) return;
+    const known = knownScreen(await this.options.tmux.screen(s.name));
+    if (over()) return;
+    if (known) {
+      s.looked = true;
+      return this.briefWhenReady(s);
+    }
+    this.clock.after(1000, () => this.glimpse(s, due).catch(() => {}));
+  }
+
+  /** Tells of a screen that waits for a person, once it stood still and nobody is at it. */
+  private async sayScreen(s: Live, lines: string[]): Promise<void> {
+    if (s.state !== "starting" && s.state !== "waiting") return;
+    const shown = holdScreen(lines, s.shows ?? s.screen);
+    s.shows = shown;
+    // Looked at again first: another screen may have come, and its Enter is the person's.
+    if (s.themed !== shown.id && usualTheme(lines)) {
+      s.themed = shown.id;
+      if (usualTheme(await this.options.tmux.screen(s.name)) && !s.ending)
+        await this.press(s, "Enter");
+      return;
+    }
+    if (shown.id === s.screen?.id || Date.now() - shown.since < SCREEN_MS) return;
+    if (await this.touchedSince(s, Date.now() - SCREEN_MS)) return;
+    s.screen = shown;
+    this.state(s, "waiting", "startup_menu", sayScreen(shown.kind, lines));
   }
 
   /** The guard is a hook: a session whose CLI runs none is given nothing to do, and ends. */
@@ -2850,6 +2945,7 @@ export class Sessions {
   ): Promise<string | undefined> {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
+    s.heardAt = Date.now();
     if (!s.hooked) {
       s.hooked = true;
       if (!s.briefed) this.save(s);
@@ -3740,6 +3836,7 @@ export class Sessions {
           ...(s.noServers ? { noServers: true } : {}),
           ...(s.sources ? { sources: s.sources } : {}),
           ...(s.brought ? { brought: s.brought } : {}),
+          ...((s.opened ?? s.readers) ? { readers: s.opened ?? s.readers } : {}),
           ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
@@ -4105,6 +4202,7 @@ export class Sessions {
     if (s.state !== "busy" && s.state !== "waiting") return;
     const now = Date.now();
     const wroteAt = pane.wroteAt ?? now;
+    if (await this.minded(s, wroteAt, now)) return;
     const readAt = s.readAt ?? 0;
     // A prompt no hook announced leaves a working session's screen still; one
     // answered at the terminal changes it. tmux knows the time to the second.
@@ -4120,6 +4218,33 @@ export class Sessions {
     // Within the second it last wrote in, it may write again and tmux say the same time.
     if (now >= wroteAt + 1000) s.stillAt = look;
     await this.endUntold(s, wroteAt, long);
+  }
+
+  /**
+   * Tells the person of a CLI that gives no sign of itself: no hook and nothing drawn, where one
+   * that works redraws its clock. It only tells: nothing is typed, pressed or ended. True once told.
+   */
+  private async minded(s: Live, wroteAt: number, now: number): Promise<boolean> {
+    const last = Math.max(wroteAt, s.heardAt ?? 0, s.promptedAt ?? 0, s.keyAt ?? 0);
+    if (s.screen?.kind === "no_signal") {
+      // tmux tells only the second it wrote in.
+      if (last >= s.screen.since + 1000) this.state(s, "busy", "signal_again");
+      return false;
+    }
+    if (s.state !== "busy" || s.ask || s.form || !s.briefed) return false;
+    const unanswered = s.hooked === true && s.submitted === false;
+    const { answerMs = TAKEN_MS, quietMs = QUIET_MS } = this.options;
+    const wait = unanswered ? answerMs : quietMs;
+    if (now - last < wait) return false;
+    if (await this.touchedSince(s, now - Math.min(wait, TAKEN_MS))) return false;
+    const lines = await this.options.tmux.screen(s.name);
+    // Something may have come in while the node looked.
+    if (!lines.length || s.state !== "busy" || s.ask || s.form || (s.heardAt ?? 0) > last)
+      return false;
+    const { screen, question } = noSignal(last, unanswered);
+    s.screen = screen;
+    this.state(s, "waiting", "no_signal", question);
+    return true;
   }
 
   /** Types what was kept, one text at a time, once no prompt or menu shows. */
@@ -4259,7 +4384,9 @@ export class Sessions {
     if (reason !== "lost") {
       // Its last lines are worth a moment, not the seconds of a tmux that is stuck.
       const lines = (await atMost(1000, this.options.tmux.capture(s.name, TAIL_LINES))) ?? [];
-      tail = stripControl(lines.join("\n")).slice(-(TAIL_CHARS - 400));
+      tail = withoutAccount(lines)
+        .join("\n")
+        .slice(-(TAIL_CHARS - 400));
     }
     if (reason === "stopped" && !how.revoked) await this.keepReply(s);
     const closed = await this.close(s.start.sessionId, s.name, {

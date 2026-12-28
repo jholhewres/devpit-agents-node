@@ -198,6 +198,45 @@ const AT_LOGIN =
   '[ ! -r /etc/profile ] || . /etc/profile; for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do [ -r "$f" ] && { . "$f"; break; }; done; unset f';
 
 /**
+ * How a terminal opens the shell. A Mac's open a login one; Linux's do not. A login bash there
+ * closes the files passed to it: it is opened as another, and reads what one at login does.
+ */
+const opening = (shell: string): string[] =>
+  process.platform !== "darwin"
+    ? ["-ic"]
+    : basename(shell) === "zsh"
+      ? ["-lic"]
+      : ["--norc", "-ic"];
+
+/** How the shell says that it knows the name. */
+const KNOWN = 84;
+
+/**
+ * Whether the person has a command of their own by this name: a function or an alias of their
+ * shell, or a program in their home. It is looked up, never run.
+ */
+export async function hasCommand(
+  env: Env,
+  name: string,
+  { exec = defaultExec, timeoutMs = PROBE_MS }: Asking = {},
+): Promise<boolean> {
+  const shell = shellOf(env);
+  if (process.platform === "win32" || !shell || !/^[A-Za-z0-9_][\w.+-]*$/.test(name)) return false;
+  const zsh = basename(shell) === "zsh";
+  const text = [
+    ...(process.platform === "darwin" && !zsh ? [AT_LOGIN] : []),
+    "set +mxv 2>/dev/null",
+    `case "$(${zsh ? "builtin whence -w" : "builtin type -t"} "$1")" in *function|*alias) exit ${KNOWN};; *command|*hashed|*file) case "$(command -v "$1")" in "$HOME"/*) exit ${KNOWN};; esac;; esac`,
+    "exit 0",
+  ].join("; ");
+  const ran = await exec([shell, ...opening(shell), text, "devpit", name], {
+    env: childEnv(env),
+    timeoutMs,
+  }).catch(() => undefined);
+  return ran?.code === KNOWN;
+}
+
+/**
  * Runs the command in the person's shell, as a terminal would. What the shell says as it
  * opens goes nowhere; what is asked of Claude Code goes as arguments, never as shell text.
  */
@@ -214,10 +253,7 @@ function runner(word: string, shell: string, shimDir: string): string {
     // last mark are from before them, and the shim takes no other.
     `eval ${quoted(`${word} "${FROM}$DEVPIT_COUNT" "$@"`)} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
   ].join("; ");
-  // A Mac's terminals open a login shell; Linux's do not. A login bash there closes the files
-  // passed to it: it is opened as another, and reads what one at login does.
-  const login = process.platform === "darwin";
-  const flags = !login ? "-ic" : zsh ? "-lic" : "--norc -ic";
+  const flags = opening(shell).join(" ");
   return `#!/bin/sh
 # Written by devpit Agents.
 unset DEVPIT_ALONE ${ACCOUNT_VAR} CLAUDE_CONFIG_DIR ANTHROPIC_CONFIG_DIR

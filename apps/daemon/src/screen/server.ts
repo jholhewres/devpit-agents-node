@@ -68,6 +68,8 @@ const UPDATE_END_MS = 60 * 60_000;
 /** What may take longer than the page's other requests. */
 const SLOW = new Set([
   "GET /api/check",
+  "GET /api/accounts/logins",
+  "POST /api/accounts/look",
   "POST /api/accounts/command",
   "POST /api/accounts/test",
   "POST /api/engines/update",
@@ -362,6 +364,10 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       login: accounts.loginNow(),
       engines: await engines.list(),
     }),
+    // For the page alone, which only this computer opens: whose login each one is.
+    "GET /api/accounts/logins": () => accounts.logins(),
+    "POST /api/accounts/look": (body) =>
+      accounts.lookFirst(needed(body, "name"), field(body, "folder")),
     "GET /api/engines/logins": () => engines.logins(),
     "POST /api/accounts/add": (body) =>
       changing("an account was added", accounts.add(needed(body, "name"), field(body, "folder"))),
@@ -374,6 +380,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
           needed(body, "command"),
           field(body, "args") ?? "",
           isNew,
+          field(body, "agreed") === "yes",
         ),
       );
     },
@@ -389,6 +396,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         ? changing("an account was added", accounts.addProvider(name, choice))
         : changing("an account's provider", accounts.setProvider(name, choice));
     },
+    "POST /api/accounts/notes": (body) =>
+      changing("an account's security notes were read", accounts.readNotes(needed(body, "name"))),
     "POST /api/accounts/login": (body) => accounts.startLogin(needed(body, "name")),
     "POST /api/accounts/login/cancel": async () => {
       accounts.cancelLogin();

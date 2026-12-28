@@ -63,6 +63,8 @@ let sessions: Sessions;
 let touched: TouchedFiles;
 let terminals: Terminals;
 /** Stands in for the operator's `devpit-node terminal input allow`. */
+/** How long a CLI may say nothing here before it is told. */
+let quiet: { answerMs?: number; quietMs?: number } = {};
 let typing = true;
 let work: string;
 let sessionEnv: Record<string, string | undefined>;
@@ -74,6 +76,8 @@ let folders: string[];
 let answersAllowed = false;
 let answersLevel: AssistantLevel | undefined;
 let hiddenServers: string[] | undefined;
+/** What happens while a session is opening. */
+let meanwhile: (() => Promise<void>) | undefined;
 
 beforeEach(async () => {
   if (!hasTmux) return;
@@ -132,19 +136,24 @@ beforeEach(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
     cliServers: {
-      known: async () => hiddenServers && { listed: ["github"], hidden: hiddenServers },
+      known: async () => {
+        await meanwhile?.();
+        return hiddenServers && { listed: ["github"], hidden: hiddenServers };
+      },
     },
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
+    ...quiet,
     onFolder: (folder) => folders.push(folder),
     logger: process.env.DEBUG_SESSIONS
       ? streamLogger(undefined, "debug")
       : streamLogger((line) => logged.push(line)),
   });
   hiddenServers = ["plugin:x:same"];
+  meanwhile = undefined;
   typing = true;
   terminals = new Terminals({
     node,
@@ -198,6 +207,7 @@ function restarted(
       : {}),
     pollMs: 100,
     briefFallbackMs: 5000,
+    ...quiet,
   });
   return sessions;
 }
@@ -331,6 +341,29 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(folders).toEqual([]);
     expect(await tmux.list()).toEqual([]);
   });
+
+  test.each([
+    ["outside", "folder_not_allowed"],
+    ["repo/other", "folder_changed"],
+  ])(
+    "abuse case: a folder that becomes a link to %s while its session opens is not opened",
+    async (to, code) => {
+      const late = join(work, "late");
+      await mkdir(late, { recursive: true });
+      const target = to === "outside" ? join(root, "outside") : join(work, "other");
+      await mkdir(target, { recursive: true });
+      meanwhile = async () => {
+        await rm(late, { recursive: true });
+        await symlink(target, late);
+      };
+      const mcp = { servers: [], loadCliServers: true, cliServersOff: ["github"] };
+      cloud.send(start({ folder: late, mcp }));
+      const refused = await cloud.waitFor("error", (m) => m.re === "req1");
+      expect(refused.code).toBe(code);
+      expect(folders).toEqual([]);
+      expect(await tmux.list()).toEqual([]);
+    },
+  );
 
   test("a session there is no place for says why in the log, and the cloud hears what it did before", async () => {
     node.settings.ceiling = { ...node.settings.ceiling, maxSessions: 1 };
@@ -604,6 +637,63 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(read.mock.calls.length).toBeLessThanOrEqual(5);
     read.mockRestore();
   }, 30_000);
+
+  describe("a CLI that gives no sign of itself", () => {
+    afterEach(() => {
+      quiet = {};
+    });
+    const again = async (given: typeof quiet) => {
+      await sessions.detach();
+      quiet = given;
+      await restarted().restore();
+    };
+    const told = () =>
+      cloud.messages("session.state").filter((m) => m.screen?.kind === "no_signal");
+
+    test("one whose screen stands still at work is told of once, touched by nothing, and works again when it draws", async () => {
+      await again({ quietMs: 3000 });
+      sessionEnv.FAKE_SUBMIT = "1";
+      cloud.send(start({ brief: "please-work" }));
+      await cloud.waitFor("session.state", (m) => m.screen?.kind === "no_signal", 20_000);
+      const [first] = told();
+      expect(first?.state).toBe("waiting");
+      expect(first?.question).toContain("may still be working");
+      expect(first?.question).not.toContain("please-work");
+      const before = await screen("dp-s1");
+      await sleep(4000);
+      expect(told()).toHaveLength(1);
+      expect(await screen("dp-s1")).toBe(before);
+      expect(await tmux.list()).toEqual(["dp-s1"]);
+      await tmux.keys("dp-s1", "x");
+      await until(() => cloud.messages("session.state").at(-1)?.state !== "waiting", 5000);
+      expect(cloud.messages("session.state").at(-1)?.screen).toBeUndefined();
+    }, 60_000);
+
+    test("a long command that draws its seconds is no silence", async () => {
+      await again({ quietMs: 2500, answerMs: 2500 });
+      sessionEnv.FAKE_SUBMIT = "1";
+      cloud.send(start({ brief: "please-tick" }));
+      await until(() => cloud.messages("session.state").some((m) => m.state === "busy"), 10_000);
+      await sleep(7000);
+      expect(told()).toEqual([]);
+    }, 40_000);
+
+    test("a message the CLI never says it took is told of, and not typed again", async () => {
+      await again({ answerMs: 3000 });
+      sessionEnv.FAKE_MUTE = "1";
+      cloud.send(start({ brief: "please-work mute" }));
+      const waiting = await cloud.waitFor(
+        "session.state",
+        (m) => m.screen?.kind === "no_signal",
+        20_000,
+      );
+      expect(waiting.question).toContain("may not have arrived");
+      const before = await screen("dp-s1");
+      await sleep(3000);
+      expect(await screen("dp-s1")).toBe(before);
+      expect(before.split("GOT<<").length - 1).toBe(1);
+    }, 40_000);
+  });
 
   test("a Notification hook marks it waiting, its text marked as data", async () => {
     cloud.send(start({ brief: "please-ask" }));
@@ -2223,10 +2313,26 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect((await kept.json()).readers).toEqual([]);
     await sessions.detach();
     await Bun.write(kept.name as string, JSON.stringify({ folders: [work] }));
+    const meta = Bun.file(join(root, "node", "sessions", "s1", "meta.json"));
+    const { readers: _, ...older } = await meta.json();
+    await Bun.write(meta.name as string, JSON.stringify(older));
     restarted({ readers: ["anchored"] });
     await sessions.restore();
     await eventually(async () => (await kept.json()).readers?.[0] === "anchored", 5000);
     expect(await kept.json()).toMatchObject({ folder: work, brought: [], readers: ["anchored"] });
+  }, 30_000);
+
+  test("abuse case: after a restart, a server the session was not opened with is not trusted", async () => {
+    const kept = Bun.file(join(root, "node", "sessions", "s1", "folders.json"));
+    const mcp = { servers: [], loadCliServers: true };
+    cloud.send(start({ connectorWrites: "ask", mcp }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    await sessions.detach();
+    await Bun.write(kept.name as string, JSON.stringify({ folders: [work] }));
+    restarted({ readers: ["anchored"] });
+    await sessions.restore();
+    await eventually(async () => (await kept.json()).readers !== undefined, 5000);
+    expect((await kept.json()).readers).toEqual([]);
   }, 30_000);
 
   test("after a restart, a session whose folder left the allow-list is not taken back", async () => {
@@ -2384,13 +2490,41 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await screen("dp-s1")).toContain("New MCP server found");
   }, 30_000);
 
+  test("a new profile: the node takes the usual colors, the security notes are the person's, and the brief goes in after", async () => {
+    Object.assign(sessionEnv, { FAKE_FIRST: "1", FAKE_PROMPT: "1", FAKE_BOX: "1" });
+    cloud.send(start({ brief: "first-brief" }));
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 20_000);
+    expect(waiting.screen).toMatchObject({ kind: "security_notes" });
+    expect(waiting.question).toContain("before it starts");
+    expect(waiting.question).toContain("use it with code you trust");
+    // Longer than the node takes to look again.
+    await Bun.sleep(3500);
+    const typed = () => Bun.file(join(root, "claude.first")).text();
+    expect(await typed()).toBe("\r");
+    expect(await screen("dp-s1")).toContain("Press Enter to continue");
+    expect(cloud.messages("session.state").filter((m) => m.state !== "starting")).toHaveLength(1);
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("first-brief"), 15_000);
+    expect(await typed()).toBe("\r\r");
+    const idle = await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+    expect(idle.screen).toBeUndefined();
+    expect(cloud.messages("error")).toEqual([]);
+  }, 60_000);
+
   test("a brief held behind a startup menu still goes after a node restart", async () => {
     sessionEnv.FAKE_MENU = "1";
     cloud.send(start({ brief: "held-brief" }));
     await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
     await sessions.detach();
+    const told = () => cloud.messages("session.state").filter((m) => m.screen);
+    const [before] = told();
+    expect(before?.screen?.kind).toBe("menu");
     const again = restarted();
     await again.restore();
+    // The same screen is the same one for the web, which tells of it once.
+    await Bun.sleep(5000);
+    expect(new Set(told().map((m) => m.screen?.id)).size).toBe(1);
+    expect(told().at(-1)?.screen).toEqual(before?.screen);
     // The operator answers the menu in the terminal.
     await tmux.keys("dp-s1", "Down");
     await tmux.keys("dp-s1", "Enter");
@@ -2546,7 +2680,7 @@ describe.if(hasTmux)("abuse cases", () => {
   }, 30_000);
 
   test("abuse case: an open session with a guard and no sign of a hook is not taken back", async () => {
-    sessionEnv.FAKE_NO_HOOKS = "1";
+    Object.assign(sessionEnv, { FAKE_NO_HOOKS: "1", FAKE_PROMPT: "1", FAKE_BOX: "1" });
     const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
     await policy.set({ default: "default", ceiling: "full" });
     cloud.send(start({ permission: "full" }));

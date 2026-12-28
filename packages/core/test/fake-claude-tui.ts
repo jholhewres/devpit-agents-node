@@ -12,6 +12,8 @@ import { join } from "node:path";
  * that version does, and puts the first choice back on No. With FAKE_MENU=1 it then
  * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved),
  * redrawn from the cursor up as Claude Code does;
+ * FAKE_FIRST=1 comes before all of these: the screens a new profile has in Claude Code 2.1.358, the
+ * theme and the security notes, each gone with an Enter; what is typed there goes to $FAKE_CLAUDE_LOG.first.
  * FAKE_MENU=project shows it unless the servers of the CLI's own are off, and
  * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
  * draws a permission dialog (FAKE_PERMISSION=edit for the edit one, =timed for one of a tool
@@ -40,6 +42,8 @@ import { join } from "node:path";
  * `please-form` shows each form of $FAKE_FORMS (a JSON list of `message`, `fields` and
  * `tell`, false for no hook) as Claude Code draws an MCP server's; what was answered goes to
  * $FAKE_CLAUDE_LOG.forms. FAKE_DEAF_ENTER=1 has them ignore Enter.
+ * `please-tick` never ends its turn either, and draws the seconds as it goes. FAKE_MUTE=1 has no hook but SessionStart,
+ * and FAKE_SUBMIT=1 says it took a prompt, as Claude Code does (off, as most tests count on).
  * FAKE_NO_HOOKS=1 runs no hook, whatever it is given.
  * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
@@ -73,7 +77,7 @@ const own = await Bun.file(process.env.HOME + "/.claude/settings.json").json().c
 const hookless = process.env.FAKE_NO_HOOKS === "1" || ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"].some((name) =>
   !["", "0"].includes(settings.env?.[name] ?? own.env?.[name] ?? process.env[name] ?? ""));
 async function hook(event, extra = {}) {
-  if (hookless) return;
+  if (hookless || (process.env.FAKE_MUTE === "1" && event !== "SessionStart")) return;
   const command = settings.hooks?.[event]?.[0]?.hooks?.[0]?.command;
   if (!command) return;
   const proc = Bun.spawn(["sh", "-c", command], {
@@ -101,6 +105,25 @@ if (process.env.FAKE_CHILDREN) {
     pids.push(kind === "daemon" ? Number(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".daemon").text()) : proc.pid);
   }
   await Bun.write(process.env.FAKE_CLAUDE_LOG + ".pids", pids.join("\\n"));
+}
+if (process.env.FAKE_FIRST) {
+  process.stdin.setRawMode(true);
+  for (const shown of [
+    " Let's get started.\\n\\n Choose the text style that looks best with your terminal\\n To change this later, run /theme\\n\\n \\u276f \\u2714 Auto (match terminal)\\n     Dark mode\\n     Light mode\\n\\n \\u2191/\\u2193 to navigate \\u00b7 enter to continue \\u00b7 ctrl+t to disable highlighting\\n",
+    " Security notes:\\n\\n 1. Claude can make mistakes.\\n    You're responsible for Claude's actions and should always\\n    review them, especially when running code.\\n\\n 2. Due to prompt injection risks, only use it with code you trust\\n    Learn more: https://code.claude.com/docs/en/security\\n\\n Press Enter to continue\\n",
+  ])
+    await new Promise((resolve) => {
+      const on = (data) => {
+        require("node:fs").appendFileSync(process.env.FAKE_CLAUDE_LOG + ".first", String(data));
+        if (!String(data).includes("\\r")) return;
+        process.stdin.off("data", on);
+        resolve();
+      };
+      process.stdin.on("data", on);
+      process.stdout.write("\\x1b[2J\\x1b[HWelcome to Claude Code v2.1.358\\n\\n" + shown);
+    });
+  process.stdin.setRawMode(false);
+  process.stdout.write("\\x1b[2J\\x1b[H");
 }
 if (process.env.FAKE_TRUST) {
   const newer = process.env.FAKE_TRUST.startsWith("2.1.353");
@@ -331,6 +354,8 @@ async function handle(text) {
   if (failure) { await hook("StopFailure", { error: failure[1], last_assistant_message: failure[2] }); return; }
   if (text.includes("please-think")) { working = "alone"; boxed = true; return; }
   if (text.includes("please-rest")) { boxed = true; return; }
+  if (process.env.FAKE_SUBMIT === "1") await hook("UserPromptSubmit");
+  if (text.includes("please-tick")) { let n = 0; setInterval(() => process.stdout.write("\\r" + ++n + "s"), 200); return; }
   if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }
   if (text.includes("please-compact")) { await hook("SessionStart", { source: "compact" }); }
   if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }
