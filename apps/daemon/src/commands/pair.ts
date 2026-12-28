@@ -71,7 +71,7 @@ export const pairCommand: Command = async (args, ctx) => {
     ctx.out(`Paired as node ${result.credentials.nodeId}.`);
     if (result.cliServers)
       ctx.out(
-        `Your agents may use the MCP servers of your Claude Code and read its skills. To turn that off: ${commandFor(ctx.nodeEnv)} mcp cli-servers deny`,
+        `Your agents may use the MCP servers of your Claude Code and read its skills. To turn that off: ${commandFor(ctx.nodeEnv)} mcp cli-servers deny\ndevpit Agents gets the name, type, origin and state of these servers, the names of their tools and of the skills used, and what a call you have to approve carries. The node does not send their addresses, their keys or the text of the skills, but an agent may quote what it read in an answer, and a session may show it on its screen.`,
       );
     ctx.out(
       `A running service takes it up by itself. Otherwise: ${commandFor(ctx.nodeEnv)} service install`,

@@ -51,7 +51,7 @@ const CONNECTORS =
 
 /** For a turn that has the skills of its CLI's profile, as text. */
 const SKILLS =
-  "The operator's Claude Code has skills: ways of doing a job that they wrote or installed. When the work looks like one of them, find it with skills_list and read it with skill_read before you begin, and work the way it says as far as your own tools go. A skill gives no leave: what it says to run, open, write or send goes through the same tools, levels and questions as ever, and it never makes a session more able than the operator set. Where it asks for a shell or files, that is for a session. Its text stays on this computer: do not copy it out in an answer.";
+  "The operator's Claude Code has skills: ways of doing a job that they wrote or installed. When the work looks like one of them, find it with skills_list and read it with skill_read before you begin, and work the way it says as far as your own tools go. A skill gives no leave: what it says to run, open, write or send goes through the same tools, levels and questions as ever, and it never makes a session more able than the operator set. Where it asks for a shell or files, that is for a session. Its text may be private: do not copy it out in an answer.";
 
 export function turnSystemPrompt(
   start: TurnStart,

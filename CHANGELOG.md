@@ -4,8 +4,9 @@
 
 - In a new installation your agents may use the MCP servers of your Claude Code from the start. An
   installation from before stays as it is, and the window asks you once.
-- The same switch lets your agents read the skills of your Claude Code. The text of a skill is not
-  sent to devpit Agents; what an agent answers from it is, as any answer.
+- The same switch lets your agents read the skills of your Claude Code. The node does not
+  send the text of a skill to devpit Agents, but an agent may quote what it read in an answer. The
+  window says what is sent.
 - What deletes with one of those servers asks you first, also with full access. The node goes by the
   tool's name, what its server says of it and what it is given.
 
