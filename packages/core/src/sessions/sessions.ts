@@ -92,6 +92,7 @@ import {
   changedShape,
   type OpenAsk,
   PermissionRequests,
+  questionOf,
   type ToolRequest,
   tellQuestion,
   type Unread,
@@ -2926,13 +2927,13 @@ export class Sessions {
           const { id, options, parsed, seen, drawnAt = Date.now() } = s.ask;
           const reading = unboundReading(parsed, this.maskOf(s));
           s.ask = { id, options, parsed, seen, reading, drawnAt, toldAt: Date.now() };
-          this.state(s, s.state, "prompt_read", parsed.question);
+          this.state(s, s.state, "prompt_read", questionOf(parsed));
         }
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
         if (s.ask && !s.ask.request && this.bind(s, s.ask)) {
           s.askSeenAt = Date.now();
-          this.state(s, s.state, "prompt_read", s.ask.parsed.question);
+          this.state(s, s.state, "prompt_read", questionOf(s.ask.parsed));
         }
         return;
       }
@@ -2951,7 +2952,7 @@ export class Sessions {
         await this.readAsk(s, true);
         // The prompt on screen, or what is already told, says more than that one waits.
         const told =
-          s.ask?.parsed.question ??
+          (s.ask && questionOf(s.ask.parsed)) ??
           s.form?.request.message ??
           (NOTICE.test(text) ? known : undefined);
         this.state(s, "waiting", "cli_notice", told ?? text);
@@ -3171,7 +3172,7 @@ export class Sessions {
       if (s.ask.request) return;
       // At this size it may show what it could not before.
       if (this.bind(s, s.ask, parsed) && !quiet)
-        this.state(s, s.state, "prompt_read", parsed.question);
+        this.state(s, s.state, "prompt_read", questionOf(parsed));
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -3208,7 +3209,7 @@ export class Sessions {
     };
     if (!back) this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
-    if (!quiet) this.state(s, "waiting", "prompt_read", parsed.question);
+    if (!quiet) this.state(s, "waiting", "prompt_read", questionOf(parsed));
   }
 
   /**
