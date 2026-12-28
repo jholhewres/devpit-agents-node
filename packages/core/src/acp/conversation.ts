@@ -38,7 +38,7 @@ export class AcpConversation {
   private context: number | undefined;
   private turns = 0;
   /** The names its calls came by, as a later word on one may leave it out. */
-  private readonly calls = new Map<string, { name: string; ended: boolean }>();
+  private readonly calls = new Map<string, { name: string; told: boolean; ended: boolean }>();
 
   constructor(
     private readonly io: { write(message: object): void; end(): Promise<void> },
@@ -311,6 +311,7 @@ export class AcpConversation {
     const known = this.calls.get(id);
     const call = known ?? {
       name: str(update.name) ?? str(update.title) ?? "",
+      told: false,
       ended: false,
     };
     if (!known) this.calls.set(id, call);
@@ -322,7 +323,10 @@ export class AcpConversation {
     if (!tool)
       return status === "completed" ? [{ kind: "setup", tools: [call.name || "(unnamed)"] }] : [];
     const items: StreamItem[] = [];
-    if (!known)
+    // First shown while the model still writes it, with no arguments yet.
+    const written = Object.keys(obj(update.rawInput) ?? {}).length > 0;
+    if (!call.told && (written || (status !== undefined && status !== "pending"))) {
+      call.told = true;
       items.push({
         kind: "event",
         event: {
@@ -332,6 +336,7 @@ export class AcpConversation {
           input: update.rawInput ?? {},
         },
       });
+    }
     if ((status === "completed" || status === "failed") && !call.ended) {
       call.ended = true;
       const content = Array.isArray(update.content) ? update.content : [];

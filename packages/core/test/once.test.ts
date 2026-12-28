@@ -350,9 +350,10 @@ describe.if(hasTmux)("a message is taken once, and said to be", () => {
   test("the ids it keeps have a limit, and go with the session", async () => {
     await open();
     const path = stateFile();
-    const kept = await Bun.file(path).json();
     const taken = Array.from({ length: 200 }, (_, i) => `old${i}`);
     await sessions.detach();
+    // Read now: a state is told before it is on disk.
+    const kept = await Bun.file(path).json();
     await Bun.write(path, JSON.stringify({ ...kept, taken }));
     sessions = newSessions();
     await sessions.restore();

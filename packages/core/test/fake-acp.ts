@@ -39,17 +39,19 @@ async function app() {
     const chunk = (messageId: string, text: string) =>
       update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
     if (mode === "tools") chunk("m0", "Let me look.");
-    const call = (name: string, status: string, text = "") =>
+    const call = (name: string, status: string, text = "", rawInput: object = { a: 1 }) =>
       update({
         sessionUpdate: "tool_call_update",
         toolCallId: "t1",
         title: name,
         name,
         status,
-        rawInput: { a: 1 },
+        rawInput,
         content: text ? [{ type: "content", content: { type: "text", text } }] : [],
       });
     if (mode === "tools") {
+      // Shown while the model still writes it.
+      call("devpit_hello", "pending", "", {});
       call("devpit_hello", "in_progress");
       call("devpit_hello", "completed", "hello from mcp");
     }

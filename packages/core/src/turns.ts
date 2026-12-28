@@ -70,6 +70,7 @@ import type { PermissionPolicy } from "./sessions/permissions.ts";
 import type { SourceChoice } from "./sessions/sources.ts";
 import { Supervisor, type Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
+import { ToldTools } from "./told-tools.ts";
 import { TurnFiles } from "./turn-files.ts";
 import { TurnImages } from "./turn-images.ts";
 import { windows } from "./windows/path.ts";
@@ -229,6 +230,8 @@ type Running = {
   timedOut: boolean;
   /** Ended because its CLI said nothing for this many minutes. */
   stalled?: number;
+  /** What the cloud is told of its tools. */
+  told?: ToldTools;
   /** When its CLI last wrote anything, and its tool calls with no result yet. */
   heardAt: number;
   openTools: Set<string>;
@@ -244,22 +247,6 @@ type Running = {
   /** Its message came with documents. */
   files?: boolean;
 };
-
-/**
- * Takes out of a turn's events what a connection's tools were given and gave
- * back: mail, documents and the like. Which tool was used, and how it went, stay.
- */
-export function withoutContent(servers: string[]): (event: TurnEvent) => TurnEvent {
-  const calls = new Set<string>();
-  return (event) => {
-    if (event.kind === "tool_use" && servers.some((s) => event.name.startsWith(`mcp__${s}__`))) {
-      calls.add(event.toolUseId);
-      return { ...event, input: {} };
-    }
-    if (event.kind === "tool_result" && calls.has(event.toolUseId)) return { ...event, text: "" };
-    return event;
-  };
-}
 
 /**
  * How a turn may use the CLI's own servers: the cloud's word, held to what the turn's input
@@ -373,6 +360,9 @@ export class Turns {
       new Supervisor({ limit: () => options.node.settings.limits.maxTurns, logger: this.log });
     // No agent's id has a dot.
     this.outside = new OutsideMarks(join(options.conversationsDir, "outside.list.json"));
+    options.mcp.onServed(({ turnId, category }, call) => {
+      if (turnId && category !== "nanobot") this.running.get(turnId)?.told?.served(call);
+    });
     options.mcp.onConnector((identity, call) => this.mayCall(identity, call));
     options.node.on("turn.start", (m) => {
       if (!m.personId) options.touched?.scoped(m.agent.id, m.agent.scope);
@@ -682,15 +672,18 @@ export class Turns {
     };
     this.running.set(turnId, running);
     let seq = 0;
-    const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
+    const told = new ToldTools((event) => {
+      if (running.lost || running.cancelled) return;
+      this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
+    });
+    running.told = told;
     const sendEvent = (full: TurnEvent) => {
       if (running.lost || running.cancelled) return;
       // Away, only whole texts are kept to send: pieces would push the rest out of the queue.
       if (full.kind === "text_delta" && !this.options.node.connection.online) return;
       // Only a cloud that keeps the memory knows the event, and tells the conversation again.
       if (full.kind === "compacted" && !this.options.node.cloudCan(MEMORY_CLOUD)) return;
-      const event = quietly(full);
-      this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
+      told.tell(full);
     };
     if (message.priority && message.priority !== priority)
       this.log.warn("the cloud asked for a higher priority than the turn's input has", {
@@ -1312,6 +1305,7 @@ export class Turns {
     } finally {
       tooLong?.cancel();
       quietFor?.cancel();
+      told.end();
       timing.tell(this.log, { turnId, of: agent.type });
       const { inputTokens: _in, outputTokens: _out, ...measured } = timing.measured() ?? {};
       const spent = "totalMs" in measured ? { measured } : {};

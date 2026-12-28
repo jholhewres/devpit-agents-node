@@ -171,10 +171,8 @@ async function turn(plan: FakePlan, over: Partial<TurnStart> = {}, turnId = "tur
   });
   return cloud.waitFor("turn.done", (done) => done.turnId === turnId, 15_000);
 }
-const results = (turnId = "turn1") =>
-  cloud
-    .messages("turn.event")
-    .flatMap((m) => (m.turnId === turnId && m.event.kind === "tool_result" ? [m.event.text] : []));
+/** What the CLI got back from its tools, which the cloud is not told. */
+const results = () => linesOf("results.log");
 /** The cloud puts a card in front of the operator and nobody has clicked yet. */
 const cards = () => {
   const seen: ApprovalRequest[] = [];
@@ -221,6 +219,29 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
     expect(told).toContain("has to log in to them in Claude Code: claude.ai Other 1,");
     expect(told).toContain("failed to connect: claude.ai Other 0,");
     expect(logged.join("\n") + told).not.toContain("hidden-key");
+  }, 20_000);
+
+  test("the cloud is told which tool was used and whether it failed, nothing it was given or gave", async () => {
+    const MARK = "canary-4417";
+    const read = call(`${T}getIssue`, { key: MARK });
+    const calls = [
+      { ...read, gives: `an issue: ${MARK}` },
+      { ...read, gives: `https://x.example/?key=${MARK} did not answer`, fails: true },
+    ];
+    await turn({ servers: [TRACKER, CHAT], calls });
+    expect(results()).toEqual(calls.map((c) => c.gives));
+    const told = cloud
+      .messages("turn.event")
+      .map((m) => m.event)
+      .filter((e) => e.kind === "tool_use" || e.kind === "tool_result");
+    expect(told).toEqual([
+      { kind: "tool_use", toolUseId: "tu0", name: read.tool, input: {} },
+      { kind: "tool_result", toolUseId: "tu0", isError: false, text: "" },
+      { kind: "tool_use", toolUseId: "tu1", name: read.tool, input: {} },
+      { kind: "tool_result", toolUseId: "tu1", isError: true, text: "" },
+    ]);
+    expect(cloud.raw.join("\n")).not.toContain(MARK);
+    expect(logged.join("\n")).not.toContain(MARK);
   }, 20_000);
 
   test("one that is slow to connect holds nothing back, and is there once it comes", async () => {
