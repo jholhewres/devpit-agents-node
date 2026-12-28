@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.6
+
+- The node sends less of what tools were given and gave. Of a server that is not the node's own, only
+  the tool's name and whether it failed.
+
 ## 0.8.5
 
 - An answer to a permission prompt that comes as soon as the prompt shows is taken. Claude Code

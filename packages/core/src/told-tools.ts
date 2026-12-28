@@ -15,6 +15,8 @@ export type ServedCall = {
 /** How long a step that looks like the node's waits for its call to come. */
 const COMES_MS = 1000;
 const PREFIX = toolPrefix(DEVPIT_MCP_NAME);
+/** Tools of the node's that quote a session, and with it what any other server gave there. */
+const QUOTE = new Set(["session_screen", "session_transcript"]);
 
 /**
  * What the cloud is told of a turn's tools. Which one was used and whether it failed always
@@ -70,7 +72,8 @@ export class ToldTools {
         this.waiting.shift();
         this.send({ ...event, input: (call?.args ?? {}) as typeof event.input });
       } else if (event.kind === "tool_result") {
-        const text = this.matched.get(event.toolUseId)?.text ?? "";
+        const call = this.matched.get(event.toolUseId);
+        const text = call && !QUOTE.has(call.tool) ? (call.text ?? "") : "";
         this.matched.delete(event.toolUseId);
         this.waiting.shift();
         this.send({ ...event, text: ends(text) });

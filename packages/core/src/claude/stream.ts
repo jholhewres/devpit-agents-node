@@ -243,8 +243,12 @@ export function parseStreamLine(line: string): StreamItem[] {
         ...(usage ? { tokens: tokensOf(usage) } : {}),
         ...(isError
           ? {
+              // `errors` quotes what its servers wrote: only the kind of failure is told.
               errorMessage: clip(
-                result ?? errors[0] ?? str(value.subtype) ?? "The CLI reported an error.",
+                result ??
+                  (str(value.subtype)
+                    ? `The CLI ended the turn: ${str(value.subtype)}.`
+                    : "The CLI reported an error."),
                 2000,
               ),
             }

@@ -75,3 +75,15 @@ test("nothing is held once the turn is over", () => {
   told.end();
   expect(sent).toEqual([use("t1", DEVPIT, {}), { kind: "text", text: "after" }]);
 });
+
+test.each(["session_screen", "session_transcript"])(
+  "what %s quotes of a session is not told",
+  (tool) => {
+    const { sent, told } = teller();
+    const input = { sessionId: "s1" };
+    told.served({ id: "t1", tool, args: input, text: "what another server gave" });
+    told.tell(use("t1", `mcp__devpit__${tool}`, input));
+    told.tell(result("t1"));
+    expect(sent).toEqual([use("t1", `mcp__devpit__${tool}`, input), result("t1", "")]);
+  },
+);
