@@ -12,6 +12,7 @@ import { holdInstance } from "../src/instance.ts";
 import { unpairNode } from "../src/pairing.ts";
 import { uidInTable } from "../src/screen/peer.ts";
 import { type Screen, type ScreenOptions, startScreen } from "../src/screen/server.ts";
+import { VERSION } from "../src/version.ts";
 
 const TOKEN = "tok_SECRET_q8Yk3l2Vw9sX0aB4cD5eF6gH7iJ8kL9mN0oP1qR2";
 const main = new URL("../src/main.ts", import.meta.url).pathname;
@@ -161,6 +162,27 @@ esac`,
     expect(seen.disk).toEqual({ home: expect.any(Number), conversations: 0 });
     expect(await ask("/api/settings", { key: "autostart", value: "deny" })).toEqual({ ok: true });
     expect(await ask("/api/state")).toMatchObject({ autostart: false });
+  });
+
+  test("a new version shows with its own link, and a click for another or a bad one installs nothing", async () => {
+    const { ctx, call, state } = await open({ app: "0.7.0" });
+    const window = expect.stringContaining("/devpit-agents-linux-x64.deb");
+    expect(await state()).toMatchObject({ version: VERSION, update: { window } });
+    const kept = { seed: "0123456789abcdef", serial: 1, offered: "99.0.0" };
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    await writeFile(ctx.paths.updateState, JSON.stringify(kept), { mode: 0o600 });
+    const { update } = (await state()) as unknown as { update: object };
+    expect(update).toEqual({
+      version: "99.0.0",
+      news: expect.stringMatching(/^https:\/\/github\.com\/.+\/tag\/v99\.0\.0$/),
+      window,
+    });
+    expect((await call("/api/update", { version: "--from" })).status).toBe(400);
+    // A checkout is no installation: what it says is shown, and nothing else changes.
+    expect(await (await call("/api/update", { version: "98.0.0" })).json()).toEqual({ ok: true });
+    await eventually(
+      async () => "error" in ((await state()) as unknown as { update: object }).update,
+    );
   });
 
   test("pairs: the code and link show, and an approval ends in a paired node", async () => {

@@ -18,8 +18,8 @@ const { values } = parseArgs({
     out: { type: "string" },
     /** In place of package.json's, to test an update. */
     version: { type: "string", default: pkg.version },
-    /** A folder of files made elsewhere, as Windows' are: part of the release as they are. */
-    with: { type: "string" },
+    /** Folders of files made elsewhere, as Windows' are: part of the release as they are. */
+    with: { type: "string", multiple: true, default: [] },
     /** The programs alone, for a release that is out already without them. */
     programs: { type: "boolean", default: false },
     /** The checksums' name: SHA256SUMS-early in one still without the Mac's programs. */
@@ -80,9 +80,12 @@ for (const [from, file] of [
   await chmod(join(out, file), 0o755);
   files.push(file);
 }
-if (values.with)
-  for (const file of await readdir(values.with)) {
-    await copyFile(join(values.with, file), join(out, file));
+for (const folder of values.with)
+  for (const file of await readdir(folder)) {
+    // Made apart, it may only add: in the place of another, it would be signed as that one.
+    if ([...files, "devpit-protocol.tgz", "VERSION", values.sums].includes(file))
+      throw new Error(`${folder} has a ${file} of its own`);
+    await copyFile(join(folder, file), join(out, file));
     files.push(file);
   }
 const pack = Bun.spawnSync(

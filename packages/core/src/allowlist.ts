@@ -29,7 +29,10 @@ type Stored = { folders: string[]; automatic: boolean; free: boolean };
 export const FOLDER_MODES = ["list", "auto", "free"] as const;
 export type FolderMode = (typeof FOLDER_MODES)[number];
 
-/** In a person's home, where CLIs, browsers and the system keep logins and keys. */
+/**
+ * In a person's home, where CLIs, browsers and the system keep logins and keys, and what the
+ * system or the node starts by itself.
+ */
 const LOGINS = [
   ...[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".codex"],
   ...[
@@ -44,6 +47,9 @@ const LOGINS = [
   ...[".var/app", ".cargo", ".local/share/kwalletd", ".netrc", ".npmrc"],
   ...[".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/anthropic"],
   ...[".config/microsoft-edge", ".local/share/opencode", ".local/share/keyrings", "snap"],
+  ...[".config/git", ".config/containers", ".config/sops", ".gemini", ".terraform.d"],
+  ...[".config/systemd", ".config/autostart", "Library/LaunchAgents"],
+  ...[".local/bin", ".local/share/devpit-node", ".local/share/systemd"],
   ...["Library/Keychains", "Library/Cookies", "Library/Application Support", "AppData"],
 ];
 /** At the top of a disk, what is no folder of files. */

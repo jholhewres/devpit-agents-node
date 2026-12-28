@@ -2116,8 +2116,9 @@ ADRs in `docs/adr/`. Newest last.
     stays in the tray; where the desktop shows no tray icons, it ends.
   - It starts at a log in when the node does, in the tray with no window.
   - It installs the node with the installer of its own version, which checks signatures.
-  - Not in a release yet: the `.deb` is made by hand, and was tried on a virtual display
-    and a clean Ubuntu 24.04, never on a real GNOME or KDE desktop.
+  - Since 0.8.0 the `.deb` for Linux x64 is part of each release, by the node's version and
+    in the signed checksums. What Electrobun brings to build it, a Bun and its own files, is
+    held to digests in `apps/desktop/scripts/tools.ts`, as it comes from outside npm.
 
 - **2026-12-19 — On a Mac the node is a login agent.** This replaces "`service
   install` is Linux only" of 2026-12-11.
@@ -2430,6 +2431,17 @@ ADRs in `docs/adr/`. Newest last.
   - Its node updates itself as a service's does: let out little by little, only while nothing
     works, undone when the new version does not connect. The update ends the node, and the app
     starts it again from the version in use.
+
+- **2026-12-27 — A person sees a new version, and can take it by hand.**
+  - The node looks for it every few hours at the rollout it already read, also at work and with
+    automatic updates off, and keeps what it saw in `update-state.json`. The page, the tray and
+    `status --json` only read that file. With no internet nothing is said.
+  - A click installs the version that was shown (`update --offered VERSION`), through the same
+    signed rollout: one held back meanwhile is refused. It may be one that was undone here.
+  - What changes is a link to the release. The release's text is not brought to the page yet.
+  - The app opens the page again when the version in use is no longer the page's.
+  - The node's update does not change the app's own window. `APP_WINDOW` in `release.ts` is the
+    last version that did, and the page of an older app offers the package.
 
 - **2026-12-27 — Every session is a whole Claude Code.** Sessions that only read are gone, with
   the shell that closed their commands in, `read_folders` and the level `read-only`.

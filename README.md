@@ -213,8 +213,9 @@ the project's, or that changed since.
 
 ## Install
 
-On Windows, a program with a double click. On Linux and on a Mac, one command: it takes the build for your computer from
-the latest release and installs it only when it matches the release's checksum.
+On Windows, a program with a double click. On a Linux desktop, an app. Anywhere else, one
+command: it takes the build for your computer from the latest release and installs it only when
+it matches the release's checksum.
 Run it again to repair an install.
 
 ### Windows
@@ -265,6 +266,14 @@ the Linux command inside WSL, and have Task Scheduler run
 `windows.ps1 -Uninstall` removes the service and the task.
 
 ### Linux desktop
+
+On Ubuntu or Debian, x64, download
+[`devpit-agents-linux-x64.deb`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-linux-x64.deb)
+and install it (`sudo apt install ./devpit-agents-linux-x64.deb`). It is an app with a window and a
+tray icon: it installs the node in your account, pairs the computer and has all the settings.
+Tried on Ubuntu 24.04 with GNOME.
+
+With no app, or on arm64:
 
 ```
 curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
@@ -398,6 +407,8 @@ cloud cannot start an update. To turn it off, on this computer:
 ```
 devpit-node config set auto-update deny
 ```
+
+It still looks for a new version every few hours, and the page shows it with a button to update.
 
 A server's node does not update itself: the web shows when a version is out, and
 you run the command. The first version that checks signatures is installed as the

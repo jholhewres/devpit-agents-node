@@ -10,12 +10,14 @@ import {
   AutoUpdateConsent,
   type AutoUpdateOptions,
   NOTHING,
+  noteDone,
   noteFailed,
   offered,
   placeOf,
   updateCheck,
+  updateSeen,
 } from "../src/auto-update.ts";
-import { updateAlone } from "../src/commands/update.ts";
+import { shownRelease, updateAlone, updateCommand } from "../src/commands/update.ts";
 import { type CommandContext, createContext } from "../src/context.ts";
 import { layoutAt } from "../src/install.ts";
 import { assetName, releaseSource } from "../src/release.ts";
@@ -132,6 +134,44 @@ describe("what is let out to this computer", () => {
     await rollout(100, 2, "99.0.1");
     expect(await offer(now + DAY)).toBe("99.0.1");
   });
+
+  test("its person sees only what is let out to this computer, and what became of it", async () => {
+    const seen = (now?: number) => updateSeen(ctx.paths, "1.0.0", now);
+    expect(await seen()).toEqual({});
+    await rollout(0, 1);
+    await offer();
+    expect(await seen()).toEqual({});
+    await rollout(100, 2);
+    await offer();
+    expect(await seen()).toEqual({ version: NEW });
+    await noteFailed(ctx.paths, NEW);
+    expect(await seen()).toEqual({ version: NEW, failed: true });
+    // Held back after it was shown.
+    await rollout(0, 3);
+    await offer();
+    expect(await seen()).toEqual({});
+    await noteDone(ctx.paths, "1.0.0");
+    expect(await seen()).toEqual({ done: true });
+    expect(await seen(Date.now() + DAY)).toEqual({});
+  });
+
+  test("abuse case: a click installs the version it was shown, from the signed rollout, and no other", async () => {
+    const click = (version: string) => shownRelease(ctx, version, "1.0.0", keys);
+    await rollout(100, 1);
+    expect(await click(NEW)).toMatchObject({ version: NEW });
+    // Undone here: a person may ask for it again at once.
+    await noteFailed(ctx.paths, NEW);
+    expect(await offer()).toBeUndefined();
+    expect(await click(NEW)).toMatchObject({ version: NEW });
+    await expect(click("98.0.0")).rejects.toThrow("no longer let out");
+    for (const more of [["--unsigned"], ["--force"], ["--from", from]])
+      expect(await updateCommand(["--offered", NEW, ...more], ctx)).toBe(2);
+    await rollout(0, 2);
+    await expect(click(NEW)).rejects.toThrow("no longer let out");
+    const other = await newKey(dir, "other");
+    await rollout(100, 3, NEW, other.file);
+    await expect(click(NEW)).rejects.toThrow("signature");
+  });
 });
 
 describe("when the node updates itself", () => {
@@ -232,6 +272,29 @@ describe("when the node updates itself", () => {
     expect(ended.state.log).toEqual(["prepare", "offline"]);
   });
 
+  test("a version is looked for at work and with this turned off, never offline, and a failure is silent", async () => {
+    let looks = 0;
+    const { state, pass } = node({
+      allowed: async () => false,
+      look: async () => {
+        looks++;
+        throw new Error("no internet");
+      },
+    });
+    state.idle = false;
+    state.online = false;
+    await pass(10);
+    expect(looks).toBe(0);
+    state.online = true;
+    await pass(1);
+    expect(looks).toBe(1);
+    await pass(179);
+    expect(looks).toBe(1);
+    await pass(181);
+    expect(looks).toBe(2);
+    expect(state.log).toEqual([]);
+  });
+
   test("it is on until turned off here; a choice that cannot be read is a no", async () => {
     const consent = new AutoUpdateConsent(ctx.paths.updates);
     expect(await consent.allowed()).toBe(true);
@@ -297,6 +360,7 @@ echo '{"paired":true,"running":true,"connected":${connects},"version":"${version
     expect([await now(), await restarts()]).toEqual(["versions/1.0.0", 0]);
     expect(await updateAlone(ctx, layout(), NEW, keys)).toBe(0);
     expect([await now(), await restarts()]).toEqual([`versions/${NEW}`, 1]);
+    expect(await updateSeen(ctx.paths, NEW)).toEqual({ done: true });
   }, 20_000);
 
   test("held back after it was got ready, or turned off here, it is not put in use", async () => {

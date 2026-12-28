@@ -132,6 +132,10 @@ main[data-alone] > * { width: min(100%, 400px); }
 .chip { height: 20px; padding: 0 8px; border-radius: 999px; background: var(--plate); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 20px; }
 .alert { padding: 12px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; line-height: 18px; }
 .alert .actions { margin-top: 8px; }
+.alert[data-tone="ok"] { background: var(--ok-soft); color: color-mix(in srgb, var(--ok) 85%, var(--ink)); }
+.notice { grid-template-columns: 1fr auto; align-items: center; padding: 16px 20px; }
+.notice .hint { margin-top: 4px; }
+.going { width: 18px; height: 18px; border: 2px solid var(--muted); border-bottom-color: transparent; border-radius: 50%; }
 .alert[data-tone="bad"] { background: var(--danger-soft); color: var(--danger); }
 
 .well { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 4px 4px 4px 14px; border-radius: 12px; background: var(--sunken); box-shadow: 0 0 0 1px var(--line); text-align: left; }
@@ -239,6 +243,7 @@ legend.title { margin-bottom: 6px; }
   .page:not([data-bare]) .prefs [data-tip]::after { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .going { animation: spin 1s linear infinite; }
   .btn, .icon-btn, .input, .select { transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 160ms var(--ease); }
   .switch, .switch::after { transition: background-color 120ms var(--ease), transform 200ms cubic-bezier(0.3, 1.3, 0.6, 1); }
   [data-tip]::after { transition: opacity 120ms var(--ease); }
@@ -248,6 +253,7 @@ legend.title { margin-bottom: 6px; }
 @keyframes spin { to { rotate: 360deg; } }
 @keyframes rise { from { opacity: 0; translate: 0 6px; } }
 @media (max-width: 760px) {
+  .notice { grid-template-columns: 1fr; }
   :root { --page-x: 16px; }
   .top { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .brand { flex-wrap: wrap; gap: 4px 8px; }
@@ -376,6 +382,7 @@ const TEXTS = {
     },
     versionLead: (has, min) => "You have " + (has || "an unknown version") + ". It needs " + min + " or newer.",
     isolationLead: "OpenCode only runs closed in, which needs Linux 6.12 or newer.",
+    lateClaude: "This version of Claude Code is old: an action may run without the node's check when the check takes too long. Updating closes that.",
     install: "How to install", notInstalled: "It is not on this computer.",
     updateAsk: (name) => "Update " + name + "?", bigAsk: (name) => name + " may go to version 2. Update it?", bigTell: "It is a big change of version, not a small update: your history, plugins and MCP servers may need care. Make a copy of its folders first. It is updated by its own command.", updateTell: "It is updated by its own command, as in a terminal. What already runs goes on with the version it has.",
     close: "Close", save: "Save", next: "Continue",
@@ -406,6 +413,11 @@ const TEXTS = {
     fullAsk: "Give full access?", fullYes: "Give full access", freeAsk: "Open the whole computer?", freeYes: "Open it all",
     trustTitle: "New folders", appLead: "How devpit Agents works on this computer.",
     upToDate: (v) => "Version " + v, updateLead: "Looks for a new version and installs it. Open sessions go on.", updateNow: "Look for updates",
+    newVersion: (v) => "Version " + v + " is out", newLead: (v) => "You have " + v + ". Open sessions go on, and it goes back by itself if it fails.", newBusy: "An agent is working now, so this computer waits. You can update without waiting.", newByRoot: "This is a server: whoever installed the node there updates it.", news: "What changes",
+    restarting: "Restarting", installing: (v) => "Updating to version " + v, installingLead: "Downloading it, checking its signature and starting the node on it. Open sessions go on. You can close this window.", installed: (v) => "Updated to version " + v,
+    wentBack: (v) => "Version " + v + " did not work here", wentBackLead: (now) => "The node went back to version " + now + " and nothing was lost.", tryAgain: "Try again", keptVersion: (now) => "It could not update, and version " + now + " stays.",
+    updateBusyAsk: "Update with an agent working?", updateBusyTell: "Open sessions go on. An answer half way may be cut: ask for it again after.",
+    windowOld: "This window has a new version too", windowOldLead: "Download it and open the file to install it. Then quit devpit Agents and open it again.", windowGet: "Download",
     check: "Check this computer", checkLead: "Looks at everything devpit Agents needs, and says how to put it right.", checkNow: "Check", checksDone: "Checked",
     checkNames: { version: "Version in use", tmux: "tmux, for the terminals", terminal: "Terminals", git: "Git", claude: "Claude Code", "claude login": "Claude Code login", paired: "Connected to your account", folders: "Folders", cloud: "devpit Agents", service: "Running on this computer", boot: "Starts with the computer", isolation: "Isolation of commands", "claude's place": "Where Claude Code is", codex: "Codex", opencode: "OpenCode", team: "Team" }, toFix: "To put it right:",
     diagnose: ["Detailed log", "For 30 minutes, to find a problem. It never keeps what was typed."],
@@ -530,6 +542,7 @@ const TEXTS = {
     },
     versionLead: (has, min) => "Você tem a " + (has || "versão desconhecida") + ". Precisa da " + min + " ou mais nova.",
     isolationLead: "O OpenCode só roda isolado, e isso precisa do Linux 6.12 ou mais novo.",
+    lateClaude: "Esta versão do Claude Code é antiga: uma ação pode rodar sem a checagem do nó quando ela demora demais. Atualizar fecha essa falha.",
     install: "Como instalar", notInstalled: "Não está neste computador.",
     updateAsk: (name) => "Atualizar o " + name + "?", bigAsk: (name) => "O " + name + " pode ir para a versão 2. Atualizar?", bigTell: "É uma troca grande de versão, e não uma atualização pequena: o histórico, os plugins e os servidores MCP podem precisar de ajuste. Antes, faça uma cópia das pastas dele. Ele se atualiza pelo comando dele.", updateTell: "Ele se atualiza pelo comando dele, como em um terminal. O que já está rodando segue na versão que tem.",
     close: "Fechar", save: "Salvar", next: "Continuar",
@@ -560,6 +573,11 @@ const TEXTS = {
     fullAsk: "Dar acesso total?", fullYes: "Dar acesso total", freeAsk: "Liberar o computador inteiro?", freeYes: "Liberar tudo",
     trustTitle: "Pastas novas", appLead: "Como o devpit Agents funciona neste computador.",
     upToDate: (v) => "Versão " + v, updateLead: "Procura uma versão nova e instala. As sessões abertas seguem.", updateNow: "Procurar atualização",
+    newVersion: (v) => "Versão " + v + " disponível", newLead: (v) => "Você tem a " + v + ". As sessões abertas continuam, e ele volta sozinho se algo falhar.", newBusy: "Há agente trabalhando agora, então este computador espera. Você pode atualizar sem esperar.", newByRoot: "Aqui é um servidor: quem instalou o nó nele faz a atualização.", news: "O que muda",
+    restarting: "Reiniciando", installing: (v) => "Atualizando para a versão " + v, installingLead: "Baixa a versão, confere a assinatura e inicia o nó com ela. As sessões abertas continuam. Você pode fechar esta janela.", installed: (v) => "Atualizado para a versão " + v,
+    wentBack: (v) => "A versão " + v + " não funcionou aqui", wentBackLead: (now) => "O nó voltou para a versão " + now + " e nada se perdeu.", tryAgain: "Tentar de novo", keptVersion: (now) => "Não deu para atualizar, e a versão " + now + " continua.",
+    updateBusyAsk: "Atualizar com agente trabalhando?", updateBusyTell: "As sessões abertas continuam. Uma resposta pela metade pode ser cortada: peça de novo depois.",
+    windowOld: "Esta janela também tem versão nova", windowOldLead: "Baixe e abra o arquivo para instalar. Depois saia do devpit Agents e abra de novo.", windowGet: "Baixar",
     check: "Verificar este computador", checkLead: "Confere tudo de que o devpit Agents precisa e mostra como corrigir.", checkNow: "Verificar", checksDone: "Verificado",
     checkNames: { version: "Versão em uso", tmux: "tmux, para os terminais", terminal: "Terminais", git: "Git", claude: "Claude Code", "claude login": "Login do Claude Code", paired: "Conectado à sua conta", folders: "Pastas", cloud: "devpit Agents", service: "Rodando neste computador", boot: "Inicia com o computador", isolation: "Isolamento dos comandos", "claude's place": "Onde está o Claude Code", codex: "Codex", opencode: "OpenCode", team: "Equipe" }, toFix: "Para corrigir:",
     diagnose: ["Registro detalhado", "Por 30 minutos, para achar um problema. Nunca guarda o que foi digitado."],
@@ -679,6 +697,8 @@ for (const [starts, en, pt, rest] of [
   ["Write the provider as OpenCode names it.", "Write the provider as OpenCode names it.", "Escreva o provedor como o OpenCode o chama."],
   ["The update did not end in time.", "The update did not end in time.", "A atualização não terminou a tempo."],
   ["The update did not work: ", "The update did not work: ", "A atualização não funcionou: ", true],
+  ["Another update of this node is under way.", "Another update is under way.", "Outra atualização está em andamento."],
+  ["This version is no longer let out", "That version was held back for now.", "Essa versão foi segurada por enquanto."],
   ["It is still the same version.", "It is still the same version.", "Continua na mesma versão."],
   ["Its settings.json is a link.", "Its settings.json is a link to another place. Use an account with a file of its own.", "O settings.json dela é um atalho para outro lugar. Use uma conta com um arquivo próprio."],
   ["Run this in a terminal of your own", "This page was opened inside a session. Open it from the app.", "Esta página foi aberta dentro de uma sessão. Abra pelo app."],
@@ -820,7 +840,9 @@ function codeCard(s) {
 }
 function computerCards(s) {
   const which = s.connected ? "online" : !s.running ? "stopped" : T.status[s.refused] ? s.refused : s.refused ? "refused" : "offline";
-  const [word, lead] = T.status[which];
+  // Stopped for a moment by the update shown above: nothing to start by hand.
+  const updating = which === "stopped" && s.update?.installing;
+  const [word, lead] = updating ? [T.restarting, ""] : T.status[which];
   const cloud = /^wss:\/\/([^/]+)/.exec(s.cloud || "");
   const settings = s.settings;
   const level = T.levels[settings["permissions.default"]];
@@ -842,11 +864,11 @@ function computerCards(s) {
   const detail = (title, value) => (value ? [h("dt", {}, title), h("dd", {}, h("code", {}, value))] : []);
   return [
     h("section", { class: "card" },
-      h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
-      which === "stopped" && (s.startable
+      h("div", { class: "who" }, figure(), h("div", {}, h("div", { class: "name" }, heading(s.name), h("span", { class: "state", "data-tone": updating ? "warn" : { online: "ok", offline: "warn" }[which] || "bad" }, word)), h("p", { class: "lead" }, lead))),
+      which === "stopped" && !updating && (s.startable
         ? h("div", { class: "actions" }, busyButton("start-node", "primary", T.startNode, startNode))
         : h("p", { class: "hint" }, s.start ? T.startByHand : T.startInApp)),
-      which === "stopped" && s.start && copyable(s.start, T.copy),
+      which === "stopped" && !updating && s.start && copyable(s.start, T.copy),
       ...missingAlerts(s),
       ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
       settings["access.unchosen"].length > 0 && h("div", { class: "alert" }, h("p", {}, T.chooseLead), h("div", { class: "actions" }, button("choose-now", "", T.chooseNow, () => go("access")))),
@@ -1198,7 +1220,8 @@ function accountsCards() {
       !engines.claude.path && h("p", { class: "alert" }, T.missing.claude[0]),
       h("ul", {}, ...accounts.accounts.map(accountRow)),
       ...found.map((folder, i) => h("div", { class: "split" }, h("p", { class: "hint" }, T.foundOne + " ", h("code", {}, folder)), button("found-" + i, "ghost", T.useIt, () => askAccount(folder)))),
-      engines.claude.path && h("div", { class: "split" }, h("p", { class: "hint" }, T.upToDate(engines.claude.version || "?")), button("claude-update", "ghost", T.update, () => askUpdate("claude", "Claude Code")))),
+      engines.claude.late && h("p", { class: "alert" }, T.lateClaude),
+      engines.claude.path && h("div", { class: "split" }, h("p", { class: "hint" }, T.upToDate(engines.claude.version || "?")), button("claude-update", engines.claude.late ? "" : "ghost", T.update, () => askUpdate("claude", "Claude Code")))),
     h("section", { class: "card" }, h("div", { class: "nm" }, h("h2", {}, T.engines), h("span", { class: "chip" }, T.beta)),
       h("ul", {}, engineRow("codex", "Codex", engines.codex), engineRow("opencode", "OpenCode", engines.opencode))),
   ];
@@ -1293,6 +1316,27 @@ async function startNode() {
     await refresh();
   }
 }
+async function install(version) {
+  const answer = await ask("/api/update", { version });
+  if (answer && !answer.ok) toast(said(answer.reason));
+  await refresh();
+}
+const askInstall = (s) => (s.atWork
+  ? dialog(T.updateBusyAsk, () => ({ body: h("p", {}, T.updateBusyTell), yes: T.update, run: async () => { shutDialog(); await install(s.update.version); } }))
+  : install(s.update.version));
+/** What a person should know of versions, over any part of the page. */
+function updateNotice(s) {
+  const { version, failed, done, news, byRoot, installing, error, window: newer } = s.update || {};
+  const notice = (id, title, lead, ...actions) => h("section", { class: "card notice", id, "aria-labelledby": id + "-title" }, h("div", {}, h("h2", { id: id + "-title", tabindex: -1 }, title), ...[lead].flat().filter(Boolean).map((text) => h("p", { class: "hint" }, text))), actions.some(Boolean) && h("div", { class: "actions" }, ...actions));
+  if (installing) return [h("section", { class: "card notice", id: "updating", role: "status" }, h("div", {}, h("h2", {}, T.installing(installing)), h("p", { class: "hint" }, T.installingLead)), h("div", { class: "going", "aria-hidden": "true" }))];
+  return [
+    version && notice("new-version", failed ? T.wentBack(version) : T.newVersion(version), [failed ? T.wentBackLead(s.version) : error ? T.keptVersion(s.version) : T.newLead(s.version), error && said(error), byRoot ? T.newByRoot : !failed && s.atWork && T.newBusy],
+      !byRoot && button("install-version", "primary", failed || error ? T.tryAgain : T.update, () => askInstall(s)), outLink("version-news", news, T.news)),
+    !version && error && h("p", { class: "alert", role: "status" }, T.keptVersion(s.version) + " " + said(error)),
+    done && h("p", { class: "alert", "data-tone": "ok", role: "status" }, T.installed(s.version)),
+    newer && notice("new-window", T.windowOld, T.windowOldLead, outLink("get-window", newer, T.windowGet)),
+  ].filter(Boolean);
+}
 function appCards(s) {
   const settings = { ...s.settings, autostart: s.autostart };
   const rows = (...keys) => h("div", { class: "rows" }, ...keys.map((key) => option(key, settings)));
@@ -1300,7 +1344,7 @@ function appCards(s) {
   const line = (id, title, tell, control) => h("div", { class: "row" }, h("div", { class: "words" }, h("p", { class: "title", id: id + "-title" }, title), h("p", { class: "hint" }, tell)), control);
   return [
     h("div", { class: "head" }, heading(T.app), h("p", { class: "lead" }, T.appLead)),
-    h("section", { class: "card" }, h("div", { class: "rows" }, ...[...(s.autostart === undefined ? [] : ["autostart"]), "terminal-input", "auto-update"].map((key) => option(key, settings)), line("update", T.upToDate(s.version), T.updateLead, busyButton("update-now", "", T.updateNow, async () => {
+    h("section", { class: "card" }, h("div", { class: "rows" }, ...[...(s.autostart === undefined ? [] : ["autostart"]), "terminal-input", "auto-update"].map((key) => option(key, settings)), line("update", T.upToDate(s.version),  s.update?.version || s.update?.installing ? "" : T.updateLead, !s.update?.version && !s.update?.installing && busyButton("update-now", "", T.updateNow, async () => {
         const answer = await ask("/api/update", {});
         if (answer) toast(answer.note || answer.reason);
         await refresh();
@@ -1348,7 +1392,7 @@ function render(focus) {
     const held = focus || document.activeElement?.id;
     const within = $("app").contains(document.activeElement);
     const typed = [...document.querySelectorAll("#app input.input")].filter((field) => field.value !== field.dataset.was).map((field) => [field.id, field.value]);
-    $("brand").replaceChildren(...(bare ? [] : [h("img", { src: "/mark.png", alt: "", width: 24, height: 24 }), "devpit Agents", state.env === "dev" ? h("span", { class: "chip" }, T.dev) : ""]));
+    $("brand").replaceChildren(...(bare ? [] : [h("img", { src: "/mark.png", alt: "", width: 24, height: 24 }), "devpit Agents", h("span", { class: "fine" }, state.version), state.env === "dev" ? h("span", { class: "chip" }, T.dev) : ""]));
     $("tabs").setAttribute("aria-label", T.sections);
     $("tabs").replaceChildren(...(bare ? [] : Object.entries(TABS).map(([name, sign]) => {
       const tab = button("tab-" + name, "ghost", T[name], () => go(name), sign);
@@ -1359,7 +1403,7 @@ function render(focus) {
     $("page").toggleAttribute("data-bare", bare);
     $("tab-" + view)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     $("app").toggleAttribute("data-alone", bare);
-    $("app").replaceChildren(...(now === "broken" ? brokenCard(state) : view === "accounts" ? accountsCards() : view === "access" ? accessCards(state) : view === "app" ? appCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
+    $("app").replaceChildren(...(bare ? [] : updateNotice(state)), ...(now === "broken" ? brokenCard(state) : view === "accounts" ? accountsCards() : view === "access" ? accessCards(state) : view === "app" ? appCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
     for (const field of document.querySelectorAll("#app input.input")) field.dataset.was = field.value;
     for (const [id, value] of typed) if ($(id) && id !== fresh) $(id).value = value;
     fresh = undefined;

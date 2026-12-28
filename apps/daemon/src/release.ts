@@ -6,11 +6,13 @@ import { exec } from "@devpit/node-core";
 import { BINARY, type Layout } from "./install.ts";
 import { RELEASE, signedFor } from "./signature.ts";
 
-const RELEASES = "https://github.com/jholhewres/devpit-agents-node/releases";
+export const RELEASES = "https://github.com/jholhewres/devpit-agents-node/releases";
 /** The project's latest release that has every system's program. */
 const LATEST = `${RELEASES}/latest/download`;
 /** Names the newest one out for Linux and Windows, which do not wait for the Mac's programs. */
 const NEWEST = `${RELEASES}/download/newest`;
+/** The last version that changed the desktop app's own window, which a node's update does not. */
+export const APP_WINDOW = "0.8.0";
 
 /** A release's small files, and the largest binary taken. */
 const MAX_TEXT = 64 * 1024;

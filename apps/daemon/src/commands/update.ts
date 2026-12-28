@@ -23,7 +23,14 @@ import {
   nodePaths,
   readRuntimeState,
 } from "@devpit/node-core";
-import { AutoUpdateConsent, autoSource, NOTHING, noteFailed, offered } from "../auto-update.ts";
+import {
+  AutoUpdateConsent,
+  autoSource,
+  NOTHING,
+  noteDone,
+  noteFailed,
+  offered,
+} from "../auto-update.ts";
 import { awake } from "../awake.ts";
 import type { Command, CommandContext } from "../context.ts";
 import { inUse, isCompiled, type Layout, layoutOf, use } from "../install.ts";
@@ -34,6 +41,7 @@ import {
   compareVersions,
   latestRelease,
   newestRelease,
+  type Release,
   releaseSource,
   stage,
 } from "../release.ts";
@@ -363,6 +371,8 @@ async function putInUse(
   if (!bad.length) {
     await prune(layout, [version, before]);
     await record(layout, `${what}: done`);
+    if (services.every((s) => s.state.scope === "user"))
+      await noteDone(ctx.paths, version).catch(() => {});
     return true;
   }
   if (gone && before && to.rollback) {
@@ -439,6 +449,20 @@ export async function updateAlone(
   });
 }
 
+/** The version a person was shown, if it is still the one let out to this computer. */
+export async function shownRelease(
+  ctx: CommandContext,
+  shown: string,
+  current: string,
+  keys?: readonly string[],
+): Promise<Release> {
+  const source = autoSource(ctx.env);
+  const trust = keys ? { keys } : {};
+  const version = await offered(ctx.paths, source, { current, again: true, ...trust });
+  if (version !== shown) throw new Error("This version is no longer let out to this computer.");
+  return { version, source };
+}
+
 export const updateCommand: Command = async (args, ctx) => {
   const { values } = parseArgs({
     args,
@@ -450,6 +474,8 @@ export const updateCommand: Command = async (args, ctx) => {
       "no-rollback": { type: "boolean", default: false },
       // A folder of the operator's own build, which nobody signed.
       unsigned: { type: "boolean", default: false },
+      // What the page and the app run: the version they showed, and no other.
+      offered: { type: "string" },
       // What the node itself runs (`updateAlone`).
       auto: { type: "boolean", default: false },
       ready: { type: "string" },
@@ -457,15 +483,21 @@ export const updateCommand: Command = async (args, ctx) => {
   });
   const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
   if (values.auto) return layout ? updateAlone(ctx, layout, values.ready) : NOTHING;
+  if (values.offered && (values.from || values.unsigned || values.force)) {
+    ctx.err("--offered takes the version let out to this computer, and no other.");
+    return 2;
+  }
   if (values.unsigned && (!values.from || values.from.includes("://"))) {
     ctx.err("--unsigned is only for --from a folder: what comes from the web is signed.");
     return 2;
   }
   const scratch = await mkdtemp(join(tmpdir(), "devpit-node-update-"));
   try {
-    const found = values.from
-      ? latestRelease(releaseSource(values.from), scratch)
-      : newestRelease(nodeOs(), scratch);
+    const found = values.offered
+      ? shownRelease(ctx, values.offered, (layout && (await inUse(layout))) ?? VERSION)
+      : values.from
+        ? latestRelease(releaseSource(values.from), scratch)
+        : newestRelease(nodeOs(), scratch);
     const release = await found.catch(async (error: Error) => {
       if (layout && !values.check) await record(layout, `refused: ${error.message}`);
       throw error;

@@ -21,17 +21,19 @@ import {
 } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { Accounts, type Done } from "../accounts.ts";
+import { ours, updateSeen } from "../auto-update.ts";
 import { commandOf } from "../command-words.ts";
 import { checksOf } from "../commands/doctor.ts";
 import { managerOf, serviceState, setAutostart } from "../commands/service.ts";
 import { diskOf, readStatus } from "../commands/status.ts";
 import type { CommandContext } from "../context.ts";
 import { EngineStore } from "../engines.ts";
-import { isCompiled, layoutOf, selfCommand } from "../install.ts";
+import { inUse, isCompiled, layoutOf, selfCommand } from "../install.ts";
 import { readLocalState } from "../local.ts";
 import { changeSetting, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
 import { defaultName } from "../platform.ts";
+import { APP_WINDOW, compareVersions, RELEASES, VERSION_PATTERN } from "../release.ts";
 import { VERSION } from "../version.ts";
 import figure from "./assets/figure.webp" with { type: "file" };
 import inter from "./assets/inter.woff2" with { type: "file" };
@@ -194,6 +196,10 @@ export type ScreenOptions = {
   onPaired?: (nodeId: string) => void;
   /** Given by the desktop app, which starts the node itself. */
   onStart?: () => void;
+  /** Its own version: the update of the node does not change its window. */
+  app?: string;
+  /** Told once, when another version of the node came into use after this page's. */
+  onOutdated?: () => void;
   onPairError?: (message: string) => void;
   /** Told of each change made from the page and of requests turned away; never the token. */
   log?: (line: string) => void;
@@ -225,8 +231,42 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     return (await startsAlone()) === undefined ? { start: startCommand(ctx) } : { startable: true };
   };
   let updating: Promise<{ ok: boolean; note?: string; reason?: string }> | undefined;
-  const update = async () => {
-    const ran = await exec([...selfCommand(), "update"], {
+  /** The version a person asked for that is being installed, and why the last one was not. */
+  let installing: { to: string; from: string } | undefined;
+  let notInstalled: string | undefined;
+  let outdated = false;
+  const layout = isCompiled() ? layoutOf(process.execPath) : undefined;
+  /** The version in use, which may be another than this page's by now. */
+  const version = async () => (layout && (await inUse(layout))) ?? VERSION;
+  const updateNow = async () => {
+    // Under way, the new one is not known to work.
+    const current = installing?.from ?? (await version());
+    // Not over a login or a pairing half way, which end with this page.
+    const asked = state?.code !== undefined || accounts.loginNow()?.state === "waiting";
+    if (current !== VERSION && !updating && !outdated && !asked) {
+      outdated = true;
+      options.onOutdated?.();
+    }
+    const seen = await updateSeen(ctx.paths, current);
+    const window =
+      options.app !== undefined && compareVersions(options.app, APP_WINDOW) < 0
+        ? `${RELEASES}/latest/download/devpit-agents-linux-x64.deb`
+        : undefined;
+    return {
+      version: current,
+      update: {
+        ...seen,
+        ...(seen.version ? { news: `${RELEASES}/tag/v${seen.version}` } : {}),
+        // A server's is root's to change.
+        ...(seen.version && layout && !(await ours(layout)) ? { byRoot: true } : {}),
+        ...(installing ? { installing: installing.to } : {}),
+        ...(notInstalled && !seen.failed && !seen.done ? { error: notInstalled } : {}),
+        ...(window ? { window } : {}),
+      },
+    };
+  };
+  const update = async (...args: string[]) => {
+    const ran = await exec([...selfCommand(), "update", ...args], {
       env: ctx.env,
       timeoutMs: UPDATE_END_MS,
     });
@@ -407,7 +447,27 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       else await diagnosis.stop();
       return { ok: true };
     },
-    "POST /api/update": async () => {
+    "POST /api/update": async (body) => {
+      const to = field(body, "version");
+      if (to !== undefined) {
+        if (!VERSION_PATTERN.test(to)) throw new BadRequest();
+        if (updating) return { ok: false, reason: "Another update of this node is under way." };
+        notInstalled = undefined;
+        updating = version()
+          .then((from) => {
+            installing = { to, from };
+            return update("--offered", to);
+          })
+          .catch((error: Error) => ({ ok: false, reason: error.message }))
+          .then((ended) => {
+            if (!ended.ok) notInstalled = ended.reason || "?";
+            return ended;
+          })
+          .finally(() => {
+            updating = installing = undefined;
+          });
+        return { ok: true };
+      }
       updating ??= update().finally(() => {
         updating = undefined;
       });
@@ -431,7 +491,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       const status = await readStatus(ctx);
       return {
         env: ctx.nodeEnv,
-        version: VERSION,
+        ...(await updateNow()),
         name: await nameOf(ctx),
         // A file the node refuses is still a pairing to undo.
         paired: local.credentials !== undefined || local.credentialsError !== undefined,
@@ -447,6 +507,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         isolated: process.platform !== "win32",
         missing: missing(),
         sessions: status.report.sessions,
+        ...(status.report.idle === false ? { atWork: true } : {}),
         runtime: status.report.runtime,
         disk: diskSeen(),
         ...(state ? { pairing: state } : {}),

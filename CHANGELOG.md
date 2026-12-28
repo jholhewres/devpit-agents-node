@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - Every session is now a whole Claude Code, at the level this computer allows. Sessions that only
   read, and the level `read-only`, are gone. If you had chosen that level, sessions ask before
@@ -10,10 +10,19 @@
   the project's settings, hooks and MCP servers. A project still cannot change the account or the
   address used.
 - A worktree of a repository you trust is trusted too.
-- Everything is set up on the page, with no terminal. **Accounts and engines** adds a Claude
-  account and opens its login, takes another provider's address, key and models, and tests it;
-  it says what Codex and OpenCode lack, takes their keys and updates them. A key stays on the
-  computer and is never shown again.
+- Once Claude Code is installed, everything is set up on the page, with no terminal. **Accounts
+  and engines** adds a Claude account and opens its login, takes another provider's address, key
+  and models, and tests it; it says what Codex and OpenCode lack, takes their keys and updates
+  them. A key stays on the computer and is never shown again.
+- For Ubuntu and Debian on x64 there is an app, `devpit-agents-linux-x64.deb`, with a window and
+  a tray icon. It installs the node, pairs the computer and holds all its settings. Closing the
+  window leaves it in the tray, where the desktop has one. Quit ends the node when the app runs
+  it, and asks when it runs as a service. On Windows and Mac there is no app
+  yet: the same settings are on the page that `devpit-node screen` opens.
+- A new version shows on the page, with what changes, once it is let out to your computer. You
+  can update at once, with automatic updates off or while an agent works: open sessions go on, and
+  a version that does not come up well is undone, where a service or the app runs the node. The
+  app also shows it in the tray's menu, and a notice of the system says it once.
 - An account can be a command you already use to open Claude Code: a function or an alias of your
   terminal, a script or a program. It works wherever an account does, several may be of the same
   provider, and your command stays as it is. It must call `claude` by its name and pass on what
@@ -26,15 +35,20 @@
   `devpit-node config set permissions.level LEVEL`.
 - **This app** looks for a new version, checks the computer and says how to put right what is
   wrong. Secrets and the programs of MCP servers can be added there too.
+- With any folder open, those of programs that start by themselves (`~/.config/autostart`,
+  `~/.local/bin`, systemd's) and of more logins stay closed.
 - Another default account applies as soon as nothing is running, with no restart by hand.
 - The page starts the node when it is stopped, and says in its own words what is wrong.
-- On Linux and Mac, an action is refused when the node's check of it cannot run, as it already was
-  on Windows, and the session says why and what to do. Until now Claude Code went on by its own
-  rules. The check has 60 seconds, where it had 10, so that a busy computer does not refuse a call
-  for being slow.
-- Nothing run inside a session can open more folders, raise the level or change accounts.
+- On Linux and Mac, at the levels that ask, an action is refused when the node's check of it
+  cannot run, as it already was on Windows, and the session says why and what to do. Until now
+  Claude Code went on by its own rules. The check has 60 seconds, where it had 10, so that a busy
+  computer does not refuse a call for being slow. With a Claude Code older than 2.1.295 on Linux
+  or Mac, a check past those 60 seconds still lets the action go: **Accounts and engines** says
+  so, with the button to update.
+- Run inside a session, `devpit-node` refuses to open more folders, raise the level or change
+  accounts. At full access a session does what you can do, and this does not hold it.
 - Before OpenCode goes from its version 1 to 2, the page says what that changes.
-- The page opens in the language of the computer.
+- The page opens in Portuguese on a computer in Portuguese, and in English on any other.
 - A session's terminal no longer shows lines twice when its size changes in the middle of an
   answer: with a new width the node draws the last 1000 lines again together with the screen, or
   as many as the page had asked for. "Older lines" brings the rest. A new height alone sends the

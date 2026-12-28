@@ -7,6 +7,8 @@ import { OPEN_MS, type Screen, type ScreenOptions, startScreen } from "../screen
 
 /** What the desktop app, which reads this program's output, starts the node on. */
 export const ASKED_TO_START = "The page asks to start the node.";
+/** What has it opened again: the page is of the version it was started from. */
+export const OUTDATED = "The page is of a version no longer in use.";
 
 /** Windows' own, which opens a file as a double click does. */
 const explorer = (ctx: CommandContext) =>
@@ -93,6 +95,12 @@ export const screenCommand: Command = async (args, ctx) => {
     open: values.open,
     // For who started it, the desktop app among them: a page may not open a browser by itself.
     onCode: (code, uri) => ctx.out(`To pair, approve the code ${code} at ${uri}`),
-    ...(ctx.env.DEVPIT_IN_APP ? { onStart: () => ctx.out(ASKED_TO_START) } : {}),
+    ...(ctx.env.DEVPIT_IN_APP
+      ? {
+          onStart: () => ctx.out(ASKED_TO_START),
+          onOutdated: () => ctx.out(OUTDATED),
+          app: ctx.env.DEVPIT_IN_APP,
+        }
+      : {}),
   });
 };

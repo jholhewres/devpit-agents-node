@@ -20,6 +20,28 @@ export async function hasTray(env: Env): Promise<boolean> {
   return (await new Response(ran.stdout).text()).includes("true");
 }
 
+/** Tells it under the app's own name and icon; false where the desktop did not take it. */
+export async function notify(env: Env, title: string, body: string): Promise<boolean> {
+  try {
+    const ran = Bun.spawn(
+      [
+        ...["gdbus", "call", "--session", "--timeout", "5"],
+        ...["--dest", "org.freedesktop.Notifications"],
+        ...["--object-path", "/org/freedesktop/Notifications"],
+        ...["--method", "org.freedesktop.Notifications.Notify"],
+        ...['"devpit Agents"', "uint32 0", '"devpit-agents"'],
+        ...[JSON.stringify(title), JSON.stringify(body)],
+        // Tied to the app, GNOME would take it back at once: when who sent it, `gdbus`, ends.
+        ...["@as []", "@a{sv} {}", "int32 -1"],
+      ],
+      { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+    );
+    return (await ran.exited) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Kept for as long as the app runs: one let go of stops answering. */
 const held: unknown[] = [];
 
@@ -57,5 +79,7 @@ export function external(detail: unknown): string | undefined {
   const url = typeof given === "string" ? URL.parse(given) : null;
   if (!url || url.username || url.password) return undefined;
   const here = url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname);
-  return url.protocol === "https:" || here ? url.href : undefined;
+  // What opens it may be a shell's command: nothing in it is one's own sign.
+  const plain = url.href.replace(/[$`"'\\]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  return url.protocol === "https:" || here ? plain : undefined;
 }

@@ -344,7 +344,21 @@ export async function writePrivateFile(path: string, data: string): Promise<void
   const tmp = `${target}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
   await chmod(tmp, 0o600);
-  await rename(tmp, target);
+  // Windows replaces no file another program has open, as one that reads it does for a moment.
+  for (let left = windows ? 40 : 0; ; left--)
+    try {
+      return await rename(tmp, target);
+    } catch (error) {
+      if (
+        left &&
+        ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")
+      ) {
+        await Bun.sleep(50);
+        continue;
+      }
+      await rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
 }
 
 /** `readJson`'s checks of who may use the file, on Windows. */

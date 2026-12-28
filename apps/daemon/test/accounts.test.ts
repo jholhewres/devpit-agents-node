@@ -197,6 +197,13 @@ describe("the engines of this computer", () => {
     expect(await engines.setCodexKey("two words")).toMatchObject({ ok: false });
   });
 
+  test("a Claude Code that lets a late check by is told", async () => {
+    expect((await new EngineStore(ctx).list()).claude).not.toHaveProperty("late");
+    await fakeBin(join(dir, "bin"), "claude", 'echo "2.1.294 (Claude Code)"');
+    const { claude } = await new EngineStore(ctx).list();
+    expect(claude).toMatchObject({ version: "2.1.294", late: true });
+  });
+
   test("each says what it lacks, never a key", async () => {
     const engines = new EngineStore(ctx);
     expect((await engines.list()).codex.missing).toEqual(["program", "key"]);
@@ -293,11 +300,15 @@ describe("what agents may do here", () => {
       "team enable --yes",
       "update --from /x --unsigned",
       "something-new",
+      "service install",
+      "service from-app",
     ])
       expect(await commandOpensMore(inside, line.split(" "))).toBe(true);
     // To take something back is never refused.
     expect(await changeSetting(inside, "permissions.level", "ask")).toEqual({ ok: true });
-    for (const line of ["permissions ceiling ask", "status", "login --check", "team disable"])
+    for (const line of [
+      ...["permissions ceiling ask", "status", "login --check", "team disable", "service status"],
+    ])
       expect(await commandOpensMore(inside, line.split(" "))).toBe(false);
     expect(await changeSetting(inside, "limits.sessions", "1")).toMatchObject({ ok: true });
     await changeSetting(ctx, "permissions.level", "default");

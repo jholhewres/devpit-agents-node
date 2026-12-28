@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { eventually, until } from "../../../packages/core/test/fake-cloud.ts";
-import { external, IN_TRAY, onlyOne, startAtLogin } from "../src/desktop.ts";
+import { external, IN_TRAY, notify, onlyOne, startAtLogin } from "../src/desktop.ts";
 import { HeldNode, openLog } from "../src/held.ts";
 import { menuOf, told } from "../src/menu.ts";
 import { LocalNode, type Status, shellPath } from "../src/node.ts";
@@ -36,8 +36,8 @@ describe("the tray's menu", () => {
   test("pauses and restarts a running node, starts a stopped one, and neither with no service", () => {
     expect(labels(up)).toEqual([
       "Connected, 2 open sessions",
-      "Open",
-      "Open devpit Agents",
+      "Open the window",
+      "Open on the web",
       "Pause the node",
       "Restart the node",
       "Start with the computer",
@@ -50,10 +50,42 @@ describe("the tray's menu", () => {
     const { autostart: _, ...noService } = up;
     expect(labels(noService)).toEqual([
       "Connected, 2 open sessions",
-      "Open",
-      "Open devpit Agents",
+      "Open the window",
+      "Open on the web",
       "Quit",
     ]);
+  });
+});
+
+test("abuse case: the node is not given a relative folder to find libraries in", async () => {
+  const bin = join(home, ".local", "bin");
+  await mkdir(bin, { recursive: true });
+  await fakeBin(bin, "devpit-node", `echo "[$LD_LIBRARY_PATH]" > ${home}/libraries`);
+  const given = async (LD_LIBRARY_PATH: string) => {
+    const env = { HOME: home, DEVPIT_NODE_HOME: join(home, "n"), PATH: "/usr/bin:/bin" };
+    await mkdir(join(home, "n"), { recursive: true });
+    await new LocalNode({ ...env, LD_LIBRARY_PATH }).spawn().exited;
+    return (await readFile(join(home, "libraries"), "utf8")).trim();
+  };
+  expect(await given(".")).toBe("[]");
+  expect(await given(".:/opt/lib:")).toBe("[/opt/lib]");
+});
+
+describe("a new version", () => {
+  test("shows in the menu, unless it was undone here", () => {
+    const update = { version: "9.0.0", auto: false };
+    expect(labels({ ...up, update })[1]).toBe("Version 9.0.0 is out");
+    expect(labels({ ...up, update: { ...update, failed: true } })[1]).toBe("Open the window");
+  });
+
+  test("is told once, also after the app opens again", async () => {
+    const node = () => new LocalNode({ HOME: home, DEVPIT_NODE_HOME: join(home, "node") });
+    // With nowhere to keep it, it would be told again and again.
+    expect(node().toTell("9.0.0")).toBe(false);
+    await mkdir(join(home, "node"));
+    expect(node().toTell("9.0.0")).toBe(true);
+    expect(node().toTell("9.0.0")).toBe(false);
+    expect(node().toTell("9.0.1")).toBe(true);
   });
 });
 
@@ -65,8 +97,8 @@ describe("held by the app", () => {
   test("the menu has no service, and a way back only where there was one", () => {
     expect(items(hold)).toEqual([
       "Connected, 2 open sessions",
-      "Open",
-      "Open devpit Agents",
+      "Open the window",
+      "Open on the web",
       "Pause the node",
       "Start with the computer",
       "Quit",
@@ -104,7 +136,7 @@ describe("held by the app", () => {
     const enabled = menuOf(up, words, hold, true).flatMap((item) =>
       item.type !== "divider" && item.enabled !== false ? [item.label] : [],
     );
-    expect(enabled).toEqual(["Open", "Open devpit Agents"]);
+    expect(enabled).toEqual(["Open the window", "Open on the web"]);
   });
 
   test("quits with all it runs, or stops alone and starts again", async () => {
@@ -285,6 +317,27 @@ describe("the node, through its command", () => {
     await expect(node().openPage()).rejects.toThrow("did not open");
   });
 
+  test("the page finds programs where the terminals do, or where the node does", async () => {
+    await fakeBin(
+      bin(),
+      "devpit-node",
+      `echo "$PATH" > ${home}/path; echo "This node's page: http://127.0.0.1:4321/#t"; exec sleep 5`,
+    );
+    const SHELL = await fakeBin(home, "shell", `PATH=/own/bin:/usr/bin:/bin; eval "$2"`);
+    const seen = async () => {
+      (await new LocalNode({ HOME: home, PATH: "/usr/bin:/bin", SHELL }).openPage()).close();
+      return (await readFile(join(home, "path"), "utf8")).trim();
+    };
+    expect(await seen()).toBe("/own/bin:/usr/bin:/bin");
+    await mkdir(join(home, ".devpit-node"), { recursive: true });
+    await writeFile(
+      join(home, ".devpit-node", "app.json"),
+      JSON.stringify({ env: { PATH: "/kept/bin:/usr/bin:/bin" } }),
+      { mode: 0o600 },
+    );
+    expect(await seen()).toBe("/kept/bin:/usr/bin:/bin");
+  });
+
   test("a change of its state is told, and of nothing else", async () => {
     let changes = 0;
     expect(node().watch(() => changes++)).toBe(false);
@@ -299,6 +352,19 @@ describe("the node, through its command", () => {
 });
 
 describe("the desktop", () => {
+  test("a notice goes out under the app's own name and icon", async () => {
+    await fakeBin(home, "gdbus", `printf '%s\\n' "$@" > ${home}/told`);
+    const env = { PATH: `${home}:/usr/bin:/bin` };
+    expect(await notify(env, 'Version "9"', "Open it.")).toBe(true);
+    const told = (await readFile(join(home, "told"), "utf8")).trim().split("\n");
+    expect(told.slice(-8)).toEqual([
+      ...['"devpit Agents"', "uint32 0", '"devpit-agents"', '"Version \\"9\\""', '"Open it."'],
+      ...["@as []", "@a{sv} {}", "int32 -1"],
+    ]);
+    await fakeBin(home, "gdbus", "exit 1");
+    expect(await notify(env, "a", "b")).toBe(false);
+  });
+
   test("starts the app in the tray at a log in, until that is turned off", async () => {
     const file = join(home, ".config", "autostart", "devpit-agents.desktop");
     startAtLogin({ HOME: home }, true);
@@ -331,6 +397,8 @@ describe("the desktop", () => {
       "https://agents.devpit.app/pair?code=WDJB-MJHT",
     );
     expect(external("http://127.0.0.1:5173/pair")).toBe("http://127.0.0.1:5173/pair");
+    // What opens it may be a shell's command.
+    expect(external("https://x.dev/p?c=$(a)`b`\"'")).toBe("https://x.dev/p?c=%24(a)%60b%60%22%27");
     for (const link of [
       "file:///etc/passwd",
       "javascript:1",

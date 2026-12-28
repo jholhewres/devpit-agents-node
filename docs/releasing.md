@@ -2,7 +2,9 @@
 
 A release is a `v*` tag: set the version in `apps/daemon/package.json`, give it a
 section in `CHANGELOG.md` and push the tag. `release.yml` tests, builds, signs and
-publishes the files, in two steps:
+publishes the files, in two steps. When something in `apps/desktop` changed since the last
+release, set `APP_WINDOW` in `apps/daemon/src/release.ts` to the new version too: older
+apps then offer the new package.
 
 1. **Linux and Windows.** `publish` puts out their programs, the installers and the
    protocol, with `SHA256SUMS-early` signed. The release `newest` then names the version.
@@ -107,6 +109,21 @@ update takes (`devpit-node-windows-x64.exe`) and the installer a person
 downloads (`devpit-agents-setup.exe`, from `install/windows/setup.iss` with Inno
 Setup 6). Both are in the signed `SHA256SUMS`. Neither has a certificate of
 Windows' own, so SmartScreen warns whoever opens the installer.
+
+## The app
+
+`release.yml` also builds the desktop app for Linux x64, `devpit-agents-linux-x64.deb`, under one
+name in every release: `releases/latest/download/devpit-agents-linux-x64.deb` is always the
+latest, from when `whole` has passed: until then the link gives the release before, or nothing
+if that one had no app. It is in the signed checksums and has the node's version. An installed app does not
+update itself: it updates the node, and a newer package is installed over it.
+
+What builds it comes from outside npm. `apps/desktop/scripts/tools.ts` takes only files with the
+digests written there, and the build then runs with no network. A new version of Electrobun needs
+new digests: the script prints what it got, to be compared with a second computer's.
+
+A release waits for its app. If only the app cannot be built, and the node cannot wait, take out
+in a commit the job `app`, what `build` and `linux` do with it, and `--with dist/desktop`.
 
 ## Letting it out
 

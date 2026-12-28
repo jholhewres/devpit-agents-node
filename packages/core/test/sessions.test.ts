@@ -2575,7 +2575,10 @@ describe.if(hasTmux)("abuse cases", () => {
         expect(broken).toContain(program);
         const ran = Bun.spawnSync(["sh", "-c", broken]);
         expect(ran.exitCode).toBe(2);
-        expect(ran.stderr.toString()).toContain("could not check this action, so it did not run");
+        // The reason is the first line, all a terminal shows; what went wrong comes after it.
+        const [reason, ...rest] = ran.stderr.toString().split("\n");
+        expect(reason).toContain("could not check this action, so it did not run");
+        if (program !== "false") expect(rest.join("\n")).toContain(program);
       }
     }, 30_000);
 
