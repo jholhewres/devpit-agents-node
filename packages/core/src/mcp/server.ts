@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isAbsolute } from "node:path";
 import {
   AGENTS_PLACEMENT,
   type AgentScope,
@@ -133,10 +134,11 @@ export type ToolOutcome = {
   next?: string;
 };
 /** A node-side check before a call is answered or forwarded; a returned string refuses it. */
+type Refused = string | { reason: string; code: string } | undefined;
 export type ToolGuard = (
   args: Record<string, unknown>,
   identity: ProcessIdentity,
-) => string | { reason: string; code: string } | undefined;
+) => Refused | Promise<Refused>;
 export type LocalTool = (
   args: Record<string, unknown>,
   identity: ProcessIdentity,
@@ -356,6 +358,27 @@ export class McpServer {
   /** Checks a call before it is answered or forwarded; a returned string refuses it with that message. */
   guard(name: ToolName, check: ToolGuard): void {
     this.guards.set(name, check);
+  }
+
+  /**
+   * Where the account keeps a project, as the cloud says to this very caller: never what the
+   * caller wrote. Nothing when the cloud does not tell, or tells something else.
+   */
+  async projectPlace(
+    identity: ProcessIdentity,
+    id: string,
+  ): Promise<{ nodeId: string; folder?: string } | undefined> {
+    const said = await this.options.forward({ identity, tool: "projects_list", args: {} }, 15_000);
+    if (!said.ok) return undefined;
+    try {
+      const { projects } = JSON.parse(said.content[0]?.text ?? "") as { projects?: unknown };
+      const found = (Array.isArray(projects) ? projects : []).find((each) => each?.id === id);
+      if (typeof found?.nodeId !== "string") return undefined;
+      const { nodeId, folder } = found;
+      return { nodeId, ...(typeof folder === "string" && isAbsolute(folder) ? { folder } : {}) };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Has the `memory_*` tools answered by the cloud, the only keeper of the memory. */
@@ -907,8 +930,15 @@ export class McpServer {
     if (!guard && NODE_CHECKED.has(name)) {
       return errorOutcome(`${name} is not available on this node.`, "unavailable");
     }
+    // The node's own too: they wait on tmux, whose queue the operator's screens share. A check
+    // may ask the cloud, so it counts as well.
+    const busy = this.enter(token);
+    if (busy) {
+      this.refused("too many calls in flight", { tool: name, ...caller(identity) });
+      return errorOutcome(busy, "busy");
+    }
     try {
-      const refusal = guard?.(args, identity);
+      const refusal = await guard?.(args, identity);
       if (refusal) {
         const { reason, code } =
           typeof refusal === "string" ? { reason: refusal, code: "refused" } : refusal;
@@ -926,32 +956,24 @@ export class McpServer {
       const handler = this.local.get(name);
       if (local && !handler)
         return errorOutcome(`${name} is not available on this node.`, "unavailable");
-      // The node's own too: they wait on tmux, whose queue the operator's screens share.
-      const busy = this.enter(token);
-      if (busy) {
-        this.refused("too many calls in flight", { tool: name, ...caller(identity) });
-        return errorOutcome(busy, "busy");
-      }
-      try {
-        const timeoutMs = this.options.timeoutMs ?? 60_000;
-        if (cloud && isCloudMemoryTool(name))
-          return await cloud.call({ identity, tool: name, args }, timeoutMs);
-        if (local && handler) return await handler(args, identity);
-        // A finished report is kept in its project's memory by a cloud that keeps it.
-        const memory =
-          name === "report" && this.cloudMemory?.on
-            ? await this.cloudMemory.marks(identity)
-            : undefined;
-        return await this.options.forward(
-          { identity, tool: name, args, ...(memory ? { memory } : {}) },
-          timeoutMs,
-        );
-      } finally {
-        this.leave(token);
-      }
+      const timeoutMs = this.options.timeoutMs ?? 60_000;
+      if (cloud && isCloudMemoryTool(name))
+        return await cloud.call({ identity, tool: name, args }, timeoutMs);
+      if (local && handler) return await handler(args, identity);
+      // A finished report is kept in its project's memory by a cloud that keeps it.
+      const memory =
+        name === "report" && this.cloudMemory?.on
+          ? await this.cloudMemory.marks(identity)
+          : undefined;
+      return await this.options.forward(
+        { identity, tool: name, args, ...(memory ? { memory } : {}) },
+        timeoutMs,
+      );
     } catch (error) {
       this.log.error("tool failed", { tool: name, error: (error as Error).message });
       return errorOutcome(`${name} failed on the node.`, "node_error");
+    } finally {
+      this.leave(token);
     }
   }
 }

@@ -48,6 +48,7 @@ import {
   ProjectAccounts,
   panesOf,
   projectInScope,
+  projectRefInScope,
   RanTurns,
   Repositories,
   Resources,
@@ -106,16 +107,6 @@ import { openCodeOf } from "./opencode.ts";
 import { peopleOf } from "./people.ts";
 import { VERSION } from "./version.ts";
 
-/** A project or company named in a call, refused when outside the caller's scope. */
-function projectsOutside(args: Record<string, unknown>, identity: ProcessIdentity) {
-  if (typeof args.projectId === "string" && !projectInScope(identity.scope, args.projectId))
-    return outsideScope(`project ${args.projectId}`);
-  // A company spans projects a scoped agent may not reach.
-  if (typeof args.companyId === "string" && identity.scope?.kind === "folders")
-    return outsideScope(`company ${args.companyId}`);
-  return undefined;
-}
-
 /** The node's own answers and checks on the devpit MCP. */
 export function registerNodeTools(
   mcp: McpServer,
@@ -133,6 +124,26 @@ export function registerNodeTools(
       folders.length ? folders.join("\n") : "No folders are allowed on this node yet.",
     );
   });
+  /** A project or company named in a call, refused when outside the caller's scope. */
+  const projectsOutside = async (args: Record<string, unknown>, identity: ProcessIdentity) => {
+    const { scope } = identity;
+    // A company spans projects a scoped agent may not reach.
+    if (typeof args.companyId === "string" && scope?.kind === "folders")
+      return outsideScope(`company ${args.companyId}`);
+    const id = args.projectId;
+    if (typeof id !== "string" || projectInScope(scope, id)) return undefined;
+    // Not named by the scope: its folder decides, as for a turn or a NanoBot.
+    const place = await mcp.projectPlace(identity, id);
+    if (place && place.nodeId !== nodeId)
+      return outsideScope(`project ${id}`, "It is on another computer");
+    if (!place?.folder) return outsideScope(`project ${id}`);
+    const check = node.allowList.check(place.folder);
+    if (check.ok && projectRefInScope(scope, { id, folder: check.path })) return undefined;
+    return outsideScope(
+      `project ${id}`,
+      `This agent may not work in its folder, ${place.folder}: a person has to give the agent access to that folder`,
+    );
+  };
   // On another computer of the account, whose node checks its own folders as each session starts.
   const elsewhere = (args: Record<string, unknown>) =>
     typeof args.nodeId === "string" && args.nodeId !== nodeId;
