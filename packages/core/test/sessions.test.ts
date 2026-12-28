@@ -63,6 +63,8 @@ let sessions: Sessions;
 let touched: TouchedFiles;
 let terminals: Terminals;
 /** Stands in for the operator's `devpit-node terminal input allow`. */
+/** How long a CLI may say nothing here before it is told. */
+let quiet: { answerMs?: number; quietMs?: number } = {};
 let typing = true;
 let work: string;
 let sessionEnv: Record<string, string | undefined>;
@@ -139,6 +141,7 @@ beforeEach(async () => {
     env: sessionEnv,
     pollMs: 100,
     briefFallbackMs: 5000,
+    ...quiet,
     onFolder: (folder) => folders.push(folder),
     logger: process.env.DEBUG_SESSIONS
       ? streamLogger(undefined, "debug")
@@ -198,6 +201,7 @@ function restarted(
       : {}),
     pollMs: 100,
     briefFallbackMs: 5000,
+    ...quiet,
   });
   return sessions;
 }
@@ -604,6 +608,63 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(read.mock.calls.length).toBeLessThanOrEqual(5);
     read.mockRestore();
   }, 30_000);
+
+  describe("a CLI that gives no sign of itself", () => {
+    afterEach(() => {
+      quiet = {};
+    });
+    const again = async (given: typeof quiet) => {
+      await sessions.detach();
+      quiet = given;
+      await restarted().restore();
+    };
+    const told = () =>
+      cloud.messages("session.state").filter((m) => m.screen?.kind === "no_signal");
+
+    test("one whose screen stands still at work is told of once, touched by nothing, and works again when it draws", async () => {
+      await again({ quietMs: 3000 });
+      sessionEnv.FAKE_SUBMIT = "1";
+      cloud.send(start({ brief: "please-work" }));
+      await cloud.waitFor("session.state", (m) => m.screen?.kind === "no_signal", 20_000);
+      const [first] = told();
+      expect(first?.state).toBe("waiting");
+      expect(first?.question).toContain("may still be working");
+      expect(first?.question).toContain("please-work");
+      const before = await screen("dp-s1");
+      await sleep(4000);
+      expect(told()).toHaveLength(1);
+      expect(await screen("dp-s1")).toBe(before);
+      expect(await tmux.list()).toEqual(["dp-s1"]);
+      await tmux.keys("dp-s1", "x");
+      await until(() => cloud.messages("session.state").at(-1)?.state !== "waiting", 5000);
+      expect(cloud.messages("session.state").at(-1)?.screen).toBeUndefined();
+    }, 60_000);
+
+    test("a long command that draws its seconds is no silence", async () => {
+      await again({ quietMs: 2500, answerMs: 2500 });
+      sessionEnv.FAKE_SUBMIT = "1";
+      cloud.send(start({ brief: "please-tick" }));
+      await until(() => cloud.messages("session.state").some((m) => m.state === "busy"), 10_000);
+      await sleep(7000);
+      expect(told()).toEqual([]);
+    }, 40_000);
+
+    test("a message the CLI never says it took is told of, and not typed again", async () => {
+      await again({ answerMs: 3000 });
+      sessionEnv.FAKE_MUTE = "1";
+      cloud.send(start({ brief: "please-work mute" }));
+      const waiting = await cloud.waitFor(
+        "session.state",
+        (m) => m.screen?.kind === "no_signal",
+        20_000,
+      );
+      expect(waiting.question).toContain("may not have arrived");
+      const before = await screen("dp-s1");
+      await sleep(3000);
+      expect(await screen("dp-s1")).toBe(before);
+      expect(before.split("GOT<<").length - 1).toBe(1);
+    }, 40_000);
+  });
 
   test("a Notification hook marks it waiting, its text marked as data", async () => {
     cloud.send(start({ brief: "please-ask" }));

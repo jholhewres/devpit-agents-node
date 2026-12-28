@@ -51,6 +51,26 @@ export function holdScreen(lines: string[], before: HeldScreen | undefined): Hel
   return before?.print === print ? before : { id: randomUUID(), kind, since: Date.now(), print };
 }
 
+/** Whether it is one the node knows by its words, whatever else the CLI may still be drawing. */
+export const knownScreen = (lines: string[]): boolean =>
+  !["unknown", "trust_folder"].includes(kindOf(lines));
+
+/** A CLI that says nothing: since when, and what its screen shows. It may only be slow. */
+export function noSignal(
+  since: number,
+  unanswered: boolean,
+  lines: string[],
+): { screen: HeldScreen; question: string } {
+  const text = lines.map((l) => stripControl(l).trimEnd()).filter((l) => /[\p{L}\p{N}]/u.test(l));
+  const says = unanswered
+    ? "Claude Code did not say that it took the last message, and its screen does not change. The message may not have arrived: look at the session's terminal before sending it again."
+    : "Claude Code has said nothing for some minutes, and its screen does not change. It may still be working: look at the session's terminal.";
+  return {
+    screen: { id: randomUUID(), kind: "no_signal", since, print: "" },
+    question: `${says}\n\n${text.slice(-30).join("\n")}`.slice(0, 3000),
+  };
+}
+
 /** Whether it is the choice of colors, on the one that follows the terminal: an Enter grants nothing. */
 export const usualTheme = (lines: string[]): boolean =>
   kindOf(lines) === "theme" &&

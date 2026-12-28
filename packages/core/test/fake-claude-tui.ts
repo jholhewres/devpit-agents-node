@@ -42,6 +42,8 @@ import { join } from "node:path";
  * `please-form` shows each form of $FAKE_FORMS (a JSON list of `message`, `fields` and
  * `tell`, false for no hook) as Claude Code draws an MCP server's; what was answered goes to
  * $FAKE_CLAUDE_LOG.forms. FAKE_DEAF_ENTER=1 has them ignore Enter.
+ * `please-tick` never ends its turn either, and draws the seconds as it goes. FAKE_MUTE=1 has no hook but SessionStart,
+ * and FAKE_SUBMIT=1 says it took a prompt, as Claude Code does (off, as most tests count on).
  * FAKE_NO_HOOKS=1 runs no hook, whatever it is given.
  * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
@@ -75,7 +77,7 @@ const own = await Bun.file(process.env.HOME + "/.claude/settings.json").json().c
 const hookless = process.env.FAKE_NO_HOOKS === "1" || ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"].some((name) =>
   !["", "0"].includes(settings.env?.[name] ?? own.env?.[name] ?? process.env[name] ?? ""));
 async function hook(event, extra = {}) {
-  if (hookless) return;
+  if (hookless || (process.env.FAKE_MUTE === "1" && event !== "SessionStart")) return;
   const command = settings.hooks?.[event]?.[0]?.hooks?.[0]?.command;
   if (!command) return;
   const proc = Bun.spawn(["sh", "-c", command], {
@@ -352,6 +354,8 @@ async function handle(text) {
   if (failure) { await hook("StopFailure", { error: failure[1], last_assistant_message: failure[2] }); return; }
   if (text.includes("please-think")) { working = "alone"; boxed = true; return; }
   if (text.includes("please-rest")) { boxed = true; return; }
+  if (process.env.FAKE_SUBMIT === "1") await hook("UserPromptSubmit");
+  if (text.includes("please-tick")) { let n = 0; setInterval(() => process.stdout.write("\\r" + ++n + "s"), 200); return; }
   if (text.includes("please-work")) { working = text.includes("please-work-behind") ? "behind" : "alone"; return; }
   if (text.includes("please-compact")) { await hook("SessionStart", { source: "compact" }); }
   if (text.includes("please-background")) { await hook("Stop", { background_tasks: [{ id: "b1", status: "running" }] }); return; }

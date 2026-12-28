@@ -134,6 +134,8 @@ import {
   type HeldScreen,
   heldScreen,
   holdScreen,
+  knownScreen,
+  noSignal,
   sayScreen,
   TRUST_PROMPT,
   usualTheme,
@@ -189,6 +191,9 @@ const INPUT_MS = 10_000;
 const READERS_MS = 15_000;
 /** How long a screen that waits for a person stands still before it is told. */
 const SCREEN_MS = 3000;
+/** How long the CLI may take to say it took a message, and to say or draw anything while it works. */
+const TAKEN_MS = 30_000;
+const QUIET_MS = 5 * 60_000;
 /** How long the CLI may take to run its first hook, its input drawn or not, in times the brief's own wait. */
 const HOOK_WAITS = { drawn: 2, undrawn: 9 };
 const MINUTE_MS = 60_000;
@@ -567,6 +572,10 @@ type Live = {
   menuSince?: number;
   /** The screen of the CLI's own that waits for a person, once it stood still. */
   screen?: HeldScreen | undefined;
+  /** When a hook of its own last reached the node. */
+  heardAt?: number;
+  /** The node looks at what it shows as it starts: no other look begins. */
+  looked?: boolean;
   /** The one that shows now, told or not. */
   shows?: HeldScreen | undefined;
   /** The choice of colors the node answered: once, as a second Enter would be for what comes next. */
@@ -654,6 +663,9 @@ export type SessionsOptions = {
   keptOpenMinutes?: number;
   /** Paste the brief this long after start when no SessionStart hook came. */
   briefFallbackMs?: number;
+  /** How long a CLI may say nothing before the person is told: to a message, and as it works. */
+  answerMs?: number;
+  quietMs?: number;
   /** The operator's permission levels: a session's default and the ceiling the cloud may ask up to. */
   permissions: PermissionPolicy;
   /** The operator's consent to the Assistant answering prompts for them; without it, never. */
@@ -943,7 +955,7 @@ export class Sessions {
     s.unkept = false;
     if (state === "waiting") this.attend(s, WAITING_MS);
     s.question = question;
-    if (why !== "startup_menu" && why !== "taken_back") s.screen = undefined;
+    if (!["startup_menu", "no_signal", "taken_back"].includes(why)) s.screen = undefined;
     s.reported = (s.reported ?? 0) + 1;
     this.save(s);
     this.report(s);
@@ -2210,9 +2222,12 @@ export class Sessions {
       });
       this.options.onFolder?.(folder);
       this.watch();
-      this.clock.after(this.options.briefFallbackMs ?? 20_000, () =>
-        this.briefWhenReady(live).catch(() => {}),
-      );
+      const wait = this.options.briefFallbackMs ?? 20_000;
+      const due = Date.now() + wait;
+      this.clock.after(wait, () => {
+        if (!live.looked) this.briefWhenReady(live).catch(() => {});
+      });
+      this.clock.after(2000, () => this.glimpse(live, due).catch(() => {}));
     } catch (error) {
       this.live.delete(start.sessionId);
       await work.close();
@@ -2306,6 +2321,19 @@ export class Sessions {
     }
     if (unguarded(s)) return this.awaitHook(s, inputAtRest(lines) !== undefined);
     await this.deliverBrief(s);
+  }
+
+  /** Before the brief is due: a screen of the CLI's own is told of as soon as it shows. */
+  private async glimpse(s: Live, due: number): Promise<void> {
+    const over = () => s.hooked || s.briefed || s.ending || this.detached || Date.now() >= due;
+    if (over()) return;
+    const known = knownScreen(await this.options.tmux.screen(s.name));
+    if (over()) return;
+    if (known) {
+      s.looked = true;
+      return this.briefWhenReady(s);
+    }
+    this.clock.after(1000, () => this.glimpse(s, due).catch(() => {}));
   }
 
   /** Tells of a screen that waits for a person, once it stood still and nobody is at it. */
@@ -2891,6 +2919,7 @@ export class Sessions {
   ): Promise<string | undefined> {
     const s = this.sessionOf(identity);
     if (!s || s.ending) return;
+    s.heardAt = Date.now();
     if (!s.hooked) {
       s.hooked = true;
       if (!s.briefed) this.save(s);
@@ -4146,6 +4175,7 @@ export class Sessions {
     if (s.state !== "busy" && s.state !== "waiting") return;
     const now = Date.now();
     const wroteAt = pane.wroteAt ?? now;
+    if (await this.minded(s, wroteAt, now)) return;
     const readAt = s.readAt ?? 0;
     // A prompt no hook announced leaves a working session's screen still; one
     // answered at the terminal changes it. tmux knows the time to the second.
@@ -4161,6 +4191,33 @@ export class Sessions {
     // Within the second it last wrote in, it may write again and tmux say the same time.
     if (now >= wroteAt + 1000) s.stillAt = look;
     await this.endUntold(s, wroteAt, long);
+  }
+
+  /**
+   * Tells the person of a CLI that gives no sign of itself: no hook and nothing drawn, where one
+   * that works redraws its clock. It only tells: nothing is typed, pressed or ended. True once told.
+   */
+  private async minded(s: Live, wroteAt: number, now: number): Promise<boolean> {
+    const last = Math.max(wroteAt, s.heardAt ?? 0, s.promptedAt ?? 0, s.keyAt ?? 0);
+    if (s.screen?.kind === "no_signal") {
+      // tmux tells only the second it wrote in.
+      if (last >= s.screen.since + 1000) this.state(s, "busy", "signal_again");
+      return false;
+    }
+    if (s.state !== "busy" || s.ask || s.form || !s.briefed) return false;
+    const unanswered = s.hooked === true && s.submitted === false;
+    const { answerMs = TAKEN_MS, quietMs = QUIET_MS } = this.options;
+    const wait = unanswered ? answerMs : quietMs;
+    if (now - last < wait) return false;
+    if (await this.touchedSince(s, now - Math.min(wait, TAKEN_MS))) return false;
+    const lines = await this.options.tmux.screen(s.name);
+    // Something may have come in while the node looked.
+    if (!lines.length || s.state !== "busy" || s.ask || s.form || (s.heardAt ?? 0) > last)
+      return false;
+    const { screen, question } = noSignal(last, unanswered, lines);
+    s.screen = screen;
+    this.state(s, "waiting", "no_signal", question);
+    return true;
   }
 
   /** Types what was kept, one text at a time, once no prompt or menu shows. */
