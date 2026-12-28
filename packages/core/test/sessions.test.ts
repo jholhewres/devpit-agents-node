@@ -881,12 +881,24 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     test("abuse case: an answer that waits for its prompt never falls on another that took its place", async () => {
       Object.assign(sessionEnv, { FAKE_SWAP: "echo other", FAKE_FRESH: "150" });
       cloud.send(start({ brief: "please-permission" }));
-      const ask = await asked();
-      const looked = spyOn(tmux, "lastInput");
+      const { ask } = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask?.action?.summary === "echo step-1",
+        10_000,
+      );
+      if (!ask) throw new Error("no prompt");
+      // It takes the place between the answer's first reading and its key, and takes Enter by then.
+      const lastInput = tmux.lastInput.bind(tmux);
+      let swapped = false;
+      const looked = spyOn(tmux, "lastInput").mockImplementation(async (name) => {
+        if (swapped || !new Error().stack?.includes("choose")) return lastInput(name);
+        swapped = true;
+        await Bun.write(join(root, "claude.swap"), "");
+        await eventually(async () => (await screen("dp-s1")).includes("echo other"), 10_000);
+        await sleep(600);
+        return 0;
+      });
       cloud.send(answer(ask.id, "yes"));
-      // Asked right after the first one was read: the node now waits to press Enter.
-      await until(() => looked.mock.calls.length > 0, 5000);
-      await Bun.write(join(root, "claude.swap"), "");
       const other = await cloud.waitFor(
         "session.state",
         (m) => m.ask?.action?.summary === "echo other",
@@ -895,6 +907,7 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       expect(other.ask?.id).not.toBe(ask.id);
       await sleep(1000);
       expect(await chose().catch(() => "none")).toBe("none");
+      expect(swapped).toBe(true);
       looked.mockRestore();
     }, 40_000);
 
