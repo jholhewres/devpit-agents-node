@@ -78,6 +78,8 @@ export type LocalSettings = {
   "limits.extractions": number;
   "auto-update": boolean;
   "mcp.cli-servers": boolean;
+  /** `new`: on once this computer is connected, unless turned off before. */
+  "mcp.cli-servers.choice": "on" | "off" | "unchosen" | "new";
   "mcp.origins": string[];
   /** Tools of other MCP servers sessions call without asking, by their whole names. */
   "mcp.reads": string[];
@@ -88,6 +90,14 @@ export type LocalSettings = {
   /** Names only. */
   secrets: string[];
 };
+
+/**
+ * Whether this home was never paired, nor its MCP servers settled: the name is kept from the
+ * first pairing on, also once unpaired. Not for what runs in a session, which opens nothing.
+ */
+export const isNew = ({ paths, env }: CommandContext): boolean =>
+  !env.DEVPIT_SESSION_ID &&
+  ![paths.settings, paths.credentials, paths.mcpCommands].some((file) => existsSync(file));
 
 const mcp = ({ paths }: CommandContext) => new McpCommands(paths.mcpCommands);
 
@@ -140,6 +150,7 @@ export const READERS: {
     (await new Ceilings(paths.ceilings).get()).maxExtractions,
   "auto-update": ({ paths }) => new AutoUpdateConsent(paths.updates).allowed(),
   "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
+  "mcp.cli-servers.choice": async (ctx) => (isNew(ctx) ? "new" : await mcp(ctx).cliServersChoice()),
   "mcp.origins": (ctx) => mcp(ctx).origins(),
   "mcp.reads": ({ paths }) => new McpReads(paths.mcpReads).list(),
   "mcp.reads.asked": ({ paths }) => new McpReads(paths.mcpReads).offered(),

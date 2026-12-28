@@ -4,6 +4,7 @@ import {
   closeSurely,
   isSessionId,
   loadCredentials,
+  McpCommands,
   nameOf,
   namesOf,
   type PairFailure,
@@ -23,6 +24,7 @@ import { readStatus } from "./commands/status.ts";
 import type { CommandContext } from "./context.ts";
 import { sayExposed } from "./exposed.ts";
 import { pinnedCommand } from "./install.ts";
+import { isNew } from "./local-settings.ts";
 import { defaultName, nodeArch, nodeOs } from "./platform.ts";
 import { VERSION } from "./version.ts";
 
@@ -36,7 +38,11 @@ export type PairNode = {
 };
 
 export type Paired =
-  | (Extract<PairResult, { ok: true }> & { warning?: string })
+  | (Extract<PairResult, { ok: true }> & {
+      warning?: string;
+      /** The CLI's own MCP servers were turned on, as this home is new. */
+      cliServers?: true;
+    })
   /** `reason` is of the pairing itself; none when this computer refused to start one. */
   | { ok: false; message: string; reason?: PairFailure };
 
@@ -100,6 +106,7 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
   } catch (error) {
     return { ok: false, message: (error as Error).message };
   }
+  const first = isNew(ctx);
   const result = await pair({
     endpoint: resolveCloud(options.cloud, ctx.env, ctx.config, ctx.nodeEnv),
     paths: ctx.paths,
@@ -124,12 +131,27 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
     warnings.push(
       `The token of the pairing this replaces${existing ? ` (node ${existing.nodeId})` : ""} was not revoked: ${kept}. Revoke that computer in devpit Agents, under Computers.`,
     );
+  // On from the start, as the page and `pair` say; a "no" said meanwhile stays.
+  const own = new McpCommands(ctx.paths.mcpCommands);
+  let cliServers: true | undefined;
+  try {
+    if (first && (await own.cliServersChoice()) === "unchosen") {
+      await own.setCliServers(true);
+      cliServers = true;
+    }
+  } catch (error) {
+    warnings.push(`Paired, but your CLI's MCP servers are off: ${(error as Error).message}`);
+  }
   try {
     await new SettingsStore(ctx.paths.settings, result.credentials.nodeId).begin(options.name);
   } catch (error) {
     warnings.push(`Paired, but the name was not saved: ${(error as Error).message}`);
   }
-  return { ...result, ...(warnings.length ? { warning: warnings.join("\n") } : {}) };
+  return {
+    ...result,
+    ...(cliServers ? { cliServers } : {}),
+    ...(warnings.length ? { warning: warnings.join("\n") } : {}),
+  };
 }
 
 /** How long a running node has to see its pairing is gone and stop. */

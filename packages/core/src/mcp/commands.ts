@@ -19,6 +19,8 @@ const stored = z.object({
   commands: z.array(command).max(256),
   /** Whether a profile may turn on the CLI's own MCP servers (drop --strict-mcp-config). */
   cliServers: z.boolean().default(false),
+  /** Whether that was said, and is not only what the file has since something else was allowed. */
+  cliServersChosen: z.boolean().optional(),
   /** http MCP origins a turn may use without a secret bound to them. */
   origins: z.array(z.string().max(2048)).max(256).default([]),
 });
@@ -75,9 +77,15 @@ export class McpCommands {
     return (await this.read()).cliServers;
   }
 
+  /** The same, and whether a "no" was ever said: until it is, the operator may be asked. */
+  async cliServersChoice(): Promise<"on" | "off" | "unchosen"> {
+    const { cliServers, cliServersChosen } = await this.read();
+    return cliServers ? "on" : cliServersChosen ? "off" : "unchosen";
+  }
+
   async setCliServers(allowed: boolean): Promise<void> {
     const value = await this.read();
-    await this.write({ ...value, cliServers: allowed });
+    await this.write({ ...value, cliServers: allowed, cliServersChosen: true });
   }
 
   async origins(): Promise<string[]> {

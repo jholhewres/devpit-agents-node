@@ -65,8 +65,8 @@ export class ChoiceLog {
     );
     let changed = false;
     for (const key of Object.keys(READERS) as (keyof LocalSettings)[]) {
-      // The allow-list logs its own.
-      if (key === "folders") continue;
+      // The allow-list logs its own, and the switch itself says the other.
+      if (key === "folders" || key === "mcp.cli-servers.choice") continue;
       let value: unknown;
       try {
         value = await READERS[key](this.ctx);

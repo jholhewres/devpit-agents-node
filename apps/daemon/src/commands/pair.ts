@@ -69,6 +69,10 @@ export const pairCommand: Command = async (args, ctx) => {
     }
     if (result.warning) ctx.err(result.warning);
     ctx.out(`Paired as node ${result.credentials.nodeId}.`);
+    if (result.cliServers)
+      ctx.out(
+        `Your agents may use the MCP servers of your Claude Code. To turn that off: ${commandFor(ctx.nodeEnv)} mcp cli-servers deny`,
+      );
     ctx.out(
       `A running service takes it up by itself. Otherwise: ${commandFor(ctx.nodeEnv)} service install`,
     );

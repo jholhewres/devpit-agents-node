@@ -897,7 +897,11 @@ describe("run", () => {
       env: { HOME: dir, DEVPIT_NODE_HOME: home, PATH: `${bin}:/usr/bin:/bin` },
       stderr: "pipe",
     });
-    await Bun.sleep(1000);
+    let said = "";
+    for await (const part of proc.stderr) {
+      said += new TextDecoder().decode(part);
+      if (said.includes("not paired yet")) break;
+    }
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(0);
   });

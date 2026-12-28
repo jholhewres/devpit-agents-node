@@ -185,6 +185,55 @@ esac`,
     );
   });
 
+  describe("the MCP servers of the CLI's own", () => {
+    const servers = async ({ state }: Awaited<ReturnType<typeof open>>) => {
+      const { settings } = await state();
+      return [settings["mcp.cli-servers"], settings["mcp.cli-servers.choice"]];
+    };
+    const pairs = async ({ call, state }: Awaited<ReturnType<typeof open>>) => {
+      approved = true;
+      await call("/api/pair", { cloud: `http://127.0.0.1:${cloud.port}` });
+      await eventually(async () => {
+        const { paired, pairing } = await state();
+        return paired === true && !pairing;
+      }, 10_000);
+    };
+
+    test("are on in a new installation once it is connected, not before", async () => {
+      const page = await open();
+      expect(await servers(page)).toEqual([false, "new"]);
+      await pairs(page);
+      expect(await servers(page)).toEqual([true, "on"]);
+    }, 20_000);
+
+    test("stay off when turned off before it is connected", async () => {
+      const page = await open();
+      await page.set("mcp.cli-servers", "deny");
+      await pairs(page);
+      expect(await servers(page)).toEqual([false, "off"]);
+    }, 20_000);
+
+    test.each(["settings.json", "mcp-commands.json"])(
+      "an installation from before, with its %s, is only asked",
+      async (file) => {
+        const page = await open();
+        await mkdir(home, { recursive: true, mode: 0o700 });
+        const before = { commands: [], origins: ["https://a.example"], cliServers: false };
+        await writeFile(join(home, file), JSON.stringify(before), { mode: 0o600 });
+        expect(await servers(page)).toEqual([false, "unchosen"]);
+        await pairs(page);
+        expect(await servers(page)).toEqual([false, "unchosen"]);
+        // Another choice is not this one.
+        await page.set("mcp.origins.add", "https://b.example");
+        expect(await servers(page)).toEqual([false, "unchosen"]);
+        await page.set("mcp.cli-servers", "deny");
+        await page.set("mcp.origins.add", "https://c.example");
+        expect(await servers(page)).toEqual([false, "off"]);
+      },
+      20_000,
+    );
+  });
+
   test("pairs: the code and link show, and an approval ends in a paired node", async () => {
     const { call, state } = await open();
     expect(await state()).toMatchObject({ env: "dev", paired: false, places: DATA_PLACES });
@@ -305,6 +354,7 @@ esac`,
       "auto-update": false,
       "setting-sources": "user",
       "mcp.cli-servers": true,
+      "mcp.cli-servers.choice": "on",
       "mcp.origins": ["https://mcp.example.com"],
       "mcp.reads": ["mcp__notes__search"],
       "claude-profile": join(dir, "profile"),
