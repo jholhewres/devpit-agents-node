@@ -86,6 +86,7 @@ main[data-alone] > * { width: min(100%, 400px); }
 .card { display: grid; gap: 16px; padding: 24px; border-radius: 18px; background: var(--side); box-shadow: var(--e1), var(--top); }
 .card.sign { justify-items: center; padding: 32px 24px 24px; box-shadow: var(--e3), var(--top); text-align: center; }
 .card.sign > .wide { width: 100%; }
+.card.sign > .rows { text-align: left; }
 .figure { width: 96px; height: 96px; filter: drop-shadow(0 10px 24px color-mix(in srgb, var(--accent) 35%, transparent)); }
 .who { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .who .figure { width: 56px; height: 56px; flex: none; }
@@ -349,7 +350,7 @@ const TEXTS = {
     openToOthers: (name, at) => name + " was found at " + at + ", but other accounts of this computer can change it there, so it is not used. Install it again for your own account only.",
     notIsolated: "On Windows, commands run with your own account and nothing isolates them from the rest of the computer. The node still checks the folders and the commands.",
     foldersNow: ["Folders", { free: "Any folder of this computer", auto: "Your common folders" }, (n) => (n ? "Only " + many(n, "folder", "folders") : "None, so no session can open")],
-    serversNow: ["MCP servers and skills of your Claude Code", "On: your agents may use them.", "Off", "Your agents can use the MCP servers and read the skills you already have in your Claude Code. On this computer that is off, and nobody chose it yet.", "Turn on", "Leave off", "The switch for your Claude Code's MCP servers, which you turned on, now includes your skills: your agents may read them.", "Got it", "Turn both off"],
+    serversNow: ["MCP servers and skills of your Claude Code", "On: your agents may use them.", "Off", "Your agents can use the MCP servers and read the skills you already have in your Claude Code. On this computer that is off, and nobody chose it yet.", "Turn on", "Leave off", "The switch for your Claude Code's MCP servers, which you turned on, now includes your skills: your agents may read them.", "Got it", "Turn both off", "Your agents may use them from the start. Turn it off here, or later in Access."],
     typingNow: ["Typing from the web", "On", "Off: from the web you can only look at the terminals.", "Turn on"],
     sessionsNow: ["Now", (n) => (n ? many(n, "session open", "sessions open") : "No session open")],
     waitingNow: "Waiting to start",
@@ -518,7 +519,7 @@ const TEXTS = {
     openToOthers: (name, at) => name + " foi encontrado em " + at + ", mas outras contas deste computador podem alterá-lo ali, então ele não é usado. Instale de novo só para a sua conta.",
     notIsolated: "No Windows, os comandos rodam com a sua própria conta e nada os isola do resto do computador. O nó continua conferindo as pastas e os comandos.",
     foldersNow: ["Pastas", { free: "Qualquer pasta deste computador", auto: "Suas pastas comuns" }, (n) => (n ? "Só " + many(n, "pasta", "pastas") : "Nenhuma, então nenhuma sessão abre")],
-    serversNow: ["Servidores MCP e skills do seu Claude Code", "Ligados: os seus agentes podem usar.", "Desligados", "Os seus agentes podem usar os servidores MCP e ler as skills que você já tem no Claude Code. Neste computador isso está desligado, e ninguém escolheu ainda.", "Ligar", "Deixar desligado", "A opção dos servidores MCP do seu Claude Code, que você já tinha ligado, agora inclui as suas skills: os seus agentes podem ler.", "Entendi", "Desligar os dois"],
+    serversNow: ["Servidores MCP e skills do seu Claude Code", "Ligados: os seus agentes podem usar.", "Desligados", "Os seus agentes podem usar os servidores MCP e ler as skills que você já tem no Claude Code. Neste computador isso está desligado, e ninguém escolheu ainda.", "Ligar", "Deixar desligado", "A opção dos servidores MCP do seu Claude Code, que você já tinha ligado, agora inclui as suas skills: os seus agentes podem ler.", "Entendi", "Desligar os dois", "Os seus agentes podem usar desde o começo. Desligue aqui ou depois, em Acesso."],
     typingNow: ["Digitação pela web", "Ligada", "Desligada: pela web, dá só para ver os terminais.", "Ligar"],
     sessionsNow: ["Agora", (n) => (n ? many(n, "sessão aberta", "sessões abertas") : "Nenhuma sessão aberta")],
     waitingNow: "Esperando a vez",
@@ -848,7 +849,7 @@ function connectCard(s) {
     s.env === "dev" && h("div", { class: "wide row" }, h("label", { class: "title wide", for: "cloud-url" }, T.cloudUrl), h("input", { class: "input wide", type: "text", id: "cloud-url", value: cloudUrl, spellcheck: "false", oninput: (e) => { cloudUrl = e.target.value; } })),
     go,
     // On from the first connection: seen, and turned off, before it.
-    s.settings["mcp.cli-servers.choice"] === "new" && h("div", { class: "rows wide" }, option("mcp.cli-servers", { ...s.settings, "mcp.cli-servers": true })),
+    s.settings["mcp.cli-servers.choice"] === "new" && h("div", { class: "rows wide" }, option("mcp.cli-servers", { ...s.settings, "mcp.cli-servers": true }, T.serversNow[9])),
     ...missingAlerts(s),
     error && why === "unreachable" && h("details", { class: "plain wide" }, h("summary", {}, T.more), h("p", { class: "hint" }, error)),
     others(), about(s))];
@@ -927,8 +928,9 @@ const LEVELS = ["ask", "default", "auto", "full"];
 /** Where each setting is, for what leads to it. */
 const VIEW_OF = { folders: "access", level: "access", "mcp.cli-servers": "access", "terminal-input": "app" };
 /** One setting: its words, its control and why its last change was refused. */
-function option(key, settings) {
-  const [title, lead, extra, empty, more] = T.options[key];
+function option(key, settings, short) {
+  const [title, long, extra, empty, more] = T.options[key];
+  const lead = short || long;
   const value = settings[key];
   const id = "s-" + key;
   const says = [id + "-lead"];
