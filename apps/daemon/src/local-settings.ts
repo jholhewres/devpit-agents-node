@@ -166,6 +166,14 @@ export type Changed = { ok: true; note?: string } | { ok: false; reason: string 
 
 const no = (reason: string): Changed => ({ ok: false, reason });
 
+/** Whether adding this folder opens keys or logins to agents, which a person is told before. */
+export function opensLogins({ env, paths }: CommandContext, folder: string): boolean {
+  if (!isAbsolute(folder)) return false;
+  const list = new AllowList(paths.allowlist, paths.home, env.HOME || homedir());
+  // One that is refused is not asked about.
+  return list.validate(folder).ok && list.keepsLogins(folder);
+}
+
 /** How far the Assistant may approve; `allow` is what plain reads were called before. */
 export const answersLevel = (value: string): AssistantLevel | undefined =>
   value === "allow" ? "reads" : assistantLevel.safeParse(value).data;

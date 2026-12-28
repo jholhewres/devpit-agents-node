@@ -405,7 +405,7 @@ export class AllowList {
     const refused = {
       ok: false as const,
       reason: this.any
-        ? `This computer never opens this folder, as it is the whole disk or home, or holds keys or logins: ${path}`
+        ? `This computer does not open this folder, as it is the whole disk or home, or holds keys or logins, and nobody listed it: ${path}`
         : this.open
           ? `This computer does not open this folder by itself, as it is the home folder, hidden, the system's or outside the home: ${path}`
           : `Not in the node's allow-list: ${path}`,
@@ -439,6 +439,18 @@ export class AllowList {
     return closed(real, { home, nodeHome, platform: this.platform, profiles: own, git })
       ? refused
       : { ok: true, path: real };
+  }
+
+  /** Whether a folder is, holds or is in one known to keep keys or logins: listed, it opens with them. */
+  keepsLogins(path: string): boolean {
+    const real = tryCanonical(path);
+    if (!real) return false;
+    const home = this.personHome;
+    const kept = [...this.profiles(), ...LOGINS.map((name) => join(home, name))];
+    return (
+      inAccount(real, home) ||
+      kept.map((at) => tryCanonical(at) ?? at).some((at) => holds(at, real) || holds(real, at))
+    );
   }
 
   /** Whether a person listed the folder, or one it is in. */

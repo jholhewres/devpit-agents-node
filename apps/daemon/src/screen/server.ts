@@ -30,7 +30,7 @@ import type { CommandContext } from "../context.ts";
 import { EngineStore } from "../engines.ts";
 import { inUse, isCompiled, layoutOf, selfCommand } from "../install.ts";
 import { readLocalState } from "../local.ts";
-import { changeSetting, readSettings } from "../local-settings.ts";
+import { changeSetting, opensLogins, readSettings } from "../local-settings.ts";
 import { pairNode, unpairNode } from "../pairing.ts";
 import { defaultName } from "../platform.ts";
 import { APP_WINDOW, compareVersions, RELEASES, VERSION_PATTERN } from "../release.ts";
@@ -519,6 +519,9 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
     "POST /api/settings": async (body) => {
       const [key, value] = [field(body, "key"), field(body, "value")];
       if (key === undefined || value === undefined) throw new BadRequest();
+      // Asked first: the page says what it opens, and sends it again once the person is sure.
+      if (key === "folders.add" && field(body, "sure") !== "yes" && opensLogins(ctx, value))
+        return { ok: false, reason: "This folder keeps keys or logins.", logins: true };
       autostart = undefined;
       const changed = await (key === "autostart"
         ? (await held())

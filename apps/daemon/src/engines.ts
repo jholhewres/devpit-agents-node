@@ -21,6 +21,8 @@ export type Engine = {
   missing: Missing[];
   /** The oldest version agents run on. */
   min: string;
+  /** Whether the person is logged in to it, as its own status command says; none when it does not. */
+  login?: boolean;
 };
 export type Engines = {
   /** `late`: this version lets an action go when the node's check of it takes too long. */
@@ -36,6 +38,12 @@ const UPDATE: Record<Updatable, string[]> = {
   codex: ["update"],
   opencode: ["upgrade"],
 };
+/** Asks each whether there is a login: `opencode` in a server of its own, so that none stays. */
+const LOGIN = {
+  codex: ["login", "status"],
+  opencode: ["auth", "list", "--standalone", "--format", "json"],
+};
+const LOGIN_MS = 10_000;
 const UPDATE_MS = 4 * 60_000;
 const FRESH_MS = 30_000;
 const MODELS = "https://api.openai.com/v1/models";
@@ -90,6 +98,10 @@ export class EngineStore {
       return found && { version: found.version, path: found.path };
     };
     const codex = of("codex");
+    const [inCodex, inOpenCode] = await Promise.all([
+      this.login("codex", codex?.path),
+      this.login("opencode", own?.path),
+    ]);
     const old =
       codex !== undefined && (!codex.version || Bun.semver.order(codex.version, MIN_CODEX) < 0);
     const providers = names
@@ -108,6 +120,7 @@ export class EngineStore {
       codex: {
         ...codex,
         min: MIN_CODEX,
+        login: inCodex,
         checked: key && this.checked,
         missing: [
           ...(codex ? (old ? ["version" as const] : []) : ["program" as const]),
@@ -117,6 +130,7 @@ export class EngineStore {
       opencode: {
         ...(own && { version: own.version, path: own.path }),
         min: OPENCODE.min,
+        login: inOpenCode,
         providers,
         missing: [
           ...(own ? (own.why === "old" ? ["version" as const] : isolated) : ["program" as const]),
@@ -124,6 +138,24 @@ export class EngineStore {
         ],
       },
     });
+  }
+
+  /** Yes, no or not known: whatever else the program says of it is dropped here (ADR-0004). */
+  private async login(which: keyof typeof LOGIN, path?: string): Promise<boolean | undefined> {
+    if (!path) return undefined;
+    const ran = await exec([path, ...LOGIN[which]], {
+      env: this.ctx.env,
+      timeoutMs: LOGIN_MS,
+    }).catch(() => undefined);
+    if (!ran || ran.timedOut) return undefined;
+    if (which === "codex") return ran.code === 0 ? true : ran.code === 1 ? false : undefined;
+    try {
+      const all = JSON.parse(ran.stdout) as { connections?: { type?: string }[] }[];
+      // A key in the environment is no login.
+      return all.some(({ connections }) => connections?.some(({ type }) => type !== "env"));
+    } catch {
+      return undefined;
+    }
   }
 
   /** Keeps the person's OpenAI key; one that OpenAI refuses is not kept. */

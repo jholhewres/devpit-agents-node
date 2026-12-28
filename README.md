@@ -168,9 +168,10 @@ A session's state reaches the web as it changes:
 </picture>
 
 - **The folders you choose, and nothing else.** Any folder of the computer, or only those
-  you list. Until you choose, the common folders of your home. The home itself, the folders
-  that keep keys and logins (`.ssh`, Claude Code's own) and the node's never open, whatever
-  the cloud asks. [How to choose](#choose-the-folders).
+  you list. Until you choose, the common folders of your home. The home itself and the
+  node's own folder never open, whatever the cloud asks. The folders known to keep keys and
+  logins (`.ssh`, Claude Code's own) open only if you add them on this computer, which we
+  recommend against. [How to choose](#choose-the-folders).
 - **Levels this computer sets.** Each session runs at a level from `ask`
   to `full`, never above the ceiling set here. At the levels that ask, a guard
   checks every call: a plain read in the session's folder goes

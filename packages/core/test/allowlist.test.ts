@@ -71,6 +71,12 @@ describe("allow-list", () => {
     ))
       expect(open(join(root, at))).toBe(false);
     for (const at of ["/", "/proc", "/run/user"]) expect(open(at)).toBe(false);
+    // What a person is told of before they list it.
+    for (const at of [".ssh", ".config", ".config/gh", "logins/acme", ".claude-work/projects"])
+      expect(free.keepsLogins(join(home, at))).toBe(true);
+    expect(free.keepsLogins(join(root, "work", "login"))).toBe(true);
+    for (const at of ["code/app", ".config/editor"])
+      expect(free.keepsLogins(join(home, at))).toBe(false);
     // The web is told folders it takes, and an older node reads the common ones alone.
     for (const at of free.list()) expect(absolutePath.safeParse(at).success).toBe(true);
     expect(free.list()).toContain(home);

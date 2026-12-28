@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.1
+
+- Testing an account opened by a command, or any other, understands the answer of a Claude Code
+  with `verbose` on. Before, the test failed with "It did not answer" though the account worked.
+  When Claude Code says nothing, the page now says what to do.
+- **Accounts and engines** says whether you are logged in to Codex and OpenCode on this computer,
+  as each program tells, and why agents still need a key there. The login itself is never read.
+- Adding a folder known to keep keys or logins asks first, on the page, and warns in the terminal.
+  Such a folder opens only if you add it on this computer, and we recommend that you do not; the
+  texts that said it never opens are corrected.
+- When the processor is busy, the page explains that what you ask for runs as usual, that what
+  agents start by themselves waits, and that it passes by itself.
+
 ## 0.8.0
 
 - Every session is now a whole Claude Code, at the level this computer allows. Sessions that only
