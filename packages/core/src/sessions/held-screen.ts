@@ -39,7 +39,7 @@ const joined = (lines: string[]) => stripControl(lines.join("")).replace(/[\s\u2
 
 /** Whether a login shows, whatever else does. */
 export const showsLogin = (lines: string[]): boolean =>
-  /selectloginmethod|pastecodehere|\/oauth\/authorize|loginsuccessful|loggedinas/i.test(
+  /selectloginmethod|pastecodehere|\/oauth\/authorize|loginsuccessful|loggedinas|enterthiscode|signinattheurl|hereifprompted|sk-ant-oat/i.test(
     joined(lines),
   );
 
@@ -49,13 +49,23 @@ const kindOf = (lines: string[]): string => {
   return KINDS.find(([, shows]) => shows.test(screen))?.[0] ?? (menuOn(lines) ? "menu" : "unknown");
 };
 
-const EMAIL = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+const EMAIL = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}[\p{L}\p{N}-]*/gu;
 /** The CLI's own logo, over the account it is on. */
 const LOGO = /[\u2580-\u259f]{2}/;
 /** What stands beside the account, with no space. */
 const ACCOUNT =
-  /organi[sz]ation|welcomeback|claudecodev\d|claude(?:max|pro|team|enterprise|api)|usagebilling/i;
-const EDGES = /^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$/g;
+  /organi[sz]ation|welcomeback|claudecodev\d|\u00b7claudepro|claudepro(?![a-z])|claude(?:max|team|enterprise|api)|usagebilling/i;
+const KEY = /sk-ant-[\w.\u2026-]*/g;
+const EDGE = /[\s\u2500-\u257f]/;
+
+/** A line with no space nor border at its ends. By hand: an expression takes too long on a long run. */
+function bared(line: string): string {
+  let from = 0;
+  let to = line.length;
+  while (from < to && EDGE.test(line.charAt(from))) from++;
+  while (to > from && EDGE.test(line.charAt(to - 1))) to--;
+  return line.slice(from, to);
+}
 
 /** Runs of lines with no empty one between, or a box: a name may be broken over several. */
 function blocks(lines: string[]): string[][] {
@@ -73,9 +83,11 @@ function blocks(lines: string[]): string[][] {
  */
 export function withoutAccount(lines: string[]): string[] {
   if (showsLogin(lines)) return [];
-  return blocks(lines.map((l) => stripControl(l).trimEnd())).flatMap((block) => {
+  return blocks(lines.map((l) => stripControl(l).trimEnd())).flatMap((block, nth) => {
+    // A box whose top is out of sight: what it said there is not known.
+    if (nth === 0 && /^\s*[\u2502\u2570]/.test(block[0] ?? "")) return [];
     if (LOGO.test(block.join("\n")) || ACCOUNT.test(joined(block))) return [];
-    const bare = block.map((l) => l.replace(EDGES, "")).filter(Boolean);
+    const bare = block.map((l) => bared(l)).filter(Boolean);
     // At a line's edge, or only there once the lines are joined, it may go on in the next.
     const broken = bare.some((line, at) =>
       [...line.matchAll(EMAIL)].some(
@@ -83,9 +95,9 @@ export function withoutAccount(lines: string[]): string[] {
           (at > 0 && index === 0) || (at < bare.length - 1 && index + found.length === line.length),
       ),
     );
-    const said = block.map((l) => l.replace(EMAIL, "[e-mail]"));
+    const said = block.map((l) => l.replace(EMAIL, "[e-mail]").replace(KEY, "[key]"));
     const whole = bare.map((l) => l.replace(EMAIL, " ")).join("");
-    return broken || /[^\s@]@[\p{L}\p{N}-]+\.\p{L}/u.test(whole) ? [] : said;
+    return broken || /[^\s@]@\p{L}/u.test(`${whole}\n${said.join("\n")}`) ? [] : said;
   });
 }
 

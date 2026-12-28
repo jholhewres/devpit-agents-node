@@ -36,6 +36,9 @@ test.each([
   [["Logged in as ana@example.com"]],
   [["https://claude.ai/oauth/autho", "rize?code=ABC-123"]],
   [["Paste code", "here if prompted > ABC-123"]],
+  [["First, sign in at the URL below", "Enter this code on the page: ABC-123"]],
+  [["here if prompted > ABC-123"]],
+  [["Your OAuth token:", "sk-ant-oat01-ABC-123"]],
   [["Choose the text style", "Select login method:", "ABC-123"]],
 ])("abuse case: %j is a login's screen, told without its text", (lines) => {
   const { kind } = holdScreen(lines, undefined);
@@ -61,4 +64,28 @@ test("abuse case: however narrow the terminal, the account does not leave the co
     for (const text of [sayScreen("unknown", lines), withoutAccount(lines).join("\n")])
       expect([wide, text.match(/ana|silva|exam|mple|Acme|Hold|ings/i)]).toEqual([wide, null]);
   }
+});
+
+test("abuse case: a box cut at its top, an address cut short and a key are left out", () => {
+  const box = ["│ ana@exam        │ Tips │", "│ ple.com's Acme  │ Run  │", "╰──╯"];
+  const said = withoutAccount([
+    ...box,
+    "",
+    "from ana.silva@examp… now",
+    "",
+    "key sk-ant-api03-X…yz",
+  ]);
+  expect(said.filter(Boolean)).toEqual(["key [key]"]);
+});
+
+test("what only looks like the account is told", () => {
+  const lines = ["The Claude process exited with code 1", "", "npm i @types/node left-pad@1.3.0"];
+  expect(withoutAccount(lines)).toEqual(lines);
+});
+
+test("abuse case: a very long line does not hold the node", () => {
+  const began = performance.now();
+  for (const run of [" ", "─", "a", "a@", "a.", "a@a.1", "sk-ant-"])
+    withoutAccount([`a${run.repeat(100_000)}a`]);
+  expect(performance.now() - began).toBeLessThan(2000);
 });
