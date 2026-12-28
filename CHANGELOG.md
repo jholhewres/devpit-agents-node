@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.5
+
+- An answer to a permission prompt that comes as soon as the prompt shows is taken. Claude Code
+  ignores Enter in a prompt's first moments, so the node waits half a second before it presses it.
+
 ## 0.8.4
 
 - An agent may hand on, learn or open a project whose folder is inside the folders you gave it, even
