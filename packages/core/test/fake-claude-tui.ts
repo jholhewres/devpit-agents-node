@@ -44,8 +44,6 @@ import { join } from "node:path";
  * $FAKE_CLAUDE_LOG.forms. FAKE_DEAF_ENTER=1 has them ignore Enter.
  * `please-tick` never ends its turn either, and draws the seconds as it goes. FAKE_MUTE=1 has no hook but SessionStart,
  * and FAKE_SUBMIT=1 says it took a prompt, as Claude Code does (off, as most tests count on).
- * A prompt with `please-vanish` is swallowed: nothing is shown, told or written, the first time or,
- * with `please-vanish-always`, each time; with FAKE_VANISH_WRITES=1 the conversation has it.
  * FAKE_NO_HOOKS=1 runs no hook, whatever it is given.
  * Every prompt goes to $FAKE_CLAUDE_LOG.got, one JSON text a line. `please-hold` works until that file is there. `please-race` works until that file is there, then ends its turn with such a
  * prompt already on screen.
@@ -474,14 +472,6 @@ function key(part) {
   }
   if (part === "\\r" && (folded ?? input).includes("please-lose") && (!lost || (folded ?? input).includes("please-lose-always"))) {
     lost = boxed = true;
-    return draw();
-  }
-  if (part === "\\r" && input.includes("please-vanish") && (!lost || input.includes("please-vanish-always"))) {
-    lost = true;
-    require("node:fs").appendFileSync(process.env.FAKE_CLAUDE_LOG + ".vanished", "1");
-    if (process.env.FAKE_VANISH_WRITES === "1")
-      require("node:fs").appendFileSync(transcript, JSON.stringify({ type: "user", message: { role: "user", content: input }, timestamp: new Date().toISOString() }) + "\\n");
-    input = "";
     return draw();
   }
   if (part !== "\\r") {

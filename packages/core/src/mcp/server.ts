@@ -133,8 +133,8 @@ export type ToolOutcome = {
   /** What the node itself says to do next: fixed words of its own, told apart from the data. */
   next?: string;
 };
-type Refused = string | { reason: string; code: string } | undefined;
 /** A node-side check before a call is answered or forwarded; a returned string refuses it. */
+type Refused = string | { reason: string; code: string } | undefined;
 export type ToolGuard = (
   args: Record<string, unknown>,
   identity: ProcessIdentity,
