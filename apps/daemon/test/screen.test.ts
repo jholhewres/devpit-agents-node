@@ -196,12 +196,12 @@ esac`,
     while (!shown.pairing?.code) shown = await state();
     expect(shown.pairing).toMatchObject({ code: "WDJB-MJHT", uri: "http://127.0.0.1:5173/pair" });
     approved = true;
-    while (!shown.paired) {
+    // The credentials are on disk a moment before the pairing is over.
+    while (!shown.paired || shown.pairing) {
       await Bun.sleep(100);
       shown = await state();
     }
     expect(shown).toMatchObject({ nodeId: "n1" });
-    expect(shown.pairing).toBeUndefined();
     expect(Date.now() - started).toBeLessThan(10_000);
     // What the page is told never holds the node's token or the poll secret.
     expect(JSON.stringify(shown)).not.toContain("SECRET");

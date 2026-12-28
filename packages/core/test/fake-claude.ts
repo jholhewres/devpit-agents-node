@@ -2,7 +2,7 @@ import { fakeBin } from "./fake-bin.ts";
 
 /**
  * A fake `claude` for tests: records its argv, stdin and MCP config under $FAKE_CLAUDE_LOG,
- * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, tool (one call that takes a second), garbage, fail, nomcp, burst,
+ * then answers by $FAKE_CLAUDE_MODE: ok (default), sleep, tool (one call of the node's own, that takes a second), garbage, fail, nomcp, burst,
  * extra (a server nobody gave it), badresult (a result the protocol refuses as is), mail (a call of a connection's tool),
  * deaf (as sleep, but only a kill ends it),
  * compact (compacts its conversation, then reads mail for a second), early (exits before reading its input),
@@ -80,6 +80,9 @@ case "$mode" in
   deaf) trap '' TERM; echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"wait"}}}'; sleep 30; sleep 30;;
   tool)
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__devpit__agents_list","input":{}}]}}'
+    url=$(grep -o 'http://127[^"]*/mcp' "$log.mcp.json" | head -1); auth=$(grep -o 'Bearer [^"]*' "$log.mcp.json" | head -1)
+    curl -s -m 1 -o /dev/null -H "Authorization: $auth" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \\
+      -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agents_list","arguments":{},"_meta":{"claudecode/toolUseId":"tu1"}}}' "$url" &
     sleep 1
     echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"[]"}],"is_error":false}]}}'
     echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"cli-sess-1","usage":{"input_tokens":1,"output_tokens":1}}';;

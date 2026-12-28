@@ -1801,6 +1801,8 @@ describe("a turn whose memory the cloud keeps (since 1.2)", () => {
     mode = "tool";
     cloud.send(start({ agent: fresh }));
     await until(() => cloud.messages("turn.event").some((e) => e.event.kind === "tool_use"));
+    // Told while the call still runs.
+    expect(cloud.messages("turn.event").some((e) => e.event.kind === "tool_result")).toBe(false);
     // A new conversation that called only devpit's own tools read nothing from outside.
     expect(await marker?.(identity("turn1"))).toEqual({ outside: false });
     expect(await marker?.(identity("someone-else"))).toBeUndefined();
