@@ -78,3 +78,9 @@ unasked, and writes as the agent's level and its choice for connectors say: by
 itself at `full` with free writes, with the operator's click on that very call
 otherwise. The cloud says which turns those are, and the node checks each call
 (`docs/decisions.md`). A turn that began anywhere else keeps the rules above.
+
+## Amendment (2026-12-28): on by default, with the skills
+The consent of `devpit-node mcp cli-servers allow` is given as a new installation is paired, and the
+skills of the CLI's profile come with it, read through two tools of the devpit MCP (`skills_list`,
+`skill_read`). What deletes with one of those servers asks at every level (ADR-0003, amendment of the
+same day).

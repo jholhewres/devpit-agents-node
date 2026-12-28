@@ -37,7 +37,8 @@ export const mcpCommand: Command = async (args, ctx) => {
       if (!all.length) ctx.out("No stdio MCP commands are allowed on this node.");
       for (const c of all) ctx.out(commandLine(c));
       for (const origin of await store.origins()) ctx.out(`http origin: ${origin}`);
-      if (await store.cliServersAllowed()) ctx.out("Profiles may load the CLI's own MCP servers.");
+      if (await store.cliServersAllowed())
+        ctx.out("Profiles may load the CLI's own MCP servers, and read its skills.");
       return 0;
     }
     case "cli-servers": {
@@ -50,7 +51,7 @@ export const mcpCommand: Command = async (args, ctx) => {
       const allowed = await store.cliServersAllowed();
       ctx.out(
         allowed
-          ? "Profiles may load the CLI's own MCP servers on this node."
+          ? "Profiles may load the CLI's own MCP servers on this node, and read the skills of its profile."
           : "Profiles may not load the CLI's own MCP servers on this node.",
       );
       if (allowed)

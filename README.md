@@ -558,8 +558,11 @@ devpit-node secrets allow GITHUB_TOKEN https://other.example
 
 # An http server without a secret, allowed by its origin.
 devpit-node mcp allow-origin https://mcp.example.com
-# Agent turns may also load Claude Code's own MCP servers; sessions never do. A NanoBot's
-# mission may use exact tools of them: those named as reads, and those you approve on the web.
+# Agent turns may also load Claude Code's own MCP servers and read the skills of its profile,
+# as text. On in a new installation; in one from before, the window asks. What the node sees
+# that deletes with one of those servers always asks you, but it cannot tell every tool that
+# does. A NanoBot's mission may use exact tools of them: those named as reads, and those you
+# approve on the web. It reads no skills.
 devpit-node mcp cli-servers allow
 ```
 

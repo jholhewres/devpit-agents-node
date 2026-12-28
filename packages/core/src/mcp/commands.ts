@@ -21,6 +21,8 @@ const stored = z.object({
   cliServers: z.boolean().default(false),
   /** Whether that was said, and is not only what the file has since something else was allowed. */
   cliServersChosen: z.boolean().optional(),
+  /** Whether what was said was said of a switch that has the CLI's skills in it too. */
+  cliSkillsSaid: z.boolean().optional(),
   /** http MCP origins a turn may use without a secret bound to them. */
   origins: z.array(z.string().max(2048)).max(256).default([]),
 });
@@ -77,15 +79,24 @@ export class McpCommands {
     return (await this.read()).cliServers;
   }
 
-  /** The same, and whether a "no" was ever said: until it is, the operator may be asked. */
-  async cliServersChoice(): Promise<"on" | "off" | "unchosen"> {
-    const { cliServers, cliServersChosen } = await this.read();
-    return cliServers ? "on" : cliServersChosen ? "off" : "unchosen";
+  /**
+   * The same, and whether a "no" was ever said: until it is, the operator may be asked.
+   * `on_before_skills` is on since before it had the skills in it: they are told once.
+   */
+  async cliServersChoice(): Promise<"on" | "on_before_skills" | "off" | "unchosen"> {
+    const { cliServers, cliServersChosen, cliSkillsSaid } = await this.read();
+    if (cliServers) return cliSkillsSaid ? "on" : "on_before_skills";
+    return cliServersChosen ? "off" : "unchosen";
   }
 
   async setCliServers(allowed: boolean): Promise<void> {
     const value = await this.read();
-    await this.write({ ...value, cliServers: allowed, cliServersChosen: true });
+    await this.write({
+      ...value,
+      cliServers: allowed,
+      cliServersChosen: true,
+      cliSkillsSaid: true,
+    });
   }
 
   async origins(): Promise<string[]> {

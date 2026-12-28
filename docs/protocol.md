@@ -651,6 +651,15 @@ from running code or moving secrets on its own (ADR-0003):
   `free` under a ceiling of `full`; any other write asks with an
   `approval.request` of the kind `cli`. It counts for an input of source `operator`,
   or a `report` from the operator (their click), and for no person of a team.
+- `connectors.deletes_ask` (since 1.2, in `hello.capabilities`): what the node recognises as
+  deleting with one of them asks at every level and choice, in a turn (`approval.request`) and in
+  a session opened since (the CLI's own question). It goes by a verb in the tool's name, by
+  `destructiveHint: true` (turns only: a session's hook is not told it) and by arguments that
+  plainly say so (`action: "delete"`, `DELETE FROM`). A tool that deletes and says it in none of
+  these is not recognised, and follows the rules above: do not promise that every delete asks.
+- With them, on Claude Code and not for a team's person, a turn has `skills_list` and
+  `skill_read` (`docs/mcp-tools.md`). Their steps carry the arguments and an empty result, an
+  error's too: the text of a skill is never sent.
 - `session.start.connectorWrites: "ask"` has a session ask before it writes with
   one of them at any level. Not for a tool the person let run unasked on that
   computer, nor for a known read of a server the node found to be itself

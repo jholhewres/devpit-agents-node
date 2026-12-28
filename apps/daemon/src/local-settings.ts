@@ -79,7 +79,7 @@ export type LocalSettings = {
   "auto-update": boolean;
   "mcp.cli-servers": boolean;
   /** `new`: on once this computer is connected, unless turned off before. */
-  "mcp.cli-servers.choice": "on" | "off" | "unchosen" | "new";
+  "mcp.cli-servers.choice": "on" | "on_before_skills" | "off" | "unchosen" | "new";
   "mcp.origins": string[];
   /** Tools of other MCP servers sessions call without asking, by their whole names. */
   "mcp.reads": string[];

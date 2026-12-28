@@ -213,6 +213,16 @@ esac`,
       expect(await servers(page)).toEqual([false, "off"]);
     }, 20_000);
 
+    test("one that was on before it had the skills in it says so once", async () => {
+      const page = await open();
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      const before = { commands: [], origins: [], cliServers: true };
+      await writeFile(join(home, "mcp-commands.json"), JSON.stringify(before), { mode: 0o600 });
+      expect(await servers(page)).toEqual([true, "on_before_skills"]);
+      await page.set("mcp.cli-servers", "allow");
+      expect(await servers(page)).toEqual([true, "on"]);
+    });
+
     test.each(["settings.json", "mcp-commands.json"])(
       "an installation from before, with its %s, is only asked",
       async (file) => {
