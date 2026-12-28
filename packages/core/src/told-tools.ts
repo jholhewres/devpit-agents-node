@@ -12,8 +12,6 @@ export type ServedCall = {
   text?: string;
 };
 
-/** How long a step that looks like the node's waits for its call to come. */
-const COMES_MS = 1000;
 const PREFIX = toolPrefix(DEVPIT_MCP_NAME);
 /** Tools of the node's that quote a session, and with it what any other server gave there. */
 const QUOTE = new Set(["session_screen", "session_transcript"]);
@@ -26,48 +24,40 @@ const QUOTE = new Set(["session_screen", "session_transcript"]);
 export class ToldTools {
   private readonly calls: ServedCall[] = [];
   private readonly matched = new Map<string, ServedCall>();
-  private readonly waiting: { event: TurnEvent; until: number }[] = [];
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly waiting: TurnEvent[] = [];
+  /** Steps whose result came: their call came before it, or never will. */
+  private readonly over = new Set<string>();
+  private ended = false;
 
-  constructor(
-    private readonly send: (event: TurnEvent) => void,
-    private readonly comesMs = COMES_MS,
-  ) {}
+  constructor(private readonly send: (event: TurnEvent) => void) {}
 
   served(call: ServedCall): void {
     this.calls.push(call);
     this.pass();
   }
 
-  /** In order: what comes after a step that waits for its call waits with it. */
+  /**
+   * In order: what comes after a step that waits for its call waits with it. A CLI tells
+   * several steps together and then makes their calls one by one.
+   */
   tell(event: TurnEvent): void {
-    // Its result is here: the call came by now, or never will.
-    if (event.kind === "tool_result")
-      for (const each of this.waiting)
-        if (each.event.kind === "tool_use" && each.event.toolUseId === event.toolUseId)
-          each.until = 0;
-    this.waiting.push({ event, until: Date.now() + this.comesMs });
+    if (event.kind === "tool_result") this.over.add(event.toolUseId);
+    this.waiting.push(event);
     this.pass();
   }
 
   /** The turn is over: nothing waits any more. */
   end(): void {
-    for (const each of this.waiting) each.until = 0;
+    this.ended = true;
     this.pass();
   }
 
   private pass(): void {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    for (let next = this.waiting[0]; next; next = this.waiting[0]) {
-      const { event, until } = next;
+    for (let event = this.waiting[0]; event; event = this.waiting[0]) {
       if (event.kind === "tool_use") {
         const call = this.callOf(event);
-        const left = until - Date.now();
-        if (!call && event.name.startsWith(PREFIX) && left > 0) {
-          this.timer = setTimeout(() => this.pass(), left);
-          return;
-        }
+        const mayCome = !this.ended && !this.over.has(event.toolUseId);
+        if (!call && mayCome && event.name.startsWith(PREFIX)) return;
         if (call) this.matched.set(event.toolUseId, call);
         this.waiting.shift();
         this.send({ ...event, input: (call?.args ?? {}) as typeof event.input });
@@ -75,6 +65,7 @@ export class ToldTools {
         const call = this.matched.get(event.toolUseId);
         const text = call && !QUOTE.has(call.tool) ? (call.text ?? "") : "";
         this.matched.delete(event.toolUseId);
+        this.over.delete(event.toolUseId);
         this.waiting.shift();
         this.send({ ...event, text: ends(text) });
       } else {

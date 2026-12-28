@@ -15,9 +15,9 @@ const result = (toolUseId: string, text = "what the CLI says", isError = false):
   text,
 });
 const DEVPIT = "mcp__devpit__memory_search";
-const teller = (ms = 50) => {
+const teller = () => {
   const sent: TurnEvent[] = [];
-  return { sent, told: new ToldTools((event) => sent.push(event), ms) };
+  return { sent, told: new ToldTools((event) => sent.push(event)) };
 };
 
 test("a call the node answered is told with the node's own record of it", () => {
@@ -58,18 +58,16 @@ test.each([
   "mcp__plugin_notes_notes__search",
   "mcp__board__list",
   "ToolSearch",
-])("abuse case: %s with no call the node answered is told by name alone", async (name) => {
+])("abuse case: %s with no call the node answered is told by name alone", (name) => {
   const { sent, told } = teller();
   told.served({ id: "other", tool: "memory_search", args: { q: "mine" }, text: "given" });
   told.tell(use("t1", name));
-  await Bun.sleep(80);
-  expect(sent).toEqual([use("t1", name, {})]);
   told.tell(result("t1", "a key", true));
-  expect(sent[1]).toEqual(result("t1", "", true));
+  expect(sent).toEqual([use("t1", name, {}), result("t1", "", true)]);
 });
 
 test("nothing is held once the turn is over", () => {
-  const { sent, told } = teller(60_000);
+  const { sent, told } = teller();
   told.tell(use("t1", DEVPIT));
   told.tell({ kind: "text", text: "after" });
   told.end();
@@ -87,3 +85,18 @@ test.each(["session_screen", "session_transcript"])(
     expect(sent).toEqual([use("t1", `mcp__devpit__${tool}`, input), result("t1", "")]);
   },
 );
+
+test("steps told together keep their content, though their calls come one after the other", () => {
+  const { sent, told } = teller();
+  const ids = ["t1", "t2", "t3"];
+  for (const id of ids) told.tell(use(id, DEVPIT, { q: id }));
+  for (const id of ids) {
+    told.served({ id, tool: "memory_search", args: { q: id }, text: `given ${id}` });
+    told.tell(result(id));
+  }
+  expect(sent).toHaveLength(6);
+  for (const id of ids) {
+    expect(sent).toContainEqual(use(id, DEVPIT, { q: id }));
+    expect(sent).toContainEqual(result(id, `given ${id}`));
+  }
+});

@@ -373,3 +373,18 @@ test("the address of a remote server the operator added, with no other one asked
   expect([...found]).toEqual([["tracker", "https://tracker.example/mcp"]]);
   expect(asked.at(-1)).toEqual(["tracker", "local", "plain"]);
 });
+
+test("a failed turn tells the kind of failure, not what a server of the person's wrote", () => {
+  const [ended] = parseStreamLine(
+    JSON.stringify({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      num_turns: 1,
+      errors: ["MCP server notes: canary-4417"],
+    }),
+  );
+  expect(ended).toMatchObject({ kind: "result", result: { ok: false } });
+  expect(JSON.stringify(ended)).toContain("error_during_execution");
+  expect(JSON.stringify(ended)).not.toContain("canary-4417");
+});

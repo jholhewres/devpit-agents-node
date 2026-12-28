@@ -209,10 +209,13 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     // agents_list returns names others wrote: the node hands it to the CLI wrapped as data.
     expect(done.result).toContain('agents: <data source="devpit:agents_list"');
     expect(done.result).toContain("dev-agent (technical)\n</data");
-    const kinds = cloud.messages("turn.event").map((e) => e.event.kind);
-    expect(kinds[0]).toBe("init");
-    expect(kinds).toContain("tool_use");
-    expect(kinds).toContain("tool_result");
+    const events = cloud.messages("turn.event").map((e) => e.event);
+    expect(events[0]?.kind).toBe("init");
+    expect(events.map((e) => e.kind)).toContain("tool_use");
+    // The node answered it: what it gave is told.
+    expect(events.find((e) => e.kind === "tool_result")).toMatchObject({
+      text: expect.stringContaining("dev-agent (technical)"),
+    });
   }, 40_000);
 
   test("a session outside the allowed folders is refused", async () => {

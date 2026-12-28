@@ -23,6 +23,7 @@ import {
   WORK_STANDING,
 } from "@devpit/protocol";
 import { z } from "zod";
+import { ends } from "../cli-output.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { ServedCall } from "../told-tools.ts";
 import { McpConfigError } from "./config.ts";
@@ -498,12 +499,12 @@ export class McpServer {
     this.observers.push(observer);
   }
 
-  /** Answers a local tool on the node. */
   /** Told of each call of the node's own tools as it comes; `text` is there once answered. */
   onServed(handler: (identity: ProcessIdentity, call: ServedCall) => void): void {
     this.servedHandler = handler;
   }
 
+  /** Answers a local tool on the node. */
   register(name: ToolName, handler: LocalTool): void {
     if (!TOOLS[name].local)
       throw new Error(`${name} is forwarded to the cloud, not answered locally`);
@@ -887,7 +888,7 @@ export class McpServer {
           })),
           ...(outcome.next ? [{ type: "text", text: outcome.next }] : []),
         ];
-        served.text = parts.flatMap(({ text }) => text || []).join("\n");
+        served.text = ends(parts.flatMap(({ text }) => text || []).join("\n"));
         return rpcResult(id, {
           content: parts,
           isError: !outcome.ok,
