@@ -975,7 +975,7 @@ export const sessionInterrupted = z.object({
 /**
  * Since 1.2, with `waiting`: a screen of the CLI's own that only a person answers, whose text is
  * `question`. `kind` is a code. Known today: `theme`, `security_notes`, `trust_folder`, `login`
- * (its text is left out), `menu` and `unknown`. More may come. The `id` is the screen's own: it
+ * (its text is left out), `menu`, `no_signal` (it gives no sign of itself) and `unknown`. More may come. The `id` is the screen's own: it
  * stays while the same one shows, also over a new connection or a restart of the node.
  */
 export const sessionHeld = z.object({ id: entityId, kind: name(40), since: instant });

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.4
+
+- An agent may hand on, learn or open a project whose folder is inside the folders you gave it, even
+  when the project is not named in its access. When it may not, the refusal says which folder is
+  missing.
+- **Accounts and engines** shows whose each Claude account is: its e-mail, organization and folder.
+  They stay on this computer. Before it saves an account it says what will change, and tells when a
+  folder is already another account's.
+- The first screens of a new Claude account no longer hold a session in silence. The node chooses
+  the theme, the security notes are read once in **Accounts and engines**, and a screen it does not
+  know is shown as waiting for you, with its text.
+- A session that gives no sign after a message says so. A message that never reached Claude Code is
+  typed once more, only when its conversation shows that it did not arrive.
+- The folder of a session is looked at again right before it opens.
+
 ## 0.8.3
 
 - A session of an agent that asks before it writes no longer asks for what only reads in Anchored and
