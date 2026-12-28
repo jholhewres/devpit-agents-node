@@ -821,7 +821,12 @@ async function calls(extra: Record<string, unknown> = {}): Promise<string | unde
   const dir = join(root, "node", "sessions", "s1");
   const { hooks } = await Bun.file(join(dir, "settings.json")).json();
   const { token, channel } = await Bun.file(join(dir, "meta.json")).json();
-  const run = Bun.spawn(["sh", "-c", hooks.PreToolUse.at(-1).hooks[0].command], {
+  // The one that holds a call back while a message waits.
+  const holds = hooks.PreToolUse.map((entry: { hooks: { command: string }[] }) => entry.hooks[0]);
+  const { command } = holds.find((hook: { command: string }) =>
+    hook.command.startsWith("test ! -e "),
+  );
+  const run = Bun.spawn(["sh", "-c", command], {
     env: {
       PATH: process.env.PATH,
       HOME: root,
