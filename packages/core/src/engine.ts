@@ -84,7 +84,8 @@ export type EngineLogin = {
   configDir: string;
   env: Env;
   /** What the CLI has of its own under it. */
-  cliServers?: Pick<CliServers, "known"> & Partial<Pick<CliServers, "addresses" | "last">>;
+  cliServers?: Pick<CliServers, "known"> &
+    Partial<Pick<CliServers, "addresses" | "last" | "readers">>;
 };
 
 export class ProfileUnavailable extends Error {

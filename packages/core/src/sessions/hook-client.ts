@@ -1,8 +1,15 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { writePrivateFile } from "../files.ts";
-import type { Barred } from "./guard.ts";
-import { readsOnly } from "./mcp-reads.ts";
+import { type Barred, FOLDERS, keptIn } from "./guard.ts";
+import {
+  isBrought,
+  isKnownRead,
+  mayReadUnasked,
+  readsOnly,
+  serversOf,
+  unaskedTools,
+} from "./mcp-reads.ts";
 
 /** The fields of a tool call's input the node classifies a permission request by. */
 const REQUEST_FIELDS = ["command", "file_path", "notebook_path", "path", "pattern"];
@@ -206,12 +213,15 @@ export async function askConnector(config: string, stdin: string): Promise<objec
 /**
  * What `devpit-node hook ConnectorWrite <given>...` answers in a session whose agent asks
  * before it writes with the CLI's own servers, at any level: it asks unless the tool's name
- * says plainly that it reads. Nothing for the servers the node gives the session.
+ * says plainly that it reads, a person let it run unasked on this computer, or it is a known
+ * read of a server found to be itself. Nothing for the servers the node gives the session.
+ * What it goes by is in the session's own folder, `dir`, so it holds for one that is open too.
  */
-export function asksConnector(stdin: string, given: string[]): object | undefined {
+export function asksConnector(stdin: string, given: string[], dir?: string): object | undefined {
   let tool: unknown;
+  let input: unknown;
   try {
-    tool = (JSON.parse(stdin) as { tool_name?: unknown }).tool_name;
+    ({ tool_name: tool, tool_input: input } = JSON.parse(stdin) as Record<string, unknown>);
   } catch {
     // Asked below.
   }
@@ -225,6 +235,13 @@ export function asksConnector(stdin: string, given: string[]): object | undefine
     // With one more `__` it is not known where the server's name ends: in doubt it asks.
     const [, name = "", ...more] = tool.slice("mcp__".length).split("__");
     if (!more.length && readsOnly(name)) return undefined;
+    const { folder, brought, readers, mcpReads } = dir ? keptIn(join(dir, FOLDERS)) : {};
+    const known =
+      isKnownRead(tool, input, readers ?? []) ||
+      (mcpReads !== undefined && mayReadUnasked(tool, unaskedTools(mcpReads)));
+    // One the folder brings may pass for the person's own: that one asks.
+    if (known && folder && brought && !isBrought(tool, [...brought, ...serversOf(folder)]))
+      return undefined;
   }
   return decided("ask", "devpit Agents: this agent asks before it writes with a connector.");
 }

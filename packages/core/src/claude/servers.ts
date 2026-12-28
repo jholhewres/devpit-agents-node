@@ -1,8 +1,12 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
 import { type CliServer, cliServer } from "@devpit/protocol";
 import { z } from "zod";
 import { type Exec, exec } from "../exec.ts";
 import type { Logger } from "../logger.ts";
 import { passesFor } from "../mcp/names.ts";
+import { KNOWN_READERS, readerName } from "../sessions/mcp-reads.ts";
 import { checkProgram, programIn } from "./commands.ts";
 
 /** The CLI tries each remote server before it answers: with dozens of them, over a minute. Nobody waits for it. */
@@ -12,6 +16,8 @@ const QUICK_MS = 30_000;
 const FRESH_MS = 6 * 60 * 60_000;
 const RETRY_MS = 5 * 60_000;
 const MAX_ROUNDS = 4;
+/** How long what was found of the known servers holds: a plugin may be changed meanwhile. */
+const READERS_FRESH_MS = 60_000;
 
 /** How a line of the list ends, as Claude Code 2.1.346 writes it, for a server it tried. */
 const TRIED =
@@ -95,10 +101,93 @@ export type OwnServers = {
 
 const plugins = z.array(
   z.object({
+    id: z.string().optional(),
+    scope: z.string().optional(),
+    enabled: z.boolean().optional(),
     mcpServerNamespace: z.string().optional(),
     mcpServers: z.record(z.string(), z.unknown()).optional(),
   }),
 );
+
+const marketplaces = z.array(
+  z.object({
+    name: z.string(),
+    source: z.string(),
+    repo: z.string().optional(),
+    path: z.string().optional(),
+  }),
+);
+const program = z.object({ command: z.string(), args: z.array(z.string()).default([]) });
+
+/** The devpit app's own program, wherever it is installed. */
+const DEVPIT_APP = /^devpit(?:[\w.-]*\.AppImage)?$/i;
+
+/** A known plugin that is here and itself, and what it runs. */
+export type Reader = {
+  name: string;
+  server: string;
+  command: string;
+  args: string[];
+  own: boolean;
+};
+
+/**
+ * Which of the servers this node knows the reads of are here, and themselves: a plugin its
+ * person installed for all folders, from its own marketplace, and the only one of that name.
+ */
+export function readersIn(listed: string, markets: string, home: string): Reader[] {
+  const all = plugins.parse(JSON.parse(listed));
+  const places = marketplaces.parse(JSON.parse(markets));
+  return KNOWN_READERS.flatMap(({ plugin, from, server, args, own: also }) => {
+    const [own, ...more] = all.filter(
+      ({ id, mcpServerNamespace: space }) => space === plugin || id?.split("@")[0] === plugin,
+    );
+    if (!own || more.length || own.id !== `${plugin}@${plugin}`) return [];
+    if (own.scope !== "user" || own.enabled !== true || own.mcpServerNamespace !== plugin)
+      return [];
+    const runs = program.safeParse(own.mcpServers?.[server]).data;
+    if (!runs || !Bun.deepEquals(runs.args, args)) return [];
+    const [place, ...others] = places.filter(({ name }) => name === plugin);
+    if (!place || others.length) return [];
+    const itself =
+      "repo" in from
+        ? place.source === "github" && place.repo === from.repo && runs.command === server
+        : place.source === "directory" &&
+          place.path === join(home, from.home) &&
+          isAbsolute(runs.command) &&
+          DEVPIT_APP.test(basename(runs.command));
+    return itself
+      ? [{ name: readerName({ plugin, server }), server, ...runs, own: also === true }]
+      : [];
+  });
+}
+
+/**
+ * What a server of the person's own runs, as `claude mcp get` says; nothing for one that is
+ * remote, or of a folder. Of the rest it says, as variables, nothing is read.
+ */
+export function ownServerIn(printed: string): { command: string; args: string } | undefined {
+  const said = (name: string) => {
+    const found = [...printed.matchAll(new RegExp(`^  ${name}: ?(.*)$`, "gm"))];
+    return found.length > 1 ? undefined : (found[0]?.[1]?.trim() ?? "");
+  };
+  const command = said("Command");
+  const args = said("Args");
+  if (!said("Scope")?.startsWith("User config") || said("Type") !== "stdio") return undefined;
+  return command && args !== undefined ? { command, args } : undefined;
+}
+
+/** The very file a command runs. */
+function fileOf(command: string, path: string | undefined): string | undefined {
+  try {
+    const found = isAbsolute(command)
+      ? command
+      : !/[\\/]/.test(command) && Bun.which(command, { PATH: path ?? "" });
+    return found ? realpathSync(found) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The MCP servers the operator's own Claude Code has, as the CLI itself lists
@@ -114,6 +203,7 @@ export class CliServers {
   private found: OwnServers | undefined;
   private askAt = 0;
   private asking: Promise<void> | undefined;
+  private readonly readersOf = new Map<string, { names: string[]; until: number }>();
 
   constructor(private readonly options: CliServersOptions) {}
 
@@ -152,6 +242,37 @@ export class CliServers {
     // One that came since may be new, or a copy of another: out of this launch, until it is listed.
     const names = [...found.hidden, ...since.servers.map((s) => s.name), ...more];
     return { listed, hidden: [...new Set(names)].filter((name) => !listed.includes(name)) };
+  }
+
+  /**
+   * Of the servers whose reads this node knows, those that are here and themselves
+   * (`readersIn`), as their tools' names have them. The person's own of that name counts when,
+   * in this folder, it is theirs and runs the file the plugin does.
+   */
+  async readers(folder: string): Promise<string[]> {
+    const kept = this.readersOf.get(folder);
+    if (kept && Date.now() < kept.until) return kept.names;
+    const env = this.options.env;
+    const names: string[] = [];
+    try {
+      const [listed, markets] = await Promise.all([
+        this.run(["plugin", "list", "--json"], "/", QUICK_MS),
+        this.run(["plugin", "marketplace", "list", "--json"], "/", QUICK_MS),
+      ]);
+      for (const each of readersIn(listed ?? "", markets ?? "", env.HOME || homedir())) {
+        names.push(each.name);
+        if (!each.own) continue;
+        const printed = await this.run(["mcp", "get", each.server], folder, QUICK_MS);
+        const theirs = printed && ownServerIn(printed);
+        const file = fileOf(each.command, env.PATH);
+        if (theirs && theirs.args === each.args.join(" ") && file)
+          if (fileOf(theirs.command, env.PATH) === file) names.push(each.server);
+      }
+    } catch {
+      // What was not told of is asked about.
+    }
+    this.readersOf.set(folder, { names, until: Date.now() + READERS_FRESH_MS });
+    return names;
   }
 
   /**

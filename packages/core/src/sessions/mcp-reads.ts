@@ -46,6 +46,65 @@ export function readsOnly(tool: string, says?: ToolHint, marks = false): boolean
 export const mayReadUnasked = (tool: string, allowed: readonly string[] = []): boolean =>
   allowed.includes(tool) && refusedRead(tool) === undefined;
 
+/**
+ * What only reads in servers this node knows, each by the plugin that brings it: its marketplace
+ * has to be that very one, so a plugin of the same name from elsewhere is not it. What a server
+ * says of its own tools counts for nothing here.
+ */
+export const KNOWN_READERS: {
+  plugin: string;
+  from: { repo: string } | { home: string };
+  server: string;
+  args: string[];
+  /** Its server may also be the person's own of that name, when it runs the very same file. */
+  own?: true;
+  reads: string[];
+  /** Arguments with which a read reaches further, so it asks. */
+  asksWith?: string[];
+}[] = [
+  {
+    plugin: "anchored",
+    from: { repo: "jholhewres/anchored" },
+    server: "anchored",
+    args: [],
+    own: true,
+    // It sends what is searched for to the remote named here.
+    asksWith: ["remote"],
+    reads: ["context", "ctx_search", "kg_query", "list", "search", "stats"].map(
+      (name) => `anchored_${name}`,
+    ),
+  },
+  {
+    plugin: "devpit",
+    // Written there by the devpit app, for its own Claude Code sessions.
+    from: { home: ".devpit/claude-plugin" },
+    server: "devpit",
+    args: ["mcp"],
+    reads: [
+      ...["agents", "artifacts", "board", "briefing", "card", "context", "devflow_skill"],
+      ...["devflow_status", "heartbeat_status", "projects", "reminders"],
+      ...["schedules", "session_screen", "session_transcript", "sessions"],
+    ].map((name) => `devpit_${name}`),
+  },
+];
+
+/** How the tools of a known plugin's server begin. */
+export const readerName = ({ plugin, server }: { plugin: string; server: string }) =>
+  `plugin_${plugin}_${server}`;
+
+/** Whether a tool is one that only reads, of a known server found to be itself (`readers`). */
+export const isKnownRead = (tool: string, input: unknown, readers: readonly string[]): boolean =>
+  KNOWN_READERS.some(
+    (each) =>
+      [readerName(each), ...(each.own ? [each.server] : [])].some(
+        (name) =>
+          readers.includes(name) && each.reads.some((read) => tool === `mcp__${name}__${read}`),
+      ) &&
+      !each.asksWith?.some(
+        (name) => typeof input !== "object" || input === null || Object.hasOwn(input, name),
+      ),
+  );
+
 /** The tools let run unasked, as the file says now; none when it cannot be read. */
 export function unaskedTools(path: string): string[] {
   try {
