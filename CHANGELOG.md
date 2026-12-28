@@ -10,6 +10,9 @@
 - Adding a folder known to keep keys or logins asks first, on the page, and warns in the terminal.
   Such a folder opens only if you add it on this computer, and we recommend that you do not; the
   texts that said it never opens are corrected.
+- On Windows, the options of the installer's last page open the version it just installed, and no
+  longer depend on a link that may be changing at that moment. A test clicks through the installer,
+  new and over an older version, and checks that both open.
 - When the processor is busy, the page explains that what you ask for runs as usual, that what
   agents start by themselves waits, and that it passes by itself.
 

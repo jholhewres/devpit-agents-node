@@ -78,8 +78,8 @@ Name: "{userprograms}\devpit Agents"; Filename: "{sys}\conhost.exe"; Parameters:
 Name: "{app}\Claude Code login"; Filename: "{app}\current\devpit-node.exe"; Parameters: "login"
 
 [Run]
-Filename: "{app}\current\devpit-node.exe"; Parameters: "login"; Description: "{cm:Login}"; Flags: postinstall skipifsilent; Check: NeedsLogin
-Filename: "{app}\current\devpit-node.exe"; Parameters: "pair --open"; Description: "{cm:Connect}"; Flags: postinstall nowait runhidden skipifsilent
+Filename: "{code:NodeExe}"; Parameters: "login"; Description: "{cm:Login}"; Flags: postinstall skipifsilent; Check: NeedsLogin
+Filename: "{code:NodeExe}"; Parameters: "pair --open"; Description: "{cm:Connect}"; Flags: postinstall nowait runhidden skipifsilent; Check: HasNode
 
 [Code]
 var
@@ -175,9 +175,22 @@ begin
     Result := CustomMessage('Claude');
 end;
 
+{ The one this installer put there; `current` may be on its way to another version at that moment. }
+function NodeExe(Param: String): String;
+begin
+  Result := ExpandConstant('{app}\versions\{#Version}\devpit-node.exe');
+  if IsUninstaller or not FileExists(Result) then
+    Result := ExpandConstant('{app}\current\devpit-node.exe');
+end;
+
+function HasNode: Boolean;
+begin
+  Result := FileExists(NodeExe(''));
+end;
+
 function Node(Args: String): Integer;
 begin
-  if not Exec(ExpandConstant('{app}\current\devpit-node.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Result) then
+  if not Exec(NodeExe(''), Args, '', SW_HIDE, ewWaitUntilTerminated, Result) then
     Result := -1;
 end;
 
@@ -186,7 +199,7 @@ begin
   if not LoginAsked then
   begin
     LoginAsked := True;
-    LoginNeeded := HasClaude and (Node('login --check') <> 0);
+    LoginNeeded := HasNode and HasClaude and (Node('login --check') > 0);
   end;
   Result := LoginNeeded;
 end;
