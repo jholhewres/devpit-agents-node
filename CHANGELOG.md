@@ -11,13 +11,15 @@
 - The first screens of a new Claude account no longer hold a session in silence. The node chooses
   the theme, the security notes are read once in **Accounts and engines**, and a screen it does not
   know is shown as waiting for you, with its text.
-- A session that gives no sign after a message says so.
+- A session whose screen stands still while it should be working says so.
 - The folder of a session is looked at again right before it opens.
 
 Known issues:
 
 - On Windows, a permission prompt sometimes comes again after it was answered, and has to be answered
   once more.
+- A message that Claude Code loses while it sits at its prompt is not told of: the session shows as
+  idle.
 
 ## 0.8.3
 
