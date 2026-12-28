@@ -695,7 +695,7 @@ for (const [starts, en, pt, rest] of [
   ["The key is missing.", "The key is missing.", "Falta a chave."],
   ["The key has a space", "The key has a space or a line break in it.", "A chave tem um espaço ou uma quebra de linha."],
   ["Claude Code is not installed.", "Claude Code is not installed.", "O Claude Code não está instalado."],
-  ["It did not answer.", "Claude Code answered in a way this version did not understand. Test again.", "O Claude Code respondeu de um jeito que aquela versão não entendeu. Teste de novo."],
+  ["It did not answer.", "Claude Code answered in a way an earlier version did not understand. Test again.", "O Claude Code respondeu de um jeito que uma versão anterior não entendeu. Teste de novo."],
   ["Claude Code said something else", "Claude Code answered something the test does not understand. Open this account in a terminal, see what it says there, and test again.", "O Claude Code respondeu algo que o teste não entende. Abra esta conta em um terminal, veja o que ele diz lá e teste de novo."],
   ["It did not answer in time.", "It did not answer in time.", "Não respondeu a tempo."],
   ["Claude Code said nothing", "Claude Code ended and said nothing. Open this account in a terminal, see what it says there, and test again.", "O Claude Code terminou sem dizer nada. Abra esta conta em um terminal, veja o que ele diz lá e teste de novo."],
@@ -960,7 +960,15 @@ async function loadAccounts(anew) {
   accounts = next;
   waiting?.(next);
   render();
+  void loadLogins();
+}
+let askingLogins = false;
+/** Apart, one at a time: a CLI may take long to say it, and nothing waits for it. */
+async function loadLogins() {
+  if (askingLogins) return;
+  askingLogins = true;
   const told = await ask("/api/engines/logins");
+  askingLogins = false;
   if (!told || told.ok === false || closed) return;
   logins = told;
   render();

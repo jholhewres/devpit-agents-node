@@ -63,7 +63,8 @@ const BAD_KEY = "The key has a space or a line break in it.";
  */
 export class EngineStore {
   private seen: { at: number; engines: Promise<Engines> } | undefined;
-  private told: { at: number; logins: Promise<Logins> } | undefined;
+  /** `at` is when they answered: none while they are asked. */
+  private told: { at?: number; logins: Promise<Logins> } | undefined;
   private readonly openCode;
   /** Whether OpenAI took the key that is kept, asked since this page started. */
   private checked = false;
@@ -140,13 +141,19 @@ export class EngineStore {
 
   /** Apart from `list`: OpenCode takes seconds to say it. */
   logins(): Promise<Logins> {
-    if (this.told && Date.now() - this.told.at < FRESH_MS) return this.told.logins;
-    const logins = this.askLogins();
-    this.told = { at: Date.now(), logins };
-    logins.catch(() => {
-      this.told = undefined;
-    });
-    return logins;
+    const { told } = this;
+    if (told && (told.at === undefined || Date.now() - told.at < FRESH_MS)) return told.logins;
+    const asked: typeof this.told = { logins: this.askLogins() };
+    this.told = asked;
+    asked.logins.then(
+      () => {
+        asked.at = Date.now();
+      },
+      () => {
+        this.told = undefined;
+      },
+    );
+    return asked.logins;
   }
 
   private async askLogins(): Promise<Logins> {
