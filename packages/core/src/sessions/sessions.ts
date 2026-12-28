@@ -302,6 +302,8 @@ type Message = {
   refused?: boolean;
   /** Told before the next tool call of a running turn, and confirmed only then. */
   now?: boolean | undefined;
+  /** Typed a second time, as the first one was lost: never a third. */
+  again?: boolean | undefined;
 };
 const savedMessage = z.object({
   id: z.string().optional(),
@@ -311,6 +313,7 @@ const savedMessage = z.object({
   /** Typed as soon as the CLI can take it, not at its next prompt. */
   first: z.boolean().optional(),
   now: z.boolean().optional(),
+  again: z.boolean().optional(),
 });
 /** One that went into the input and that the node did not send: somebody's to send, or to clear. */
 const leftMessage = z.object({
@@ -572,6 +575,8 @@ type Live = {
   menuSince?: number;
   /** The screen of the CLI's own that waits for a person, once it stood still. */
   screen?: HeldScreen | undefined;
+  /** The last message this node sent whole, until the CLI says it took one. */
+  last?: Message | undefined;
   /** When a hook of its own last reached the node. */
   heardAt?: number;
   /** The node looks at what it shows as it starts: no other look begins. */
@@ -2415,6 +2420,7 @@ export class Sessions {
     s.promptedAt = Date.now();
     s.submitted = false;
     s.typed = undefined;
+    s.last = undefined;
     if (s.state !== "busy") this.state(s, "busy", "message_typed");
     else this.save(s);
     // One that failed does not keep the next ones from being typed.
@@ -2507,7 +2513,10 @@ export class Sessions {
         if (await this.changedSince(s, from, typed, message.fold)) return typedOver();
         await this.press(s, "Enter");
         s.entered = true;
-        if (!s.submitted) s.typed = { text: typed, fold: message.fold };
+        if (!s.submitted) {
+          s.typed = { text: typed, fold: message.fold };
+          s.last = message;
+        }
         s.heldSaid = false;
         done();
         this.save(s);
@@ -2717,7 +2726,7 @@ export class Sessions {
 
   private typedIn(s: Live, message: Message): void {
     s.going = s.going.filter((m) => m !== message);
-    if (message.id) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
+    if (message.id && !message.again) s.taken = [...s.taken, message.id].slice(-MAX_TAKEN);
     s.unsent = s.untyped.length > 0;
   }
 
@@ -3004,6 +3013,7 @@ export class Sessions {
         // It may be one that looked cleared, its prompt not written down yet.
         for (const left of s.left ?? []) left.cleared = false;
         s.typed = undefined;
+        s.last = undefined;
         s.takenBack = undefined;
         s.background = 0;
         s.ask = undefined;
@@ -3171,6 +3181,7 @@ export class Sessions {
     else if (input && s.submitted === false)
       return this.state(s, "waiting", "message_not_sent", NOT_SENT);
     else if (input) at = wroteAt;
+    if (at === undefined && (await this.lostMessage(s, prompted, screen))) return;
     s.interrupted = at === undefined ? undefined : stoppedBy(s, at, local);
     const { by, via, code } = s.interrupted ?? {};
     this.log.info("a turn is over that no hook told the end of; the session is at its prompt", {
@@ -3184,6 +3195,47 @@ export class Sessions {
       worksBehind(screen) ? 1 : 0,
       at === undefined ? "at_rest" : "interrupted",
     );
+  }
+
+  /**
+   * A message sent whole of which the CLI shows no sign, though its hooks run: neither its hook
+   * nor the conversation, the input or the screen has it. Typed once more, and only while all
+   * of that holds and nobody was there since. In doubt it is left alone, and `minded` tells the
+   * person: the same work never runs twice. True while the session is not to be taken as idle.
+   */
+  private async lostMessage(s: Live, prompted: number, screen: string[]): Promise<boolean> {
+    const message = s.last;
+    if (!s.hooked || s.submitted !== false || !message?.text.trim()) return false;
+    const { text, begun } = message;
+    const typed = withoutMentions(text);
+    const path = s.transcript;
+    // `ENOENT`: Claude Code makes the file with the first prompt.
+    const written = async () =>
+      !path || begun === undefined
+        ? undefined
+        : wasPrompted(path, typed, begun).catch((error: NodeJS.ErrnoException) =>
+            error.code === "ENOENT" ? false : undefined,
+          );
+    const found = await written();
+    if (found) return false;
+    // Looked at again though the screen stays as it is.
+    s.stillAt = undefined;
+    const waited = Date.now() - prompted >= (this.options.answerMs ?? TAKEN_MS);
+    const squeezed = (words: string) => words.replace(/\s+/g, "");
+    const start = squeezed(typed).slice(0, 24);
+    const shows = (lines: string[]) => squeezed(lines.join("")).includes(start);
+    if (!waited || message.again || found === undefined || inputAtRest(screen) !== "") return true;
+    if (shows(screen) || (begun !== undefined && (await this.touchedSince(s, begun)))) return true;
+    // All of it once more, last thing before: a slow hook may have come in while the node looked.
+    const now = await this.options.tmux.screen(s.name);
+    if (inputAtRest(now) !== "" || shows(now) || (await written()) !== false) return true;
+    if (s.submitted !== false || s.last !== message || s.promptedAt !== prompted) return true;
+    if (s.state !== "busy" || s.ask || s.unsent || s.ending) return true;
+    this.log.info("a message never reached Claude Code; it is typed once more", {
+      sessionId: s.start.sessionId,
+    });
+    await this.type(s, { ...message, begun: undefined, fold: undefined, again: true });
+    return true;
   }
 
   /**
@@ -4214,6 +4266,12 @@ export class Sessions {
     // Something may have come in while the node looked.
     if (!lines.length || s.state !== "busy" || s.ask || s.form || (s.heardAt ?? 0) > last)
       return false;
+    // Proven lost, it is typed once more, and there is nothing to tell yet.
+    if (unanswered && !s.last?.again && s.last) {
+      const sent = s.promptedAt;
+      await this.lostMessage(s, sent ?? 0, lines);
+      if (s.promptedAt !== sent || s.state !== "busy") return true;
+    }
     const { screen, question } = noSignal(last, unanswered, lines);
     s.screen = screen;
     this.state(s, "waiting", "no_signal", question);
