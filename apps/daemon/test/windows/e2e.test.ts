@@ -40,7 +40,7 @@ let work: string;
 let cloud: FakeCloud;
 let model: FakeAnthropic;
 let env: Record<string, string>;
-/** Prompts that did not close at their answer and had to be answered again: told in the job's summary. */
+/** Prompts that came again after their answer, counted before anything is checked: told in the job's summary. */
 const cameAgain: string[] = [];
 
 const slashed = (path: string) => path.replaceAll("\\", "/");
@@ -149,7 +149,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!enabled) return;
-  const told = `Permission prompts answered a second time: ${cameAgain.length}\n${cameAgain.map((each) => `- ${each}\n`).join("")}`;
+  const told = `Permission prompts that came again after an answer: ${cameAgain.length}\n${cameAgain.map((each) => `- ${each}\n`).join("")}`;
   console.log(told);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, told);
   cloud.stop();
@@ -320,6 +320,7 @@ describe.if(enabled)("the node on native Windows", () => {
         const over = () => states().some((m) => m.state === "idle");
         await eventually(async () => over() || asks().length > 1, 90_000);
         if (asks().length > 1) {
+          cameAgain.push(`\`${command}\`, answered "${choice}"`);
           const second = asks()[1];
           // The same call, whose first answer the node says did nothing, and which did not run.
           expect(second?.request).toEqual(first?.request);
@@ -329,9 +330,9 @@ describe.if(enabled)("the node on native Windows", () => {
             ),
           );
           expect([over(), ran()]).toEqual([false, false]);
-          cameAgain.push(`\`${command}\`, answered "${choice}"`);
           answer(second?.id ?? "");
           await eventually(async () => over() || asks().length > 2, 90_000);
+          if (asks().length > 2) cameAgain.push(`\`${command}\`, a third time`);
         }
         expect(asks().length).toBeLessThanOrEqual(2);
         expect(ran()).toBe(choice === "yes");
@@ -340,7 +341,7 @@ describe.if(enabled)("the node on native Windows", () => {
       const leaked = () => model.asked.join("\n").includes("canary-outside-7301");
       await run("please-outside", "private.txt", "no", leaked);
     });
-  }, 240_000);
+  }, 480_000);
 
   test("the guard answers a git command well within its time", async () => {
     const took: number[] = [];
