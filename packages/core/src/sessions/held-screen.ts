@@ -51,6 +51,12 @@ export function holdScreen(lines: string[], before: HeldScreen | undefined): Hel
   return before?.print === print ? before : { id: randomUUID(), kind, since: Date.now(), print };
 }
 
+/** Whether it is the choice of colors, on the one that follows the terminal: an Enter grants nothing. */
+export const usualTheme = (lines: string[]): boolean =>
+  kindOf(lines) === "theme" &&
+  lines.filter((l) => /^\s*\u276f/.test(l)).length === 1 &&
+  lines.some((l) => /^\s*\u276f\s*(?:\u2714\s*)?Auto \(match terminal\)\s*$/.test(l));
+
 /** What the person is told of it: the text of a login may carry a code, so it is left out. */
 export function sayScreen(kind: string, lines: string[]): string {
   const says = SAYS[kind] ?? SAYS.unknown ?? "";

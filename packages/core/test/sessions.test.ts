@@ -2384,31 +2384,22 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await screen("dp-s1")).toContain("New MCP server found");
   }, 30_000);
 
-  test("a new profile's first screens are the person's: nothing is typed there, and the brief goes in after", async () => {
+  test("a new profile: the node takes the usual colors, the security notes are the person's, and the brief goes in after", async () => {
     Object.assign(sessionEnv, { FAKE_FIRST: "1", FAKE_PROMPT: "1", FAKE_BOX: "1" });
     cloud.send(start({ brief: "first-brief" }));
-    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 20_000);
+    expect(waiting.screen).toMatchObject({ kind: "security_notes" });
     expect(waiting.question).toContain("before it starts");
-    expect(waiting.question).toContain("Choose the text style");
-    expect(waiting.screen).toMatchObject({ kind: "theme" });
+    expect(waiting.question).toContain("use it with code you trust");
     // Longer than the node takes to look again.
-    await Bun.sleep(2500);
-    const typed = () => Bun.file(join(root, "claude.first"));
-    expect(await typed().exists()).toBe(false);
-    expect(await screen("dp-s1")).toContain("Choose the text style");
-    expect(cloud.messages("session.state").at(-1)?.state).toBe("waiting");
-    await tmux.keys("dp-s1", "Enter");
-    const notes = await cloud.waitFor(
-      "session.state",
-      (m) => m.screen?.kind === "security_notes",
-      15_000,
-    );
-    expect(notes.question).toContain("use it with code you trust");
-    expect(notes.screen?.id).not.toBe(waiting.screen?.id);
-    expect(await typed().text()).toBe("\r");
+    await Bun.sleep(3500);
+    const typed = () => Bun.file(join(root, "claude.first")).text();
+    expect(await typed()).toBe("\r");
+    expect(await screen("dp-s1")).toContain("Press Enter to continue");
+    expect(cloud.messages("session.state").filter((m) => m.state !== "starting")).toHaveLength(1);
     await tmux.keys("dp-s1", "Enter");
     await eventually(async () => (await screen("dp-s1")).includes("first-brief"), 15_000);
-    expect(await typed().text()).toBe("\r\r");
+    expect(await typed()).toBe("\r\r");
     const idle = await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
     expect(idle.screen).toBeUndefined();
     expect(cloud.messages("error")).toEqual([]);

@@ -130,7 +130,14 @@ import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } 
 import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, FOLDERS, GUARDED, guard, summary } from "./guard.ts";
-import { type HeldScreen, heldScreen, holdScreen, sayScreen, TRUST_PROMPT } from "./held-screen.ts";
+import {
+  type HeldScreen,
+  heldScreen,
+  holdScreen,
+  sayScreen,
+  TRUST_PROMPT,
+  usualTheme,
+} from "./held-screen.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import { inToolName, serversOf } from "./mcp-reads.ts";
@@ -562,6 +569,8 @@ type Live = {
   screen?: HeldScreen | undefined;
   /** The one that shows now, told or not. */
   shows?: HeldScreen | undefined;
+  /** The choice of colors the node answered: once, as a second Enter would be for what comes next. */
+  themed?: string;
   /** When a startup menu was last seen. */
   menuAt?: number;
   /** One of its hooks reached the node: the CLI runs them, the guard among them. */
@@ -2304,6 +2313,13 @@ export class Sessions {
     if (s.state !== "starting" && s.state !== "waiting") return;
     const shown = holdScreen(lines, s.shows ?? s.screen);
     s.shows = shown;
+    // Looked at again first: another screen may have come, and its Enter is the person's.
+    if (s.themed !== shown.id && usualTheme(lines)) {
+      s.themed = shown.id;
+      if (usualTheme(await this.options.tmux.screen(s.name)) && !s.ending)
+        await this.press(s, "Enter");
+      return;
+    }
     if (shown.id === s.screen?.id || Date.now() - shown.since < SCREEN_MS) return;
     if (await this.touchedSince(s, Date.now() - SCREEN_MS)) return;
     s.screen = shown;
