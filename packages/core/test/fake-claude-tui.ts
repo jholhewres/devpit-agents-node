@@ -250,13 +250,14 @@ async function permission() {
   dialog = true;
   process.stdin.setRawMode(true);
   render();
-  const shownAt = Date.now();
+  let shownAt = Date.now();
   // Another call's prompt takes the place of this one once the test says so.
   const swap = process.env.FAKE_SWAP && setInterval(async () => {
     if (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".swap").exists())) return;
     clearInterval(swap);
     command = process.env.FAKE_SWAP;
     render();
+    shownAt = Date.now();
     await report();
   }, 10);
   let typed = "";

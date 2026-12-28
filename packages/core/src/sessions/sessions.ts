@@ -3754,6 +3754,13 @@ export class Sessions {
         }
       }
       if (shown.selected === index) {
+        // The last thing before the key: what was asked since the reading took its time. A prompt
+        // that takes the place of this one even now is new, and the CLI ignores Enter on it.
+        const now = parseAsk(await this.options.tmux.screen(s.name));
+        const still =
+          now?.selected === index &&
+          (now.fingerprint === shown.fingerprint || s.requests.ticked(now, shown, drawn.at));
+        if (!still) continue;
         // The moment it takes to close is not read as a new one.
         if (s.answered?.ask === ask) s.answered.at = Date.now();
         const pressed = { ask, last: s.requests.last };
