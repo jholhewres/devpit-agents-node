@@ -169,6 +169,21 @@ export abstract class SmallRuns<Order extends { model: string }> {
   private done(order: Order, started: number, ended: Ended): void {
     const id = this.idOf(order);
     const message = this.answer(order, ended, Math.max(0, Date.now() - started));
+    try {
+      this.options.node.send(message);
+    } catch (error) {
+      // With no answer the cloud would wait, and ask again for the same one.
+      if (ended.error) throw error;
+      this.log.error("what a small model said could not be sent", {
+        kind: this.kind,
+        id,
+        error: (error as Error).message,
+      });
+      const { usage } = ended;
+      const refused = fails("node_error", "The node could not send what it said.");
+      this.done(order, started, { ...refused, ...(usage ? { usage } : {}) });
+      return;
+    }
     this.log.info("a small model's run ended", {
       kind: this.kind,
       id,
@@ -181,7 +196,6 @@ export abstract class SmallRuns<Order extends { model: string }> {
         if (now - kept.at > KEPT_MS || this.ended.size >= MAX_KEPT) this.ended.delete(one);
       this.ended.set(id, { at: now, message });
     }
-    this.options.node.send(message);
   }
 
   close(): void {

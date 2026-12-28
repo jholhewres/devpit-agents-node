@@ -4,7 +4,7 @@ import { join } from "node:path";
 /**
  * A fake interactive `claude` for tmux tests. It reads --settings for its
  * hooks, runs SessionStart, then answers each pasted (bracketed) or typed
- * line with `GOT<<text>>` and runs Stop; `please-ask` runs Notification and
+ * line with `GOT<<text>>` and runs Stop; `please-ask` runs Notification (its text $FAKE_ASK when set) and
  * `please-exit` exits with 3. Its argv goes to $FAKE_CLAUDE_LOG.argv and its
  * variable names to $FAKE_CLAUDE_LOG.env. With
  * FAKE_TRUST=1 it first shows the folder trust menu as Claude Code 2.1 does,
@@ -363,7 +363,7 @@ async function handle(text) {
   const switched = /please-mode (\\w+)/.exec(text)?.[1];
   if (switched) { mode = switched; await hook("UserPromptSubmit"); }
   if (text.includes("please-exit")) { await Bun.sleep(500); process.exit(3); }
-  if (text.includes("please-ask")) { await hook("Notification", { message: "Claude needs your permission to use Bash" }); return; }
+  if (text.includes("please-ask")) { await hook("Notification", { message: process.env.FAKE_ASK || "Claude needs your permission to use Bash" }); return; }
   const failure = /please-fail (\\w+) (.*)/.exec(text);
   if (failure) { await hook("StopFailure", { error: failure[1], last_assistant_message: failure[2] }); return; }
   if (text.includes("please-think")) { working = "alone"; boxed = true; return; }

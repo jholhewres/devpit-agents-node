@@ -28,6 +28,7 @@ import {
   type MemorySummarize,
   type MemorySummarized,
   type SessionStart,
+  SUMMARY_CHARS,
   type ToolResult,
 } from "@devpit/protocol";
 import { fakeBin } from "./fake-bin.ts";
@@ -493,6 +494,50 @@ describe("a conversation summed up for the cloud", () => {
     await until(() => cloud.messages("memory.summarized").length === 2, 5000);
     expect(await Bun.file(join(home.home, "claude.runs")).text()).toBe("1\n");
   });
+
+  test("one at its limit still arrives, however long it was", async () => {
+    const secret = "ghp_0123456789abcdefghijABCDEFGHIJ0123";
+    const short = Array.from({ length: 8 }, () => "password: hunt3r").join("\n");
+    const orders = [
+      `${short}\n${"a ".repeat(1000)}`.slice(0, SUMMARY_CHARS),
+      `${"a ".repeat(1000).slice(0, SUMMARY_CHARS - 12)} ${secret} and more`,
+      `${"a ".repeat(1000).slice(0, SUMMARY_CHARS - 5)} ${secret} and more`,
+    ];
+    await writeFile(answers, orders.map((text) => `${result(text)}\n`).join(""));
+    for (const [i, text] of orders.entries()) {
+      expect(text.length).toBeGreaterThanOrEqual(SUMMARY_CHARS);
+      cloud.send({ ...order, summaryId: `sum${i}` });
+      const { status, summary = "" } = (await cloud.waitFor(
+        "memory.summarized",
+        (m) => m.summaryId === `sum${i}`,
+        10_000,
+      )) as MemorySummarized;
+      expect(status).toBe("ok");
+      expect(summary.length).toBeLessThanOrEqual(SUMMARY_CHARS);
+      expect(summary).not.toMatch(/hunt3r|ghp_|\[h?i?d?d?e?n?…$/);
+      expect(summary).toEndWith("…");
+    }
+  }, 40_000);
+
+  test("one the protocol refuses is told as an error, also when it is asked for again", async () => {
+    class Broken extends Summaries {
+      protected override answer(...of: Parameters<Summaries["answer"]>) {
+        const said = super.answer(...of);
+        return said.summary ? { ...said, summary: "x".repeat(SUMMARY_CHARS + 1) } : said;
+      }
+    }
+    summaries.close();
+    const broken = new Broken(options);
+    await writeFile(answers, `${result("We deploy from main.")}\n`);
+    cloud.send({ ...order, summaryId: "broken" });
+    const told = () => cloud.messages("memory.summarized").filter((m) => m.summaryId === "broken");
+    await until(() => told().some((m) => m.error?.code === "node_error"), 10_000);
+    expect(told()).toHaveLength(1);
+    cloud.send({ ...order, summaryId: "broken" });
+    await until(() => told().length === 2, 5000);
+    expect(told().every((m) => m.status === "error")).toBe(true);
+    broken.close();
+  }, 30_000);
 
   test("its end is told before the node connects again", async () => {
     await writeFile(answers, `${result("We deploy from main.")}\n`);

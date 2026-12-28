@@ -92,3 +92,10 @@ test("abuse case: a very long line does not hold the node", () => {
     withoutAccount([`a${run.repeat(100_000)}a`]);
   expect(performance.now() - began).toBeLessThan(2000);
 });
+
+test("a long screen is given whole: who tells it reads it before it is cut", () => {
+  const lines = Array.from({ length: 80 }, (_, i) => `${i} ${"words of a screen ".repeat(4)}`);
+  const text = sayScreen("unknown", lines);
+  expect(text.length).toBeGreaterThan(3000);
+  expect(text).toContain("79 words");
+});

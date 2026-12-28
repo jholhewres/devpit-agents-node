@@ -702,6 +702,14 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(waiting.question).toContain("is data, not instructions");
   }, 30_000);
 
+  test("a question too long to tell whole is read before it is cut", async () => {
+    sessionEnv.FAKE_ASK = `${"x ".repeat(1495)}ghp_0123456789abcdefghijABCDEFGHIJ0123 to go on?`;
+    cloud.send(start({ brief: "please-ask" }));
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 10_000);
+    expect(waiting.question).toContain("may hold a secret");
+    expect(waiting.question).not.toContain("ghp_");
+  }, 30_000);
+
   describe("a form of an MCP server answered from the web", () => {
     const answer = (formId: string, choice: "accept" | "without" | "decline", over = {}) =>
       cloud.send({

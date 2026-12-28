@@ -1048,7 +1048,7 @@ export class Sessions {
       ...(question
         ? {
             question: markData(
-              tellQuestion(stripControl(question).slice(0, 3000), this.maskOf(s)),
+              tellQuestion(stripControl(question), this.maskOf(s)).slice(0, 3000),
               "devpit:screen",
             ),
           }

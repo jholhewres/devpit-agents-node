@@ -50,6 +50,27 @@ test("what the guard held back goes to the node as a tool, a rule and a decision
   expect(received).toHaveLength(1);
 });
 
+test("a form's long texts are cut after a whole word", async () => {
+  received = [];
+  const word = "abcdefghij".repeat(3);
+  const long = (most: number) => `${"x ".repeat(most / 2 - 5)}${word} end`;
+  await postHook(
+    env,
+    "Elicitation",
+    JSON.stringify({
+      mcp_server_name: "notes",
+      message: long(7500),
+      mode: "form",
+      requested_schema: { properties: { ok: { type: "boolean", description: long(3500) } } },
+    }),
+  );
+  expect(received[0]?.body).toMatchObject({
+    message: "x ".repeat(3745),
+    field: { title: "ok", description: "x ".repeat(1745) },
+    cut: true,
+  });
+});
+
 test("a session's start says why it started, and a subagent's is not the session's", async () => {
   received = [];
   await postHook(env, "SessionStart", JSON.stringify({ source: "compact" }));

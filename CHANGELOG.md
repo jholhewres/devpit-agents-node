@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.7
+
+- Longer texts are shortened the right way, and a summary that cannot be sent is reported.
+
 ## 0.8.6
 
 - The web no longer shows the detail of tools that are not the node's own, such as those of your
