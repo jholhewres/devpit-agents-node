@@ -2242,12 +2242,16 @@ export class Sessions {
    * Types the brief once no menu shows: its Enter would choose the highlighted
    * option of the trust menu or any other startup menu (a project's MCP servers).
    * The node answers only the trust menu; the operator answers the rest in the terminal.
+   * So does a screen from before the CLI starts, as a new profile's theme and security notes:
+   * with no hook yet and no input drawn, an Enter would accept it in the person's name.
    */
   private async briefWhenReady(s: Live): Promise<void> {
     if (s.briefed || s.ending || this.detached) return;
     const lines = await this.options.tmux.screen(s.name);
     const screen = lines.join("\n");
-    if (TRUST_PROMPT.test(screen) || menuOn(lines)) {
+    const menu = TRUST_PROMPT.test(screen) || menuOn(lines);
+    const early = !menu && !s.hooked && inputText(lines) === undefined && screen.trim() !== "";
+    if (menu || early) {
       s.menuAt = Date.now();
       s.awaited = undefined;
       if (!trustKey(lines) || s.trustLeft) {
@@ -2260,7 +2264,9 @@ export class Sessions {
             "startup_menu",
             TRUST_PROMPT.test(screen)
               ? "Claude Code asks whether you trust this folder, as it loads the project's settings, hooks and MCP servers. Answer in the session's terminal, or trust the folder in the node's app on that computer."
-              : "Claude Code shows a menu in the session's terminal.",
+              : early
+                ? "Claude Code shows a screen of its own before it starts, so what was asked was not typed yet. Read it and answer in the session's terminal."
+                : "Claude Code shows a menu in the session's terminal.",
           );
       }
       // They may say on this computer, meanwhile, that they trust it.

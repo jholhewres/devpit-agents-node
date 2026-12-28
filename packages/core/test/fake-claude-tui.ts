@@ -12,6 +12,8 @@ import { join } from "node:path";
  * that version does, and puts the first choice back on No. With FAKE_MENU=1 it then
  * shows a project MCP server menu whose Enter approves ($FAKE_CLAUDE_LOG.approved),
  * redrawn from the cursor up as Claude Code does;
+ * FAKE_FIRST=1 comes before all of these: the screens a new profile has in Claude Code 2.1.358, the
+ * theme and the security notes, each gone with an Enter; what is typed there goes to $FAKE_CLAUDE_LOG.first.
  * FAKE_MENU=project shows it unless the servers of the CLI's own are off, and
  * FAKE_MENU=after-start shows it right after firing SessionStart. `please-permission`
  * draws a permission dialog (FAKE_PERMISSION=edit for the edit one, =timed for one of a tool
@@ -101,6 +103,25 @@ if (process.env.FAKE_CHILDREN) {
     pids.push(kind === "daemon" ? Number(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".daemon").text()) : proc.pid);
   }
   await Bun.write(process.env.FAKE_CLAUDE_LOG + ".pids", pids.join("\\n"));
+}
+if (process.env.FAKE_FIRST) {
+  process.stdin.setRawMode(true);
+  for (const shown of [
+    " Let's get started.\\n\\n Choose the text style that looks best with your terminal\\n To change this later, run /theme\\n\\n \\u276f \\u2714 Auto (match terminal)\\n     Dark mode\\n     Light mode\\n\\n \\u2191/\\u2193 to navigate \\u00b7 enter to continue \\u00b7 ctrl+t to disable highlighting\\n",
+    " Security notes:\\n\\n 1. Claude can make mistakes.\\n    You're responsible for Claude's actions and should always\\n    review them, especially when running code.\\n\\n 2. Due to prompt injection risks, only use it with code you trust\\n    Learn more: https://code.claude.com/docs/en/security\\n\\n Press Enter to continue\\n",
+  ])
+    await new Promise((resolve) => {
+      const on = (data) => {
+        require("node:fs").appendFileSync(process.env.FAKE_CLAUDE_LOG + ".first", String(data));
+        if (!String(data).includes("\\r")) return;
+        process.stdin.off("data", on);
+        resolve();
+      };
+      process.stdin.on("data", on);
+      process.stdout.write("\\x1b[2J\\x1b[HWelcome to Claude Code v2.1.358\\n\\n" + shown);
+    });
+  process.stdin.setRawMode(false);
+  process.stdout.write("\\x1b[2J\\x1b[H");
 }
 if (process.env.FAKE_TRUST) {
   const newer = process.env.FAKE_TRUST.startsWith("2.1.353");

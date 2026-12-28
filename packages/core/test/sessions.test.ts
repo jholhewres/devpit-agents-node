@@ -2384,6 +2384,28 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await screen("dp-s1")).toContain("New MCP server found");
   }, 30_000);
 
+  test("a new profile's first screens are the person's: nothing is typed there, and the brief goes in after", async () => {
+    Object.assign(sessionEnv, { FAKE_FIRST: "1", FAKE_PROMPT: "1", FAKE_BOX: "1" });
+    cloud.send(start({ brief: "first-brief" }));
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
+    expect(waiting.question).toContain("before it starts");
+    // Longer than the node takes to look again.
+    await Bun.sleep(2500);
+    const typed = () => Bun.file(join(root, "claude.first"));
+    expect(await typed().exists()).toBe(false);
+    expect(await screen("dp-s1")).toContain("Choose the text style");
+    expect(cloud.messages("session.state").at(-1)?.state).toBe("waiting");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("Press Enter to continue"));
+    await Bun.sleep(2500);
+    expect(await typed().text()).toBe("\r");
+    await tmux.keys("dp-s1", "Enter");
+    await eventually(async () => (await screen("dp-s1")).includes("first-brief"), 15_000);
+    expect(await typed().text()).toBe("\r\r");
+    await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+    expect(cloud.messages("error")).toEqual([]);
+  }, 60_000);
+
   test("a brief held behind a startup menu still goes after a node restart", async () => {
     sessionEnv.FAKE_MENU = "1";
     cloud.send(start({ brief: "held-brief" }));
@@ -2546,7 +2568,7 @@ describe.if(hasTmux)("abuse cases", () => {
   }, 30_000);
 
   test("abuse case: an open session with a guard and no sign of a hook is not taken back", async () => {
-    sessionEnv.FAKE_NO_HOOKS = "1";
+    Object.assign(sessionEnv, { FAKE_NO_HOOKS: "1", FAKE_PROMPT: "1", FAKE_BOX: "1" });
     const policy = new PermissionPolicy(nodePaths(join(root, "node")).permissions);
     await policy.set({ default: "default", ceiling: "full" });
     cloud.send(start({ permission: "full" }));
