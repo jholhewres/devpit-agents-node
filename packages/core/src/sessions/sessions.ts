@@ -143,7 +143,7 @@ import {
   wholeLevel,
 } from "./permissions.ts";
 import { secretName } from "./secret-names.ts";
-import { type SourceChoice, settingSources } from "./sources.ts";
+import { type SourceChoice, settingSources, sourceChoice } from "./sources.ts";
 import { cliTempOf, tempOf } from "./temp.ts";
 import { stripControl, typedText } from "./text.ts";
 import { interruptedAt, interruptedSince, lastReplies, wasPrompted } from "./transcript.ts";
@@ -392,6 +392,9 @@ const meta = z.object({
   untrusted: z.object({ tell: z.boolean(), noServers: z.boolean() }).optional(),
   trustAnswered: z.string().optional(),
   noServers: z.boolean().optional(),
+  /** The settings it was opened with, and the servers that may pass for the person's own. */
+  sources: sourceChoice.optional().catch(undefined),
+  brought: z.array(z.string()).optional().catch(undefined),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
@@ -399,6 +402,8 @@ const meta = z.object({
 type Live = {
   /** The known servers found to be themselves, when its agent asks before it writes. */
   readers?: string[];
+  sources?: SourceChoice;
+  brought?: string[];
   /** The Claude Code profile it runs with, when the cloud asked for one. */
   login?: SessionLogin | undefined;
   /** The permission level it runs at, once resolved. */
@@ -1304,6 +1309,8 @@ export class Sessions {
         account: data.account,
         untrusted: data.untrusted,
         ...(data.noServers ? { noServers: true } : {}),
+        ...(data.sources ? { sources: data.sources } : {}),
+        ...(data.brought ? { brought: data.brought } : {}),
         ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: wholeLevel(data.level ?? "default"),
@@ -1650,7 +1657,7 @@ export class Sessions {
           ...(s.start.personId ? {} : { temp: slashed(tempOf(canonical(dir))) }),
           ...(this.options.mcpReads ? { mcpReads: this.options.mcpReads.path } : {}),
           folder: folderOf(s),
-          brought: broughtTo(s.start),
+          brought: s.brought ?? broughtTo(s.start),
           ...(s.readers ? { readers: s.readers } : {}),
         };
         await writePrivateFile(path, JSON.stringify(told));
@@ -1666,11 +1673,16 @@ export class Sessions {
   }
 
   /** Finds which known servers are here and themselves, for a session whose agent asks before it writes. */
-  private async learnReaders(s: Live, own?: SessionsOptions["cliServers"]): Promise<void> {
+  private async learnReaders(
+    s: Live,
+    own: SessionsOptions["cliServers"],
+    sources?: SourceChoice,
+  ): Promise<void> {
     if (s.start.connectorWrites !== "ask" || s.start.personId) return;
-    const readers = await Promise.race([own?.readers?.(folderOf(s)), Bun.sleep(READERS_MS)]).catch(
-      () => {},
-    );
+    const readers = await Promise.race([
+      own?.readers?.(folderOf(s), sources),
+      Bun.sleep(READERS_MS),
+    ]).catch(() => {});
     s.readers = readers ?? [];
     await this.tellGuard(s);
   }
@@ -1681,7 +1693,16 @@ export class Sessions {
     try {
       const login = await loginFor(s.login && [s.login.profile], this.options);
       if (s.login && s.login.configDir !== login.configDir) return;
-      await this.learnReaders(s, login.cliServers);
+      const folder = folderOf(s);
+      const alone = s.untrusted || s.noServers || s.account?.alone;
+      const theirs = async () =>
+        this.options.node.allowList.chosen(folder) ||
+        (await this.options.trust?.has(folder, login.env));
+      // An older node did not keep what it was opened with.
+      const chosen = async () =>
+        (await theirs()) && ((await this.options.sources?.get()) ?? "user");
+      const sources = s.sources ?? (alone ? "user" : await chosen());
+      await this.learnReaders(s, login.cliServers, sources || undefined);
     } catch (error) {
       this.log.info("a session goes on asking for what only reads", {
         sessionId: s.start.sessionId,
@@ -1960,7 +1981,6 @@ export class Sessions {
         });
       // The agent's choice for its CLI's own connectors holds where the CLI would decide alone.
       if (start.connectorWrites === "ask") {
-        await this.learnReaders(live, login.cliServers);
         const given = prepared.servers.map(shellQuote).join(" ");
         const asks = orRefused(guarded(`${program} ConnectorWrite ${given}`));
         const entry = {
@@ -2017,6 +2037,10 @@ export class Sessions {
         logger: this.log,
         of: { agentId: start.agentId, sessionId: start.sessionId },
       });
+      live.brought = brought;
+      // While nobody answered for the folder, only what is no folder's is looked at.
+      if (!live.asks) live.sources = sources;
+      await this.learnReaders(live, login.cliServers, live.sources);
       // Asking the CLI took a while: its folder may be allowed no more.
       if (await abandoned(false)) return;
       const accountPath = held && join(dir, "account.json");
@@ -2064,6 +2088,7 @@ export class Sessions {
               ...(windows ? shellEnv(login.env) : {}),
               ...WITH_HOOKS,
               ...places,
+              [SESSION_DIR]: dir,
             },
             hooks,
             ...own.settings,
@@ -2084,6 +2109,8 @@ export class Sessions {
           ...(live.account ? { account: live.account } : {}),
           ...(live.untrusted ? { untrusted: live.untrusted } : {}),
           ...(live.noServers ? { noServers: true } : {}),
+          ...(live.sources ? { sources: live.sources } : {}),
+          brought,
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -3711,6 +3738,8 @@ export class Sessions {
           ...(s.account ? { account: s.account } : {}),
           ...(s.untrusted ? { untrusted: s.untrusted } : {}),
           ...(s.noServers ? { noServers: true } : {}),
+          ...(s.sources ? { sources: s.sources } : {}),
+          ...(s.brought ? { brought: s.brought } : {}),
           ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),

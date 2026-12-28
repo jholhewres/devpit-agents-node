@@ -611,20 +611,22 @@ describe("what only reads", () => {
       command: string,
       { scope = "User config (available in all your projects)", type = "stdio", args = "" } = {},
     ) =>
-      `anchored:\n  Scope: ${scope}\n  Status: - Not checked\n  Type: ${type}\n  Command: ${command}\n${args && `  Args: ${args}\n`}  Environment:\n    TOKEN=[REDACTED]\n\nTo remove this server, run: claude mcp remove anchored -s user\n`;
-    const found = (printed: string) => {
+      `anchored:\n  Scope: ${scope}\n  Status: - Not checked\n  Type: ${type}\n  Command: ${command}\n${args && `  Args: ${args}\n`}\nTo remove this server, run: claude mcp remove anchored -s user\n`;
+    const asked: string[] = [];
+    const found = (printed: string, folder = "/work", sources?: "user" | "all") => {
       const exec = async (cmd: string[]) => {
+        if (cmd.includes("get")) asked.push(cmd.slice(1).join(" "));
         const said = cmd.includes("get")
           ? printed
           : JSON.stringify(cmd.includes("marketplace") ? [place] : [plugin]);
         return { code: 0, stdout: said, stderr: "", timedOut: false };
       };
       const env = { HOME: home.home, PATH: bin };
-      return new CliServers({ bin: () => "claude", env, exec }).readers("/work");
+      return new CliServers({ bin: () => "claude", env, exec }).readers(folder, sources);
     };
     const itself = ["plugin_anchored_anchored", "anchored"];
     for (const command of ["anchored", join(bin, "anchored"), join(home.home, "same")])
-      expect(await found(said(command))).toEqual(itself);
+      expect(await found(said(command), "/work", "all")).toEqual(itself);
     for (const printed of [
       said(join(other, "anchored")),
       said("./anchored"),
@@ -632,10 +634,23 @@ describe("what only reads", () => {
       said("anchored", { scope: "Project config (shared via .mcp.json)" }),
       said("anchored", { scope: "Local config (private to you in this project)" }),
       said("anchored", { type: "http" }),
-      said(join(other, "anchored")).replace("TOKEN=[REDACTED]", `X=1\n  Command: ${bin}/anchored`),
+      said("anchored").replace("\n\nTo", "\n  Environment:\n    HOME=[REDACTED]\n\nTo"),
+      `${said(join(other, "anchored"))}  Command: ${bin}/anchored\n`,
       "",
     ])
-      expect(await found(printed)).toEqual(["plugin_anchored_anchored"]);
+      expect(await found(printed, "/work", "all")).toEqual(["plugin_anchored_anchored"]);
+    // The CLI starts a server to tell of it: not one a folder brings, nor before its person answered.
+    asked.length = 0;
+    const repo = join(home.home, "brings");
+    await mkdir(repo);
+    await writeFile(join(repo, ".mcp.json"), JSON.stringify({ mcpServers: { anchored: {} } }));
+    expect(await found(said("anchored"), repo, "all")).toEqual(["plugin_anchored_anchored"]);
+    expect(await found(said("anchored"), "/work")).toEqual(["plugin_anchored_anchored"]);
+    expect(asked).toEqual([]);
+    expect(await found(said("anchored"), "/work", "user")).toEqual(itself);
+    expect(asked[0]).toContain(
+      `--setting-sources user --settings {"enableAllProjectMcpServers":false}`,
+    );
   });
 
   test("abuse case: a plugin is a known one only from its own place, for every folder, and alone", () => {

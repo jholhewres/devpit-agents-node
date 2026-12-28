@@ -6,7 +6,8 @@ import { z } from "zod";
 import { type Exec, exec } from "../exec.ts";
 import type { Logger } from "../logger.ts";
 import { passesFor } from "../mcp/names.ts";
-import { KNOWN_READERS, readerName } from "../sessions/mcp-reads.ts";
+import { isBrought, KNOWN_READERS, readerName, serversOf } from "../sessions/mcp-reads.ts";
+import { type SourceChoice, settingSources } from "../sessions/sources.ts";
 import { checkProgram, programIn } from "./commands.ts";
 
 /** The CLI tries each remote server before it answers: with dozens of them, over a minute. Nobody waits for it. */
@@ -164,7 +165,7 @@ export function readersIn(listed: string, markets: string, home: string): Reader
 
 /**
  * What a server of the person's own runs, as `claude mcp get` says; nothing for one that is
- * remote, or of a folder. Of the rest it says, as variables, nothing is read.
+ * remote, or of a folder, or that is given variables: they may change what it does.
  */
 export function ownServerIn(printed: string): { command: string; args: string } | undefined {
   const said = (name: string) => {
@@ -173,6 +174,7 @@ export function ownServerIn(printed: string): { command: string; args: string } 
   };
   const command = said("Command");
   const args = said("Args");
+  if (/^ {2}Environment:/m.test(printed)) return undefined;
   if (!said("Scope")?.startsWith("User config") || said("Type") !== "stdio") return undefined;
   return command && args !== undefined ? { command, args } : undefined;
 }
@@ -247,10 +249,13 @@ export class CliServers {
   /**
    * Of the servers whose reads this node knows, those that are here and themselves
    * (`readersIn`), as their tools' names have them. The person's own of that name counts when,
-   * in this folder, it is theirs and runs the file the plugin does.
+   * in this folder, it is theirs and runs the file the plugin does. That is asked with the
+   * settings the session loads (`sources`), and never where the folder brings one of that name:
+   * the CLI starts a server to tell of it. Without `sources`, it is not asked.
    */
-  async readers(folder: string): Promise<string[]> {
-    const kept = this.readersOf.get(folder);
+  async readers(folder: string, sources?: SourceChoice): Promise<string[]> {
+    const key = `${sources ?? ""}\n${folder}`;
+    const kept = this.readersOf.get(key);
     if (kept && Date.now() < kept.until) return kept.names;
     const env = this.options.env;
     const names: string[] = [];
@@ -261,8 +266,15 @@ export class CliServers {
       ]);
       for (const each of readersIn(listed ?? "", markets ?? "", env.HOME || homedir())) {
         names.push(each.name);
-        if (!each.own) continue;
-        const printed = await this.run(["mcp", "get", each.server], folder, QUICK_MS);
+        if (!each.own || !sources) continue;
+        if (isBrought(`mcp__${each.server}__`, serversOf(folder))) continue;
+        const only = sources === "user" ? { enableAllProjectMcpServers: false } : {};
+        const as = ["--setting-sources", settingSources(sources), "--settings"];
+        const printed = await this.run(
+          [...as, JSON.stringify(only), "mcp", "get", each.server],
+          folder,
+          QUICK_MS,
+        );
         const theirs = printed && ownServerIn(printed);
         const file = fileOf(each.command, env.PATH);
         if (theirs && theirs.args === each.args.join(" ") && file)
@@ -271,7 +283,7 @@ export class CliServers {
     } catch {
       // What was not told of is asked about.
     }
-    this.readersOf.set(folder, { names, until: Date.now() + READERS_FRESH_MS });
+    this.readersOf.set(key, { names, until: Date.now() + READERS_FRESH_MS });
     return names;
   }
 
