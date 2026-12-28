@@ -86,10 +86,13 @@ test.each(["session_screen", "session_transcript"])(
   },
 );
 
-test("steps told together keep their content, though their calls come one after the other", () => {
+test("steps told together keep their content, though their calls come one after the other", async () => {
   const { sent, told } = teller();
   const ids = ["t1", "t2", "t3"];
   for (const id of ids) told.tell(use(id, DEVPIT, { q: id }));
+  // However long the first ones take.
+  await Bun.sleep(1100);
+  expect(sent).toEqual([]);
   for (const id of ids) {
     told.served({ id, tool: "memory_search", args: { q: id }, text: `given ${id}` });
     told.tell(result(id));
