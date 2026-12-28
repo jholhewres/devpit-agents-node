@@ -20,6 +20,7 @@ export type SkillText = { ok: true; text: string; files: string[] } | { ok: fals
 const MAX_BYTES = 128 * 1024;
 const MAX_SKILLS = 300;
 const MAX_FILES = 100;
+const MAX_SEEN = 2000;
 const MAX_DEPTH = 4;
 const MAX_DESCRIPTION = 400;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u;
@@ -56,16 +57,28 @@ async function opened(file: FileHandle, path: string): Promise<boolean> {
 /** A text file of a real folder, with no link on the way. */
 async function textOf(folder: string, name: string): Promise<{ text: string } | { why: string }> {
   const path = join(folder, name);
-  if (!inside(folder, path) || path.includes("\0")) return { why: "The skill has no such file." };
+  const none = { why: "The skill has no such file." };
+  if (!inside(folder, path) || path.includes("\0")) return none;
+  const parts = relative(folder, path).split(sep);
+  // What a repository or a tool keeps beside it, keys among them.
+  if (parts.some((part) => part.startsWith("."))) return none;
+  try {
+    // On Windows a folder has the rules of the one it is in, which was looked at.
+    if (process.getuid)
+      for (const at of parts.keys()) await ownEntry(join(folder, ...parts.slice(0, at + 1)));
+  } catch {
+    return { why: "Other accounts can change the file." };
+  }
   // Never waits on a pipe.
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const file = await open(path, flags).catch(() => undefined);
-  if (!file) return { why: "The skill has no such file." };
+  if (!file) return none;
   try {
     const about = await file.stat();
-    if (!about.isFile() || !(await opened(file, path)))
-      return { why: "The skill has no such file." };
-    if (process.getuid && about.mode & 0o002) return { why: "Other accounts can change the file." };
+    if (!about.isFile() || !(await opened(file, path))) return none;
+    const uid = process.getuid?.();
+    if (uid !== undefined && ((about.uid !== uid && about.uid !== 0) || about.mode & 0o002))
+      return { why: "Other accounts can change the file." };
     if (about.size > MAX_BYTES) return { why: `The file is over ${MAX_BYTES / 1024} KB.` };
     const bytes = Buffer.alloc(MAX_BYTES + 1);
     let read = 0;
@@ -97,7 +110,10 @@ function parted(text: string): { description: string; personOnly: boolean; body:
     const about = said?.description;
     return {
       description: typeof about === "string" ? flatten(about).slice(0, MAX_DESCRIPTION) : "",
-      personOnly: said?.["disable-model-invocation"] === true,
+      // `yes` and "true" are texts to the reader: only a plain no is one.
+      personOnly: ![undefined, null, false, "false"].includes(
+        said?.["disable-model-invocation"] as string | boolean | null | undefined,
+      ),
       body,
     };
   } catch {
@@ -225,10 +241,13 @@ export class ProfileSkills {
 /** The other files of its folder; hidden ones and links are not told. */
 async function filesOf(folder: string): Promise<string[]> {
   const out: string[] = [];
+  let seen = 0;
   const walk = async (at: string, depth: number): Promise<void> => {
     const entries = await readdir(at, { withFileTypes: true }).catch(() => []);
+    // It may have become a link as it was read.
+    if ((await realpath(at).catch(() => undefined)) !== at) return;
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (out.length >= MAX_FILES) return;
+      if (out.length >= MAX_FILES || ++seen > MAX_SEEN) return;
       if (entry.name.startsWith(".")) continue;
       const path = join(at, entry.name);
       if (entry.isDirectory() && depth < MAX_DEPTH) await walk(path, depth + 1);

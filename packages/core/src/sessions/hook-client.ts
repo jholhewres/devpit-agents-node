@@ -180,9 +180,9 @@ const CONNECTOR_MS = 30_000;
 /**
  * What `devpit-node hook Connector <config>` answers in a turn before a tool of the CLI's own
  * servers runs: the node's word, reached with what the turn's own MCP config has. Anything
- * short of a clear yes is a no: a late or broken hook would leave it to the CLI's rules.
+ * short of a clear yes, or of leaving it to the CLI's rules, is a no: a late or broken hook would leave it to the CLI's rules.
  */
-export async function askConnector(config: string, stdin: string): Promise<object> {
+export async function askConnector(config: string, stdin: string): Promise<object | undefined> {
   try {
     const { devpit } = (
       JSON.parse(readFileSync(config, "utf8")) as {
@@ -205,7 +205,8 @@ export async function askConnector(config: string, stdin: string): Promise<objec
       }),
       signal: AbortSignal.timeout(CONNECTOR_MS),
     });
-    const { allow, reason } = (await response.json()) as { allow?: unknown; reason?: unknown };
+    const { allow, reason, byRules } = (await response.json()) as Record<string, unknown>;
+    if (response.ok && byRules === true && allow === false) return undefined;
     if (response.ok && typeof reason === "string")
       return decided(allow === true ? "allow" : "deny", reason);
   } catch {

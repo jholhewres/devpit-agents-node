@@ -293,7 +293,12 @@ const connectorCall = z.object({
   server: z.string().min(1).max(256).optional(),
   args: z.record(z.string(), z.unknown()),
 });
-export type ConnectorAnswer = { allow: boolean; reason: string };
+export type ConnectorAnswer = {
+  allow: boolean;
+  reason: string;
+  /** Neither: the CLI's own rules decide, as with no question to the node. */
+  byRules?: true;
+};
 
 /** Under it the tools of NanoBots' runs are, which know their callers by tokens of their own. */
 const RUN_PATH = "/run/";

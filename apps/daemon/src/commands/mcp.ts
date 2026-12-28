@@ -6,6 +6,7 @@ import {
   type StdioCommand,
 } from "@devpit/node-core";
 import type { Command } from "../context.ts";
+import { commandFor } from "./service.ts";
 
 const USAGE =
   "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...] | allow-origin ORIGIN | remove-origin ORIGIN | cli-servers [allow|deny]>";
@@ -37,8 +38,7 @@ export const mcpCommand: Command = async (args, ctx) => {
       if (!all.length) ctx.out("No stdio MCP commands are allowed on this node.");
       for (const c of all) ctx.out(commandLine(c));
       for (const origin of await store.origins()) ctx.out(`http origin: ${origin}`);
-      if (await store.cliServersAllowed())
-        ctx.out("Profiles may load the CLI's own MCP servers, and read its skills.");
+      if (await store.cliServersAllowed()) ctx.out("Profiles may load the CLI's own MCP servers.");
       return 0;
     }
     case "cli-servers": {
@@ -48,10 +48,11 @@ export const mcpCommand: Command = async (args, ctx) => {
       } else if (choice !== undefined) {
         break;
       }
-      const allowed = await store.cliServersAllowed();
+      const now = await store.cliServersChoice();
+      const allowed = now === "on" || now === "on_before_skills";
       ctx.out(
         allowed
-          ? "Profiles may load the CLI's own MCP servers on this node, and read the skills of its profile."
+          ? `Profiles may load the CLI's own MCP servers on this node${now === "on" ? ", and read the skills of its profile" : `. To have them read its skills too: ${commandFor(ctx.nodeEnv)} mcp cli-servers allow`}.`
           : "Profiles may not load the CLI's own MCP servers on this node.",
       );
       if (allowed)

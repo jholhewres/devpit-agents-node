@@ -428,11 +428,12 @@ two stay apart in Advanced and in the terminal. The cloud may only choose less, 
 - **Skills come with it.** An agent's turn on Claude Code reads the skills of its profile, and of the
   plugins turned on there, as text. Nothing in them runs, none gives a leave, and their text is not
   sent to the cloud. A repository's are left out, and so are those kept for the person. Who had the
-  switch on from before is told once.
+  switch on from before is asked, and until they say so agents read none.
 - **A skill that is a link** is read where it leads, looked at again at each read: a folder of the
   person's alone, not one that agents work in, that keeps logins, or that holds more than a skill.
   Inside a skill no link is followed.
-- **What deletes asks**, at `full` with free writes too, in turns and in sessions. A server's
+- **What deletes asks**, at `full` with free writes too, in turns and in sessions. A turn that
+  the operator is not behind has nobody to ask: there it does not run, whatever the CLI's rules say. A server's
   `readOnlyHint` frees nothing. An absent `destructiveHint` is not taken for one, though the MCP
   specification reads it so: nearly every write would ask. So a tool that deletes and does not say
   it by name, mark or argument is not recognised. This is a guard against mistakes, not a wall.

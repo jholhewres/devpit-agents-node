@@ -81,7 +81,7 @@ export class McpCommands {
 
   /**
    * The same, and whether a "no" was ever said: until it is, the operator may be asked.
-   * `on_before_skills` is on since before it had the skills in it: they are told once.
+   * `on_before_skills` is on since before it had the skills in it: the skills wait for their word.
    */
   async cliServersChoice(): Promise<"on" | "on_before_skills" | "off" | "unchosen"> {
     const { cliServers, cliServersChosen, cliSkillsSaid } = await this.read();

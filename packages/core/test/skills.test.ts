@@ -182,6 +182,35 @@ describe("the skills of a profile", () => {
       await refused("Other accounts can change the folder it links to.");
     });
 
+    test("abuse case: where the whole computer opens, one that agents can write to is not read", async () => {
+      await list.setMode("free");
+      expect(list.check(at(".agents/skills/far")).ok).toBe(true);
+      await refused("Its folder is one where agents work.");
+    });
+
+    test("abuse case: hidden files and those of a folder others may write are not read", async () => {
+      const far = at(".agents/skills/far");
+      await mkdir(join(far, ".git"));
+      await writeFile(join(far, ".git/config"), "SECRET");
+      await writeFile(join(far, ".env"), "SECRET");
+      await mkdir(join(far, "ref"));
+      await writeFile(join(far, "ref/a.md"), "x");
+      expect(await linked.read("far", "ref/a.md")).toMatchObject({ ok: true });
+      await chmod(join(far, "ref"), 0o777);
+      for (const file of [".env", ".git/config", "ref/../.env", "ref/a.md"])
+        expect([file, (await linked.read("far", file)).ok]).toEqual([file, false]);
+    });
+
+    test.each(["true", '"true"', "yes", "on", "1"])(
+      "one kept for the person by `%s` is left out",
+      async (said) => {
+        const text = `---\ndescription: x\ndisable-model-invocation: ${said}\n---\nBody`;
+        await writeFile(at(".agents/skills/far/SKILL.md"), text);
+        expect(await far()).toBeUndefined();
+        expect((await linked.read("far")).ok).toBe(false);
+      },
+    );
+
     test("abuse case: a folder swapped for a link while it is read never gives what is there", async () => {
       await mkdir(at("away/ref"), { recursive: true });
       await writeFile(at("away/ref/a.md"), "SECRET");

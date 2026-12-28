@@ -82,6 +82,8 @@ main[data-alone] > * { width: min(100%, 400px); }
 .head { display: grid; gap: 4px; margin-bottom: 8px; }
 .lead { color: var(--muted); }
 .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
+.hint.small { margin-top: 6px; font-size: 12px; line-height: 16px; }
+.alert .hint { color: inherit; margin-top: 6px; }
 
 .card { display: grid; gap: 16px; padding: 24px; border-radius: 18px; background: var(--side); box-shadow: var(--e1), var(--top); }
 .card.sign { justify-items: center; padding: 32px 24px 24px; box-shadow: var(--e3), var(--top); text-align: center; }
@@ -350,7 +352,7 @@ const TEXTS = {
     openToOthers: (name, at) => name + " was found at " + at + ", but other accounts of this computer can change it there, so it is not used. Install it again for your own account only.",
     notIsolated: "On Windows, commands run with your own account and nothing isolates them from the rest of the computer. The node still checks the folders and the commands.",
     foldersNow: ["Folders", { free: "Any folder of this computer", auto: "Your common folders" }, (n) => (n ? "Only " + many(n, "folder", "folders") : "None, so no session can open")],
-    serversNow: ["MCP servers and skills of your Claude Code", "On: your agents may use them.", "Off", "Your agents can use the MCP servers and read the skills you already have in your Claude Code. On this computer that is off, and nobody chose it yet.", "Turn on", "Leave off", "The switch for your Claude Code's MCP servers, which you turned on, now includes your skills: your agents may read them.", "Got it", "Turn both off", "Your agents may use them from the start. Turn it off here, or later in Access.", "devpit Agents gets the name, type, origin and state of these servers, the names of their tools and of the skills used, and what a call you have to approve carries. The node does not send their addresses, their keys or the text of the skills, but an agent may quote what it read in an answer, and a session may show it on its screen."],
+    serversNow: ["MCP servers and skills of your Claude Code", "On: your agents may use them.", "Off", "Your agents can use the MCP servers and read the skills you already have in your Claude Code. On this computer that is off, and nobody chose it yet.", "Turn on", "Leave off", "The switch for your Claude Code's MCP servers, which you turned on, now includes your skills. Your agents read them only once you say so here.", "Include the skills", "Turn both off", "Your agents may use them from the start. Turn it off here, or later in Access.", "devpit Agents gets the name, type, origin and state of these servers, the names of their tools and of the skills used, and what a call you have to approve carries.", "The node does not send their addresses, their keys or the text of the skills, but an agent may quote what it read in an answer, and a session may show it on its screen.", "Servers on. The skills wait for you."],
     typingNow: ["Typing from the web", "On", "Off: from the web you can only look at the terminals.", "Turn on"],
     sessionsNow: ["Now", (n) => (n ? many(n, "session open", "sessions open") : "No session open")],
     waitingNow: "Waiting to start",
@@ -519,7 +521,7 @@ const TEXTS = {
     openToOthers: (name, at) => name + " foi encontrado em " + at + ", mas outras contas deste computador podem alterá-lo ali, então ele não é usado. Instale de novo só para a sua conta.",
     notIsolated: "No Windows, os comandos rodam com a sua própria conta e nada os isola do resto do computador. O nó continua conferindo as pastas e os comandos.",
     foldersNow: ["Pastas", { free: "Qualquer pasta deste computador", auto: "Suas pastas comuns" }, (n) => (n ? "Só " + many(n, "pasta", "pastas") : "Nenhuma, então nenhuma sessão abre")],
-    serversNow: ["Servidores MCP e skills do seu Claude Code", "Ligados: os seus agentes podem usar.", "Desligados", "Os seus agentes podem usar os servidores MCP e ler as skills que você já tem no Claude Code. Neste computador isso está desligado, e ninguém escolheu ainda.", "Ligar", "Deixar desligado", "A opção dos servidores MCP do seu Claude Code, que você já tinha ligado, agora inclui as suas skills: os seus agentes podem ler.", "Entendi", "Desligar os dois", "Os seus agentes podem usar desde o começo. Desligue aqui ou depois, em Acesso.", "O devpit Agents recebe o nome, o tipo, a origem e o estado desses servidores, os nomes das ferramentas deles e das skills usadas, e o conteúdo da chamada que você precisar aprovar. O node não envia os endereços, as chaves nem o texto das skills, mas um agente pode citar na resposta o que leu, e uma sessão pode mostrar isso na tela dela."],
+    serversNow: ["Servidores MCP e skills do seu Claude Code", "Ligados: os seus agentes podem usar.", "Desligados", "Os seus agentes podem usar os servidores MCP e ler as skills que você já tem no Claude Code. Neste computador isso está desligado, e ninguém escolheu ainda.", "Ligar", "Deixar desligado", "A opção dos servidores MCP do seu Claude Code, que você já tinha ligado, agora inclui as suas skills. Os seus agentes só leem as skills depois que você confirmar aqui.", "Incluir as skills", "Desligar os dois", "Os seus agentes podem usar desde o começo. Desligue aqui ou depois, em Acesso.", "O devpit Agents recebe o nome, o tipo, a origem e o estado desses servidores, os nomes das ferramentas deles e das skills usadas, e o conteúdo da chamada que você precisar aprovar.", "O node não envia os endereços, as chaves nem o texto das skills, mas um agente pode citar na resposta o que leu, e uma sessão pode mostrar isso na tela dela.", "Servidores ligados. As skills esperam a sua confirmação."],
     typingNow: ["Digitação pela web", "Ligada", "Desligada: pela web, dá só para ver os terminais.", "Ligar"],
     sessionsNow: ["Agora", (n) => (n ? many(n, "sessão aberta", "sessões abertas") : "Nenhuma sessão aberta")],
     waitingNow: "Esperando a vez",
@@ -849,7 +851,7 @@ function connectCard(s) {
     s.env === "dev" && h("div", { class: "wide row" }, h("label", { class: "title wide", for: "cloud-url" }, T.cloudUrl), h("input", { class: "input wide", type: "text", id: "cloud-url", value: cloudUrl, spellcheck: "false", oninput: (e) => { cloudUrl = e.target.value; } })),
     go,
     // On from the first connection: seen, and turned off, before it.
-    s.settings["mcp.cli-servers.choice"] === "new" && h("div", { class: "rows wide" }, option("mcp.cli-servers", { ...s.settings, "mcp.cli-servers": true }, T.serversNow[9]), h("p", { class: "hint" }, T.serversNow[10])),
+    s.settings["mcp.cli-servers.choice"] === "new" && h("div", { class: "rows wide" }, option("mcp.cli-servers", { ...s.settings, "mcp.cli-servers": true }, T.serversNow[9]), ...sent()),
     ...missingAlerts(s),
     error && why === "unreachable" && h("details", { class: "plain wide" }, h("summary", {}, T.more), h("p", { class: "hint" }, error)),
     others(), about(s))];
@@ -897,16 +899,15 @@ function computerCards(s) {
       ...missingAlerts(s),
       ...((runtime && runtime.pressure) || []).map((what) => h("p", { class: "alert" }, T.pressure[what] || what)),
       settings["access.unchosen"].length > 0 && h("div", { class: "alert" }, h("p", {}, T.chooseLead), h("div", { class: "actions" }, button("choose-now", "", T.chooseNow, () => go("access")))),
-      settings["mcp.cli-servers.choice"] === "unchosen" && h("div", { class: "alert" }, h("p", {}, T.serversNow[3]), h("p", {}, T.serversNow[10]), h("div", { class: "actions" },
+      settings["mcp.cli-servers.choice"] === "unchosen" && h("div", { class: "alert" }, h("p", {}, T.serversNow[3]), ...sent(), h("div", { class: "actions" },
         button("servers-on", "", T.serversNow[4], () => save("mcp.cli-servers", "allow")), button("servers-off", "ghost", T.serversNow[5], () => save("mcp.cli-servers", "deny")))),
-      settings["mcp.cli-servers.choice"] === "on_before_skills" && h("div", { class: "alert" }, h("p", {}, T.serversNow[6]), h("p", {}, T.serversNow[10]), h("div", { class: "actions" },
-        button("skills-seen", "", T.serversNow[7], () => save("mcp.cli-servers", "allow")), button("skills-off", "ghost", T.serversNow[8], () => save("mcp.cli-servers", "deny")))),
+      skillsWait(settings),
       which === "online" && cloud && h("div", { class: "actions" }, h("a", { id: "open", class: "btn primary", href: "https://" + cloud[1] + "/", target: "_blank", rel: "noreferrer" }, T.open, icon("out")))),
     h("section", { class: "card" }, h("h2", {}, T.allows), h("div", { class: "rows" },
       accounts && fact(T.accounts, accounts.accounts.map((a) => shownAs(a) + ": " + stateWords(a)[1]).join(", "), "accounts"),
       fact(T.foldersNow[0], T.foldersNow[1][settings["folders.mode"]] || T.foldersNow[2](settings.folders.length), "folders", settings["folders.mode"] !== "list" || settings.folders.length ? undefined : "warn"),
       fact(T.permissions, level ? level[0] : "", "level"),
-      fact(T.serversNow[0], T.serversNow[settings["mcp.cli-servers"] ? 1 : 2], "mcp.cli-servers"),
+      fact(T.serversNow[0], T.serversNow[settings["mcp.cli-servers.choice"] === "on_before_skills" ? 12 : settings["mcp.cli-servers"] ? 1 : 2], "mcp.cli-servers"),
       typing,
       s.running && fact(T.sessionsNow[0], T.sessionsNow[1](s.sessions || 0) + (states ? ": " + states : "")),
       queue && fact(T.waitingNow, queue)),
@@ -928,6 +929,11 @@ const LEVELS = ["ask", "default", "auto", "full"];
 /** Where each setting is, for what leads to it. */
 const VIEW_OF = { folders: "access", level: "access", "mcp.cli-servers": "access", "terminal-input": "app" };
 /** One setting: its words, its control and why its last change was refused. */
+/** Of one that was on before it had the skills in it: they wait for the person's word. */
+const skillsWait = (settings) => settings["mcp.cli-servers.choice"] === "on_before_skills" && h("div", { class: "alert" }, h("p", {}, T.serversNow[6]), ...sent(), h("div", { class: "actions" },
+  button("skills-seen", "", T.serversNow[7], () => save("mcp.cli-servers", "allow")), button("skills-off", "ghost", T.serversNow[8], () => save("mcp.cli-servers", "deny"))));
+/** What the cloud gets of the CLI's own servers and skills, and what it does not. */
+const sent = () => [h("p", { class: "hint" }, T.serversNow[10]), h("p", { class: "hint small" }, T.serversNow[11])];
 function option(key, settings, short) {
   const [title, long, extra, empty, more] = T.options[key];
   const lead = short || long;
@@ -1359,7 +1365,7 @@ function accessCards({ settings }) {
       refusedOf("permissions.level"),
       most === "full" && h("p", { class: "hint" }, T.fullTruth),
       usual !== most && !levelOpen && h("p", { class: "hint" }, T.usualNow(T.levels[usual][0]))),
-    h("section", { class: "card" }, h("div", { class: "rows" }, option("mcp.cli-servers", settings)), h("p", { class: "hint" }, T.serversNow[10])),
+    h("section", { class: "card" }, h("div", { class: "rows" }, option("mcp.cli-servers", settings)), ...(settings["mcp.cli-servers.choice"] === "on_before_skills" ? [skillsWait(settings)] : sent())),
     h("section", { class: "card" }, h("div", { class: "rows" }, option("trusted-folders", settings))),
   ];
 }

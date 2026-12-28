@@ -467,6 +467,7 @@ export class AllowList {
       const profiles = this.profiles().map((folder) => tryCanonical(folder) ?? folder);
       const where = { home, nodeHome, platform: this.platform, profiles };
       const works =
+        this.check(real).ok ||
         this.folders.some((folder) => holds(folder, real) || holds(real, folder)) ||
         (within(real, home) && !closed(real, where));
       return works ? "Its folder is one where agents work." : undefined;

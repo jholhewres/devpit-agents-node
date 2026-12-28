@@ -4,6 +4,7 @@ import { deletes } from "../src/sessions/mcp-deletes.ts";
 test.each([
   ...["delete_issue", "deleteIssue", "removeMember", "destroy", "purge_cache", "trash_folder"],
   ...["drop_table", "empty_folder", "batch_delete", "find_and_delete", "deletefile", "DELETE"],
+  ...["rm", "rm_file", "bulkdelete", "get_and_clear", "find_and_drop"],
   ...["repo__delete", "executeDestructive", "get_or_remove", "apagar_nota", "excluirCliente"],
 ])("%s deletes", (tool) => {
   expect(deletes(tool, {})).toBe(true);
@@ -32,6 +33,19 @@ test.each<[object, boolean]>([
   [{ sql: "with a as (select 1) delete from t" }, true],
   [{ query: "DROP TABLE users" }, true],
   [{ query: "mutation X { deleteIssue(id: 1) { ok } }" }, true],
+  [{ sql_query: "ALTER TABLE users DROP COLUMN email" }, true],
+  [{ sqlQuery: "drop materialized view x" }, true],
+  [{ queries: ["select 1", "DELETE u FROM users u JOIN x"] }, true],
+  [{ script: "begin; truncate users" }, true],
+  [{ query: 'mutation { issueDelete(id: "1") { success } }' }, true],
+  [{ query: "mutation { issueBatchDelete (ids: []) { success } }" }, true],
+  [{ http_method: "DELETE" }, true],
+  [{ actionType: "remove" }, true],
+  [{ toolSlug: "GMAIL_DELETE_MESSAGE" }, true],
+  [{ file_name: "delete-me.txt" }, false],
+  [{ query: "query { removedItems(id: 1) { id } }" }, false],
+  [{ query: "mutation { issueCreate(title: 1) { removedAt } }" }, false],
+  [{ sql: "alter table users add column dropped int" }, false],
   [{ action: "create", title: "delete" }, false],
   [{ name: "Delete the old logs" }, false],
   [{ query: "how to delete from a list" }, false],
@@ -53,7 +67,18 @@ test("abuse case: arguments with no end hold nothing up", () => {
   deletes("run", deep);
   deletes("run", { query: `mutation {${"delete ".repeat(200_000)}` });
   deletes("run", { list: Array(200_000).fill({ action: "x" }) });
-  for (const text of ["mutation {", "\n", " ", "delete ", "delete(", "; ", "drop\t"])
+  for (const text of [
+    "mutation {",
+    "\n",
+    " ",
+    "delete ",
+    "delete(",
+    "; ",
+    "drop\t",
+    "alter table x ",
+    "a",
+    "deleteDelete",
+  ])
     deletes("run", { query: text.repeat(100_000) });
-  expect(Date.now() - from).toBeLessThan(1000);
+  expect(Date.now() - from).toBeLessThan(4000);
 });

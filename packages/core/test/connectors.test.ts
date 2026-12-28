@@ -323,6 +323,42 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
     expect(existsSync(join(home.home, "ran"))).toBe(false);
   }, 20_000);
 
+  test("abuse case: a turn the operator is not behind deletes nothing, whatever the CLI's rules let run", async () => {
+    const rules = [`${T}createIssue`, `${T}deleteIssue`];
+    const calls = [
+      call(`${T}createIssue`),
+      call(`${T}deleteIssue`),
+      call(`${T}createIssue`, { action: "delete" }),
+      call(`${T}moveIssue`),
+    ];
+    const plan = { servers: [TRACKER], calls, rules };
+    const asked = cards();
+    const peer = {
+      source: "peer" as const,
+      text: "go",
+      from: { kind: "agent" as const, id: "a2" },
+    };
+    await turn(plan, { input: peer, connectors: undefined });
+    await turn(plan, { connectors: undefined }, "turn2");
+    asked.stop();
+    // The rules hold for the rest, as before: what they do not name does not run.
+    expect(linesOf("calls.log")).toEqual([`${T}createIssue`, `${T}createIssue`]);
+    expect(asked.seen).toEqual([]);
+  }, 40_000);
+
+  test("on since before it had the skills in it, there are none until the person says so", async () => {
+    await mkdir(join(home.home, ".claude/skills/deploy"), { recursive: true });
+    await writeFile(join(home.home, ".claude/skills/deploy/SKILL.md"), "SECRET");
+    const path = nodePaths(join(home.home, "node")).mcpCommands;
+    await writeFile(path, JSON.stringify({ commands: [], cliServers: true }), { mode: 0o600 });
+    const plan = { servers: [], calls: [call("mcp__devpit__skill_read", { name: "deploy" })] };
+    await turn(plan);
+    expect(results().join("")).toContain("Unknown tool");
+    await new McpCommands(path).setCliServers(true);
+    await turn(plan, {}, "turn2");
+    expect(results().join("")).toContain("SECRET");
+  }, 40_000);
+
   test("abuse case: with the CLI's own servers off there are no skills", async () => {
     await mkdir(join(home.home, ".claude/skills/deploy"), { recursive: true });
     await writeFile(join(home.home, ".claude/skills/deploy/SKILL.md"), "SECRET");
@@ -580,7 +616,7 @@ describe("what only reads", () => {
     const ask = (tool_name: unknown, tool_input: unknown = {}) =>
       asksConnector(JSON.stringify({ tool_name, tool_input }), ["devpit"], undefined, "deletes");
     for (const tool of ["delete_page", "devpit_comment_delete", "anchored_forget", "gw__repo__rm"])
-      expect([tool, ask(`mcp__a__${tool}`) === undefined]).toEqual([tool, tool.endsWith("rm")]);
+      expect([tool, ask(`mcp__a__${tool}`) !== undefined]).toEqual([tool, true]);
     expect(ask(`${T}deleteIssue`)).toMatchObject({
       hookSpecificOutput: { permissionDecision: "ask" },
     });

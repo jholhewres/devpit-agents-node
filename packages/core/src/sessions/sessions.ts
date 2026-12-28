@@ -68,6 +68,7 @@ import type { McpCommands } from "../mcp/commands.ts";
 import { McpConfigError } from "../mcp/config.ts";
 import { markData } from "../mcp/data.ts";
 import { prepareMcp } from "../mcp/launch.ts";
+import { toolPrefix } from "../mcp/names.ts";
 import type { McpReads } from "../mcp/reads.ts";
 import {
   errorOutcome,
@@ -2042,8 +2043,10 @@ export class Sessions {
       const about = start.connectorWrites === "ask" ? "ConnectorWrite" : "ConnectorDelete";
       const given = prepared.servers.map(shellQuote).join(" ");
       const asks = orRefused(guarded(`${program} ${about} ${given}`));
+      // Not for the servers it was given: with one more `__` it may be another's.
+      const theirs = prepared.servers.map((server) => toolPrefix(server)).join("|");
       const entry = {
-        matcher: "mcp__.*",
+        matcher: `^(?!(?:${theirs})(?!_)(?!.*__))mcp__.*`,
         hooks: [{ type: "command", command: asks, timeout: 60, onFailure: "block" }],
       };
       Object.assign(hooks, { PreToolUse: [entry, ...(hooks.PreToolUse ?? [])] });

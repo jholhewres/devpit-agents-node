@@ -426,6 +426,15 @@ export class Turns {
     const { now, use, cliProfile } = connectors ?? {};
     const own = this.options.connectors;
     const no = (reason: string): ConnectorAnswer => ({ allow: false, reason });
+    if (running && turnId && !connectors && !running.cancelled && !running.lost) {
+      const named = call.tool.slice(call.tool.indexOf("__", "mcp__".length) + 2);
+      if (!deletes(named, call.args))
+        return { ...no("The rules of the CLI decide."), byRules: true };
+      this.log.info("connector call", { turnId, tool: named, deletes: true, allow: false });
+      return no(
+        `${named} did not run: what deletes needs the operator's yes, and this turn cannot ask for it. Say what you wanted to delete and why.`,
+      );
+    }
     if (!running || !agentId || !turnId || !now || !use || !own)
       return no("This turn may not use that server.");
     let found = now.of(call.tool, call.server);
@@ -835,7 +844,12 @@ export class Turns {
           ? { ...message.mcp, loadCliServers: false }
           : message.mcp;
       // One switch for both: what the CLI has of its own. Not the owner's for a team's person.
-      const skills = engine.capabilities.ownServers && profile.loadCliServers && !personId;
+      const skills =
+        engine.capabilities.ownServers &&
+        profile.loadCliServers &&
+        !personId &&
+        // On since before it had the skills in it: not until the person said so.
+        (await this.options.commands?.cliServersChoice()) === "on";
       if (skills)
         running.skills = new ProfileSkills(login.configDir, (real) =>
           this.options.node.allowList.refusesText(real),
@@ -990,7 +1004,8 @@ export class Turns {
       const off = message.mcp.cliServersOff ?? [];
       const last = own && login.cliServers?.last?.();
       const program = this.options.connectors?.hookCommand;
-      const hooks = own && use && program && connectorHooks(program, configPath, servers);
+      // In every turn that has them: what deletes is held back also where nobody is there to ask.
+      const hooks = own && program && connectorHooks(program, configPath, servers);
       // Known before the CLI starts; `straysIn` finds the rest once it says what it has.
       const without = new Set(own ? leftOut(off, servers, last) : []);
       await own?.leaveOut([...without], hooks);
