@@ -20,6 +20,27 @@ export async function hasTray(env: Env): Promise<boolean> {
   return (await new Response(ran.stdout).text()).includes("true");
 }
 
+/** Tells it under the app's own name and icon; false where the desktop did not take it. */
+export async function notify(env: Env, title: string, body: string): Promise<boolean> {
+  try {
+    const ran = Bun.spawn(
+      [
+        ...["gdbus", "call", "--session", "--timeout", "5"],
+        ...["--dest", "org.freedesktop.Notifications"],
+        ...["--object-path", "/org/freedesktop/Notifications"],
+        ...["--method", "org.freedesktop.Notifications.Notify"],
+        ...['"devpit Agents"', "uint32 0", '"devpit-agents"'],
+        ...[JSON.stringify(title), JSON.stringify(body)],
+        ...["@as []", "{'desktop-entry': <'devpit-agents'>}", "int32 -1"],
+      ],
+      { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+    );
+    return (await ran.exited) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Kept for as long as the app runs: one let go of stops answering. */
 const held: unknown[] = [];
 

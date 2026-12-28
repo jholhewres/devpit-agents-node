@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { eventually, until } from "../../../packages/core/test/fake-cloud.ts";
-import { external, IN_TRAY, onlyOne, startAtLogin } from "../src/desktop.ts";
+import { external, IN_TRAY, notify, onlyOne, startAtLogin } from "../src/desktop.ts";
 import { HeldNode, openLog } from "../src/held.ts";
 import { menuOf, told } from "../src/menu.ts";
 import { LocalNode, type Status, shellPath } from "../src/node.ts";
@@ -36,8 +36,8 @@ describe("the tray's menu", () => {
   test("pauses and restarts a running node, starts a stopped one, and neither with no service", () => {
     expect(labels(up)).toEqual([
       "Connected, 2 open sessions",
-      "Open",
-      "Open devpit Agents",
+      "Open the window",
+      "Open on the web",
       "Pause the node",
       "Restart the node",
       "Start with the computer",
@@ -50,8 +50,8 @@ describe("the tray's menu", () => {
     const { autostart: _, ...noService } = up;
     expect(labels(noService)).toEqual([
       "Connected, 2 open sessions",
-      "Open",
-      "Open devpit Agents",
+      "Open the window",
+      "Open on the web",
       "Quit",
     ]);
   });
@@ -75,7 +75,7 @@ describe("a new version", () => {
   test("shows in the menu, unless it was undone here", () => {
     const update = { version: "9.0.0", auto: false };
     expect(labels({ ...up, update })[1]).toBe("Version 9.0.0 is out");
-    expect(labels({ ...up, update: { ...update, failed: true } })[1]).toBe("Open");
+    expect(labels({ ...up, update: { ...update, failed: true } })[1]).toBe("Open the window");
   });
 
   test("is told once, also after the app opens again", async () => {
@@ -97,8 +97,8 @@ describe("held by the app", () => {
   test("the menu has no service, and a way back only where there was one", () => {
     expect(items(hold)).toEqual([
       "Connected, 2 open sessions",
-      "Open",
-      "Open devpit Agents",
+      "Open the window",
+      "Open on the web",
       "Pause the node",
       "Start with the computer",
       "Quit",
@@ -136,7 +136,7 @@ describe("held by the app", () => {
     const enabled = menuOf(up, words, hold, true).flatMap((item) =>
       item.type !== "divider" && item.enabled !== false ? [item.label] : [],
     );
-    expect(enabled).toEqual(["Open", "Open devpit Agents"]);
+    expect(enabled).toEqual(["Open the window", "Open on the web"]);
   });
 
   test("quits with all it runs, or stops alone and starts again", async () => {
@@ -352,6 +352,19 @@ describe("the node, through its command", () => {
 });
 
 describe("the desktop", () => {
+  test("a notice goes out under the app's own name and icon", async () => {
+    await fakeBin(home, "gdbus", `printf '%s\\n' "$@" > ${home}/told`);
+    const env = { PATH: `${home}:/usr/bin:/bin` };
+    expect(await notify(env, 'Version "9"', "Open it.")).toBe(true);
+    const told = (await readFile(join(home, "told"), "utf8")).trim().split("\n");
+    expect(told.slice(-8)).toEqual([
+      ...['"devpit Agents"', "uint32 0", '"devpit-agents"', '"Version \\"9\\""', '"Open it."'],
+      ...["@as []", "{'desktop-entry': <'devpit-agents'>}", "int32 -1"],
+    ]);
+    await fakeBin(home, "gdbus", "exit 1");
+    expect(await notify(env, "a", "b")).toBe(false);
+  });
+
   test("starts the app in the tray at a log in, until that is turned off", async () => {
     const file = join(home, ".config", "autostart", "devpit-agents.desktop");
     startAtLogin({ HOME: home }, true);

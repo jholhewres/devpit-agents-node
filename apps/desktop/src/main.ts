@@ -2,7 +2,15 @@ import "./quiet.ts";
 import { join } from "node:path";
 import { BrowserWindow, Tray, Utils } from "electrobun/main";
 import { fixedLibraries } from "../../../packages/core/src/env.ts";
-import { external, hasTray, IN_TRAY, onlyOne, startAtLogin, startsAtLogin } from "./desktop.ts";
+import {
+  external,
+  hasTray,
+  IN_TRAY,
+  notify,
+  onlyOne,
+  startAtLogin,
+  startsAtLogin,
+} from "./desktop.ts";
 import { HeldNode } from "./held.ts";
 import { type Action, type Hold, menuOf } from "./menu.ts";
 import { LocalNode, type Page, type Status } from "./node.ts";
@@ -15,6 +23,9 @@ const BLANK = "<!doctype html><style>html{background:#0b0b0d}</style>";
 const env = fixedLibraries(process.env);
 const words = wordsFor(env);
 const node = new LocalNode(env);
+const tell = async (title: string, body: string) => {
+  if (!(await notify(env, title, body))) Utils.showNotification({ title, body });
+};
 
 let window: BrowserWindow | undefined;
 let page: Page | undefined;
@@ -37,7 +48,7 @@ const held = new HeldNode({
   // What moves it tells itself, and undoes it.
   failing: () => {
     // Not a box: while one is open the app does nothing else, and would not try again.
-    if (!busy) Utils.showNotification({ title: words.failing, body: node.log });
+    if (!busy) void tell(words.failing, node.log);
   },
 });
 
@@ -74,7 +85,7 @@ async function refresh(): Promise<void> {
   const { update } = status ?? {};
   // One it installs by itself in a moment is not worth a notice.
   if (update && !update.failed && !(update.auto && status?.idle) && node.toTell(update.version))
-    Utils.showNotification({ title: words.newVersion(update.version), body: words.newTell });
+    void tell(words.newVersion(update.version), words.newTell);
   if (tray && !holds && !busy && status?.autostart !== undefined)
     startAtLogin(env, status.autostart);
 }
