@@ -50,7 +50,7 @@ export type NodeOptions = {
 };
 
 /** The MCP servers the operator's CLI has, as the web is told. */
-type CliServersReport = Pick<McpState, "cli" | "allowed" | "servers" | "problem">;
+type CliServersReport = Pick<McpState, "cli" | "allowed" | "skills" | "servers" | "problem">;
 
 /** The running node: one connection, its settings, its allow-list and the features. */
 export class DevpitNode {

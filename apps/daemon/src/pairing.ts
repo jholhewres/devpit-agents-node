@@ -42,6 +42,8 @@ export type Paired =
       warning?: string;
       /** The CLI's own MCP servers were turned on, as this home is new. */
       cliServers?: true;
+      /** And whether agents read its skills. */
+      cliSkills?: boolean;
     })
   /** `reason` is of the pairing itself; none when this computer refused to start one. */
   | { ok: false; message: string; reason?: PairFailure };
@@ -134,10 +136,12 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
   // On from the start, as the page and `pair` say; a "no" said meanwhile stays.
   const own = new McpCommands(ctx.paths.mcpCommands);
   let cliServers: true | undefined;
+  let cliSkills = false;
   try {
     if (first && (await own.cliServersChoice()) === "unchosen") {
       await own.setCliServers(true);
       cliServers = true;
+      cliSkills = (await own.cliServersChoice()) === "on";
     }
   } catch (error) {
     warnings.push(`Paired, but your CLI's MCP servers are off: ${(error as Error).message}`);
@@ -149,7 +153,7 @@ export async function pairNode(ctx: CommandContext, options: PairNode): Promise<
   }
   return {
     ...result,
-    ...(cliServers ? { cliServers } : {}),
+    ...(cliServers ? { cliServers, cliSkills } : {}),
     ...(warnings.length ? { warning: warnings.join("\n") } : {}),
   };
 }

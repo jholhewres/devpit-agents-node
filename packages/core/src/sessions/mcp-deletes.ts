@@ -37,7 +37,7 @@ const TEXT = /^(?:body|command|cmd|graphql|mutation|q|query|queries|script|sql|s
 const STATEMENT = new RegExp(
   `(?:^|[;()/]|\\b(?:analyze|as|begin|do|then)\\b)[ \\t]*(?:${[
     // One table, or those of a join by their short names.
-    "delete\\s+(?:[\\w.]{1,64}\\s+)?(?:from|where)\\b",
+    "delete\\s+(?:[\\w.]{1,64}\\s+)?from\\b",
     'truncate\\s+(?:table\\s+)?["`[\\w]',
     "drop\\s+(?:(?:external|foreign|materialized|temp|temporary)\\s+)?(?:collection|column|database|extension|function|index|keyspace|partition|policy|procedure|role|schema|sequence|table|tablespace|trigger|type|user|view)\\b",
     "alter\\s+table\\b[^;]{0,200}\\bdrop\\b",
@@ -48,6 +48,10 @@ const states = (text: string) =>
   STATEMENT.test(text) ||
   // Of a GraphQL mutation, the fields it calls: `issueDelete(id: 1) {`.
   (/\bmutation\b/i.test(text) && (text.match(/\b\w+(?=\s*[({])/g) ?? []).some(namedSo));
+
+/** Of a language only: in a text for people, `delete files where possible` is a sentence. */
+const SHORT = /(?:^|;)\s{0,64}delete\s{1,64}[\w.]{1,64}\s{1,64}where\b/i;
+const QUERY = /^(?:q|query|queries|sql|statement)s?$/;
 
 /** Whether an argument of this name says which of its things a tool is to do. */
 function saysWhich(key: string[]): boolean {
@@ -60,13 +64,14 @@ const ONE_NAME = /^[\w.:/-]{1,128}$/;
 const FIRST = /^\s{0,16}(\w{1,32})\s/;
 
 /** What the name of an argument says of the texts in it; worked out once for all of a list. */
-type Told = { which: boolean; line: boolean; text: boolean };
+type Told = { which: boolean; line: boolean; text: boolean; query: boolean };
 function toldBy(name: string): Told {
   const key = wordsOf(name);
   return {
     which: saysWhich(key),
     line: /^(?:command|cmd)$/.test(key.at(-1) ?? ""),
     text: key.some((word) => TEXT.test(word)),
+    query: key.some((word) => QUERY.test(word)),
   };
 }
 
@@ -80,6 +85,7 @@ function toldSo(args: unknown): boolean {
       if (told.which && ONE_NAME.test(value) && namedSo(value)) return true;
       if (told.line && DELETES.has(FIRST.exec(value)?.[1]?.toLowerCase() ?? "")) return true;
       if (told.text && states(value)) return true;
+      if (told.query && SHORT.test(value)) return true;
     } else if (Array.isArray(value)) for (const one of value) left.push([told, one]);
     else if (typeof value === "object" && value !== null)
       for (const [key, one] of Object.entries(value)) {

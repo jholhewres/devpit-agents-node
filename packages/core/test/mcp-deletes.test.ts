@@ -56,6 +56,7 @@ test.each<[object, boolean]>([
   [{ name: "Delete the old logs" }, false],
   [{ query: "how to delete from a list" }, false],
   [{ body: "please drop the subject" }, false],
+  [{ body: "Delete files where possible" }, false],
   [{ sql: "select deleted from t" }, false],
 ])("by its arguments: %j is %p", (args, said) => {
   expect(deletes("run", args)).toBe(said);

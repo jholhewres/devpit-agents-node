@@ -303,6 +303,7 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
       call(`${D}skill_read`, { name: "deploy", file: "notes.md" }),
       call(`${D}skill_read`, { name: "deploy", file: "../../settings.json" }),
       call(`${D}skill_read`, { name: "none" }),
+      call(`${D}skill_read`, { name: "deploy", file: join(home.home, "PRIVATE.md") }),
     ];
     await turn({ servers: [], calls });
     const got = results();
@@ -315,9 +316,18 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
     expect(got[2]).toContain("SECRET-NOTES");
     expect(got.slice(3).every((line) => JSON.parse(line).isError)).toBe(true);
     const steps = cloud.messages("turn.event").map(({ event }) => event);
-    expect(steps.filter(({ kind }) => kind === "tool_use")).toHaveLength(5);
+    // A file outside the skill was refused, and what was asked for is not told.
+    const given = steps.flatMap((event) => (event.kind === "tool_use" ? [event.input] : []));
+    expect(given).toEqual([
+      {},
+      { name: "deploy" },
+      { name: "deploy", file: "notes.md" },
+      { name: "deploy" },
+      { name: "none" },
+      { name: "deploy" },
+    ]);
     const ended = steps.filter((event) => event.kind === "tool_result");
-    expect(ended.map(({ text }) => text)).toEqual(["", "", "", "", ""]);
+    expect(ended.map(({ text }) => text)).toEqual(["", "", "", "", "", ""]);
     expect(JSON.stringify(cloud.received)).not.toContain("SECRET");
     expect(logged.join("")).not.toContain("SECRET");
     expect(existsSync(join(home.home, "ran"))).toBe(false);

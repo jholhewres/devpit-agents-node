@@ -314,6 +314,11 @@ export const mcpState = message("mcp.state", {
   cliProfile: cliToken.optional(),
   /** Whether the operator lets agents' turns load them on this computer. */
   allowed: z.boolean(),
+  /**
+   * Since 1.2: whether agents' turns on Claude Code read its skills here too. `waiting`: the
+   * operator had the servers on from before and has not said. Left out by a node without skills.
+   */
+  skills: z.enum(["on", "off", "waiting"]).optional(),
   servers: z.array(cliServer).max(MAX_CLI_SERVERS),
   /** Since 1.2, to a cloud that announces `cli_connectors`: the last try at the list failed, so this one is older. */
   problem: z.enum(["list_failed"]).optional(),

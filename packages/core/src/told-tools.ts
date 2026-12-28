@@ -19,6 +19,16 @@ const PREFIX = toolPrefix(DEVPIT_MCP_NAME);
  */
 const QUOTE = new Set(["session_screen", "session_transcript", "skills_list", "skill_read"]);
 
+/** A file asked for by a way that leaves the skill is not told: it was refused, and may name a folder. */
+const given = (call: ServedCall | undefined): unknown => {
+  const args = (call?.args ?? {}) as { file?: unknown };
+  if (call?.tool !== "skill_read" || args.file === undefined) return args;
+  const { file, ...rest } = args;
+  const within =
+    typeof file === "string" && !/^[/\\~]|^[a-z]:|(?:^|[/\\])\.\.(?:[/\\]|$)/i.test(file);
+  return within ? args : rest;
+};
+
 /**
  * What the cloud is told of a turn's tools. Which one was used and whether it failed always
  * go; what it was given and gave only for a call the node itself answered, in the node's own
@@ -63,7 +73,7 @@ export class ToldTools {
         if (!call && mayCome && event.name.startsWith(PREFIX)) return;
         if (call) this.matched.set(event.toolUseId, call);
         this.waiting.shift();
-        this.send({ ...event, input: (call?.args ?? {}) as typeof event.input });
+        this.send({ ...event, input: given(call) as typeof event.input });
       } else if (event.kind === "tool_result") {
         const call = this.matched.get(event.toolUseId);
         const text = call && !QUOTE.has(call.tool) ? (call.text ?? "") : "";

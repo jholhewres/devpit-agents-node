@@ -66,6 +66,7 @@ import {
   Supervisor,
   scopedFolders,
   scopeWithin,
+  skillsNow,
   specialistPlatformOf,
   TerminalInputConsent,
   Terminals,
@@ -362,6 +363,7 @@ function reportCliServers(
       node.noteCliServers({
         cli: "claude",
         allowed: await commands.cliServersAllowed(),
+        skills: skillsNow(await commands.cliServersChoice()),
         servers: found.servers,
         ...(found.failed ? { problem: "list_failed" } : {}),
       });

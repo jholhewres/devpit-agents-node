@@ -31,6 +31,10 @@ const stored = z.object({
 /** What was said of the CLI's own servers, and of its skills with them. */
 export type CliServersChoice = "on" | "servers_only" | "on_before_skills" | "off" | "unchosen";
 
+/** The same, as the cloud is told of the skills. */
+export const skillsNow = (choice: CliServersChoice): "on" | "off" | "waiting" =>
+  choice === "on" ? "on" : choice === "on_before_skills" ? "waiting" : "off";
+
 /** An http(s) origin as `scheme://host[:port]`; undefined when the text is not one. */
 export function httpOrigin(text: string): string | undefined {
   try {
