@@ -1,6 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
@@ -62,6 +72,8 @@ export type Account = {
   /** Why it cannot be used, or what its last test said. */
   why?: string;
   testedAt?: number;
+  /** Claude Code still has its security notes to show here: nobody said they read them. */
+  notes?: true;
   /** Another provider than Anthropic: its address and models, and whether a key is kept. */
   provider?: { url: string; model?: string; fast?: string; key: boolean };
   /** The command of the person's that opens it, and whether it skips permissions, which is left out. */
@@ -230,13 +242,55 @@ export class Accounts {
       rows.unshift({ name: "", dir: standard, isDefault: true });
     const tests = await this.readTests();
     return Promise.all(
-      rows.map(({ name, dir, isDefault }) => {
+      rows.map(async ({ name, dir, isDefault }) => {
         const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
-        return command
+        const account = await (command
           ? this.lookAtCommand(name, command, isDefault, tests[testOf(name)])
-          : this.look(name, dir, isDefault, tests[dir]);
+          : this.look(name, dir, isDefault, tests[dir]));
+        const begun = account.state === "unusable" || (await this.begun(dir, isDefault));
+        return { ...account, ...(begun ? {} : { notes: true as const }) };
       }),
     );
+  }
+
+  /** Where Claude Code keeps, for an account, that its first screens were seen. */
+  private begunFile(dir: string, isDefault: boolean): string {
+    return join(this.envOf(dir, isDefault).CLAUDE_CONFIG_DIR ? dir : this.home, ".claude.json");
+  }
+
+  /** Whether they were; one whose file cannot be read is left to the CLI. */
+  private async begun(dir: string, isDefault: boolean): Promise<boolean> {
+    try {
+      return record(await readJson(this.begunFile(dir, isDefault))).hasCompletedOnboarding === true;
+    } catch {
+      return true;
+    }
+  }
+
+  /** The person read Claude Code's security notes here, so its first screens do not hold a session. */
+  readNotes(name: string): Promise<Done> {
+    return this.alone(async () => {
+      const at = await this.folderOf(name);
+      if (!at) return no("There is no account of that name.");
+      const path = this.begunFile(at.dir, at.isDefault);
+      try {
+        const kept = await readJson(path);
+        if (kept !== undefined && (!kept || typeof kept !== "object" || Array.isArray(kept)))
+          throw new Error("not an object");
+        const now = { ...record(kept), hasCompletedOnboarding: true };
+        // Its folder may be the home: `writePrivateFile` would close that to others.
+        const next = `${path}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(next, `${JSON.stringify(now, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+          await rename(next, path);
+        } finally {
+          await rm(next, { force: true });
+        }
+      } catch {
+        return no("Claude Code's own file of this account cannot be changed.");
+      }
+      return { ok: true, name };
+    });
   }
 
   private async lookAtCommand(

@@ -397,6 +397,7 @@ const TEXTS = {
     modelsTell: "When an agent asks for Opus or Sonnet, this account uses the main model. When it asks for Haiku, the fast one, or the main one if there is none.",
     testSave: "Save and test", savedNot: "The account is saved, but the test failed:",
     loggingIn: "Log in in the browser", loggingInLead: "Claude's login page opened in your browser. This page notices when you finish.", loggedIn: "Logged in.", loginFailed: "The login did not finish.",
+    notesTitle: "Claude Code's security notes", notes: ["Claude can make mistakes. You are responsible for what it does: review it, above all when it runs code.", "Text in files and pages may try to give Claude orders. Use it only with code you trust."], notesMore: "Read more", notesYes: "I have read them", notesRead: "Read the notes", notesLead: "Claude Code's security notes were not read here. Sessions with this account stop on them.",
     renameTell: "Agents that chose this account by its old name need to choose it again.",
     removeAsk: (name) => "Remove the account " + name + "?", removeTell: "Agents can no longer use it. Its folder stays on this computer, with its login and conversations.",
     defaultAsk: (name) => "Make " + name + " the default account?", defaultTell: "Agents that choose no account use it. It applies as soon as nothing is running, and they begin new conversations. Closed sessions of the account before open again only as new ones.",
@@ -560,6 +561,7 @@ const TEXTS = {
     modelsTell: "Quando um agente pede Opus ou Sonnet, esta conta usa o modelo principal. Quando pede Haiku, usa o rápido, ou o principal se não houver.",
     testSave: "Salvar e testar", savedNot: "A conta foi salva, mas o teste falhou:",
     loggingIn: "Entre pelo navegador", loggingInLead: "A página de login do Claude abriu no seu navegador. Esta tela percebe quando você terminar.", loggedIn: "Conectada.", loginFailed: "O login não terminou.",
+    notesTitle: "Avisos de segurança do Claude Code", notes: ["O Claude pode errar. Você responde pelo que ele faz: revise, principalmente quando ele roda código.", "Textos em arquivos e páginas podem tentar dar ordens ao Claude. Use só com código em que você confia."], notesMore: "Saiba mais", notesYes: "Li os avisos", notesRead: "Ler os avisos", notesLead: "Os avisos de segurança do Claude Code não foram lidos aqui. As sessões com esta conta param neles.",
     renameTell: "Os agentes que escolheram esta conta pelo nome antigo precisam escolher de novo.",
     removeAsk: (name) => "Remover a conta " + name + "?", removeTell: "Os agentes não usam mais esta conta. A pasta dela fica neste computador, com o login e as conversas.",
     defaultAsk: (name) => "Tornar " + name + " a conta padrão?", defaultTell: "Os agentes que não escolhem conta usam esta. Vale assim que nada estiver rodando, e eles começam conversas novas. Sessões fechadas da conta anterior só abrem de novo como novas.",
@@ -1071,8 +1073,7 @@ function askAccount(folder) {
         if (!answer.ok) return said(answer.reason);
         await loadAccounts(true);
         if (kind === "own") return askLogin(answer.name);
-        shutDialog();
-        toast(T.saved);
+        accountDone(answer.name, T.saved);
       },
     };
   });
@@ -1095,8 +1096,7 @@ function askByCommand({ name = "", command }) {
         const tested = await ask("/api/accounts/test", { name: kept });
         await loadAccounts(true);
         if (tested && !tested.ok) return T.savedNot + " " + said(tested.reason);
-        shutDialog();
-        toast(T.saved, T.worked);
+        accountDone(kept, T.saved, T.worked);
       },
     };
   });
@@ -1129,11 +1129,21 @@ function askProvider({ name = "", provider }) {
         const tested = await ask("/api/accounts/test", { name: kept });
         await loadAccounts(true);
         if (tested && !tested.ok) return T.savedNot + " " + said(tested.reason);
-        shutDialog();
-        toast(T.saved, T.worked);
+        accountDone(kept, T.saved, T.worked);
       },
     };
   });
+}
+/** What Claude Code tells before an account's first session: read once here, and no session stops on it. */
+const askNotes = (name) => dialog(T.notesTitle, () => ({
+  body: [h("ol", { class: "notes" }, ...T.notes.map((note) => h("li", {}, note))), h("p", {}, h("a", { href: "https://code.claude.com/docs/en/security", target: "_blank", rel: "noreferrer" }, T.notesMore))],
+  yes: T.notesYes, run: () => change("/api/accounts/notes", { name }),
+}));
+/** An account is there: its notes are read next, if nobody has. */
+function accountDone(name, ...told) {
+  shutDialog();
+  toast(...told);
+  if (accounts?.accounts.some((each) => each.name === name && each.notes && each.state !== "login")) askNotes(name);
 }
 function askLogin(name) {
   dialog(T.loggingIn, ({ say }) => {
@@ -1152,8 +1162,7 @@ function askLogin(name) {
       looking = false;
       if (now.login.state === "failed") return say(T.loginFailed);
       done = true;
-      shutDialog();
-      toast(T.loggedIn);
+      accountDone(name, T.loggedIn);
     };
     return { body: h("p", {}, T.loggingInLead), yes: T.again, kind: "", run: start };
   });
@@ -1197,6 +1206,7 @@ function accountRow(account, i) {
   const called = name || T.mine;
   const id = "acc-" + i;
   const items = [
+    account.notes && [T.notesRead, () => askNotes(name)],
     !["login", "unusable"].includes(state) && [T.test, () => busy(id + "-test", testNow(name))],
     command && [T.changeCommand, () => askByCommand({ name, command })],
     !provider && !command && state !== "unusable" && [T.login, () => askLogin(name)],
@@ -1206,12 +1216,13 @@ function accountRow(account, i) {
     !isDefault && [T.removeAccount, () => sure(T.removeAsk(called), command ? T.commandRemove : T.removeTell, T.removeAccount, "/api/accounts/remove", { name }, "danger")],
   ].filter(Boolean);
   const tell = [
+    account.notes && state !== "login" && T.notesLead,
     state === "failed" || state === "unusable" ? said(why || "") : state === "login" && !provider ? T.notUntil : isDefault ? T.usedWhen : "",
     command && T.byCommand([command.line, command.args].filter(Boolean).join(" ")),
     command?.skips && T.commandSkips,
     provider && T.asks(hostOf(provider.url), provider.model || "?", provider.fast),
   ];
-  const act = state !== "login" ? (provider || (command && state !== "unusable")) && busyButton(id + "-test", "", T.test, testNow(name))
+  const act = account.notes && state !== "login" ? button(id + "-notes", "primary", T.notesRead, () => askNotes(name)) : state !== "login" ? (provider || (command && state !== "unusable")) && busyButton(id + "-test", "", T.test, testNow(name))
     : provider ? button(id + "-key", "primary", T.putKey, () => askProvider({ name, provider })) : button(id + "-login", "primary", T.login, () => askLogin(name));
   return row(called[0].toUpperCase(), called, [isDefault && h("span", { class: "chip" }, T.standard), chip(stateWords(account))], tell, act, dropdown(id + "-more", T.more_ + " " + called, "more", items.map(([text, run]) => ({ text, run })), true));
 }

@@ -389,6 +389,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         ? changing("an account was added", accounts.addProvider(name, choice))
         : changing("an account's provider", accounts.setProvider(name, choice));
     },
+    "POST /api/accounts/notes": (body) =>
+      changing("an account's security notes were read", accounts.readNotes(needed(body, "name"))),
     "POST /api/accounts/login": (body) => accounts.startLogin(needed(body, "name")),
     "POST /api/accounts/login/cancel": async () => {
       accounts.cancelLogin();

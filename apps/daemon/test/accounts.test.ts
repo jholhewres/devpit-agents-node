@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AllowList, loadConfig, PermissionPolicy, SecretStore } from "@devpit/node-core";
@@ -65,6 +76,38 @@ describe("the accounts of this computer", () => {
     await eventually(async () => accounts.loginNow()?.state === "done");
     const [first, made] = await accounts.list();
     expect([first?.state, made?.state]).toEqual(["login", "ready"]);
+  });
+
+  test("the security notes are read once for an account, and what the CLI kept there stays", async () => {
+    await accounts.add("Work");
+    const notes = async () => (await accounts.list()).map((each) => each.notes);
+    expect(await notes()).toEqual([true, true]);
+    // The default account keeps it beside its folder, not in it.
+    const mine = join(dir, ".claude.json");
+    await writeFile(mine, JSON.stringify({ projects: { "/a": { x: 1 } } }), { mode: 0o600 });
+    await chmod(dir, 0o755);
+    expect(await accounts.readNotes("Work")).toMatchObject({ ok: true });
+    expect(await notes()).toEqual([true, undefined]);
+    expect(await accounts.readNotes("")).toMatchObject({ ok: true });
+    expect(await notes()).toEqual([undefined, undefined]);
+    expect(JSON.parse(await readFile(mine, "utf8"))).toEqual({
+      projects: { "/a": { x: 1 } },
+      hasCompletedOnboarding: true,
+    });
+    // The home stays as open as it was.
+    expect((await stat(dir)).mode & 0o777).toBe(0o755);
+    const work = join(dir, ".claude-work", ".claude.json");
+    expect((await stat(work)).mode & 0o777).toBe(0o600);
+    // One that cannot be read is not written over.
+    await writeFile(work, "{ half", { mode: 0o600 });
+    expect(await accounts.readNotes("Work")).toMatchObject({ ok: false });
+    expect(await readFile(work, "utf8")).toBe("{ half");
+    // Nor is a link: the CLI's own screens tell the person there.
+    await rm(work);
+    await symlink(mine, work);
+    expect(await accounts.readNotes("Work")).toMatchObject({ ok: false });
+    expect((await lstat(work)).isSymbolicLink()).toBe(true);
+    expect(await accounts.readNotes("Other")).toMatchObject({ ok: false });
   });
 
   test("a login that is given up is ended", async () => {
