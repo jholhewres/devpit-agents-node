@@ -30,6 +30,21 @@ programs in the cache, make them again: `gh run rerun --job ID`, with the id of 
 `gh run view RUN --json jobs`. A test that really fails there needs a new version: a run
 again tests the same code.
 
+## Before the tag: the real CLIs
+
+CI has no CLI of a vendor's, so these run by hand, on Linux, before each tag and whenever the
+node takes a new version of Claude Code, Codex or OpenCode. They use a throwaway profile and a
+model of the test's: no account.
+
+```
+DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-told-tools.test.ts
+DEVPIT_TEST_REAL_CODEX=1 DEVPIT_TEST_REAL_OPENCODE="$(command -v opencode)" \
+  bun test packages/core/test/real-told-engines.test.ts
+```
+
+The first also fails when Claude Code no longer runs the node's `devpit` server in place of one
+of the person's with that name.
+
 ## The signing key
 
 Releases are signed with one Ed25519 key, as `ssh-keygen` makes it. Its public

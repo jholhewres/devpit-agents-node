@@ -2,8 +2,9 @@
 
 ## 0.8.6
 
-- The node sends less of what tools were given and gave. Of a server that is not the node's own, only
-  the tool's name and whether it failed.
+- The web no longer shows the detail of tools that are not the node's own, such as those of your
+  CLI's MCP servers: only the tool's name and whether it failed. A permission prompt still shows what
+  you are asked to approve.
 
 ## 0.8.5
 
