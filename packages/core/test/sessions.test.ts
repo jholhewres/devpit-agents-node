@@ -865,6 +865,55 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
     }, 40_000);
 
+    test("an answer that comes as the prompt shows waits until its Enter is taken", async () => {
+      sessionEnv.FAKE_FRESH = "400";
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      const keys = spyOn(tmux, "keys");
+      cloud.send(answer(ask.id, "yes"));
+      await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
+      await until(() => logged.some((line) => line.includes("permission prompt answered")), 5000);
+      expect(keys.mock.calls.flat(2).filter((key) => key === "Enter")).toHaveLength(1);
+      expect(cloud.messages("error")).toEqual([]);
+      keys.mockRestore();
+    }, 30_000);
+
+    test.each([
+      ["another command", { FAKE_SWAP: "echo other" }],
+      ["the same command in another folder", { FAKE_SWAP: "echo step-1", FAKE_SWAP_CWD: "/srv" }],
+    ])(
+      "abuse case: an answer that waits for its prompt never falls on %s that took its place",
+      async (_, swap) => {
+        Object.assign(sessionEnv, swap, { FAKE_FRESH: "150" });
+        cloud.send(start({ brief: "please-permission" }));
+        const { ask } = await cloud.waitFor(
+          "session.state",
+          (m) => m.ask?.action?.summary === "echo step-1",
+          10_000,
+        );
+        if (!ask) throw new Error("no prompt");
+        // It takes the place between the answer's first reading and its key, and takes Enter by then.
+        const lastInput = tmux.lastInput.bind(tmux);
+        let swapped = false;
+        const looked = spyOn(tmux, "lastInput").mockImplementation(async (name) => {
+          if (swapped || !new Error().stack?.includes("choose")) return lastInput(name);
+          swapped = true;
+          await Bun.write(join(root, "claude.swap"), "");
+          await eventually(() => Bun.file(join(root, "claude.swapped")).exists(), 15_000);
+          await sleep(600);
+          return 0;
+        });
+        cloud.send(answer(ask.id, "yes"));
+        expect((await cloud.waitFor("error", (m) => m.re === "a1", 30_000)).code).toBe(
+          "ask_closed",
+        );
+        expect(swapped).toBe(true);
+        expect(await chose().catch(() => "none")).toBe("none");
+        looked.mockRestore();
+      },
+      60_000,
+    );
+
     test("an answer whose key was lost is not told as taken, and the prompt comes again with its command", async () => {
       sessionEnv.FAKE_DROP_ENTER = "1";
       cloud.send(start({ brief: "please-permission" }));

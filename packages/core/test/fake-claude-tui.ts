@@ -214,7 +214,7 @@ async function permission() {
   const step = again ? 1 : ++prompts;
   const next = again && prompts++ > 0 ? JSON.parse(again) : {};
   if (next.options) options.splice(0, options.length, ...next.options);
-  const command = next.command || process.env.FAKE_COMMAND || "echo step-" + step;
+  let command = next.command || process.env.FAKE_COMMAND || "echo step-" + step;
   // A command wider than the screen is broken, each piece marked, and drawn again when the width changes.
   const pieces = () => {
     const width = process.stdout.columns - 4;
@@ -250,6 +250,18 @@ async function permission() {
   dialog = true;
   process.stdin.setRawMode(true);
   render();
+  let shownAt = Date.now();
+  // Another call's prompt takes the place of this one once the test says so.
+  const swap = process.env.FAKE_SWAP && setInterval(async () => {
+    if (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".swap").exists())) return;
+    clearInterval(swap);
+    command = process.env.FAKE_SWAP;
+    if (process.env.FAKE_SWAP_CWD) next.cwd = process.env.FAKE_SWAP_CWD;
+    render();
+    shownAt = Date.now();
+    await report();
+    await Bun.write(process.env.FAKE_CLAUDE_LOG + ".swapped", "");
+  }, 10);
   let typed = "";
   process.stdout.on("resize", () => dialog && render());
   const ticks = timed ? setInterval(render, 1000) : undefined;
@@ -263,6 +275,8 @@ async function permission() {
       if (keys.includes("\\x1b[B") || keys.includes("\\x1bOB")) { at = Math.min(at + 1, options.length - 1); render(); }
       else if (keys.includes("\\x1b[A") || keys.includes("\\x1bOA")) { at = Math.max(at - 1, 0); render(); }
       else if (keys.includes("\\r") && dropped > 0) dropped--;
+      // As Claude Code: an Enter on a prompt it has just shown does nothing.
+      else if (keys.includes("\\r") && Date.now() - shownAt < Number(process.env.FAKE_FRESH ?? 0)) return;
       else if (keys.includes("\\r")) { open = false; process.stdin.off("data", on); resolve(at + 1); }
       // Scrolled up, only the last line still says that it waits.
       else if (keys.includes("\\x1b[5~")) process.stdout.write("\\x1b[2J\\x1b[H the top of it\\n Waiting for your answer (ctrl+end) \\u2193\\n");

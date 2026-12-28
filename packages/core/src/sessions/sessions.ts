@@ -99,7 +99,7 @@ import {
   unboundReading,
   type Withheld,
 } from "./action.ts";
-import { type AskOption, menuOn, outOfView, parseAsk } from "./ask.ts";
+import { type AskOption, menuOn, outOfView, type ParsedAsk, parseAsk } from "./ask.ts";
 import {
   briefPrompt,
   briefText,
@@ -699,6 +699,8 @@ export type SessionsOptions = {
 
 /** How long after its dialog a request's report may come. */
 const REPORT_MS = 2000;
+/** Claude Code takes no Enter in a prompt's first moments: under 150 ms, measured on Linux and Windows with 2.1.358. */
+const FRESH_MS = 500;
 /** How long an answer waits for its dialog to be told apart, and then to take the keys. */
 const ANSWER_MS = 15_000;
 /** How long a prompt may take to close once Enter was pressed; past it, the key was lost or is late. */
@@ -3715,6 +3717,10 @@ export class Sessions {
     let since = s.requests.whole(ask.parsed, ask) ? 0 : from;
     let tried: number | undefined;
     let reads = !ask.unclosed;
+    const may = (now: ParsedAsk) =>
+      !by.agent ||
+      s.requests.approvable(now, ask, folderOf(s)) ||
+      (by.onWord && s.requests.onWord(now, ask, folderOf(s)));
     while (Date.now() - from < ANSWER_MS) {
       const shown = parseAsk(await this.options.tmux.screen(s.name));
       if (!shown || !s.requests.same(shown, ask) || shown.selected === undefined) return false;
@@ -3727,16 +3733,13 @@ export class Sessions {
       drawn = { parsed: shown, at: Date.now() };
       // Read after the screen, so the key that brought this drawing counts. tmux tells the second.
       const key = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name)) + 1000;
-      const early = Math.max(since, key) + REPORT_MS - Date.now();
+      const taken = (ask.drawnAt ?? 0) + FRESH_MS;
+      const early = Math.max(Math.max(since, key) + REPORT_MS, taken) - Date.now();
       if (early > 0) {
         await Bun.sleep(Math.min(early, 200));
         continue;
       }
-      const may =
-        !by.agent ||
-        s.requests.approvable(shown, ask, folderOf(s)) ||
-        (by.onWord && s.requests.onWord(shown, ask, folderOf(s)));
-      if (!may) return false;
+      if (!may(shown)) return false;
       // A second Enter behind one still on its way would answer the next prompt. Keys are
       // taken in order: once the selection moves, the one before was taken or lost.
       if (!reads) {
@@ -3751,6 +3754,15 @@ export class Sessions {
         }
       }
       if (shown.selected === index) {
+        // The last thing before the key: what was asked since the reading took its time. Only a
+        // prompt that takes this one's place now could get it, and the CLI ignores Enter at first.
+        const now = parseAsk(await this.options.tmux.screen(s.name));
+        const still =
+          now?.selected === index &&
+          s.requests.same(now, ask) &&
+          may(now) &&
+          (now.fingerprint === shown.fingerprint || s.requests.ticked(now, shown, drawn.at));
+        if (!still) continue;
         // The moment it takes to close is not read as a new one.
         if (s.answered?.ask === ask) s.answered.at = Date.now();
         const pressed = { ask, last: s.requests.last };

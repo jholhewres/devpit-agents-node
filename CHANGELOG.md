@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.5
+
+- An answer to a permission prompt that comes as soon as the prompt shows is taken. Claude Code
+  ignores Enter in a prompt's first moments, so the node waits half a second before it presses it.
+
+Known issues:
+
+- It was not measured whether an MCP server's form and the choice of colours ignore an early Enter
+  too. If one does, it stays open and waits for you.
+
 ## 0.8.4
 
 - An agent may hand on, learn or open a project whose folder is inside the folders you gave it, even
@@ -16,7 +26,7 @@
 
 Known issues:
 
-- On Windows, a permission prompt sometimes comes again after it was answered, and has to be answered
+- A permission prompt sometimes comes again when its answer came just as the prompt showed. Answer it
   once more.
 - A message that Claude Code loses while it sits at its prompt is not told of: the session shows as
   idle.
