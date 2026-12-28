@@ -171,7 +171,13 @@ afterEach(async () => {
 
 /** A Sessions as a restarted node makes it, on `on` (the test's node unless given). */
 function restarted(
-  on: { node?: DevpitNode; mcp?: McpServer; commands?: McpCommands; accountId?: string } = {},
+  on: {
+    node?: DevpitNode;
+    mcp?: McpServer;
+    commands?: McpCommands;
+    accountId?: string;
+    readers?: string[];
+  } = {},
 ): Sessions {
   sessions = new Sessions({
     node: on.node ?? node,
@@ -187,6 +193,9 @@ function restarted(
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
     env: sessionEnv,
+    ...(on.readers
+      ? { cliServers: { known: async () => undefined, readers: async () => on.readers ?? [] } }
+      : {}),
     pollMs: 100,
     briefFallbackMs: 5000,
   });
@@ -2203,6 +2212,21 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start());
     await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
     expect(await screen("dp-s1")).toContain("Trust this");
+  }, 30_000);
+
+  test("a session open since an older node has its known servers told once the node is another", async () => {
+    const kept = Bun.file(join(root, "node", "sessions", "s1", "folders.json"));
+    const mcp = { servers: [], loadCliServers: true };
+    cloud.send(start({ connectorWrites: "ask", mcp }));
+    await until(() => cloud.messages("session.state").some((m) => m.state === "idle"), 10_000);
+    // What an older node kept: nothing of them.
+    expect((await kept.json()).readers).toEqual([]);
+    await sessions.detach();
+    await Bun.write(kept.name as string, JSON.stringify({ folders: [work] }));
+    restarted({ readers: ["anchored"] });
+    await sessions.restore();
+    await eventually(async () => (await kept.json()).readers?.[0] === "anchored", 5000);
+    expect(await kept.json()).toMatchObject({ folder: work, brought: [], readers: ["anchored"] });
   }, 30_000);
 
   test("after a restart, a session whose folder left the allow-list is not taken back", async () => {

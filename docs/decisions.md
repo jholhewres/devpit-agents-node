@@ -2483,3 +2483,19 @@ ADRs in `docs/adr/`. Newest last.
     are held for that session as any account's are, and of a key only that there is one is told.
   - A command that calls Claude Code by its whole path is refused, as nothing could be checked.
   - Not on Windows, for a team's people or for a specialist's run. Claude Code only, for now.
+
+- **2026-12-28 — A known read is known by the node, not by its server.** An agent that asks before it
+  writes had a question for every read of the person's own MCP servers.
+  - An MCP server marks its own tools as read-only, and any server may write so. That mark is not used:
+    the node keeps a short list of full tool names, each looked at in its source.
+  - The list counts only for the plugin itself: installed by the person for all folders, from its own
+    marketplace, alone with that name, with the command and arguments it is known by. Claude Code tells
+    this (`plugin list`, `plugin marketplace list`); its files are not read. In doubt, it asks.
+  - A server the person added by hand under that name counts only when Claude Code says it is theirs, in
+    that folder, and it runs the very file the plugin does. Of what `mcp get` says, only the scope, the
+    type, the command and its arguments are looked at, and none is kept or logged.
+  - A server or a plugin the folder brings by that name takes the list away.
+  - What was found is kept in the session's own folder, not in the hook's command, so a session that was
+    open before an update has it too.
+  - It quiets only this question. The level's guard and the computer's ceiling are as they were.
+  - Left open: these reads reach what the person's memory and board hold of other projects.

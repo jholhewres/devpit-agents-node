@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.3
+
+- A session of an agent that asks before it writes no longer asks for what only reads in Anchored and
+  in the devpit plugin of your Claude Code, nor for the tools you already let run unasked. What
+  writes, or is not known, still asks. Sessions that are open gain it once the node restarts.
+- A question about an MCP tool says which tool it is and what it does.
+
 ## 0.8.2
 
 - `devflow_status` on a folder that does not exist yet says so, and what to do next. Before, it

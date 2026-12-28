@@ -829,7 +829,7 @@ type Kept = {
 /** The name of that file, in the session's own folder. */
 export const FOLDERS = "folders.json";
 
-const namesIn = (value: unknown) =>
+const textsIn = (value: unknown) =>
   Array.isArray(value) && value.every((name): name is string => typeof name === "string")
     ? value
     : undefined;
@@ -850,8 +850,8 @@ export function keptIn(path: string): Kept {
       ...(typeof kept.folder === "string" && isAbsolute(kept.folder)
         ? { folder: kept.folder }
         : {}),
-      brought: namesIn(kept.brought),
-      readers: namesIn(kept.readers),
+      brought: textsIn(kept.brought),
+      readers: textsIn(kept.readers),
     };
   } catch {
     return { folders: [] };
