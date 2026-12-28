@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -13,7 +14,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AllowList, loadConfig, PermissionPolicy, SecretStore } from "@devpit/node-core";
+import {
+  AllowList,
+  ClaudeProfiles,
+  loadConfig,
+  PermissionPolicy,
+  SecretStore,
+  streamLogger,
+} from "@devpit/node-core";
 import { fakeBin } from "../../../packages/core/test/fake-bin.ts";
 import { eventually } from "../../../packages/core/test/fake-cloud.ts";
 import { Accounts } from "../src/accounts.ts";
@@ -41,7 +49,7 @@ beforeEach(async () => {
     `at="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$*" in
   --version) echo "2.1.358 (Claude Code)" ;;
-  "auth status --json") [ -e "$at/in" ] && echo '{"loggedIn":true}' || echo '{"loggedIn":false}' ;;
+  "auth status --json") [ -e "$at/who" ] && cat "$at/who" && exit 0; [ -e "$at/in" ] && echo '{"loggedIn":true}' || echo '{"loggedIn":false}' ;;
   "auth login") [ -e "$HOME/slow" ] && exec sleep 60; touch "$at/in" ;;
   -p*) echo "$*" >> "$HOME/asked"
     echo "\${CLAUDE_CONFIG_DIR-none}" > "$HOME/ran-in"
@@ -63,6 +71,19 @@ afterEach(async () => {
   screen = undefined;
   await rm(dir, { recursive: true, force: true });
 });
+/** A login of nobody's, as Claude Code's own status tells one. */
+const loginIn = async (folder: string, email: string, orgName: string, more = {}) =>
+  writeFile(
+    join(dir, folder, "who"),
+    JSON.stringify({
+      loggedIn: true,
+      authMethod: "claude.ai",
+      email,
+      orgName,
+      orgId: "org-9",
+      ...more,
+    }),
+  );
 const settingsOf = async (folder: string) =>
   JSON.parse(await readFile(join(dir, folder, "settings.json"), "utf8"));
 
@@ -202,6 +223,104 @@ describe("the accounts of this computer", () => {
     // Changed, what was tested is another.
     await accounts.setProvider("GLM", { ...GLM, model: "big-2" });
     expect((await accounts.list())[1]).toMatchObject({ state: "untested" });
+  });
+
+  test("each says whose login it is, and two of the same login say so", async () => {
+    await loginIn(".claude", "ana@example.com", "Example Org");
+    for (const [folder, email, org] of [
+      [".claude-personal", "Ana@example.com", "Example Org"],
+      [".claude-other", "ana@example.com", "Second Org"],
+      [".claude-loose", "bob@example.com", "Example Org"],
+      [".claude-keyed", "eve@example.com", "Example Org"],
+    ] as const) {
+      await mkdir(join(dir, folder, "projects"), { recursive: true, mode: 0o700 });
+      await loginIn(
+        folder,
+        email,
+        org,
+        folder === ".claude-keyed" ? { authMethod: "api_key" } : {},
+      );
+    }
+    // A name of the person's, on the folder of another login: seen before it is made.
+    expect(await accounts.lookFirst("personal", "~/.claude-personal")).toEqual({
+      ok: true,
+      opens: {
+        folder: join(dir, ".claude-personal"),
+        who: { email: "Ana@example.com", org: "Example Org" },
+      },
+    });
+    await accounts.add("personal", join(dir, ".claude-personal"));
+    await accounts.add("other", join(dir, ".claude-other"));
+    await accounts.add("keyed", join(dir, ".claude-keyed"));
+    const told = await accounts.logins();
+    expect(told).toEqual({
+      accounts: [
+        { name: "", who: { email: "ana@example.com", org: "Example Org" }, same: ["personal"] },
+        {
+          name: "personal",
+          who: { email: "Ana@example.com", org: "Example Org" },
+          same: ["claude"],
+        },
+        { name: "other", who: { email: "ana@example.com", org: "Second Org" } },
+        // Not a login of Claude's: whose it is was not told.
+        { name: "keyed" },
+      ],
+      found: [
+        {
+          folder: join(dir, ".claude-loose"),
+          who: { email: "bob@example.com", org: "Example Org" },
+        },
+      ],
+    });
+    expect((await accounts.list())[0]).toMatchObject({
+      name: "",
+      usual: "claude",
+      isDefault: true,
+    });
+    expect(JSON.stringify(told)).not.toContain("org-9");
+  });
+
+  test("the name claude offers the account it opens, wherever that is kept", async () => {
+    await loginIn(".claude", "ana@example.com", "Example Org");
+    const who = { email: "ana@example.com", org: "Example Org" };
+    const folder = join(dir, ".claude");
+    expect(await accounts.lookFirst("Claude")).toEqual({ ok: true, opens: { folder, who } });
+    expect(await accounts.add("main", folder)).toEqual({ ok: true, name: "main" });
+    expect(await accounts.lookFirst("claude")).toEqual({
+      ok: true,
+      opens: { folder, who, account: "main" },
+    });
+    expect(await accounts.lookFirst("Work")).toEqual({ ok: true });
+  });
+
+  test("abuse case: whose login it is stays on the page: not in the cloud's list, a file or a log", async () => {
+    await loginIn(".claude", "ana@example.com", "Example Org");
+    await accounts.add("main", join(dir, ".claude"));
+    const said: string[] = [];
+    screen = startScreen(ctx, { log: (line) => said.push(line) });
+    const [base = "", token = ""] = screen.url.split("#");
+    const get = async (path: string, auth: string) =>
+      (await fetch(new URL(path, base), { headers: { authorization: auth } })).text();
+    expect(await get("/api/accounts/logins", `Bearer ${token}`)).toContain("ana@example.com");
+    expect(await get("/api/accounts/logins", "Bearer x")).not.toContain("ana@example.com");
+    const profiles = new ClaudeProfiles({
+      path: ctx.paths.config,
+      bin: () => join(dir, "bin", "claude"),
+      env: ctx.env,
+      logger: streamLogger((line) => said.push(line), "debug"),
+    });
+    const list = await profiles.list();
+    expect(list.map(({ name }) => name)).toEqual(["main"]);
+    const kept = await Promise.all(
+      (await readdir(join(dir, "node"), { recursive: true, withFileTypes: true }))
+        .filter((each) => each.isFile())
+        .map((each) => readFile(join(each.parentPath, each.name), "utf8")),
+    );
+    for (const secret of ["ana@", "Example Org"])
+      expect(
+        JSON.stringify([said, list, kept, await get("/api/state", `Bearer ${token}`)]),
+      ).not.toContain(secret);
+    expect(JSON.stringify([said, list])).not.toContain(".claude");
   });
 
   test("another default keeps the one before, by a name; only what is no default goes", async () => {
@@ -479,6 +598,41 @@ deaf() { claude; }
         folder: join(dir, ".claude-other"),
         command: { line: "other", args: '--model "a b"', skips: false },
       });
+    });
+
+    test("a name that is a command of the person's offers it, and nothing of it runs", async () => {
+      const rc = `glm() { touch "$HOME/ran"; }\nalias zed='touch "$HOME/ran"'\n`;
+      for (const file of [".bashrc", ".bash_profile"]) await writeFile(join(dir, file), rc);
+      await fakeBin(join(dir, "bin"), "mine", 'touch "$HOME/ran"');
+      expect(await accounts.lookFirst("GLM")).toEqual({ ok: true, command: "glm" });
+      expect(await accounts.lookFirst("zed")).toEqual({ ok: true, command: "zed" });
+      expect(await accounts.lookFirst("mine")).toEqual({ ok: true, command: "mine" });
+      // One of the system's, and what is no command's name, are only names.
+      for (const name of ["ls", "test", "nobody-has-this", "$(touch ran)", "a;b"])
+        expect(await accounts.lookFirst(name)).toEqual({ ok: true });
+      expect(await Bun.file(join(dir, "ran")).exists()).toBe(false);
+    });
+
+    test("one that opens another folder than before says both, and waits for a yes", async () => {
+      await loginIn(".claude-glm", "ana@example.com", "Example Org");
+      await loginIn(".claude-other", "bob@example.com", "Second Org");
+      await accounts.setCommand("main", "glm", "", true);
+      expect((await accounts.logins()).accounts).toContainEqual({
+        name: "main",
+        who: { email: "ana@example.com", org: "Example Org" },
+      });
+      expect(await accounts.setCommand("main", "other", "", false, false)).toMatchObject({
+        ok: false,
+        moves: {
+          from: { folder: join(dir, ".claude-glm"), who: { email: "ana@example.com" } },
+          to: { folder: join(dir, ".claude-other"), who: { email: "bob@example.com" } },
+        },
+      });
+      expect((await configOf()).claudeProfiles?.main).toBe(join(dir, ".claude-glm"));
+      expect(await accounts.setCommand("main", "other", "", false, true)).toMatchObject({
+        ok: true,
+      });
+      expect((await configOf()).claudeProfiles?.main).toBe(join(dir, ".claude-other"));
     });
 
     test("a failing test says why without the key, and says what a changed command needs", async () => {

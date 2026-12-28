@@ -203,6 +203,8 @@ details.fold > .in { display: grid; gap: 32px; padding: 8px 24px 24px; }
 .acc:last-child { padding-bottom: 0; }
 .acc + .acc { border-top: 1px solid var(--line); }
 .acc .hint { overflow-wrap: anywhere; }
+.opens { display: grid; gap: 2px; padding: 10px 14px; border-radius: 12px; background: var(--sunken); box-shadow: 0 0 0 1px var(--line); overflow-wrap: anywhere; }
+.opens code { color: var(--muted); font-size: 13px; }
 .av { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 12px; background: var(--plate); color: var(--ink-2); font-weight: 650; }
 .split { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -374,6 +376,10 @@ const TEXTS = {
     login: "Log in", test: "Test", testing: "Testing takes one short question to the model, which the provider may charge for.",
     makeDefault: "Make it the default", rename: "Rename", changeKey: "Change provider or key", removeAccount: "Remove", more_: "More about", putKey: "Add the key",
     worked: "It answered.", foundOne: "There is another Claude Code folder on this computer:", useIt: "Use as an account",
+    whoNone: "Account not told", whoAsk: "Asking whose login it is…", sameLogin: (names) => "The same login as " + names + ".",
+    opensTitle: "Is this the right account?", opensThis: "This folder opens:", claudeTitle: "claude already opens an account", claudeOpens: "In your terminal, claude opens this account:", claudeHere: (name) => "It is here already, as " + name + ".",
+    commandTitle: (name) => "Use your command " + name + "?", commandIs: "A command of that name is in your terminal. The account can open what it opens, in place of a new login.", makeOther: "Make a new account",
+    before: "Before", after: "After", keeps: (name) => "The account used until now stays, under the name " + name + ". No other name changes.", noNames: "No name changes.", movesTitle: "This command opens another folder", movesTell: (name) => "Agents that use " + name + " go to the account after. No name changes.",
     engines: "Other engines", beta: "in test", configure: "Set up", update: "Update", ready: "Ready", changeKey_: "Change the key", removeKey: "Remove the key",
     lacks: { program: "Not installed", version: "Old version", isolation: "Not available here", key: "No key" },
     engineLead: {
@@ -538,6 +544,10 @@ const TEXTS = {
     login: "Entrar", test: "Testar", testing: "O teste faz uma pergunta curta ao modelo, que o provedor pode cobrar.",
     makeDefault: "Tornar padrão", rename: "Mudar o nome", changeKey: "Trocar provedor ou chave", removeAccount: "Remover", more_: "Mais sobre", putKey: "Colocar a chave",
     worked: "Respondeu.", foundOne: "Há mais uma pasta do Claude Code neste computador:", useIt: "Usar como conta",
+    whoNone: "Conta não informada", whoAsk: "Vendo de quem é o login…", sameLogin: (names) => "O mesmo login de " + names + ".",
+    opensTitle: "É esta a conta certa?", opensThis: "Esta pasta abre:", claudeTitle: "claude já abre uma conta", claudeOpens: "No seu terminal, claude abre esta conta:", claudeHere: (name) => "Ela já está aqui, com o nome " + name + ".",
+    commandTitle: (name) => "Usar o seu comando " + name + "?", commandIs: "Há um comando com esse nome no seu terminal. A conta pode abrir o que ele abre, em vez de um login novo.", makeOther: "Criar uma conta nova",
+    before: "Antes", after: "Depois", keeps: (name) => "A conta usada até agora continua, com o nome " + name + ". Nenhum outro nome muda.", noNames: "Nenhum nome muda.", movesTitle: "Este comando abre outra pasta", movesTell: (name) => "Os agentes que usam " + name + " passam para a conta de depois. Nenhum nome muda.",
     engines: "Outros motores", beta: "em teste", configure: "Configurar", update: "Atualizar", ready: "Pronto", changeKey_: "Trocar a chave", removeKey: "Remover a chave",
     lacks: { program: "Não instalado", version: "Versão antiga", isolation: "Não disponível aqui", key: "Falta a chave" },
     engineLead: {
@@ -884,7 +894,7 @@ function computerCards(s) {
       settings["access.unchosen"].length > 0 && h("div", { class: "alert" }, h("p", {}, T.chooseLead), h("div", { class: "actions" }, button("choose-now", "", T.chooseNow, () => go("access")))),
       which === "online" && cloud && h("div", { class: "actions" }, h("a", { id: "open", class: "btn primary", href: "https://" + cloud[1] + "/", target: "_blank", rel: "noreferrer" }, T.open, icon("out")))),
     h("section", { class: "card" }, h("h2", {}, T.allows), h("div", { class: "rows" },
-      accounts && fact(T.accounts, accounts.accounts.map((a) => (a.name || T.mine) + ": " + stateWords(a)[1]).join(", "), "accounts"),
+      accounts && fact(T.accounts, accounts.accounts.map((a) => shownAs(a) + ": " + stateWords(a)[1]).join(", "), "accounts"),
       fact(T.foldersNow[0], T.foldersNow[1][settings["folders.mode"]] || T.foldersNow[2](settings.folders.length), "folders", settings["folders.mode"] !== "list" || settings.folders.length ? undefined : "warn"),
       fact(T.permissions, level ? level[0] : "", "level"),
       typing,
@@ -950,6 +960,8 @@ let accounts;
 let asked;
 /** Whether the person is logged in to Codex and OpenCode, once each has said it. */
 let logins = {};
+/** Whose login each account and folder is, once Claude Code has said it. */
+let whose;
 /** Told of each new answer while a dialog waits for one. */
 let waiting;
 async function loadAccounts(anew) {
@@ -963,6 +975,17 @@ async function loadAccounts(anew) {
   waiting?.(next);
   render();
   void loadLogins();
+  void loadWhose();
+}
+let askingWhose = false;
+async function loadWhose() {
+  if (askingWhose) return;
+  askingWhose = true;
+  const told = await ask("/api/accounts/logins");
+  askingWhose = false;
+  if (!told?.accounts || closed) return;
+  whose = told;
+  render();
 }
 let askingLogins = false;
 /** Apart, one at a time: a CLI may take long to say it, and nothing waits for it. */
@@ -1047,56 +1070,79 @@ function choices(id, title, options, value, onchange, hidden) {
 const chosenIn = (id) => document.querySelector(`input[name="${id}"]:checked`)?.value;
 
 const ZAI = { url: "https://api.z.ai/api/anthropic", model: "glm-5.3[1m]" };
-/** Claude, then Claude-2: the first that no account goes by. */
-function freeName() {
-  const taken = new Set((accounts?.accounts || []).map(({ name }) => name.toLowerCase()));
-  let name = "Claude";
-  for (let i = 2; taken.has(name.toLowerCase()); i++) name = "Claude-" + i;
-  return name;
+/** Whose login it is, as Claude Code tells it. */
+const whoLine = (who) => (who ? [who.email, who.org].filter(Boolean).join(" · ") : T.whoNone);
+const opensRow = (title, { name, folder, who }) => h("div", { class: "opens" }, title && h("span", { class: "title" }, title), name && h("span", {}, name), h("span", {}, whoLine(who)), h("code", {}, folder));
+const shownAs = (account) => account.name || account.usual || T.mine;
+/** Makes the account, or first shows whose it would be. */
+async function makeAccount(name, folder) {
+  const answer = await ask("/api/accounts/add", { name, ...(folder === undefined ? {} : { folder }) });
+  if (!answer) return;
+  if (!answer.ok) return said(answer.reason);
+  await loadAccounts(true);
+  if (folder === undefined) return askLogin(answer.name);
+  accountDone(answer.name, T.saved);
+}
+/** A name that already opens something: that one is offered before another is made. */
+function askExisting(name, { opens, command }) {
+  dialog(opens ? T.claudeTitle : T.commandTitle(command), ({ say }) => ({
+    body: [h("p", {}, opens ? T.claudeOpens : T.commandIs), opens && opensRow("", opens), opens?.account && h("p", { class: "hint" }, T.claudeHere(opens.account)),
+      button("d-other", "ghost", T.makeOther, async () => say(await makeAccount(name)))].filter(Boolean),
+    yes: opens?.account ? undefined : T.useIt,
+    run: () => (opens ? makeAccount(name, opens.folder) : askByCommand({ name, line: command })),
+  }));
 }
 function askAccount(folder) {
   dialog(T.addAccount, () => {
     const at = h("div", { hidden: !folder }, field("folder", T.folder, T.folderHint, { value: folder || "" }));
     return {
-      body: [field("name", T.accountName, T.accountNameHint, { value: freeName(), maxlength: 64 }),
+      body: [field("name", T.accountName, T.accountNameHint, { maxlength: 64 }),
+        folder && opensRow(T.opensThis, { folder, who: whose?.found.find((each) => each.folder === folder)?.who }),
         choices("d-kind", T.how, Object.entries(T.kinds).map(([kind, told]) => kind === "command" && !accounts?.commands ? [kind, [told[0], T.noCommands]] : [kind, told]), folder ? "folder" : "own", (kind) => {
           at.hidden = kind !== "folder";
-          $("dlg-yes").textContent = kind === "own" ? T.createLogin : kind === "folder" ? T.save : T.next;
-        }), at],
+          $("dlg-yes").textContent = kind === "own" ? T.createLogin : T.next;
+        }), at].filter(Boolean),
       yes: folder ? T.save : T.createLogin,
       run: async () => {
         const [kind, name] = [chosenIn("d-kind"), typedIn("name")];
         if (kind === "other") return askProvider({ name });
         if (kind === "command") return accounts?.commands ? askByCommand({ name }) : T.noCommands;
-        const answer = await ask("/api/accounts/add", { name, ...(kind === "folder" ? { folder: typedIn("folder") } : {}) });
-        if (!answer) return;
-        if (!answer.ok) return said(answer.reason);
-        await loadAccounts(true);
-        if (kind === "own") return askLogin(answer.name);
-        accountDone(answer.name, T.saved);
+        const typed = kind === "folder" ? typedIn("folder") : undefined;
+        if (typed && typed === folder) return makeAccount(name, typed);
+        const first = await ask("/api/accounts/look", { name, ...(typed === undefined ? {} : { folder: typed }) });
+        if (!first) return;
+        if (!first.ok) return said(first.reason);
+        if (typed !== undefined) return dialog(T.opensTitle, () => ({ body: opensRow(T.opensThis, first.opens), yes: T.useIt, run: () => makeAccount(name, typed) }));
+        if (first.opens || first.command) return askExisting(name, first);
+        return makeAccount(name);
       },
     };
   });
 }
 /** The command that opens an account: of a new one, or of one that is there. */
-function askByCommand({ name = "", command }) {
+function askByCommand({ name = "", command, line = "" }) {
   dialog(command ? name : T.kinds.command[0], () => {
     let kept = command ? name : undefined;
     return {
       body: [!command && field("name", T.accountName, T.accountNameHint, { value: name, maxlength: 64 }),
-        field("command", T.command, T.commandNameHint, { value: command?.line || "" }),
+        field("command", T.command, T.commandNameHint, { value: command?.line || line }),
         field("args", T.commandArgs, undefined, { placeholder: T.optional, value: command?.args || "" }),
         h("p", { class: "hint" }, T.commandCost)].filter(Boolean),
       yes: T.testSave,
       run: async () => {
-        const answer = await ask("/api/accounts/command", { is: kept === undefined ? "new" : "old", name: kept ?? typedIn("name"), command: typedIn("command"), args: typedIn("args") });
-        if (!answer) return;
-        if (!answer.ok) return said(answer.reason);
-        kept = answer.name;
-        const tested = await ask("/api/accounts/test", { name: kept });
-        await loadAccounts(true);
-        if (tested && !tested.ok) return T.savedNot + " " + said(tested.reason);
-        accountDone(kept, T.saved, T.worked);
+        const given = { is: kept === undefined ? "new" : "old", name: kept ?? typedIn("name"), command: typedIn("command"), args: typedIn("args") };
+        const save = async (agreed) => {
+          const answer = await ask("/api/accounts/command", { ...given, agreed });
+          if (!answer) return;
+          if (answer.moves) return dialog(T.movesTitle, () => ({ body: [opensRow(T.before, answer.moves.from), opensRow(T.after, answer.moves.to), h("p", {}, T.movesTell(given.name))], yes: T.change, run: () => save("yes") }));
+          if (!answer.ok) return said(answer.reason);
+          kept = answer.name;
+          const tested = await ask("/api/accounts/test", { name: kept });
+          await loadAccounts(true);
+          if (tested && !tested.ok) return T.savedNot + " " + said(tested.reason);
+          accountDone(kept, T.saved, T.worked);
+        };
+        return save("no");
       },
     };
   });
@@ -1181,6 +1227,16 @@ const askKey = (engine) => dialog(engine === "codex" ? "Codex" : "OpenCode", () 
   yes: T.save, run: () => change("/api/engines/key", { engine, key: typedIn("key"), ...(engine === "opencode" ? { provider: typedIn("provider") } : {}) }),
 }));
 
+/** Another default: what agents used and will use, and which name appears. */
+function askDefault(account) {
+  const at = (each) => ({ name: shownAs(each), folder: each.folder, who: whose?.accounts.find(({ name }) => name === each.name)?.who });
+  const now = accounts.accounts.find(({ isDefault }) => isDefault);
+  dialog(T.defaultAsk(shownAs(account)), () => ({
+    body: [now && opensRow(T.before, at(now)), opensRow(T.after, at(account)), h("p", {}, now && !now.name ? T.keeps(now.usual) : T.noNames), h("p", { class: "hint" }, T.defaultTell)].filter(Boolean),
+    yes: T.makeDefault, run: () => change("/api/accounts/default", { name: account.name }),
+  }));
+}
+
 /** What is under way, by the id of its button: drawn so until it ends. */
 const working = new Set();
 async function busy(id, work) {
@@ -1203,7 +1259,8 @@ const testNow = (name) => async () => {
 const row = (letter, name, chips, tell, ...actions) => h("li", { class: "acc" }, h("span", { class: "av", "aria-hidden": "true" }, letter), h("div", {}, h("div", { class: "nm" }, name, ...chips), ...[tell].flat().filter(Boolean).map((text) => h("p", { class: "hint" }, text))), h("div", { class: "actions" }, ...actions));
 function accountRow(account, i) {
   const { name, isDefault, state, why, provider, command } = account;
-  const called = name || T.mine;
+  const called = shownAs(account);
+  const login = whose?.accounts.find((each) => each.name === name);
   const id = "acc-" + i;
   const items = [
     account.notes && [T.notesRead, () => askNotes(name)],
@@ -1211,11 +1268,14 @@ function accountRow(account, i) {
     command && [T.changeCommand, () => askByCommand({ name, command })],
     !provider && !command && state !== "unusable" && [T.login, () => askLogin(name)],
     provider && [T.changeKey, () => askProvider({ name, provider })],
-    !isDefault && state !== "unusable" && [T.makeDefault, () => sure(T.defaultAsk(called), T.defaultTell, T.makeDefault, "/api/accounts/default", { name })],
+    !isDefault && state !== "unusable" && [T.makeDefault, () => askDefault(account)],
     [T.rename, () => askName(name)],
     !isDefault && [T.removeAccount, () => sure(T.removeAsk(called), command ? T.commandRemove : T.removeTell, T.removeAccount, "/api/accounts/remove", { name }, "danger")],
   ].filter(Boolean);
   const tell = [
+    !provider && !["login", "unusable"].includes(state) && (login ? whoLine(login.who) : T.whoAsk),
+    h("code", {}, account.folder),
+    login?.same && T.sameLogin(login.same.join(", ")),
     account.notes && state !== "login" && T.notesLead,
     state === "failed" || state === "unusable" ? said(why || "") : state === "login" && !provider ? T.notUntil : isDefault ? T.usedWhen : "",
     command && T.byCommand([command.line, command.args].filter(Boolean).join(" ")),
@@ -1252,7 +1312,7 @@ function accountsCards() {
       h("div", { class: "split" }, h("h2", {}, "Claude Code"), engines.claude.path ? button("add-account", "", T.addAccount, () => askAccount(), "plus") : outLink("claude-get", INSTALL.claude, T.install)),
       !engines.claude.path && h("p", { class: "alert" }, T.missing.claude[0]),
       h("ul", {}, ...accounts.accounts.map(accountRow)),
-      ...found.map((folder, i) => h("div", { class: "split" }, h("p", { class: "hint" }, T.foundOne + " ", h("code", {}, folder)), button("found-" + i, "ghost", T.useIt, () => askAccount(folder)))),
+      ...found.map((folder, i) => h("div", { class: "split" }, h("div", {}, h("p", { class: "hint" }, T.foundOne + " ", h("code", {}, folder)), h("p", { class: "hint" }, whose ? whoLine(whose.found.find((each) => each.folder === folder)?.who) : T.whoAsk)), button("found-" + i, "ghost", T.useIt, () => askAccount(folder)))),
       engines.claude.late && h("p", { class: "alert" }, T.lateClaude),
       engines.claude.path && h("div", { class: "split" }, h("p", { class: "hint" }, T.upToDate(engines.claude.version || "?")), button("claude-update", engines.claude.late ? "" : "ghost", T.update, () => askUpdate("claude", "Claude Code")))),
     h("section", { class: "card" }, h("div", { class: "nm" }, h("h2", {}, T.engines), h("span", { class: "chip" }, T.beta)),
