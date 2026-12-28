@@ -130,6 +130,7 @@ import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } 
 import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
 import { DENIED_TOOLS, FOLDERS, GUARDED, guard, summary } from "./guard.ts";
+import { type HeldScreen, heldScreen, holdScreen, sayScreen, TRUST_PROMPT } from "./held-screen.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import { inToolName, serversOf } from "./mcp-reads.ts";
@@ -159,8 +160,6 @@ const orRefused = (command: string): string =>
   `{ said=$({ cd / && (${command}); } 2>&1 >&3 3>&-); } 3>&1 || { printf '%s\\n' ${shellQuote(UNCHECKED)} "$said" >&2; exit 2; }`;
 const TAIL_LINES = 60;
 const TAIL_CHARS = 16_000;
-const TRUST_PROMPT =
-  /trust the files in this folder|one you trust|Do you trust|^\s*Trust this (?:folder|repository)\?\s*$/im;
 /** The two options of the folder trust menu, alone on their lines, and the one selected. */
 const TRUST_YES = /^\s*(\u276f)?\s*(?:\d\.\s*)?Yes, I trust this (?:folder|repository)\s*$/;
 const TRUST_NO = /^\s*(\u276f)?\s*(?:\d\.\s*)?No, exit\s*$/;
@@ -181,6 +180,8 @@ const MISSED = "hook-missed.json";
 const INPUT_MS = 10_000;
 /** How long a session waits to start for which of its CLI's servers are known to it. */
 const READERS_MS = 15_000;
+/** How long a screen that waits for a person stands still before it is told. */
+const SCREEN_MS = 3000;
 /** How long the CLI may take to run its first hook, its input drawn or not, in times the brief's own wait. */
 const HOOK_WAITS = { drawn: 2, undrawn: 9 };
 const MINUTE_MS = 60_000;
@@ -318,6 +319,7 @@ const savedState = z.object({
   question: z.string().max(4000).optional(),
   briefed: z.boolean().optional(),
   hooked: z.boolean().optional(),
+  screen: heldScreen.optional().catch(undefined),
   /** Written by older nodes, which kept no messages. */
   unsent: z.boolean().optional(),
   background: z.number().int().min(0).optional(),
@@ -556,6 +558,10 @@ type Live = {
   askMissed?: number;
   /** When a startup menu other than the trust menu was first seen. */
   menuSince?: number;
+  /** The screen of the CLI's own that waits for a person, once it stood still. */
+  screen?: HeldScreen | undefined;
+  /** The one that shows now, told or not. */
+  shows?: HeldScreen | undefined;
   /** When a startup menu was last seen. */
   menuAt?: number;
   /** One of its hooks reached the node: the CLI runs them, the guard among them. */
@@ -928,6 +934,7 @@ export class Sessions {
     s.unkept = false;
     if (state === "waiting") this.attend(s, WAITING_MS);
     s.question = question;
+    if (why !== "startup_menu" && why !== "taken_back") s.screen = undefined;
     s.reported = (s.reported ?? 0) + 1;
     this.save(s);
     this.report(s);
@@ -964,6 +971,7 @@ export class Sessions {
       state: s.state,
       briefed: s.briefed,
       ...(s.hooked ? { hooked: true } : {}),
+      ...(s.screen ? { screen: s.screen } : {}),
       ...(s.background ? { background: s.background } : {}),
       ...(s.question ? { question: s.question.slice(0, 4000) } : {}),
       ...(s.interrupted ? { interrupted: s.interrupted } : {}),
@@ -1013,6 +1021,15 @@ export class Sessions {
       ...(s.state === "idle" && s.background ? { background: s.background } : {}),
       ...(s.compacted ? { compacted: s.compacted } : {}),
       ...(s.queued ? { queued: s.queued } : {}),
+      ...(s.state === "waiting" && s.screen && !s.ask && !s.form
+        ? {
+            screen: {
+              id: s.screen.id,
+              kind: s.screen.kind,
+              since: new Date(s.screen.since).toISOString(),
+            },
+          }
+        : {}),
       ...(s.ask
         ? {
             ask: {
@@ -1296,6 +1313,7 @@ export class Sessions {
         compacted: last.compacted,
         briefed: last.briefed,
         ...(hooked ? { hooked } : {}),
+        ...(last.screen ? { screen: last.screen } : {}),
         queue: last.queue,
         going: last.begun ? [last.begun] : [],
         taken: last.taken,
@@ -1543,7 +1561,7 @@ export class Sessions {
       begun?: Message | undefined;
       /** A hook no node took said the state. */
       missed?: boolean;
-    } & Pick<Live, "queue" | "untyped" | "taken" | "left" | "newest" | "compacted">
+    } & Pick<Live, "queue" | "untyped" | "taken" | "left" | "newest" | "compacted" | "screen">
   > {
     const dir = join(this.options.sessionsDir, id);
     const read = savedState.safeParse(
@@ -1566,6 +1584,7 @@ export class Sessions {
       taken: saved?.taken ?? [],
       hooked: saved?.hooked === true,
       left: saved?.left,
+      ...(saved?.screen ? { screen: saved.screen } : {}),
       ...(typed ? { begun: begun.at(-1) } : {}),
     };
     const newest = messages.findLast((m) => m.id)?.id ?? held.taken.at(-1);
@@ -2256,18 +2275,7 @@ export class Sessions {
       s.awaited = undefined;
       if (!trustKey(lines) || s.trustLeft) {
         s.menuSince ??= Date.now();
-        // The cloud shows why the session does not start: the operator answers in the terminal.
-        if (s.state === "starting" && Date.now() - s.menuSince >= 3000)
-          this.state(
-            s,
-            "waiting",
-            "startup_menu",
-            TRUST_PROMPT.test(screen)
-              ? "Claude Code asks whether you trust this folder, as it loads the project's settings, hooks and MCP servers. Answer in the session's terminal, or trust the folder in the node's app on that computer."
-              : early
-                ? "Claude Code shows a screen of its own before it starts, so what was asked was not typed yet. Read it and answer in the session's terminal."
-                : "Claude Code shows a menu in the session's terminal.",
-          );
+        await this.sayScreen(s, lines);
       }
       // They may say on this computer, meanwhile, that they trust it.
       if (s.state === "waiting" && trustKey(lines)) await this.trustFolder(s);
@@ -2289,6 +2297,17 @@ export class Sessions {
     }
     if (unguarded(s)) return this.awaitHook(s, inputAtRest(lines) !== undefined);
     await this.deliverBrief(s);
+  }
+
+  /** Tells of a screen that waits for a person, once it stood still and nobody is at it. */
+  private async sayScreen(s: Live, lines: string[]): Promise<void> {
+    if (s.state !== "starting" && s.state !== "waiting") return;
+    const shown = holdScreen(lines, s.shows ?? s.screen);
+    s.shows = shown;
+    if (shown.id === s.screen?.id || Date.now() - shown.since < SCREEN_MS) return;
+    if (await this.touchedSince(s, Date.now() - SCREEN_MS)) return;
+    s.screen = shown;
+    this.state(s, "waiting", "startup_menu", sayScreen(shown.kind, lines));
   }
 
   /** The guard is a hook: a session whose CLI runs none is given nothing to do, and ends. */

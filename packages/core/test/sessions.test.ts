@@ -2389,6 +2389,8 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start({ brief: "first-brief" }));
     const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
     expect(waiting.question).toContain("before it starts");
+    expect(waiting.question).toContain("Choose the text style");
+    expect(waiting.screen).toMatchObject({ kind: "theme" });
     // Longer than the node takes to look again.
     await Bun.sleep(2500);
     const typed = () => Bun.file(join(root, "claude.first"));
@@ -2396,13 +2398,19 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(await screen("dp-s1")).toContain("Choose the text style");
     expect(cloud.messages("session.state").at(-1)?.state).toBe("waiting");
     await tmux.keys("dp-s1", "Enter");
-    await eventually(async () => (await screen("dp-s1")).includes("Press Enter to continue"));
-    await Bun.sleep(2500);
+    const notes = await cloud.waitFor(
+      "session.state",
+      (m) => m.screen?.kind === "security_notes",
+      15_000,
+    );
+    expect(notes.question).toContain("use it with code you trust");
+    expect(notes.screen?.id).not.toBe(waiting.screen?.id);
     expect(await typed().text()).toBe("\r");
     await tmux.keys("dp-s1", "Enter");
     await eventually(async () => (await screen("dp-s1")).includes("first-brief"), 15_000);
     expect(await typed().text()).toBe("\r\r");
-    await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+    const idle = await cloud.waitFor("session.state", (m) => m.state === "idle", 15_000);
+    expect(idle.screen).toBeUndefined();
     expect(cloud.messages("error")).toEqual([]);
   }, 60_000);
 
@@ -2411,8 +2419,15 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     cloud.send(start({ brief: "held-brief" }));
     await cloud.waitFor("session.state", (m) => m.state === "waiting", 15_000);
     await sessions.detach();
+    const told = () => cloud.messages("session.state").filter((m) => m.screen);
+    const [before] = told();
+    expect(before?.screen?.kind).toBe("menu");
     const again = restarted();
     await again.restore();
+    // The same screen is the same one for the web, which tells of it once.
+    await Bun.sleep(5000);
+    expect(new Set(told().map((m) => m.screen?.id)).size).toBe(1);
+    expect(told().at(-1)?.screen).toEqual(before?.screen);
     // The operator answers the menu in the terminal.
     await tmux.keys("dp-s1", "Down");
     await tmux.keys("dp-s1", "Enter");
