@@ -878,6 +878,27 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       keys.mockRestore();
     }, 30_000);
 
+    test("abuse case: an answer that waits for its prompt never falls on another that took its place", async () => {
+      sessionEnv.FAKE_SWAP = "echo other";
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      const keys = spyOn(tmux, "keys");
+      cloud.send(answer(ask.id, "yes"));
+      // The node has read the first one by now, and waits to press Enter.
+      await sleep(200);
+      await Bun.write(join(root, "claude.swap"), "");
+      expect((await cloud.waitFor("error", (m) => m.re === "a1", 15_000)).code).toBe("ask_closed");
+      const other = await cloud.waitFor(
+        "session.state",
+        (m) => m.ask?.action?.summary === "echo other",
+        15_000,
+      );
+      expect(other.ask?.id).not.toBe(ask.id);
+      expect(keys.mock.calls.flat(2)).not.toContain("Enter");
+      expect(await chose().catch(() => "none")).toBe("none");
+      keys.mockRestore();
+    }, 40_000);
+
     test("an answer whose key was lost is not told as taken, and the prompt comes again with its command", async () => {
       sessionEnv.FAKE_DROP_ENTER = "1";
       cloud.send(start({ brief: "please-permission" }));

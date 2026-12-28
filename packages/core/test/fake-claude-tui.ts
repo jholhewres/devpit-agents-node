@@ -214,7 +214,7 @@ async function permission() {
   const step = again ? 1 : ++prompts;
   const next = again && prompts++ > 0 ? JSON.parse(again) : {};
   if (next.options) options.splice(0, options.length, ...next.options);
-  const command = next.command || process.env.FAKE_COMMAND || "echo step-" + step;
+  let command = next.command || process.env.FAKE_COMMAND || "echo step-" + step;
   // A command wider than the screen is broken, each piece marked, and drawn again when the width changes.
   const pieces = () => {
     const width = process.stdout.columns - 4;
@@ -251,6 +251,14 @@ async function permission() {
   process.stdin.setRawMode(true);
   render();
   const shownAt = Date.now();
+  // Another call's prompt takes the place of this one once the test says so.
+  const swap = process.env.FAKE_SWAP && setInterval(async () => {
+    if (!(await Bun.file(process.env.FAKE_CLAUDE_LOG + ".swap").exists())) return;
+    clearInterval(swap);
+    command = process.env.FAKE_SWAP;
+    render();
+    await report();
+  }, 10);
   let typed = "";
   process.stdout.on("resize", () => dialog && render());
   const ticks = timed ? setInterval(render, 1000) : undefined;
