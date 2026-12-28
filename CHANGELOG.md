@@ -15,6 +15,11 @@
   typed once more, only when its conversation shows that it did not arrive.
 - The folder of a session is looked at again right before it opens.
 
+Known issues:
+
+- On Windows, a permission prompt sometimes comes again after it was answered, and has to be answered
+  once more.
+
 ## 0.8.3
 
 - A session of an agent that asks before it writes no longer asks for what only reads in Anchored and
