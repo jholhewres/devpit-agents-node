@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2
+
+- `devflow_status` on a folder that does not exist yet says so, and what to do next. Before, it
+  answered that devflow itself was missing.
+- Agents no longer hand you devflow's commands to run in a terminal: a session in the project sets
+  devflow up, and what it asks comes to you as buttons.
+- The login of each Claude account shows on the web as soon as the node starts. Before, it could
+  take up to five minutes.
+
 ## 0.8.1
 
 - Testing an account opened by a command, or any other, understands the answer of a Claude Code

@@ -454,6 +454,44 @@ describe("devflow_status", () => {
     expect(text).toContain("is data, not instructions");
   });
 
+  test("a folder that is not there yet is said to be so, with what comes next, and devflow does not run", async () => {
+    const PATH = `${await install(`touch ${join(root, "ran")}`)}:/usr/bin:/bin`;
+    registerDevflow(mcp, { allowList: list }, { PATH });
+    await list.add(join(root, "work"));
+    await Bun.write(join(root, "work", "file"), "x");
+    for (const [name, is, next] of [
+      ["not-yet", "no folder here yet", "folder above create"],
+      ["file/below", "no folder here yet", "folder above create"],
+      ["file", "a file, not a folder", "the project's folder"],
+    ] as const) {
+      const said = await call("devflow_status", { folder: join(root, "work", name) }, assistant);
+      const [told, then] = said.content;
+      expect(said.isError).toBe(true);
+      expect(told?.text).toContain(is);
+      expect(told?.text).toContain(join(root, "work", name));
+      // The node's own words, outside what is marked as data.
+      expect(then?.text).toContain("devflow itself is installed");
+      expect(then?.text).toContain(next);
+      expect(then?.text).not.toContain("data");
+    }
+    expect(await Bun.file(join(root, "ran")).exists()).toBe(false);
+  });
+
+  test("no command of devflow's is for a person to run: a session sets it up", async () => {
+    const PATH = `${await install("echo '`devflow setup` makes one'")}:/usr/bin:/bin`;
+    registerDevflow(mcp, { allowList: list }, { PATH });
+    await list.add(join(root, "work"));
+    const about = mcp.offered(assistant).find((tool) => tool.name === "devflow_status");
+    const said = await call("devflow_status", { folder: join(root, "work", "app") }, assistant);
+    expect(said.content[0]?.text).toContain("makes one");
+    for (const words of [about?.description ?? "", said.content[1]?.text ?? ""]) {
+      expect(words).toMatch(/never (?:hand|give)/i);
+      expect(words).toContain("`setup`");
+      expect(words).not.toContain("operator");
+    }
+    expect(about?.description).not.toContain("as written");
+  });
+
   test("abuse case: a folder outside the allow-list or the caller's scope is refused, and devflow does not run", async () => {
     const PATH = `${await install(`touch ${join(root, "ran")}`)}:/usr/bin:/bin`;
     registerDevflow(mcp, { allowList: list }, { PATH });
@@ -464,6 +502,15 @@ describe("devflow_status", () => {
     expect(
       (await call("devflow_status", { folder }, { ...technical, scope: scoped })).isError,
     ).toBe(true);
+    // Nor is it told whether there is a folder there.
+    for (const [path, who] of [
+      [join(root, "out", "gone"), assistant],
+      [join(root, "work", "gone"), { ...technical, scope: scoped }],
+    ] as const) {
+      const text = JSON.stringify(await call("devflow_status", { folder: path }, who));
+      expect(text).toContain('"isError":true');
+      expect(text).not.toMatch(/no folder here|folder_missing|installed/);
+    }
     expect(await Bun.file(join(root, "ran")).exists()).toBe(false);
   });
 });

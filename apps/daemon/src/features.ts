@@ -184,10 +184,20 @@ export function registerNodeTools(
 /** What devflow is asked of a folder: each only reads. */
 const DEVFLOW_ASKS = [["status"], ["status", "--attack"], ["doctor"]];
 
-/**
- * devflow's own words about a folder, where the operator has it installed (ADR-0010).
- * The node adds nothing of its own: what it says is what the agent passes on.
- */
+/** What is at a path; nothing, too, where it cannot be looked at. */
+function whatIs(path: string): "folder" | "file" | undefined {
+  try {
+    return statSync(path).isDirectory() ? "folder" : "file";
+  } catch {
+    return undefined;
+  }
+}
+
+/** Said beside devflow's own words, which name commands for a terminal. */
+const DEVFLOW_NEXT =
+  "Never hand devflow's commands to the person. To set devflow up or switch it on, open a session in this folder and have it call the devflow server's `setup`, first to preview and then with apply: what it asks reaches the person as buttons.";
+
+/** devflow's own words about a folder, where the operator has it installed (ADR-0010). */
 export function registerDevflow(
   mcp: McpServer,
   node: Pick<DevpitNode, "allowList">,
@@ -206,6 +216,19 @@ export function registerDevflow(
       const devflow = bin();
       const check = node.allowList.check(String(args.folder));
       if (!devflow || !check.ok) return errorOutcome("devflow is not on this computer.", "refused");
+      // Started where there is no folder, the system says that the program is missing.
+      const is = whatIs(check.path);
+      if (is !== "folder")
+        return {
+          ...errorOutcome(
+            `${is === "file" ? "This is a file, not a folder" : "There is no folder here yet"}: ${check.path}`,
+            "folder_missing",
+          ),
+          next:
+            is === "file"
+              ? "devflow itself is installed. Ask again with the project's folder."
+              : "devflow itself is installed. Have a session in the folder above create this one, then ask again.",
+        };
       const said = await Promise.all(
         DEVFLOW_ASKS.map(async (ask) => {
           const result = await run([devflow, "--root", check.path, ...ask], {
@@ -219,7 +242,10 @@ export function registerDevflow(
           return `$ devflow ${ask.join(" ")}\n${words}`;
         }),
       );
-      return textOutcome(`Folder: ${check.path}\n\n${said.join("\n\n")}`, true);
+      return {
+        ...textOutcome(`Folder: ${check.path}\n\n${said.join("\n\n")}`, true),
+        next: DEVFLOW_NEXT,
+      };
     },
     () => bin() !== null,
   );

@@ -25,5 +25,7 @@ Status: Accepted (2026-12-11).
   operator has devflow installed on that computer. It runs devflow in a folder the caller
   may use and gives back what it said. It only reads: no rule, schema or prompt of
   devflow's is in the core.
+- Amended 2026-12-28: beside devflow's words the node adds one thing of its own, apart from the
+  data: a session sets devflow up, through devflow's MCP server, and never the person in a terminal.
 - Features never weaken the core rules: the devpit Agents MCP stays mandatory,
   the allow-list and approvals still apply.

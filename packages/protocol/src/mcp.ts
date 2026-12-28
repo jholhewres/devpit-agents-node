@@ -622,7 +622,7 @@ export const TOOLS = {
   }),
   devflow_status: tool({
     description:
-      "What devflow itself says of a folder on this computer: whether it is set up and on, its attack, the command that comes next and the consent that waits for the operator. Read it before telling anyone how to set up, switch on or use devflow, and pass on its commands as written.",
+      "What devflow itself says of a folder on this computer: whether it is set up and on, its attack, and the consent that waits for the person. Read it before you set up, switch on or use devflow in a folder. Never hand its commands to the person: where it is not set up or not on, open a session in that folder and have it call the devflow server's `setup`, first to preview and then with apply. What it asks reaches the person as buttons.",
     args: z.object({ folder: absolutePath }),
     categories: ["assistant", "technical"],
     local: true,
