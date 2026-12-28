@@ -1400,7 +1400,7 @@ function render(focus) {
   const bare = state.ok === false || (view === "home" && !state.paired);
   const { settings, places, runtime: _, disk: __, ...same } = state;
   const rest = view === "home" ? { ...state, places: undefined, settings: undefined } : same;
-  const key = JSON.stringify([view, look, asking, connecting, wrong, settings, rest, view === "home" || view === "accounts" ? accounts : 0, [...working], checks]);
+  const key = JSON.stringify([view, look, asking, connecting, wrong, settings, rest, view === "home" || view === "accounts" ? [accounts, logins] : 0, [...working], checks]);
   if ((key !== drawn && !document.querySelector("#app .menu")) || focus) {
     drawn = key;
     const held = focus || document.activeElement?.id;
