@@ -54,7 +54,7 @@ const EMAIL = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L
 const LOGO = /[\u2580-\u259f]{2}/;
 /** What stands beside the account, with no space. */
 const ACCOUNT =
-  /organi[sz]ation|welcomeback|claudecodev\d|\u00b7claudepro|claudepro(?![a-z])|claude(?:max|team|enterprise|api)|usagebilling/i;
+  /organi[sz]ation|loginmethod|claudeproaccount|welcomeback|claudecodev\d|\u00b7claudepro|claudepro(?![a-z])|claude(?:max|team|enterprise|api)|usagebilling/i;
 const KEY = /sk-ant-[\w.\u2026-]*/g;
 const EDGE = /[\s\u2500-\u257f]/;
 
@@ -97,7 +97,9 @@ export function withoutAccount(lines: string[]): string[] {
     );
     const said = block.map((l) => l.replace(EMAIL, "[e-mail]").replace(KEY, "[key]"));
     const whole = bare.map((l) => l.replace(EMAIL, " ")).join("");
-    return broken || /[^\s@]@\p{L}/u.test(`${whole}\n${said.join("\n")}`) ? [] : said;
+    return broken || /[^\s@]@(?:\p{L}|[\p{L}\p{N}-]+\.\p{L})/u.test(`${whole}\n${said.join("\n")}`)
+      ? []
+      : said;
   });
 }
 
