@@ -76,6 +76,8 @@ let folders: string[];
 let answersAllowed = false;
 let answersLevel: AssistantLevel | undefined;
 let hiddenServers: string[] | undefined;
+/** What happens while a session is opening. */
+let meanwhile: (() => Promise<void>) | undefined;
 
 beforeEach(async () => {
   if (!hasTmux) return;
@@ -134,7 +136,10 @@ beforeEach(async () => {
     nodeId: "n1",
     claudeBin: () => bin,
     cliServers: {
-      known: async () => hiddenServers && { listed: ["github"], hidden: hiddenServers },
+      known: async () => {
+        await meanwhile?.();
+        return hiddenServers && { listed: ["github"], hidden: hiddenServers };
+      },
     },
     hookCommand: [process.execPath, daemonMain, "hook"],
     proxyCommand: [process.execPath, daemonMain, "mcp-proxy"],
@@ -148,6 +153,7 @@ beforeEach(async () => {
       : streamLogger((line) => logged.push(line)),
   });
   hiddenServers = ["plugin:x:same"];
+  meanwhile = undefined;
   typing = true;
   terminals = new Terminals({
     node,
@@ -335,6 +341,29 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(folders).toEqual([]);
     expect(await tmux.list()).toEqual([]);
   });
+
+  test.each([
+    ["outside", "folder_not_allowed"],
+    ["repo/other", "folder_changed"],
+  ])(
+    "abuse case: a folder that becomes a link to %s while its session opens is not opened",
+    async (to, code) => {
+      const late = join(work, "late");
+      await mkdir(late, { recursive: true });
+      const target = to === "outside" ? join(root, "outside") : join(work, "other");
+      await mkdir(target, { recursive: true });
+      meanwhile = async () => {
+        await rm(late, { recursive: true });
+        await symlink(target, late);
+      };
+      const mcp = { servers: [], loadCliServers: true, cliServersOff: ["github"] };
+      cloud.send(start({ folder: late, mcp }));
+      const refused = await cloud.waitFor("error", (m) => m.re === "req1");
+      expect(refused.code).toBe(code);
+      expect(folders).toEqual([]);
+      expect(await tmux.list()).toEqual([]);
+    },
+  );
 
   test("a session there is no place for says why in the log, and the cloud hears what it did before", async () => {
     node.settings.ceiling = { ...node.settings.ceiling, maxSessions: 1 };

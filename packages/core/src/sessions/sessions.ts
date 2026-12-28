@@ -607,6 +607,16 @@ export async function quietIn(folder: string, env: Record<string, string>) {
   return quietGit(root, env, inside === "unknown");
 }
 
+/** The folder a session was let open is another one by the time it opens, or may not be opened now. */
+class FolderChanged extends Error {
+  constructor(
+    readonly code = "folder_changed",
+    reason = "This folder became another one while the session was opening. Open it again.",
+  ) {
+    super(reason);
+  }
+}
+
 /** A session is not opened in a folder whose repository leads away. */
 class GitAway extends Error {
   readonly code = "folder_not_allowed";
@@ -2198,7 +2208,10 @@ export class Sessions {
         [SESSION_DIR]: dir,
         ...places,
       };
-      // Much may have gone by since it was decided.
+      // Much may have gone by since it was decided: the folder may even be a link elsewhere now.
+      const at = this.admissible(start);
+      if ("code" in at) throw new FolderChanged(at.code, at.reason);
+      if (at.folder !== folder) throw new FolderChanged();
       const now = await untrusted();
       if (live.asks ? !(now && (await asking())) : !Bun.deepEquals(now, live.untrusted))
         throw new TrustChanged();
@@ -2247,6 +2260,7 @@ export class Sessions {
         error instanceof TrustChanged ||
         error instanceof PeopleError ||
         error instanceof GitAway ||
+        error instanceof FolderChanged ||
         error instanceof ConfigNotRead ||
         error instanceof ConversationMissing;
       const code = known ? error.code : "start_failed";
