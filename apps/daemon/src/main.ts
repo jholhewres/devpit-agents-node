@@ -28,7 +28,7 @@ async function main(args: string[]): Promise<number> {
       const answer =
         event === "Connector"
           ? await askConnector(rest[0] ?? "", await stdin())
-          : asksConnector(await stdin(), rest);
+          : asksConnector(await stdin(), rest, process.env.DEVPIT_SESSION_DIR);
       if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
     } else {
       // Called by a session's Claude Code hooks; never fails the CLI.

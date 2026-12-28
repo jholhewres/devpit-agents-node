@@ -594,9 +594,28 @@ export function changedShape(now: ParsedAsk, before: ParsedAsk): string {
   return `${at.length - was.length} lines, ${line} of ${at.length}: ${shape}`;
 }
 
-/** The reading of a dialog no request binds to: `other`, its question only, never text the session drew. */
+/**
+ * A dialog's question, after the MCP tool it is about and what that tool does, as the CLI
+ * draws them: "Do you want to proceed?" alone says neither. Text to read, which binds nothing.
+ * The name is the title's alone, over the call, which may write any line it likes.
+ */
+export function questionOf({ body, cut, question }: ParsedAsk): string {
+  const first = body.findIndex((l) => SEPARATOR.test(l));
+  const over = body.slice(0, Math.max(first, 0)).filter(Boolean);
+  if (cut || over[0] !== "Tool use" || !over.at(-1)?.endsWith("(MCP)")) return question;
+  const title = over.slice(1).join(" ").slice(0, -"(MCP)".length).trim();
+  const tool = title.replace(/(?: Tool)?:$/, "");
+  if (!tool) return question;
+  const under = body.slice(body.findLastIndex((l) => SEPARATOR.test(l)) + 1);
+  const about = under.findIndex(Boolean);
+  const does =
+    under[about] === `About the ${title}` ? (under[about + 1] ?? "").replace(MARK, "").trim() : "";
+  return `${tool.slice(0, 200)}${does ? ` (${does.slice(0, 200)})` : ""}\n${question}`;
+}
+
+/** The reading of a dialog no request binds to: `other`, its question and the tool it names, no more of what is drawn. */
 export function unboundReading(ask: ParsedAsk, mask: Mask = maskTold): AskReading {
-  const summary = summaryOf(tellQuestion(ask.question, mask), mask);
+  const summary = summaryOf(tellQuestion(questionOf(ask), mask), mask);
   return {
     action: { kind: "other", inScope: false, summary },
     approvable: false,

@@ -92,6 +92,7 @@ import {
   changedShape,
   type OpenAsk,
   PermissionRequests,
+  questionOf,
   type ToolRequest,
   tellQuestion,
   type Unread,
@@ -128,7 +129,7 @@ import {
 import { type ClosedSessions, conversationIn, type SessionLogin, sessionLogin } from "./closed.ts";
 import { type FormRequest, formKey, formOf, parseForm, showsForm } from "./form.ts";
 import { ConfigNotRead, quietGit } from "./git-programs.ts";
-import { DENIED_TOOLS, GUARDED, guard, summary } from "./guard.ts";
+import { DENIED_TOOLS, FOLDERS, GUARDED, guard, summary } from "./guard.ts";
 import type { Typed } from "./keys.ts";
 import { switched } from "./levels.ts";
 import { inToolName, serversOf } from "./mcp-reads.ts";
@@ -142,7 +143,7 @@ import {
   wholeLevel,
 } from "./permissions.ts";
 import { secretName } from "./secret-names.ts";
-import { type SourceChoice, settingSources } from "./sources.ts";
+import { type SourceChoice, settingSources, sourceChoice } from "./sources.ts";
 import { cliTempOf, tempOf } from "./temp.ts";
 import { stripControl, typedText } from "./text.ts";
 import { interruptedAt, interruptedSince, lastReplies, wasPrompted } from "./transcript.ts";
@@ -178,6 +179,8 @@ function trustKey(screen: string[]): "Enter" | "Up" | "Down" | undefined {
 const MISSED = "hook-missed.json";
 /** How long the CLI gets to draw its input once a startup menu is gone. */
 const INPUT_MS = 10_000;
+/** How long a session waits to start for which of its CLI's servers are known to it. */
+const READERS_MS = 15_000;
 /** How long the CLI may take to run its first hook, its input drawn or not, in times the brief's own wait. */
 const HOOK_WAITS = { drawn: 2, undrawn: 9 };
 const MINUTE_MS = 60_000;
@@ -188,7 +191,6 @@ const MISSED_DIR = "missed";
 /** Names the login of a team's computer, which is none of the operator's profiles. */
 const TEAM_LOGIN = "team";
 /** The folders its guard reads without asking, in its own folder. */
-const FOLDERS = "folders.json";
 /** In a session's folder while something waits to be told before its next tool call. */
 const NOW = "now";
 /** Calls that come this soon after one was held back were made with it, before anything was read. */
@@ -390,11 +392,18 @@ const meta = z.object({
   untrusted: z.object({ tell: z.boolean(), noServers: z.boolean() }).optional(),
   trustAnswered: z.string().optional(),
   noServers: z.boolean().optional(),
+  /** The settings it was opened with, and the servers that may pass for the person's own. */
+  sources: sourceChoice.optional().catch(undefined),
+  brought: z.array(z.string()).optional().catch(undefined),
   /** The account that opened it. */
   accountId: z.string().optional(),
 });
 
 type Live = {
+  /** The known servers found to be themselves, when its agent asks before it writes. */
+  readers?: string[];
+  sources?: SourceChoice;
+  brought?: string[];
   /** The Claude Code profile it runs with, when the cloud asked for one. */
   login?: SessionLogin | undefined;
   /** The permission level it runs at, once resolved. */
@@ -555,6 +564,12 @@ type Live = {
   awaited?: { since: number; input?: number } | undefined;
 };
 
+/** The servers the cloud names for a session, as their tools' names have them, but for its connections. */
+const broughtTo = ({ mcp, connections = [] }: SessionStart): string[] =>
+  mcp.servers
+    .map(({ name }) => inToolName(name))
+    .filter((name) => !connections.some((c) => c.name === name));
+
 /** What git is given in a session of a folder nobody trusts; throws when none may open there. */
 export async function quietIn(folder: string, env: Record<string, string>) {
   const { root } = await repositoryRoots(folder);
@@ -587,7 +602,7 @@ export type SessionsOptions = {
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
-  cliServers?: Pick<CliServers, "known">;
+  cliServers?: Pick<CliServers, "known"> & Partial<Pick<CliServers, "readers">>;
   sessionsDir: string;
   /** The profiles the cloud may name for a session; without it, one that names any is refused. */
   profiles?: Pick<ClaudeProfiles, "choose">;
@@ -1294,6 +1309,8 @@ export class Sessions {
         account: data.account,
         untrusted: data.untrusted,
         ...(data.noServers ? { noServers: true } : {}),
+        ...(data.sources ? { sources: data.sources } : {}),
+        ...(data.brought ? { brought: data.brought } : {}),
         ...(data.trustAnswered ? { trustAnswered: data.trustAnswered } : {}),
         // One started before levels ran at default.
         level: wholeLevel(data.level ?? "default"),
@@ -1329,6 +1346,7 @@ export class Sessions {
       live.ready = true;
       // The allow-list may have changed while no node ran.
       await this.tellGuard(live);
+      void this.relearnReaders(live);
       if (late) live.background = late.background;
       // A hook that came in meanwhile is newer than anything on disk.
       if (!live.reported) this.state(live, now.state, "taken_back", now.question);
@@ -1638,6 +1656,9 @@ export class Sessions {
           ceiling,
           ...(s.start.personId ? {} : { temp: slashed(tempOf(canonical(dir))) }),
           ...(this.options.mcpReads ? { mcpReads: this.options.mcpReads.path } : {}),
+          folder: folderOf(s),
+          brought: s.brought ?? broughtTo(s.start),
+          ...(s.readers ? { readers: s.readers } : {}),
         };
         await writePrivateFile(path, JSON.stringify(told));
       })
@@ -1649,6 +1670,45 @@ export class Sessions {
         await rm(path, { force: true }).catch(() => {});
       });
     return s.saving;
+  }
+
+  /** Finds which known servers are here and themselves, for a session whose agent asks before it writes. */
+  private async learnReaders(
+    s: Live,
+    own: SessionsOptions["cliServers"],
+    sources?: SourceChoice,
+  ): Promise<void> {
+    if (s.start.connectorWrites !== "ask" || s.start.personId) return;
+    const readers = await Promise.race([
+      own?.readers?.(folderOf(s), sources),
+      Bun.sleep(READERS_MS),
+    ]).catch(() => {});
+    s.readers = readers ?? [];
+    await this.tellGuard(s);
+  }
+
+  /** The same for one that was open before this node started, of the account it is on. */
+  private async relearnReaders(s: Live): Promise<void> {
+    if (s.start.connectorWrites !== "ask" || s.start.personId) return;
+    try {
+      const login = await loginFor(s.login && [s.login.profile], this.options);
+      if (s.login && s.login.configDir !== login.configDir) return;
+      const folder = folderOf(s);
+      const alone = s.untrusted || s.noServers || s.account?.alone;
+      const theirs = async () =>
+        this.options.node.allowList.chosen(folder) ||
+        (await this.options.trust?.has(folder, login.env));
+      // An older node did not keep what it was opened with.
+      const chosen = async () =>
+        (await theirs()) && ((await this.options.sources?.get()) ?? "user");
+      const sources = s.sources ?? (alone ? "user" : await chosen());
+      await this.learnReaders(s, login.cliServers, sources || undefined);
+    } catch (error) {
+      this.log.info("a session goes on asking for what only reads", {
+        sessionId: s.start.sessionId,
+        why: (error as Error).message,
+      });
+    }
   }
 
   private endLiveDisallowed(): void {
@@ -1837,9 +1897,9 @@ export class Sessions {
       });
       const connected = (start.connections ?? []).map((c) => c.name);
       // Servers the cloud or the folder names: one may be called as the operator's own is.
-      const brought = [...start.mcp.servers.map((server) => server.name), ...serversOf(folder)]
-        .map(inToolName)
-        .filter((name) => !connected.includes(name));
+      const brought = [...broughtTo(start), ...serversOf(folder).map(inToolName)].filter(
+        (name) => !connected.includes(name),
+      );
       token = prepared.token;
       starts = prepared.startDir ?? [];
       live.token = token;
@@ -1977,6 +2037,10 @@ export class Sessions {
         logger: this.log,
         of: { agentId: start.agentId, sessionId: start.sessionId },
       });
+      live.brought = brought;
+      // While nobody answered for the folder, only what is no folder's is looked at.
+      if (!live.asks) live.sources = sources;
+      await this.learnReaders(live, login.cliServers, live.sources);
       // Asking the CLI took a while: its folder may be allowed no more.
       if (await abandoned(false)) return;
       const accountPath = held && join(dir, "account.json");
@@ -2024,6 +2088,7 @@ export class Sessions {
               ...(windows ? shellEnv(login.env) : {}),
               ...WITH_HOOKS,
               ...places,
+              [SESSION_DIR]: dir,
             },
             hooks,
             ...own.settings,
@@ -2044,6 +2109,8 @@ export class Sessions {
           ...(live.account ? { account: live.account } : {}),
           ...(live.untrusted ? { untrusted: live.untrusted } : {}),
           ...(live.noServers ? { noServers: true } : {}),
+          ...(live.sources ? { sources: live.sources } : {}),
+          brought,
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),
       );
@@ -2887,13 +2954,13 @@ export class Sessions {
           const { id, options, parsed, seen, drawnAt = Date.now() } = s.ask;
           const reading = unboundReading(parsed, this.maskOf(s));
           s.ask = { id, options, parsed, seen, reading, drawnAt, toldAt: Date.now() };
-          this.state(s, s.state, "prompt_read", parsed.question);
+          this.state(s, s.state, "prompt_read", questionOf(parsed));
         }
         if (!request) return;
         // Its dialog may already be on screen, read before the hook reached the node.
         if (s.ask && !s.ask.request && this.bind(s, s.ask)) {
           s.askSeenAt = Date.now();
-          this.state(s, s.state, "prompt_read", s.ask.parsed.question);
+          this.state(s, s.state, "prompt_read", questionOf(s.ask.parsed));
         }
         return;
       }
@@ -2912,7 +2979,7 @@ export class Sessions {
         await this.readAsk(s, true);
         // The prompt on screen, or what is already told, says more than that one waits.
         const told =
-          s.ask?.parsed.question ??
+          (s.ask && questionOf(s.ask.parsed)) ??
           s.form?.request.message ??
           (NOTICE.test(text) ? known : undefined);
         this.state(s, "waiting", "cli_notice", told ?? text);
@@ -3132,7 +3199,7 @@ export class Sessions {
       if (s.ask.request) return;
       // At this size it may show what it could not before.
       if (this.bind(s, s.ask, parsed) && !quiet)
-        this.state(s, s.state, "prompt_read", parsed.question);
+        this.state(s, s.state, "prompt_read", questionOf(parsed));
       return;
     }
     // Another dialog in its place: the one before was on screen until it was last seen.
@@ -3169,7 +3236,7 @@ export class Sessions {
     };
     if (!back) this.bind(s, s.ask);
     this.attend(s, WAITING_MS);
-    if (!quiet) this.state(s, "waiting", "prompt_read", parsed.question);
+    if (!quiet) this.state(s, "waiting", "prompt_read", questionOf(parsed));
   }
 
   /**
@@ -3671,6 +3738,8 @@ export class Sessions {
           ...(s.account ? { account: s.account } : {}),
           ...(s.untrusted ? { untrusted: s.untrusted } : {}),
           ...(s.noServers ? { noServers: true } : {}),
+          ...(s.sources ? { sources: s.sources } : {}),
+          ...(s.brought ? { brought: s.brought } : {}),
           ...(s.trustAnswered ? { trustAnswered: s.trustAnswered } : {}),
           accountId: this.options.accountId,
         } satisfies z.infer<typeof meta>),

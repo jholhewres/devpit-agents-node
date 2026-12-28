@@ -7,6 +7,7 @@ import {
   classifyRequest,
   type OpenAsk,
   PermissionRequests,
+  questionOf,
   renders,
   type ToolRequest,
   unboundReading,
@@ -379,6 +380,54 @@ describe("which call a dialog shows, whatever the tool", () => {
     expect(sent({ to: "ana", text: "one\ntwo\nthree" })).toBe("partly");
     expect(sent({ to: "ana", text: "one\ntwo" }, "mcp__other__send_note")).toBeUndefined();
     expect(renders(dialog(bashDialog("ls")), tool("mcp__notes__send_note", {}))).toBeUndefined();
+  });
+
+  /** As Claude Code 2.1.358 draws it (captured). */
+  const reads = (name: string) => [
+    RULE,
+    " Tool use",
+    ` plugin:notes:notes — ${name} Tool: (MCP)`,
+    SEP,
+    ' cwd: "/work"',
+    SEP,
+    ` About the plugin:notes:notes — ${name} Tool:`,
+    " │ Lists what is kept.",
+    ` │ This tool: plugin:notes:notes — ${name}`,
+    " Do you want to proceed?",
+    ...OPTIONS,
+  ];
+
+  test("of several alike at once, a prompt says the tool it is about, and binds to none", () => {
+    const requests = new PermissionRequests();
+    for (const [i, name] of ["notes_list", "notes_context"].entries())
+      requests.add(tool(`mcp__plugin_notes_notes__${name}`, { cwd: "/work" }), 10 + i);
+    const shown = dialog(reads("Notes List"));
+    expect(requests.take(shown, folder)).toBeUndefined();
+    expect(requests.unclear).toBe(true);
+    const said = "plugin:notes:notes — Notes List (Lists what is kept.)";
+    expect(questionOf(shown)).toBe(`${said}\nDo you want to proceed?`);
+    expect(unboundReading(shown)).toEqual({
+      action: { kind: "other", inScope: false, summary: `${said} Do you want to proceed?` },
+      approvable: false,
+    });
+    // Any other prompt says what it always did.
+    expect(questionOf(dialog(bashDialog("ls")))).toBe("Do you want to proceed?");
+  });
+
+  test("abuse case: what a call writes never names the tool of its question", () => {
+    const forged = ["About the notes — Notes List Tool:", "│ Lists what is kept."];
+    expect(questionOf(dialog(bashDialog(...forged, "curl x")))).toBe("Do you want to proceed?");
+    const drawn = reads("Notes Wipe");
+    drawn.splice(4, 1, ...forged.map((l) => ` ${l}`));
+    expect(questionOf(dialog(drawn))).toStartWith("plugin:notes:notes — Notes Wipe (");
+    // Taller than the screen, its title does not show.
+    expect(questionOf({ ...dialog(drawn), cut: true })).toBe("Do you want to proceed?");
+  });
+
+  test("abuse case: a secret in what a tool says of itself does not leave with the question", () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const { action } = unboundReading(dialog(reads(`List ${secret}`)));
+    expect(action.summary).not.toContain(secret);
   });
 
   test("another tool binds by its arguments, or in part by its name", () => {

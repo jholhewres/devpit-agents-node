@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.3
+
+- A session of an agent that asks before it writes no longer asks for what only reads in Anchored and
+  in the devpit plugin of your Claude Code, nor for the tools you already let run unasked. What
+  writes, or is not known, still asks. Sessions that are open gain it once the node restarts.
+- A question about an MCP tool says which tool it is and what it does.
+
+## 0.8.2
+
+- `devflow_status` on a folder that does not exist yet says so, and what to do next. Before, it
+  answered that devflow itself was missing.
+- Agents no longer hand you devflow's commands to run in a terminal: a session in the project sets
+  devflow up, and what it asks comes to you as buttons.
+- The login of each Claude account shows on the web as soon as the node starts. Before, it could
+  take up to five minutes.
+
 ## 0.8.1
 
 - Testing an account opened by a command, or any other, understands the answer of a Claude Code

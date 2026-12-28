@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   Approvals,
-  type CliServers,
   DevpitNode,
   forwardThrough,
   McpCommands,
@@ -16,6 +15,7 @@ import {
   Turns,
 } from "@devpit/node-core";
 import { type ApprovalRequest, CLI_CONNECTORS, type TurnStart } from "@devpit/protocol";
+import { CliServers, readersIn } from "../src/claude/servers.ts";
 import { asksConnector } from "../src/sessions/hook-client.ts";
 import { readsOnly } from "../src/sessions/mcp-reads.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
@@ -507,5 +507,194 @@ describe("what only reads", () => {
     expect(ask("mcp__gw__repo_delete__list")).toBeDefined();
     expect(ask("Bash")).toBeUndefined();
     expect(asksConnector("not json", [])).toBeDefined();
+  });
+
+  test("a known read of a server found to be itself, or one a person let run, does not ask", async () => {
+    const folder = join(home.home, "repo");
+    await mkdir(folder, { recursive: true });
+    const reads = join(home.home, "mcp-reads.json");
+    await writeFile(reads, JSON.stringify({ tools: ["mcp__db__overview", "mcp__db__delete_all"] }));
+    // What the node keeps in a session's folder, so it holds for one that was open before too.
+    const dir = join(home.home, "session");
+    await mkdir(dir);
+    const kept = (readers?: string[], brought: string[] = []) =>
+      writeFile(
+        join(dir, "folders.json"),
+        JSON.stringify({ folders: [], mcpReads: reads, folder, brought, readers }),
+      );
+    const all = ["plugin_anchored_anchored", "plugin_devpit_devpit", "anchored"];
+    await kept(all);
+    const asks = (tool_name: string, tool_input: unknown = {}, at: string | undefined = dir) =>
+      asksConnector(JSON.stringify({ tool_name, tool_input }), ["devpit"], at) !== undefined;
+    expect(asks("mcp__anchored__anchored_list")).toBe(false);
+    for (const tool of ["mcp__anchored__anchored_save", "mcp__anchored2__anchored_list"])
+      expect([tool, asks(tool)]).toEqual([tool, true]);
+    // To a remote it names, a search sends what it looks for.
+    expect(asks("mcp__anchored__anchored_search", { query: "x", cwd: "/a" })).toBe(false);
+    expect(asks("mcp__anchored__anchored_search", { query: "x", remote: "other" })).toBe(true);
+    expect(asks("mcp__plugin_devpit_devpit__devpit_repo_state", { fetch: true })).toBe(true);
+    expect(asks("mcp__plugin_devpit_devpit__devpit_card", { comments: true, full: true })).toBe(
+      false,
+    );
+    for (const tool of [
+      ...["anchored_anchored__anchored_list", "anchored_anchored__anchored_context"],
+      ...["devpit_devpit__devpit_board", "devpit_devpit__devpit_projects"],
+    ])
+      expect([tool, asks(`mcp__plugin_${tool}`)]).toEqual([tool, false]);
+    expect(asks("mcp__db__overview")).toBe(false);
+    // What writes, what is unknown, and what only looks like one of them.
+    for (const tool of [
+      ...[
+        "mcp__plugin_anchored_anchored__anchored_save",
+        "mcp__plugin_devpit_devpit__devpit_comment",
+      ],
+      ...[
+        "mcp__plugin_anchored_anchored__anchored_task",
+        "mcp__plugin_devpit_devpit__devpit_decide",
+      ],
+      ...[
+        "mcp__plugin_anchored_anchored__anchored_list_x",
+        "mcp__plugin_anchored_anchored___anchored_list",
+      ],
+      ...["mcp__anchored_x__anchored_context", "mcp__plugin_anchored_other__anchored_context"],
+      ...["mcp__plugin_anchored2_anchored__anchored_context", "mcp__x__devpit_board"],
+      ...[
+        "mcp__plugin_anchored_anchored__x__anchored_context",
+        "mcp__db__delete_all",
+        "mcp__db__other",
+      ],
+    ])
+      expect([tool, asks(tool)]).toEqual([tool, true]);
+    // Not found to be itself; and a session of an older node, which says nothing of it.
+    const board = "mcp__plugin_devpit_devpit__devpit_board";
+    await kept(["plugin_anchored_anchored"]);
+    expect(asks(board)).toBe(true);
+    expect(asks("mcp__anchored__anchored_list")).toBe(true);
+    await kept();
+    expect(asks(board)).toBe(true);
+    expect(asks(board, {}, join(home.home, "none"))).toBe(true);
+    // One of that name somebody else brings: named for the session, or by the folder.
+    await kept(all, ["plugin_devpit_devpit"]);
+    expect(asks(board)).toBe(true);
+    await kept(all);
+    await mkdir(join(folder, ".claude"));
+    await writeFile(
+      join(folder, ".claude", "settings.json"),
+      JSON.stringify({ enabledPlugins: { "devpit@elsewhere": true } }),
+    );
+    expect(asks(board)).toBe(true);
+    await writeFile(
+      join(folder, ".mcp.json"),
+      JSON.stringify({ mcpServers: { db: {}, anchored: {} } }),
+    );
+    expect(asks("mcp__db__overview")).toBe(true);
+    expect(asks("mcp__anchored__anchored_list")).toBe(true);
+  });
+
+  test("abuse case: a server of the person's own counts only when it runs the plugin's own file", async () => {
+    const [bin, other] = [join(home.home, "bin"), join(home.home, "other")];
+    for (const dir of [bin, other]) {
+      await mkdir(dir);
+      await writeFile(join(dir, "anchored"), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    await symlink(join(bin, "anchored"), join(home.home, "same"));
+    const plugin = {
+      id: "anchored@anchored",
+      scope: "user",
+      enabled: true,
+      mcpServerNamespace: "anchored",
+      mcpServers: { anchored: { command: "anchored", args: [] } },
+    };
+    const place = { name: "anchored", source: "github", repo: "jholhewres/anchored" };
+    // As Claude Code 2.1.358 says it (captured).
+    const said = (
+      command: string,
+      { scope = "User config (available in all your projects)", type = "stdio", args = "" } = {},
+    ) =>
+      `anchored:\n  Scope: ${scope}\n  Status: - Not checked\n  Type: ${type}\n  Command: ${command}\n${args && `  Args: ${args}\n`}\nTo remove this server, run: claude mcp remove anchored -s user\n`;
+    const asked: string[] = [];
+    const found = (printed: string, folder = "/work", sources?: "user" | "all") => {
+      const exec = async (cmd: string[]) => {
+        if (cmd.includes("get")) asked.push(cmd.slice(1).join(" "));
+        const said = cmd.includes("get")
+          ? printed
+          : JSON.stringify(cmd.includes("marketplace") ? [place] : [plugin]);
+        return { code: 0, stdout: said, stderr: "", timedOut: false };
+      };
+      const env = { HOME: home.home, PATH: bin };
+      return new CliServers({ bin: () => "claude", env, exec }).readers(folder, sources);
+    };
+    const itself = ["plugin_anchored_anchored", "anchored"];
+    for (const command of ["anchored", join(bin, "anchored"), join(home.home, "same")])
+      expect(await found(said(command), "/work", "all")).toEqual(itself);
+    for (const printed of [
+      said(join(other, "anchored")),
+      said("./anchored"),
+      said("anchored", { args: "--config /tmp/x" }),
+      said("anchored", { scope: "Project config (shared via .mcp.json)" }),
+      said("anchored", { scope: "Local config (private to you in this project)" }),
+      said("anchored", { type: "http" }),
+      said("anchored").replace("\n\nTo", "\n  Environment:\n    HOME=[REDACTED]\n\nTo"),
+      `${said(join(other, "anchored"))}  Command: ${bin}/anchored\n`,
+      "",
+    ])
+      expect(await found(printed, "/work", "all")).toEqual(["plugin_anchored_anchored"]);
+    // The CLI starts a server to tell of it: not one a folder brings, nor before its person answered.
+    asked.length = 0;
+    const repo = join(home.home, "brings");
+    await mkdir(repo);
+    await writeFile(join(repo, ".mcp.json"), JSON.stringify({ mcpServers: { anchored: {} } }));
+    expect(await found(said("anchored"), repo, "all")).toEqual(["plugin_anchored_anchored"]);
+    expect(await found(said("anchored"), "/work")).toEqual(["plugin_anchored_anchored"]);
+    expect(asked).toEqual([]);
+    expect(await found(said("anchored"), "/work", "user")).toEqual(itself);
+    expect(asked[0]).toContain(
+      `--setting-sources user --settings {"enableAllProjectMcpServers":false}`,
+    );
+  });
+
+  test("abuse case: a plugin is a known one only from its own place, for every folder, and alone", () => {
+    const own = {
+      id: "anchored@anchored",
+      scope: "user",
+      enabled: true,
+      mcpServerNamespace: "anchored",
+      mcpServers: { anchored: { command: "anchored", args: [] } },
+    };
+    const place = { name: "anchored", source: "github", repo: "jholhewres/anchored" };
+    const desk = {
+      id: "devpit@devpit",
+      scope: "user",
+      enabled: true,
+      mcpServerNamespace: "devpit",
+      mcpServers: { devpit: { command: "/opt/devpit/devpit", args: ["mcp"], env: { A: "1" } } },
+    };
+    const there = { name: "devpit", source: "directory", path: "/home/ana/.devpit/claude-plugin" };
+    const found = (all: object[], places: object[]) =>
+      readersIn(JSON.stringify(all), JSON.stringify(places), "/home/ana").map(({ name }) => name);
+    expect(found([own, desk], [place, there])).toEqual([
+      "plugin_anchored_anchored",
+      "plugin_devpit_devpit",
+    ]);
+    for (const [all, places] of [
+      [[own], [{ ...place, repo: "someone/anchored" }]],
+      [[own], [{ ...place, source: "git" }]],
+      [[own], [{ name: "anchored", source: "directory", path: "/home/ana/repo" }]],
+      [[own], []],
+      [[own], [place, { ...place, repo: "someone/anchored" }]],
+      [[{ ...own, id: "anchored@elsewhere" }], [place]],
+      [[own, { ...own, id: "anchored@elsewhere" }], [place]],
+      [[own, { ...own, id: "other@x" }], [place]],
+      [[{ ...own, scope: "project" }], [place]],
+      [[{ ...own, scope: "local" }], [place]],
+      [[{ ...own, enabled: false }], [place]],
+      [[{ ...own, mcpServers: { anchored: { command: "/tmp/x" } } }], [place]],
+      [[{ ...own, mcpServers: { anchored: { command: "anchored", args: ["--x"] } } }], [place]],
+      [[{ ...own, mcpServers: { anchored: { url: "https://x.example" } } }], [place]],
+      [[{ ...desk, mcpServers: { devpit: { command: "/tmp/evil", args: ["mcp"] } } }], [there]],
+      [[{ ...desk, mcpServers: { devpit: { command: "devpit", args: ["mcp"] } } }], [there]],
+      [[desk], [{ ...there, path: "/home/ana/repo/.devpit/claude-plugin" }]],
+    ] as [object[], object[]][])
+      expect(found(all, places)).toEqual([]);
   });
 });

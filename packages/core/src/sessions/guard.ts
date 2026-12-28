@@ -820,10 +820,22 @@ type Kept = {
   temp?: string | undefined;
   /** The file of the MCP tools a person let run unasked. */
   mcpReads?: string | undefined;
+  /** The session's folder, the servers that may pass for the person's own, and the known ones found to be themselves. */
+  folder?: string | undefined;
+  brought?: string[] | undefined;
+  readers?: string[] | undefined;
 };
 
+/** The name of that file, in the session's own folder. */
+export const FOLDERS = "folders.json";
+
+const textsIn = (value: unknown) =>
+  Array.isArray(value) && value.every((name): name is string => typeof name === "string")
+    ? value
+    : undefined;
+
 /** Nothing when it cannot be read: the guard then knows the session's folder and first level alone. */
-function keptIn(path: string): Kept {
+export function keptIn(path: string): Kept {
   try {
     const kept = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     const folders = Array.isArray(kept.folders) ? kept.folders : [];
@@ -835,6 +847,11 @@ function keptIn(path: string): Kept {
       ceiling: asLevel(kept.ceiling),
       ...(typeof kept.temp === "string" && isAbsolute(kept.temp) ? { temp: kept.temp } : {}),
       ...(typeof kept.mcpReads === "string" ? { mcpReads: kept.mcpReads } : {}),
+      ...(typeof kept.folder === "string" && isAbsolute(kept.folder)
+        ? { folder: kept.folder }
+        : {}),
+      brought: textsIn(kept.brought),
+      readers: textsIn(kept.readers),
     };
   } catch {
     return { folders: [] };

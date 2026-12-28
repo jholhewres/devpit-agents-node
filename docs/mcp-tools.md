@@ -74,7 +74,7 @@ A session's context gets the project and company memory of its folder.
 | `nanobot_stop` | Since 1.2: stop a run on its way and get its partial result. Data. |
 | `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents and, on the operator's own request, its `cliProfile`. |
 | `nanobot_archive` | Since 1.2: delete a NanoBot it answers to; one shared with other agents goes on for them. |
-| `devflow_status` | Since 1.2, only where the operator installed devflow (ADR-0010): what devflow itself says of a folder the caller may use, its next command and the consent that waits. It only reads. Data. (local) |
+| `devflow_status` | Since 1.2, only where the operator installed devflow (ADR-0010): what devflow itself says of a folder the caller may use, and the consent that waits. A folder that is not there yet is refused with `folder_missing`. Its commands are never handed to the person: a session in that folder calls the devflow server's `setup`. It only reads. Data. (local) |
 
 ### Changing an agent
 
@@ -128,12 +128,12 @@ A session's context gets the project and company memory of its folder.
 | `nanobot_stop` | Since 1.2: stop a run on its way and get its partial result. Data. |
 | `nanobot_edit` | Since 1.2: change a NanoBot it answers to; new reads or connections make it a draft again. Only the Assistant changes its agents and, on the operator's own request, its `cliProfile`. |
 | `nanobot_archive` | Since 1.2: delete a NanoBot it answers to; one shared with other agents goes on for them. |
-| `devflow_status` | Since 1.2, only where the operator installed devflow (ADR-0010): what devflow itself says of a folder the caller may use, its next command and the consent that waits. It only reads. Data. (local) |
+| `devflow_status` | Since 1.2, only where the operator installed devflow (ADR-0010): what devflow itself says of a folder the caller may use, and the consent that waits. A folder that is not there yet is refused with `folder_missing`. Its commands are never handed to the person: a session in that folder calls the devflow server's `setup`. It only reads. Data. (local) |
 
 On a computer where the operator installed devflow (ADR-0010), these agents and the
 Assistant also have `devflow_status`: what devflow itself says of a folder the caller may
-use (its state, its attack, the next command and the consent that waits), as data. It only
-reads, and the node adds no words or rules of its own.
+use (its state, its attack and the consent that waits), as data. It only reads. The node adds
+one thing: that a session sets devflow up, never the person in a terminal.
 
 
 ## `normal` — profile agents

@@ -124,7 +124,14 @@ export function processTools(
 }
 
 export type ToolText = { type: "text"; text: string };
-export type ToolOutcome = { ok: boolean; content: ToolText[]; data?: boolean; error?: ErrorInfo };
+export type ToolOutcome = {
+  ok: boolean;
+  content: ToolText[];
+  data?: boolean;
+  error?: ErrorInfo;
+  /** What the node itself says to do next: fixed words of its own, told apart from the data. */
+  next?: string;
+};
 /** A node-side check before a call is answered or forwarded; a returned string refuses it. */
 export type ToolGuard = (
   args: Record<string, unknown>,
@@ -834,12 +841,15 @@ export class McpServer {
           ? [{ type: "text" as const, text: refusalText(name, outcome.error) }]
           : outcome.content;
         return rpcResult(id, {
-          content: content.map((c) => ({
-            type: "text",
-            // An error from a data tool may still carry its text: marked either way.
-            // An error may quote what others wrote, whatever the tool: marked as data too.
-            text: data || !outcome.ok ? markData(c.text, `devpit:${name}`) : c.text,
-          })),
+          content: [
+            ...content.map((c) => ({
+              type: "text",
+              // An error from a data tool may still carry its text: marked either way.
+              // An error may quote what others wrote, whatever the tool: marked as data too.
+              text: data || !outcome.ok ? markData(c.text, `devpit:${name}`) : c.text,
+            })),
+            ...(outcome.next ? [{ type: "text", text: outcome.next }] : []),
+          ],
           isError: !outcome.ok,
         });
       }
