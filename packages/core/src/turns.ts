@@ -4,6 +4,7 @@ import {
   CHAT_SEARCH,
   type ConnectorUse,
   cliToken,
+  DEVPIT_MCP_NAME,
   type ErrorInfo,
   INPUT_FILES,
   INPUT_IMAGES,
@@ -246,17 +247,24 @@ type Running = {
 };
 
 /**
- * Takes out of a turn's events what a connection's tools were given and gave
- * back: mail, documents and the like. Which tool was used, and how it went, stay.
+ * Takes out of a turn's events what MCP tools were given and gave back: mail, documents and
+ * the like. Which tool was used, and whether it failed, stay. Only the tools of the servers
+ * in `told` keep theirs: any other may be the person's own, whatever it is called.
  */
-export function withoutContent(servers: string[]): (event: TurnEvent) => TurnEvent {
-  const calls = new Set<string>();
+export function withoutContent(told: string[]): (event: TurnEvent) => TurnEvent {
+  const prefixes = told.map(toolPrefix);
+  // A server named `a__b` has tools that begin as those of `a`.
+  const keeps = (name: string) =>
+    !name.startsWith("mcp__") ||
+    prefixes.some((p) => name.startsWith(p) && !name.slice(p.length).includes("__"));
+  const kept = new Set<string>();
   return (event) => {
-    if (event.kind === "tool_use" && servers.some((s) => event.name.startsWith(`mcp__${s}__`))) {
-      calls.add(event.toolUseId);
-      return { ...event, input: {} };
+    if (event.kind === "tool_use") {
+      if (!keeps(event.name)) return { ...event, input: {} };
+      kept.add(event.toolUseId);
     }
-    if (event.kind === "tool_result" && calls.has(event.toolUseId)) return { ...event, text: "" };
+    // One whose call was not seen is not known to be any of these.
+    if (event.kind === "tool_result" && !kept.has(event.toolUseId)) return { ...event, text: "" };
     return event;
   };
 }
@@ -682,7 +690,11 @@ export class Turns {
     };
     this.running.set(turnId, running);
     let seq = 0;
-    const quietly = withoutContent((message.connections ?? []).map((c) => c.name));
+    const connected = new Set((message.connections ?? []).map((c) => c.name));
+    const quietly = withoutContent([
+      DEVPIT_MCP_NAME,
+      ...message.mcp.servers.map((server) => server.name).filter((name) => !connected.has(name)),
+    ]);
     const sendEvent = (full: TurnEvent) => {
       if (running.lost || running.cancelled) return;
       // Away, only whole texts are kept to send: pieces would push the rest out of the queue.

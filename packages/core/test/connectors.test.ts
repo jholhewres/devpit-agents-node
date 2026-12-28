@@ -19,6 +19,7 @@ import { CliServers, readersIn } from "../src/claude/servers.ts";
 import { asksConnector } from "../src/sessions/hook-client.ts";
 import { readsOnly } from "../src/sessions/mcp-reads.ts";
 import { PermissionPolicy } from "../src/sessions/permissions.ts";
+import { withoutContent } from "../src/turns.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
 import { approvalSigner } from "./fake-connections.ts";
 import { connectorCli, type FakePlan, type FakeServer } from "./fake-connector-cli.ts";
@@ -171,10 +172,8 @@ async function turn(plan: FakePlan, over: Partial<TurnStart> = {}, turnId = "tur
   });
   return cloud.waitFor("turn.done", (done) => done.turnId === turnId, 15_000);
 }
-const results = (turnId = "turn1") =>
-  cloud
-    .messages("turn.event")
-    .flatMap((m) => (m.turnId === turnId && m.event.kind === "tool_result" ? [m.event.text] : []));
+/** What the CLI got back from its tools, which the cloud is not told. */
+const results = () => linesOf("results.log");
 /** The cloud puts a card in front of the operator and nobody has clicked yet. */
 const cards = () => {
   const seen: ApprovalRequest[] = [];
@@ -222,6 +221,47 @@ describe("a turn of the operator's uses the CLI's own connectors", () => {
     expect(told).toContain("failed to connect: claude.ai Other 0,");
     expect(logged.join("\n") + told).not.toContain("hidden-key");
   }, 20_000);
+
+  test("the cloud is told which tool was used and whether it failed, nothing it was given or gave", async () => {
+    const MARK = "canary-4417";
+    const read = call(`${T}getIssue`, { key: MARK });
+    const calls = [
+      { ...read, gives: `an issue: ${MARK}` },
+      { ...read, gives: `https://x.example/?key=${MARK} did not answer`, fails: true },
+    ];
+    await turn({ servers: [TRACKER, CHAT], calls });
+    expect(results()).toEqual(calls.map((c) => c.gives));
+    const told = cloud
+      .messages("turn.event")
+      .map((m) => m.event)
+      .filter((e) => e.kind === "tool_use" || e.kind === "tool_result");
+    expect(told).toEqual([
+      { kind: "tool_use", toolUseId: "tu0", name: read.tool, input: {} },
+      { kind: "tool_result", toolUseId: "tu0", isError: false, text: "" },
+      { kind: "tool_use", toolUseId: "tu1", name: read.tool, input: {} },
+      { kind: "tool_result", toolUseId: "tu1", isError: true, text: "" },
+    ]);
+    expect(cloud.raw.join("\n")).not.toContain(MARK);
+    expect(logged.join("\n")).not.toContain(MARK);
+  }, 20_000);
+
+  test.each([
+    ["mcp__devpit__memory_search", true],
+    ["mcp__board__list", true],
+    ["ToolSearch", true],
+    // Servers of the person's own, some named to pass for one of the account's.
+    ["mcp__plugin_notes_notes__search", false],
+    ["mcp__devpit__more__search", false],
+    ["mcp__board__two__list", false],
+    ["mcp__boards__list", false],
+  ])("what %s was given and gave is told: %p", (name, kept) => {
+    const quietly = withoutContent(["devpit", "board"]);
+    const use = { kind: "tool_use", toolUseId: "t", name, input: { a: 1 } } as const;
+    const result = { kind: "tool_result", toolUseId: "t", isError: false, text: "said" } as const;
+    expect(quietly(use)).toEqual(kept ? use : { ...use, input: {} });
+    expect(quietly(result)).toEqual(kept ? result : { ...result, text: "" });
+    expect(quietly({ ...result, toolUseId: "unseen" })).toMatchObject({ text: "" });
+  });
 
   test("one that is slow to connect holds nothing back, and is there once it comes", async () => {
     const slow = { ...TRACKER, after: 12 };

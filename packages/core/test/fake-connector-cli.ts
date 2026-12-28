@@ -15,7 +15,8 @@ export type FakeServer = {
 export type FakePlan = {
   servers: FakeServer[];
   /** What it calls once it is told something, in order. */
-  calls?: { tool: string; server?: string; args?: object }[];
+  /** `gives` is what the tool answers, an error when it `fails`. */
+  calls?: { tool: string; server?: string; args?: object; gives?: string; fails?: boolean }[];
   /** The tools the operator's own rules let run. */
   rules?: string[];
   /** An older CLI, which answers no question about its servers. */
@@ -98,8 +99,12 @@ async function run(dir: string, args: string[]): Promise<void> {
         said.permissionDecision === "allow" ||
         (said.permissionDecision === undefined && (plan.rules ?? []).includes(call.tool));
       if (allowed) appendFileSync(join(dir, "calls.log"), `${call.tool}\n`);
-      const content = allowed ? "done" : (said.permissionDecisionReason ?? "denied");
-      const result = { type: "tool_result", tool_use_id: `tu${i}`, content, is_error: !allowed };
+      const content = allowed
+        ? (call.gives ?? "done")
+        : (said.permissionDecisionReason ?? "denied");
+      appendFileSync(join(dir, "results.log"), `${content}\n`);
+      const is_error = !allowed || call.fails === true;
+      const result = { type: "tool_result", tool_use_id: `tu${i}`, content, is_error };
       say({ type: "user", message: { content: [result] } });
     }
     say({
