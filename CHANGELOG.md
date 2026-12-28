@@ -11,16 +11,13 @@
 - Access shows which skills your agents do not read, and why.
 - What deletes with one of those servers asks you first, also with full access. The node goes by the
   tool's name, what its server says of it and what it is given.
+- Longer texts are shortened the right way, and a summary that cannot be sent is reported.
 
 Known issues:
 
 - A tool that deletes without saying so in any of these is not recognised.
 - A session that was open before the update goes on as it was until it is opened again.
 - Agents on Codex or OpenCode do not have your servers or skills yet.
-
-## 0.8.7
-
-- Longer texts are shortened the right way, and a summary that cannot be sent is reported.
 
 ## 0.8.6
 
