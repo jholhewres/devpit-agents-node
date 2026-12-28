@@ -284,6 +284,8 @@ async function reportLocal(
   // Not waited for: systemd may take its time, and nothing here depends on it.
   void checks().catch(() => {});
   void logins().catch(() => {});
+  // Asked before the node looked for the CLIs, they had none to ask: by the welcome it has.
+  node.onWelcome(() => void logins().catch(() => {}));
   const look = () => {
     void choices().catch(() => {});
     void log.look().catch(() => {});
