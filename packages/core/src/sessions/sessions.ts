@@ -699,6 +699,8 @@ export type SessionsOptions = {
 
 /** How long after its dialog a request's report may come. */
 const REPORT_MS = 2000;
+/** Claude Code takes no Enter in a prompt's first moments: under 150 ms, measured on Linux and Windows with 2.1.358. */
+const FRESH_MS = 500;
 /** How long an answer waits for its dialog to be told apart, and then to take the keys. */
 const ANSWER_MS = 15_000;
 /** How long a prompt may take to close once Enter was pressed; past it, the key was lost or is late. */
@@ -3727,7 +3729,8 @@ export class Sessions {
       drawn = { parsed: shown, at: Date.now() };
       // Read after the screen, so the key that brought this drawing counts. tmux tells the second.
       const key = Math.max(s.keyAt ?? 0, await this.options.tmux.lastInput(s.name)) + 1000;
-      const early = Math.max(since, key) + REPORT_MS - Date.now();
+      const taken = (ask.drawnAt ?? 0) + FRESH_MS;
+      const early = Math.max(Math.max(since, key) + REPORT_MS, taken) - Date.now();
       if (early > 0) {
         await Bun.sleep(Math.min(early, 200));
         continue;

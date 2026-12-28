@@ -865,6 +865,19 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
       await eventually(async () => (await chose().catch(() => "")) === "1", 15_000);
     }, 40_000);
 
+    test("an answer that comes as the prompt shows waits until its Enter is taken", async () => {
+      sessionEnv.FAKE_FRESH = "400";
+      cloud.send(start({ brief: "please-permission" }));
+      const ask = await asked();
+      const keys = spyOn(tmux, "keys");
+      cloud.send(answer(ask.id, "yes"));
+      await eventually(async () => (await chose().catch(() => "")) === "1", 10_000);
+      await until(() => logged.some((line) => line.includes("permission prompt answered")), 5000);
+      expect(keys.mock.calls.flat(2).filter((key) => key === "Enter")).toHaveLength(1);
+      expect(cloud.messages("error")).toEqual([]);
+      keys.mockRestore();
+    }, 30_000);
+
     test("an answer whose key was lost is not told as taken, and the prompt comes again with its command", async () => {
       sessionEnv.FAKE_DROP_ENTER = "1";
       cloud.send(start({ brief: "please-permission" }));
