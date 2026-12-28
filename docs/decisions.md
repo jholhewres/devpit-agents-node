@@ -2497,5 +2497,7 @@ ADRs in `docs/adr/`. Newest last.
   - A server or a plugin the folder brings by that name takes the list away.
   - What was found is kept in the session's own folder, not in the hook's command, so a session that was
     open before an update has it too.
+    Of one an older node opened, only what its folder and Claude Code say today is known, not what it
+    loaded as it opened: opening it again settles that.
   - It quiets only this question. The level's guard and the computer's ceiling are as they were.
   - Left open: these reads reach what the person's memory and board hold of other projects.
