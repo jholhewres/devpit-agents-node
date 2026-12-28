@@ -14,6 +14,8 @@
   when the folder that leads to the version in use was missing at that moment. The installer no
   longer depends on it there: it opens the version it just installed. A test clicks through the
   installer, new and over an older version, and checks that Windows finds and starts both options.
+- While connecting a computer, the page and `devpit-node pair --open` ask you to type the code in
+  devpit Agents, as it now expects.
 - When the processor is busy, the page explains that what you ask for runs as usual, that what
   agents start by themselves waits, and that it passes by itself.
 
