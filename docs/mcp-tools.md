@@ -45,6 +45,8 @@ A session's context gets the project and company memory of its folder.
 
 | Tool | What it does |
 |---|---|
+| `skills_list` | Since 1.2, only in a turn whose agent has the CLI's own servers on (`loadCliServers`), on Claude Code: the skills of its profile and of the plugins turned on there, by name and description. One kept for the person (`disable-model-invocation`) is left out; one that cannot be read says why. The result never goes to the cloud. Data. (local) |
+| `skill_read` | Since 1.2, with `skills_list`: the text of one skill (`name`), or of another text file of its folder (`file`). Nothing in it runs, and what it says of tools, models and hooks is dropped. The result never goes to the cloud. Data. (local) |
 | `agents_list` | The account's agents, their type, node and state; with `archived: true`, the archived ones instead. |
 | `agent_get` | Since 1.2: one agent as it is kept, archived or not, with its prompt, `canDo`, `cannotDo` and `rules`. Of its MCP servers it gives names only, never a command, variable, address or header. The main assistant's is refused. Data. |
 | `agent_create` | Create an agent: type (`normal` or `technical`), name, and optionally its prompt (left out, its type's) and model; since 1.2 also role, canDo, cannotDo, rules, avatar, cli, effort, permission level, limits (`handOut`, `sessions`), projectIds (50 at most), scope and `group` (the name of a group of agents; a new name makes the group, null takes the agent out). A scoped caller may give no more than its own scope (`outside_scope`). With `agents.placement`, also `nodeId` and `cliProfile` (see "Agents on another computer" in protocol.md). Data. |
@@ -104,6 +106,8 @@ A session's context gets the project and company memory of its folder.
 
 | Tool | What it does |
 |---|---|
+| `skills_list` | Since 1.2, only in a turn whose agent has the CLI's own servers on (`loadCliServers`), on Claude Code: the skills of its profile and of the plugins turned on there, by name and description. One kept for the person (`disable-model-invocation`) is left out; one that cannot be read says why. The result never goes to the cloud. Data. (local) |
+| `skill_read` | Since 1.2, with `skills_list`: the text of one skill (`name`), or of another text file of its folder (`file`). Nothing in it runs, and what it says of tools, models and hooks is dropped. The result never goes to the cloud. Data. (local) |
 | `nodes_list` | Nodes this agent may use. |
 | `projects_list` | Projects and companies, with their folders. |
 | `folders_list` | Folders the node opens sessions in, cut down to the caller's scope; in automatic, the home, whose common folders open. (local) |
@@ -140,6 +144,8 @@ one thing: that a session sets devflow up, never the person in a terminal.
 
 | Tool | What it does |
 |---|---|
+| `skills_list` | Since 1.2, only in a turn whose agent has the CLI's own servers on (`loadCliServers`), on Claude Code: the skills of its profile and of the plugins turned on there, by name and description. One kept for the person (`disable-model-invocation`) is left out; one that cannot be read says why. The result never goes to the cloud. Data. (local) |
+| `skill_read` | Since 1.2, with `skills_list`: the text of one skill (`name`), or of another text file of its folder (`file`). Nothing in it runs, and what it says of tools, models and hooks is dropped. The result never goes to the cloud. Data. (local) |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
 | `task_get` | The task in hand, if any. |
 | `report_up` | Report to whoever delegated it. |

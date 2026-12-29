@@ -66,6 +66,7 @@ import {
   Supervisor,
   scopedFolders,
   scopeWithin,
+  skillsNow,
   specialistPlatformOf,
   TerminalInputConsent,
   Terminals,
@@ -80,6 +81,7 @@ import {
 import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
+  CONNECTORS_DELETES_ASK,
   ENGINE_CODEX,
   ENGINE_OPENCODE,
   MEMORY_CLOUD,
@@ -361,6 +363,7 @@ function reportCliServers(
       node.noteCliServers({
         cli: "claude",
         allowed: await commands.cliServersAllowed(),
+        skills: skillsNow(await commands.cliServersChoice()),
         servers: found.servers,
         ...(found.failed ? { problem: "list_failed" } : {}),
       });
@@ -777,6 +780,7 @@ export async function features(
   );
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
+  node.announce(CONNECTORS_DELETES_ASK);
   node.announce(WORKTREES);
   const stopServers = reportCliServers(node, commands, cliServers, ctx, clock);
   node.announce(TERMINAL_HISTORY);

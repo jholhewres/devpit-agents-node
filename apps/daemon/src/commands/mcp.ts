@@ -6,9 +6,10 @@ import {
   type StdioCommand,
 } from "@devpit/node-core";
 import type { Command } from "../context.ts";
+import { commandFor } from "./service.ts";
 
 const USAGE =
-  "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...] | allow-origin ORIGIN | remove-origin ORIGIN | cli-servers [allow|deny]>";
+  "Usage: devpit-node mcp <list | allow [--env KEY=VALUE]... -- COMMAND [ARGS...] | remove [--env KEY=VALUE]... -- COMMAND [ARGS...] | allow-origin ORIGIN | remove-origin ORIGIN | cli-servers [allow|deny] | cli-skills <allow|deny>>";
 
 /** Parses `[--env KEY=VALUE]... -- COMMAND [ARGS...]`; undefined when malformed. */
 function parseCommand(args: string[]): StdioCommand | undefined {
@@ -40,17 +41,22 @@ export const mcpCommand: Command = async (args, ctx) => {
       if (await store.cliServersAllowed()) ctx.out("Profiles may load the CLI's own MCP servers.");
       return 0;
     }
+    case "cli-skills":
     case "cli-servers": {
       const [choice] = rest;
-      if (choice === "allow" || choice === "deny") {
+      if (action === "cli-skills") {
+        if (choice !== "allow" && choice !== "deny") break;
+        await store.setCliSkills(choice === "allow");
+      } else if (choice === "allow" || choice === "deny") {
         await store.setCliServers(choice === "allow");
       } else if (choice !== undefined) {
         break;
       }
-      const allowed = await store.cliServersAllowed();
+      const now = await store.cliServersChoice();
+      const allowed = now !== "off" && now !== "unchosen";
       ctx.out(
         allowed
-          ? "Profiles may load the CLI's own MCP servers on this node."
+          ? `Profiles may load the CLI's own MCP servers on this node${now === "on" ? ", and read the skills of its profile" : `. To have them read its skills too: ${commandFor(ctx.nodeEnv)} mcp cli-skills allow`}.`
           : "Profiles may not load the CLI's own MCP servers on this node.",
       );
       if (allowed)

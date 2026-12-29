@@ -288,6 +288,45 @@ export async function ownEntry(path: string, admins?: number): Promise<void> {
   await checkEntry(path, uid, admins ?? (await privateGroup(uid)));
 }
 
+/**
+ * Of real files and folders, those another account could change. Only each one is looked at,
+ * not the way to it: the folder they are in must have passed `ownEntry`. One that is gone is none.
+ */
+export async function changeable(paths: Iterable<string>): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!process.getuid) return out;
+  const uid = process.getuid();
+  const own = await privateGroup(uid);
+  const listed: string[] = [];
+  for (const path of new Set(paths)) {
+    const info = await lstat(path).catch(() => undefined);
+    if (!info) continue;
+    // The rights of a link say nothing; who reads the file is not to follow one.
+    if (info.isSymbolicLink()) {
+      if (info.uid !== uid && info.uid !== 0) out.add(path);
+    } else if (openFile(info, uid)) {
+      const ours = (info.uid === uid || info.uid === 0) && !(info.mode & 0o002);
+      if (ours && own !== undefined && info.gid === own) listed.push(path);
+      else out.add(path);
+    }
+  }
+  // Whether any has an access list is asked of all at once; one by one only then.
+  for (let at = 0; at < listed.length; at += 200) {
+    const some = listed.slice(at, at + 200);
+    const said = await exec(["ls", "-ld", "--", ...some], { timeoutMs: 5000 }).catch(
+      () => undefined,
+    );
+    const lines = said?.stdout.trimEnd().split("\n") ?? [];
+    if (said?.code === 0 && lines.length === some.length && lines.every((line) => line[10] !== "+"))
+      continue;
+    for (const path of some) {
+      const info = await lstat(path).catch(() => undefined);
+      if (info && (await writableByOthers(path, info, own))) out.add(path);
+    }
+  }
+  return out;
+}
+
 /** Something is missing in `folder`: refused when another account could make it, a sticky folder too. */
 async function onlyOursToFill(
   folder: string,

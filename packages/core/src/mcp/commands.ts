@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { readJson, writePrivateFile } from "../files.ts";
 
@@ -19,9 +20,20 @@ const stored = z.object({
   commands: z.array(command).max(256),
   /** Whether a profile may turn on the CLI's own MCP servers (drop --strict-mcp-config). */
   cliServers: z.boolean().default(false),
+  /** Whether that was said, and is not only what the file has since something else was allowed. */
+  cliServersChosen: z.boolean().optional(),
+  /** Whether agents read the CLI's skills where its servers are on; nothing said, they wait. */
+  cliSkills: z.boolean().optional(),
   /** http MCP origins a turn may use without a secret bound to them. */
   origins: z.array(z.string().max(2048)).max(256).default([]),
 });
+
+/** What was said of the CLI's own servers, and of its skills with them. */
+export type CliServersChoice = "on" | "servers_only" | "on_before_skills" | "off" | "unchosen";
+
+/** The same, as the cloud is told of the skills. */
+export const skillsNow = (choice: CliServersChoice): "on" | "off" | "waiting" =>
+  choice === "on" ? "on" : choice === "on_before_skills" ? "waiting" : "off";
 
 /** An http(s) origin as `scheme://host[:port]`; undefined when the text is not one. */
 export function httpOrigin(text: string): string | undefined {
@@ -54,6 +66,19 @@ function same(a: StdioCommand, b: StdioCommand): boolean {
 export class McpCommands {
   constructor(private readonly path: string) {}
 
+  /** Whether nothing was said of servers: there is no file, or it tells only of skills. */
+  static untold(path: string): boolean {
+    if (!existsSync(path)) return true;
+    try {
+      const { success, data } = stored.safeParse(JSON.parse(readFileSync(path, "utf8")));
+      if (!success || data.cliSkills === undefined) return false;
+      const { commands, origins, cliServers, cliServersChosen } = data;
+      return !commands.length && !origins.length && !cliServers && !cliServersChosen;
+    } catch {
+      return false;
+    }
+  }
+
   private async read(): Promise<z.infer<typeof stored>> {
     const data = await readJson(this.path);
     if (data === undefined) return { commands: [], cliServers: false, origins: [] };
@@ -75,9 +100,30 @@ export class McpCommands {
     return (await this.read()).cliServers;
   }
 
+  /**
+   * The same, and whether a "no" was ever said: until it is, the operator may be asked.
+   * `on_before_skills` is on since before it had the skills in it: the skills wait for their word.
+   */
+  async cliServersChoice(): Promise<CliServersChoice> {
+    const { cliServers, cliServersChosen, cliSkills } = await this.read();
+    if (cliServers)
+      return cliSkills === undefined ? "on_before_skills" : cliSkills ? "on" : "servers_only";
+    return cliServersChosen ? "off" : "unchosen";
+  }
+
   async setCliServers(allowed: boolean): Promise<void> {
     const value = await this.read();
-    await this.write({ ...value, cliServers: allowed });
+    await this.write({
+      ...value,
+      cliServers: allowed,
+      cliServersChosen: true,
+      cliSkills: value.cliSkills ?? true,
+    });
+  }
+
+  /** Whether agents read the CLI's skills too; it turns no server on. */
+  async setCliSkills(allowed: boolean): Promise<void> {
+    await this.write({ ...(await this.read()), cliSkills: allowed });
   }
 
   async origins(): Promise<string[]> {

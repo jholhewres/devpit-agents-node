@@ -1105,7 +1105,7 @@ describe.if(hasTmux)("opening a closed session again", () => {
       return {
         level: states().at(-1)?.permission,
         mode: args[args.indexOf("--permission-mode") + 1],
-        guarded: hooks.PreToolUse.length > 1,
+        guarded: JSON.stringify(hooks.PreToolUse).includes("'hook' PreToolUse"),
       };
     };
     await open({ permission: "ask" });

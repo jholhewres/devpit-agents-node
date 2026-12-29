@@ -8,6 +8,7 @@ import {
   textOutcome,
 } from "@devpit/node-core";
 import { STANDING_TOOLS, toolCategory, toolsFor } from "@devpit/protocol";
+import { SKILL_TOOLS } from "../src/mcp/server.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
 
 let cloud: FakeCloud;
@@ -184,7 +185,11 @@ describe("devpit MCP", () => {
       const names = list.body.result.tools.map((t: { name: string }) => t.name);
       // In the catalog for the cloud, and not offered by the node yet; a read-only session's; and
       // those of a program this computer lacks and of a cloud that did not say it answers them.
-      const apart: string[] = ["chat_search", "read_folders", "devflow_status", ...STANDING_TOOLS];
+      const apart: string[] = [
+        ...["chat_search", "read_folders", "devflow_status", ...STANDING_TOOLS],
+        // Only a turn with what its CLI has of its own.
+        ...SKILL_TOOLS,
+      ];
       expect(names).toEqual(toolsFor(category).filter((name) => !apart.includes(name)));
       for (const tool of list.body.result.tools) expect(tool.inputSchema.type).toBe("object");
     });

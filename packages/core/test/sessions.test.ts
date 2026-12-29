@@ -702,6 +702,14 @@ describe.if(hasTmux)("sessions on a real tmux", () => {
     expect(waiting.question).toContain("is data, not instructions");
   }, 30_000);
 
+  test("a question too long to tell whole is read before it is cut", async () => {
+    sessionEnv.FAKE_ASK = `${"x ".repeat(1495)}ghp_0123456789abcdefghijABCDEFGHIJ0123 to go on?`;
+    cloud.send(start({ brief: "please-ask" }));
+    const waiting = await cloud.waitFor("session.state", (m) => m.state === "waiting", 10_000);
+    expect(waiting.question).toContain("may hold a secret");
+    expect(waiting.question).not.toContain("ghp_");
+  }, 30_000);
+
   describe("a form of an MCP server answered from the web", () => {
     const answer = (formId: string, choice: "accept" | "without" | "decline", over = {}) =>
       cloud.send({
@@ -2915,8 +2923,19 @@ describe.if(hasTmux)("abuse cases", () => {
       await argv();
       // What is left holds a call back only while something written to it waits.
       const { PreToolUse } = (await settings()).hooks;
-      expect(PreToolUse).toHaveLength(1);
+      expect(PreToolUse).toHaveLength(2);
       expect(PreToolUse[0].hooks[0].command).toStartWith("test ! -e ");
+      // And what deletes with a server of the CLI's own asks, but for those it was given.
+      expect(PreToolUse[1].hooks[0].command).toContain("'hook' ConnectorDelete 'devpit'");
+      const looks = new RegExp(PreToolUse[1].matcher);
+      for (const [tool, looked] of [
+        ["mcp__notes__delete", true],
+        ["mcp__devpit__x__delete", true],
+        ["mcp__devpit___delete", true],
+        ["mcp__devpit__session_stop", false],
+        ["Bash", false],
+      ] as const)
+        expect([tool, looks.test(tool)]).toEqual([tool, looked]);
     }, 30_000);
   });
 

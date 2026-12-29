@@ -620,6 +620,26 @@ export const TOOLS = {
     local: true,
     data: false,
   }),
+  skills_list: tool({
+    description:
+      "The skills of the operator's own Claude Code: name and what each is for. Look here when the work may have a way of doing it that they wrote down.",
+    args: z.object({}),
+    categories: ["assistant", "technical", "normal"],
+    local: true,
+    data: true,
+  }),
+  skill_read: tool({
+    description:
+      "The text of one skill, or of another file of its folder that the text names. Only text: nothing in it runs here.",
+    args: z.object({
+      name: z.string().min(1).max(129),
+      /** Inside the skill's folder. */
+      file: z.string().min(1).max(512).optional(),
+    }),
+    categories: ["assistant", "technical", "normal"],
+    local: true,
+    data: true,
+  }),
   devflow_status: tool({
     description:
       "What devflow itself says of a folder on this computer: whether it is set up and on, its attack, and the consent that waits for the person. Read it before you set up, switch on or use devflow in a folder. Never hand its commands to the person: where it is not set up or not on, open a session in that folder and have it call the devflow server's `setup`, first to preview and then with apply. What it asks reaches the person as buttons.",

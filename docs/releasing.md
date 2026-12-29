@@ -37,7 +37,8 @@ node takes a new version of Claude Code, Codex or OpenCode. They use a throwaway
 model of the test's: no account.
 
 ```
-DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-told-tools.test.ts
+DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-told-tools.test.ts \
+  packages/core/test/real-own-tools.test.ts
 DEVPIT_TEST_REAL_CODEX=1 DEVPIT_TEST_REAL_OPENCODE="$(command -v opencode)" \
   bun test packages/core/test/real-told-engines.test.ts
 ```

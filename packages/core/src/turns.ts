@@ -29,6 +29,7 @@ import { type Connectors, connectorsSaid } from "./claude/connectors.ts";
 import { ClaudeEngine } from "./claude/engine.ts";
 import type { ClaudeProfiles } from "./claude/profiles.ts";
 import { type CliServers, leftOut, straysIn } from "./claude/servers.ts";
+import { ProfileSkills } from "./claude/skills.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { Conversations } from "./conversations.ts";
@@ -53,7 +54,14 @@ import { markData } from "./mcp/data.ts";
 import { type PreparedMcp, prepareMcp } from "./mcp/launch.ts";
 import { toolPrefix } from "./mcp/names.ts";
 import type { McpReads } from "./mcp/reads.ts";
-import type { ConnectorAnswer, ConnectorCall, McpServer, ProcessIdentity } from "./mcp/server.ts";
+import {
+  type ConnectorAnswer,
+  type ConnectorCall,
+  errorOutcome,
+  type McpServer,
+  type ProcessIdentity,
+  textOutcome,
+} from "./mcp/server.ts";
 import { type CloudMemory, readsOutside } from "./memory/cloud.ts";
 import { OutsideMarks } from "./memory/outside.ts";
 import type { DevpitNode } from "./node.ts";
@@ -65,6 +73,7 @@ import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
+import { deletes } from "./sessions/mcp-deletes.ts";
 import { mayReadUnasked, readsOnly, unaskedTools } from "./sessions/mcp-reads.ts";
 import type { PermissionPolicy } from "./sessions/permissions.ts";
 import type { SourceChoice } from "./sessions/sources.ts";
@@ -237,6 +246,8 @@ type Running = {
   openTools: Set<string>;
   /** How it uses the CLI's own servers, when the operator's request is behind it. */
   connectors?: { use: ConnectorUse; now?: Connectors; cliProfile?: string };
+  /** What the CLI said of its servers as the turn began. */
+  servers?: Connectors;
   /** Its connection dropped and the cloud waits for it no more: nothing more is sent. */
   lost?: boolean;
   /**
@@ -246,6 +257,8 @@ type Running = {
   outside?: boolean;
   /** Its message came with documents. */
   files?: boolean;
+  /** Those of the profile it runs under, when it has what the CLI has of its own. */
+  skills?: ProfileSkills;
 };
 
 /**
@@ -377,6 +390,23 @@ export class Turns {
         this.log.warn("a turn's picture is not what it says; not kept", { turnId: m.turnId });
     });
     options.node.announce(INPUT_FILES);
+    const { mcp } = options;
+    mcp.register("skills_list", async (_args, { turnId }) => {
+      const list = await this.skillsOf(turnId)?.list();
+      if (!list) return errorOutcome("This turn has no skills.", "refused");
+      const lines = list.map(({ name, description, link, out }) => {
+        const said = out ? `cannot be read: ${out}` : description || "(it does not say)";
+        return `- ${name}${link ? " (a link)" : ""}: ${said}`;
+      });
+      return textOutcome(lines.join("\n") || "The operator's profile has no skills.");
+    });
+    mcp.register("skill_read", async ({ name, file }, { turnId }) => {
+      const given = typeof file === "string" ? file : undefined;
+      const got = await this.skillsOf(turnId)?.read(String(name), given);
+      if (!got?.ok) return errorOutcome(got?.reason ?? "This turn has no skills.", "refused");
+      const more = got.files.length ? `\n\nOther files of it:\n${got.files.join("\n")}` : "";
+      return textOutcome(given ? got.text : `${got.text}${more}`);
+    });
     options.node.on("turn.file", (m) => this.files.keep(m));
     options.node.on("turn.withdraw", (m) => this.withdraw(m));
     options.node.announce(TURN_WITHDRAW);
@@ -398,6 +428,16 @@ export class Turns {
     const { now, use, cliProfile } = connectors ?? {};
     const own = this.options.connectors;
     const no = (reason: string): ConnectorAnswer => ({ allow: false, reason });
+    if (running && turnId && !connectors && !running.cancelled && !running.lost) {
+      const named = call.tool.slice(call.tool.indexOf("__", "mcp__".length) + 2);
+      const known = running.servers?.of(call.tool, call.server);
+      if (!deletes(named, call.args, known?.server.tools.get(known.tool)))
+        return { ...no("The rules of the CLI decide."), byRules: true };
+      this.log.info("connector call", { turnId, tool: named, deletes: true, allow: false });
+      return no(
+        `${named} did not run: what deletes needs the operator's yes, and this turn cannot ask for it. Say what you wanted to delete and why.`,
+      );
+    }
     if (!running || !agentId || !turnId || !now || !use || !own)
       return no("This turn may not use that server.");
     let found = now.of(call.tool, call.server);
@@ -410,7 +450,9 @@ export class Turns {
     const { server, tool } = found;
     const hints = [...server.tools.values()];
     const marks = hints.some((hint) => hint.readOnly || hint.destructive);
-    const reads = readsOnly(tool, server.tools.get(tool), marks);
+    // One that deletes always asks, whatever the agent and the computer let it do.
+    const erases = deletes(tool, call.args, server.tools.get(tool));
+    const reads = !erases && readsOnly(tool, server.tools.get(tool), marks);
     const ended = () => running.cancelled || running.lost || this.running.get(turnId) !== running;
     const said = (allow: boolean, reason: string): ConnectorAnswer => {
       this.log.info("connector call", {
@@ -419,6 +461,7 @@ export class Turns {
         server: server.name,
         tool,
         reads,
+        ...(erases ? { deletes: erases } : {}),
         allow,
       });
       return { allow, reason };
@@ -428,8 +471,8 @@ export class Turns {
     if (identity.checkOnly) return said(false, `${tool} did not run: a status check only reads.`);
     const { ceiling } = await own.permissions.get();
     // What a document says may have asked for it: the person is there, and is asked.
-    if (use.level === "full" && use.writes === "free" && ceiling === "full" && !running.files)
-      return said(true, "The agent's level lets it write.");
+    const free = use.level === "full" && use.writes === "free" && ceiling === "full";
+    if (free && !erases && !running.files) return said(true, "The agent's level lets it write.");
     const permit = await own.permit({
       agentId,
       turnId,
@@ -443,6 +486,12 @@ export class Turns {
     return ended()
       ? said(false, `${tool} did not run: this turn has ended.`)
       : said(true, "The operator approved this call.");
+  }
+
+  /** Until the turn ends: its token goes with it, and a call may be in hand. */
+  private skillsOf(turnId: string | undefined): ProfileSkills | undefined {
+    const running = turnId ? this.running.get(turnId) : undefined;
+    return running?.cancelled || running?.lost ? undefined : running?.skills;
   }
 
   /** Those that run; what waits to is the supervisor's to count. */
@@ -791,8 +840,26 @@ export class Turns {
           : work.spawn(cmd, { cwd: dir, env });
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(filesDir, { recursive: true, mode: 0o700 });
+      // The Assistant's reports and results need none of the CLI's own servers, which are for
+      // what the operator asks of it.
+      const profile =
+        agent.type === "assistant" && message.input.source !== "operator" && !use
+          ? { ...message.mcp, loadCliServers: false }
+          : message.mcp;
+      // One switch for both: what the CLI has of its own. Not the owner's for a team's person.
+      const skills =
+        engine.capabilities.ownServers &&
+        profile.loadCliServers &&
+        !personId &&
+        // On since before it had the skills in it: not until the person said so.
+        (await this.options.commands?.cliServersChoice()) === "on";
+      if (skills)
+        running.skills = new ProfileSkills(login.configDir, (real) =>
+          this.options.node.allowList.refusesText(real),
+        );
       const identity: ProcessIdentity = {
         category: agent.type,
+        ...(skills ? { skills } : {}),
         accountId: this.options.accountId,
         agentId: agent.id,
         ...(personId ? { personId } : {}),
@@ -809,12 +876,7 @@ export class Turns {
       prepared = await prepareMcp({
         mcp: this.options.mcp,
         identity,
-        // The Assistant's reports and results need none of the CLI's own servers, which are for
-        // what the operator asks of it.
-        profile:
-          agent.type === "assistant" && message.input.source !== "operator" && !use
-            ? { ...message.mcp, loadCliServers: false }
-            : message.mcp,
+        profile,
         secretAddresses: engine.capabilities.secretAddresses,
         secrets: this.options.secrets,
         nodeId: this.options.nodeId,
@@ -825,6 +887,7 @@ export class Turns {
           {
             finds: engine.capabilities.turnTools.length > 0,
             searchesChat: this.options.node.cloudCan(CHAT_SEARCH),
+            skills,
           },
         ),
         logger: this.log,
@@ -944,7 +1007,8 @@ export class Turns {
       const off = message.mcp.cliServersOff ?? [];
       const last = own && login.cliServers?.last?.();
       const program = this.options.connectors?.hookCommand;
-      const hooks = own && use && program && connectorHooks(program, configPath, servers);
+      // In every turn that has them: what deletes is held back also where nobody is there to ask.
+      const hooks = own && program && connectorHooks(program, configPath, servers);
       // Known before the CLI starts; `straysIn` finds the rest once it says what it has.
       const without = new Set(own ? leftOut(off, servers, last) : []);
       await own?.leaveOut([...without], hooks);
@@ -1037,6 +1101,7 @@ export class Turns {
           if (halted()) this.end(running);
           else {
             if (asked && running.connectors) running.connectors.now = asked;
+            running.servers = asked;
             given = true;
             proc.say(userOf(resumeId), [...(pictures?.blocks ?? []), ...files.blocks]);
           }

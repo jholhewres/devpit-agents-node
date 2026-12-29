@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { writePrivateFile } from "../files.ts";
 import { type Barred, FOLDERS, keptIn } from "./guard.ts";
+import { deletes } from "./mcp-deletes.ts";
 import {
   isBrought,
   isKnownRead,
@@ -20,18 +21,21 @@ const REQUEST_FIELD_MAX = 32_000;
 const SHOWN_TEXT_MAX = 64_000;
 const SHOWN_MAX = 400_000;
 
-/**
- * Every argument of a call, for the operator to read and never to classify it
- * by. A long text is cut after a whole word, so no secret is left in part.
- */
+/** The start of a long text, cut after a whole word, so no secret is left in part. */
+function wholeWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const part = text.slice(0, max);
+  const end = part.search(/\s\S*$/);
+  return end < 0 ? part : part.slice(0, end + 1);
+}
+
+/** Every argument of a call, for the operator to read and never to classify it by. */
 function shownOf(input: object): { shown?: unknown; shown_cut?: true } {
   let cut = false;
   const shown = JSON.stringify(input, (_, value) => {
     if (typeof value !== "string" || value.length <= SHOWN_TEXT_MAX) return value;
     cut = true;
-    const part = value.slice(0, SHOWN_TEXT_MAX);
-    const end = part.search(/\s\S*$/);
-    return end < 0 ? part : part.slice(0, end + 1);
+    return wholeWords(value, SHOWN_TEXT_MAX);
   });
   return {
     ...(shown.length <= SHOWN_MAX ? { shown: JSON.parse(shown) as unknown } : {}),
@@ -88,11 +92,11 @@ function formOf(data: Record<string, unknown>): Record<string, unknown> {
   const yesOrNo = fields.length === 1 && field?.type === "boolean" && title;
   return {
     server: data.mcp_server_name.slice(0, 200),
-    message: data.message.slice(0, FORM_TEXT_MAX),
+    message: wholeWords(data.message, FORM_TEXT_MAX),
     // A page to open, or a schema that says nothing, is no form without fields.
     fields: data.mode === "form" && schema?.properties ? fields.length : -1,
     ...(yesOrNo && title.length <= 200
-      ? { field: { title, description: description.slice(0, 3500) } }
+      ? { field: { title, description: wholeWords(description, 3500) } }
       : {}),
     ...(data.message.length > FORM_TEXT_MAX || description.length > 3500 ? { cut: true } : {}),
   };
@@ -176,9 +180,9 @@ const CONNECTOR_MS = 30_000;
 /**
  * What `devpit-node hook Connector <config>` answers in a turn before a tool of the CLI's own
  * servers runs: the node's word, reached with what the turn's own MCP config has. Anything
- * short of a clear yes is a no: a late or broken hook would leave it to the CLI's rules.
+ * short of a clear yes, or of leaving it to the CLI's rules, is a no: a late or broken hook would leave it to the CLI's rules.
  */
-export async function askConnector(config: string, stdin: string): Promise<object> {
+export async function askConnector(config: string, stdin: string): Promise<object | undefined> {
   try {
     const { devpit } = (
       JSON.parse(readFileSync(config, "utf8")) as {
@@ -201,7 +205,8 @@ export async function askConnector(config: string, stdin: string): Promise<objec
       }),
       signal: AbortSignal.timeout(CONNECTOR_MS),
     });
-    const { allow, reason } = (await response.json()) as { allow?: unknown; reason?: unknown };
+    const { allow, reason, byRules } = (await response.json()) as Record<string, unknown>;
+    if (response.ok && byRules === true && allow === false) return undefined;
     if (response.ok && typeof reason === "string")
       return decided(allow === true ? "allow" : "deny", reason);
   } catch {
@@ -216,8 +221,14 @@ export async function askConnector(config: string, stdin: string): Promise<objec
  * says plainly that it reads, a person let it run unasked on this computer, or it is a known
  * read of a server found to be itself. Nothing for the servers the node gives the session.
  * What it goes by is in the session's own folder, `dir`, so it holds for one that is open too.
+ * As `ConnectorDelete` it asks only about what deletes, whatever the agent's level.
  */
-export function asksConnector(stdin: string, given: string[], dir?: string): object | undefined {
+export function asksConnector(
+  stdin: string,
+  given: string[],
+  dir?: string,
+  only?: "deletes",
+): object | undefined {
   let tool: unknown;
   let input: unknown;
   try {
@@ -232,6 +243,11 @@ export function asksConnector(stdin: string, given: string[], dir?: string): obj
       .filter((prefix) => tool.startsWith(prefix))
       .map((prefix) => tool.slice(prefix.length));
     if (own.some((rest) => !rest.startsWith("_") && !rest.includes("__"))) return undefined;
+    // What is behind the server's name, wherever that ends.
+    const named = tool.slice(tool.indexOf("__", "mcp__".length) + 2);
+    if (deletes(named, input))
+      return decided("ask", "devpit Agents: what deletes with a connector always asks.");
+    if (only) return undefined;
     // With one more `__` it is not known where the server's name ends: in doubt it asks.
     const [, name = "", ...more] = tool.slice("mcp__".length).split("__");
     if (!more.length && readsOnly(name)) return undefined;

@@ -13,6 +13,7 @@ const ON = new Set([
   "folders.suggest-outside",
   "terminal-input",
   "mcp.cli-servers",
+  "mcp.cli-skills",
 ]);
 
 const LIMITS: Record<string, "maxSessions" | "maxTurns" | "maxExtractions"> = {
@@ -55,7 +56,8 @@ export async function commandOpensMore(ctx: CommandContext, args: string[]): Pro
   const [command = "", action = "", value = ""] = args;
   if (command === "mcp")
     return (
-      ["allow", "allow-origin"].includes(action) || (action === "cli-servers" && value === "allow")
+      ["allow", "allow-origin"].includes(action) ||
+      (["cli-servers", "cli-skills"].includes(action) && value === "allow")
     );
   if (command === "secrets") return ["set", "allow"].includes(action);
   if (command === "terminal") return value === "allow";

@@ -14,6 +14,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
+  AllowList,
   alone,
   type ClaudeCommand,
   type CommandAccount,
@@ -30,9 +31,11 @@ import {
   MAX_PROFILES,
   type NodeConfig,
   ownProfile,
+  ProfileSkills,
   parseStatus,
   probeCommand,
   profileEnv,
+  profileFolders,
   putCommand,
   readJson,
   runnable,
@@ -286,6 +289,26 @@ export class Accounts {
           ...(begun ? {} : { notes: true as const }),
         };
       }),
+    );
+  }
+
+  /** For each account, the skills agents do not read and why. Where a link leads is not said. */
+  async skills(): Promise<{ name: string; left: { name: string; out: string }[] }[]> {
+    const { named, standard } = await this.folders();
+    const { paths } = this.ctx;
+    const list = new AllowList(paths.allowlist, paths.home, this.home, undefined, () =>
+      profileFolders(paths.config, this.ctx.env),
+    );
+    await list.load();
+    const dirs = new Map([[standard, ""]]);
+    for (const [name, dir] of Object.entries(named)) dirs.set(resolve(dir), name);
+    return Promise.all(
+      [...dirs].map(async ([dir, name]) => ({
+        name,
+        left: (await new ProfileSkills(dir, (real) => list.refusesText(real)).list()).flatMap(
+          ({ name, out }) => (out ? [{ name, out }] : []),
+        ),
+      })),
     );
   }
 

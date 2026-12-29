@@ -175,7 +175,9 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
     expect(JSON.stringify(cloud.raw)).not.toContain("never-read@example.com");
     const own = await cloud.waitFor("mcp.state", () => true, 15_000);
     expect(own).toMatchObject({
-      allowed: false,
+      // Paired for the first time here, so both are on.
+      allowed: true,
+      skills: "on",
       servers: [{ name: "github", transport: "stdio", scope: "user" }],
     });
     expect(JSON.stringify(cloud.raw) + runLog).not.toContain("never-sent");

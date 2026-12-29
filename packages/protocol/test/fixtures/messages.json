@@ -566,6 +566,7 @@
       "type": "mcp.state",
       "cli": "claude",
       "allowed": true,
+      "skills": "waiting",
       "servers": [
         {
           "name": "github",

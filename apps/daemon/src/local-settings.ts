@@ -6,6 +6,7 @@ import {
   AssistantAnswers,
   above,
   Ceilings,
+  type CliServersChoice,
   ceilingOf,
   changeConfig,
   claudeConfigDir,
@@ -78,6 +79,10 @@ export type LocalSettings = {
   "limits.extractions": number;
   "auto-update": boolean;
   "mcp.cli-servers": boolean;
+  /** `new`: on once this computer is connected, unless turned off before. */
+  "mcp.cli-servers.choice": CliServersChoice | "new";
+  /** Whether agents read the skills of the CLI's profile, where its servers are on. */
+  "mcp.cli-skills": boolean;
   "mcp.origins": string[];
   /** Tools of other MCP servers sessions call without asking, by their whole names. */
   "mcp.reads": string[];
@@ -88,6 +93,15 @@ export type LocalSettings = {
   /** Names only. */
   secrets: string[];
 };
+
+/**
+ * Whether this home was never paired, nor its MCP servers settled: the name is kept from the
+ * first pairing on, also once unpaired. Not for what runs in a session, which opens nothing.
+ */
+export const isNew = ({ paths, env }: CommandContext): boolean =>
+  !env.DEVPIT_SESSION_ID &&
+  ![paths.settings, paths.credentials].some((file) => existsSync(file)) &&
+  McpCommands.untold(paths.mcpCommands);
 
 const mcp = ({ paths }: CommandContext) => new McpCommands(paths.mcpCommands);
 
@@ -140,6 +154,8 @@ export const READERS: {
     (await new Ceilings(paths.ceilings).get()).maxExtractions,
   "auto-update": ({ paths }) => new AutoUpdateConsent(paths.updates).allowed(),
   "mcp.cli-servers": (ctx) => mcp(ctx).cliServersAllowed(),
+  "mcp.cli-servers.choice": async (ctx) => (isNew(ctx) ? "new" : await mcp(ctx).cliServersChoice()),
+  "mcp.cli-skills": async (ctx) => (await mcp(ctx).cliServersChoice()) === "on",
   "mcp.origins": (ctx) => mcp(ctx).origins(),
   "mcp.reads": ({ paths }) => new McpReads(paths.mcpReads).list(),
   "mcp.reads.asked": ({ paths }) => new McpReads(paths.mcpReads).offered(),
@@ -387,6 +403,8 @@ const CHANGES: Record<string, Change> = {
     consent(value, (allowed) => new AutoUpdateConsent(paths.updates).set(allowed)),
   "mcp.cli-servers": ({ paths }, value) =>
     consent(value, (allowed) => new McpCommands(paths.mcpCommands).setCliServers(allowed)),
+  "mcp.cli-skills": ({ paths }, value) =>
+    consent(value, (allowed) => new McpCommands(paths.mcpCommands).setCliSkills(allowed)),
   "mcp.origins.add": async ({ paths }, value) =>
     (await new McpCommands(paths.mcpCommands).allowOrigin(value))
       ? { ok: true }

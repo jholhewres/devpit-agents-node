@@ -138,9 +138,9 @@ export const usualTheme = (lines: string[]): boolean =>
   lines.filter((l) => /^\s*\u276f/.test(l)).length === 1 &&
   lines.some((l) => /^\s*\u276f\s*(?:\u2714\s*)?Auto \(match terminal\)\s*$/.test(l));
 
-/** What the person is told of it: the text of a login may carry a code, so it is left out. */
+/** What the person is told of it, whole: who tells it cuts it. The text of a login may carry a code, so it is left out. */
 export function sayScreen(kind: string, lines: string[]): string {
   const says = SAYS[kind] ?? SAYS.unknown ?? "";
   if (kind === "login") return says;
-  return `${says}\n\n${textOf(lines).join("\n")}`.slice(0, 3000);
+  return `${says}\n\n${textOf(lines).join("\n")}`;
 }

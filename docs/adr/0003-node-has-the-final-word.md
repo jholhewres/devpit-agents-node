@@ -419,3 +419,23 @@ version opens the common folders alone.
 
 **One level.** The page sets one level, both the one sessions have and the most they may have. The
 two stay apart in Advanced and in the terminal. The cloud may only choose less, as before.
+
+## Amendment (2026-12-28): what the CLI has of its own, on by default, and what deletes
+
+- **On in a new installation.** `devpit-node mcp cli-servers` is on once a computer is paired for
+  the first time, shown as on before that, with its switch. An installation from before keeps what
+  it had: off stays off, and the window asks once. The web still cannot turn it on.
+- **Skills come with it.** An agent's turn on Claude Code reads the skills of its profile, and of the
+  plugins turned on there, as text. Nothing in them runs, none gives a leave, and their text is not
+  sent to the cloud. A repository's are left out, and so are those kept for the person. Who had the
+  switch on from before is asked, and until they say so agents read none. They may also keep the
+  servers without the skills, with a switch of its own. The window says which skills are left out
+  and why; the reason goes to the agent too, never where a link leads.
+- **A skill that is a link** is read where it leads, looked at again at each read: a folder of the
+  person's alone, not one that agents work in, that keeps logins, or that holds more than a skill.
+  Inside a skill no link is followed.
+- **What deletes asks**, at `full` with free writes too, in turns and in sessions. A turn that
+  the operator is not behind has nobody to ask: there it does not run, whatever the CLI's rules say. A server's
+  `readOnlyHint` frees nothing. An absent `destructiveHint` is not taken for one, though the MCP
+  specification reads it so: nearly every write would ask. So a tool that deletes and does not say
+  it by name, mark or argument is not recognised. This is a guard against mistakes, not a wall.

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.8
+
+- In a new installation your agents may use the MCP servers of your Claude Code from the start. An
+  installation from before stays as it is, and the window asks you once.
+- The same switch lets your agents read the skills of your Claude Code. The node does not
+  send the text of a skill to devpit Agents, but an agent may quote what it read in an answer. The
+  window says what is sent. If you had the switch on already, agents read them only once you say so,
+  and you may keep the servers alone.
+- Access shows which skills your agents do not read, and why.
+- What deletes with one of those servers asks you first, also with full access. The node goes by the
+  tool's name, what its server says of it and what it is given.
+- Longer texts are shortened the right way, and a summary that cannot be sent is reported.
+
+Known issues:
+
+- A tool that deletes without saying so in any of these is not recognised.
+- A session that was open before the update goes on as it was until it is opened again.
+- Agents on Codex or OpenCode do not have your servers or skills yet.
+
 ## 0.8.6
 
 - The web no longer shows the detail of tools that are not the node's own, such as those of your

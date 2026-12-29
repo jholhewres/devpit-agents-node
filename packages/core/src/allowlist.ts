@@ -453,6 +453,29 @@ export class AllowList {
     );
   }
 
+  /**
+   * Why text of a resolved folder outside a profile is not read for agents, if it is not: it
+   * keeps logins or holds the home, or is where agents work, who could have written it.
+   */
+  refusesText(real: string): string | undefined {
+    const home = this.personHome;
+    const nodeHome = tryCanonical(this.nodeHome) ?? this.nodeHome;
+    if (isRoot(real) || holds(real, home) || holds(real, nodeHome) || holds(nodeHome, real))
+      return "Its folder holds more than a skill.";
+    try {
+      if (this.keepsLogins(real)) return "Its folder keeps logins, or is of an account.";
+      const profiles = this.profiles().map((folder) => tryCanonical(folder) ?? folder);
+      const where = { home, nodeHome, platform: this.platform, profiles };
+      const works =
+        this.check(real).ok ||
+        this.folders.some((folder) => holds(folder, real) || holds(real, folder)) ||
+        (within(real, home) && !closed(real, where));
+      return works ? "Its folder is one where agents work." : undefined;
+    } catch {
+      return "What must stay closed is not known.";
+    }
+  }
+
   /** Whether a person listed the folder, or one it is in. */
   chosen(path: string): boolean {
     const real = tryCanonical(path);

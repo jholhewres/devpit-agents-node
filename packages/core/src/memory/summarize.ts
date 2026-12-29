@@ -4,6 +4,7 @@ import {
   PROTOCOL_MAJOR,
   SUMMARY_CHARS,
 } from "@devpit/protocol";
+import { clip } from "../cli-output.ts";
 import { maskTold } from "../mask.ts";
 import { markData } from "../mcp/data.ts";
 import { type Ended, SmallRuns, type SmallRunsOptions } from "./small-runs.ts";
@@ -32,6 +33,12 @@ export function summaryInput(order: Pick<MemorySummarize, "previous" | "said">):
     .join("\n\n");
 }
 
+/** Cut last, as masking makes a text longer. */
+const told = (text: string) =>
+  clip(maskTold(text), SUMMARY_CHARS)
+    .replace(/\[(?:h(?:i(?:d(?:d(?:en?)?)?)?)?)?…$/, "…")
+    .toWellFormed();
+
 /** Sums an agent's conversation up for the cloud (`memory.summarize`). */
 export class Summaries extends SmallRuns<MemorySummarize> {
   protected readonly kind = "summary";
@@ -47,13 +54,12 @@ export class Summaries extends SmallRuns<MemorySummarize> {
 
   protected answer(order: MemorySummarize, ended: Ended, durationMs: number): MemorySummarized {
     const { text = "", error, usage } = ended;
-    const clipped = text.length > SUMMARY_CHARS ? `${text.slice(0, SUMMARY_CHARS - 1)}…` : text;
     return {
       v: PROTOCOL_MAJOR,
       type: "memory.summarized",
       summaryId: order.summaryId,
       status: error ? "error" : "ok",
-      ...(error ? { error } : { summary: maskTold(clipped) }),
+      ...(error ? { error } : { summary: told(text) }),
       ...(usage ? { usage } : {}),
       durationMs,
     };
