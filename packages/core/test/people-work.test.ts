@@ -20,7 +20,7 @@ import {
   Turns,
   tmuxSocketFor,
 } from "@devpit/node-core";
-import type { SessionStart, TurnStart } from "@devpit/protocol";
+import type { SessionStart, SessionState, TurnStart } from "@devpit/protocol";
 import { fakeBin } from "./fake-bin.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { fakeClaudeTui } from "./fake-claude-tui.ts";
@@ -242,6 +242,41 @@ describe.if(usable)("the work of a team's person", () => {
     expect(await tmux.list()).toEqual([]);
     expect(existsSync(join(root, "turn", "log.stdin"))).toBe(false);
   }, 30_000);
+
+  test("the last place for turns is the owner's: a person's message waits though it is free, and the owner's runs", async () => {
+    node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 2 };
+    turnBin = await cli("slow", join(root, "real-turn", "claude"), "sleep");
+    const heard = (id: string, queued: boolean) =>
+      cloud.waitFor(
+        "turn.event",
+        (m) => m.turnId === id && (m.event.kind === "queued") === queued,
+        15_000,
+      );
+    cloud.send(turn("t1", "ana"));
+    await heard("t1", false);
+    cloud.send(turn("t2", "bia"));
+    await heard("t2", true);
+    cloud.send(turn("mine"));
+    await heard("mine", false);
+    expect(cloud.messages("turn.done")).toEqual([]);
+  }, 40_000);
+
+  test("the last place for sessions is the owner's: a person's waits though it is free, and the owner's opens", async () => {
+    node.settings.ceiling = { ...node.settings.ceiling, maxSessions: 4 };
+    const open = (id: string, personId?: string) =>
+      cloud.send({ ...session(id, personId), agentId: `of-${id}`, priority: "operator" });
+    const state = (id: string, is: (m: SessionState) => boolean) =>
+      cloud.waitFor("session.state", (m) => m.sessionId === id && is(m), 20_000);
+    for (const id of ["s1", "s2", "s3"]) {
+      open(id, "ana");
+      await state(id, (m) => m.state !== "starting");
+    }
+    open("s4", "bia");
+    await state("s4", (m) => m.queued?.reason === "limit");
+    open("mine");
+    await state("mine", (m) => m.state !== "starting");
+    expect(await tmux.list()).toHaveLength(4);
+  }, 60_000);
 
   test("one agent takes a turn of each person at once, and of one person one at a time", async () => {
     turnBin = await cli("slow", join(root, "real-turn", "claude"), "sleep");

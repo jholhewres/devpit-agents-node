@@ -41,7 +41,7 @@ later counts by itself. The conversation's id must also be the one it holds.
 |---|---|
 | Idle | 5 minutes without a turn |
 | Count | More than 2 idle, or as many as there are turn slots if fewer: the longest idle goes |
-| Memory or load | Any shortage the supervisor sees: all idle ones go. Looked at every 5 s while one is idle |
+| Memory | Short of it, as the supervisor sees: all idle ones go. Looked at every 5 s while one is idle |
 | A place is needed | Before any work waits for memory, idle ones go |
 | Age | 50 turns or 2 hours, so what a CLI leaks does not build up |
 | The connection drops, the node is unpaired, stops, or keeping is turned off | At once |

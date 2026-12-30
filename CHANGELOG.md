@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.9
+
+- "Send now" works while an agent's long conversation is being shortened before it reads a report. That
+  takes a few minutes, and your message waited behind it.
+- Only your own message stops the shortening of a conversation whose agent rests. A report or an
+  agent's question waits until it is over, where it used to start again from nothing each time.
+  Your message to another agent stops one only when this computer has no place left for it.
+- A busy processor no longer holds anything back. What agents start by themselves used to wait until
+  the computer was less busy. Too little memory and a full disk still hold new work back.
+- On a computer that serves a team, your own messages start before your team's, and the last place for
+  messages, and for sessions, is yours alone. A team that filled every place, or the queue, kept you
+  waiting or had your message refused.
+- Your message with a document is no longer refused because of the smaller ones that agents or your
+  team have waiting.
+
+Known issues:
+
+- "Send now" is not offered while your own message waits for a very long conversation to be shortened.
+- A report whose turn fails while its conversation is shortened is not told again with the next turn.
+
 ## 0.8.8
 
 - In a new installation your agents may use the MCP servers of your Claude Code from the start. An

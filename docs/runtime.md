@@ -176,28 +176,35 @@ the total, held between 512 MB and 2 GB. Available is the lower of the
 system's and the cgroup's, so a container's limit counts. A CLI takes its
 memory some seconds after it starts, so each start holds back 400 MB for its
 first minute. Starting goes on again at 25% over the floor. The node never
-ends something that runs to make room.
+ends something that runs to make room for memory. For a place it ends one thing:
+the compaction of an agent at rest, when the operator's message finds none.
 
-**Busy processor.** While the one-minute load is over 2 per core, only what the
-operator asked for starts.
+**Busy processor.** It holds nothing back: the one-minute load is only told in
+the log. Up to 0.8.8 a load over 2 per core held back all but what the operator
+asked for.
 
 **Order.** What does not fit waits, in this order, first come first served
 within each:
 
-1. `operator`: something the operator asked for
+1. `operator`: something the operator asked for; after it, what a person of
+   their team did
 2. `agent`: a report, a peer's message, an agent's session
 3. `schedule`
 4. `background`: NanoBots
 
+- An operator's message that stopped a compaction at rest goes before all of
+  these, and is never refused for a full queue: the place that makes is its own.
 - The last turn slot is the operator's alone when there are 2 or more, and the
   last session slot when there are 4 or more. Agents that write to each other
-  can fill the rest, not that one. Below that, the operator goes first in the
+  and the people of a team can fill the rest, not that one. Below that, the operator goes first in the
   queue.
 - What has waited 5 minutes moves up one class in the order, never into
   `operator`. The kept slot goes by the class it came with.
 - The queue holds 100 entries and 8 M characters, 20 of the entries kept for
   the operator. Past that the newest of the lowest class is refused with
-  `limit`, as every start past a limit is today. A session or a
+  `limit`, as every start past a limit is today; for the size, of the large
+  ones, but never one of a higher class than what came last, nor the
+  operator's while the others' largest would make the room. A session or a
   NanoBot that waited an hour is refused too.
 - A turn that waits gives way to the operator's for the same agent: it ends with
   `limit`, and the cloud sends it again.
@@ -222,7 +229,8 @@ within each:
   agent) is `agent`; `priority` may only lower it, and a difference is logged.
   A session has no source, so its `priority` is taken as sent, `agent` when
   absent.
-- `queued: {reason: "limit" | "memory" | "load", ahead}` on `session.state`, and one
+- `queued: {reason: "limit" | "memory" | "load", ahead}` (`load` only from nodes
+  up to 0.8.8) on `session.state`, and one
   `queued` turn event per wait. Nothing else is sent about a turn until it
   starts: the cloud counts its clocks from the first other event.
 - The cloud says it knows all this with `queue` in `welcome.capabilities`.
@@ -312,7 +320,7 @@ could take while the node is down. `curl` may not be installed.
 
 One look every 60 s (built): the node's memory, CPU, threads and open files; the
 loop's delay (p99 and worst since the last look); sessions by state; the queue by
-class; and `pressure`: `memory`, `load`, `tmux` or `disk`. `devpit-node status` and
+class; and `pressure`: `memory`, `tmux` or `disk`. `devpit-node status` and
 the local page show them from the state file, which is written again only when
 they would read differently. The cloud is not told: it never used them.
 

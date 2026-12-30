@@ -8,6 +8,7 @@ import { fakeBin } from "./fake-bin.ts";
  * compact (compacts its conversation, then reads mail for a second), early (exits before reading its input),
  * unreachable (its API cannot be reached, for the first $FAKE_CLAUDE_DOWN runs, after a call with $FAKE_CLAUDE_USED),
  * bare (a later CLI, whose `-p` reads no subscription login unless told to) or nologin (one that never does).
+ * With $FAKE_CLAUDE_COMPACTS_UNTIL, a `/compact` lasts until that file is there.
  * A `--resume` of $FAKE_CLAUDE_MISSING answers as the CLI does for a conversation it cannot
  * find; every run appends its argv to $FAKE_CLAUDE_LOG.calls.
  */
@@ -51,6 +52,11 @@ if [ "$1" = "--settings" ] && [ "$3" = "mcp" ]; then echo 'No MCP servers config
 if [ "$1" = "mcp" ]; then echo 'github: npx secret-arg - ✔ Connected'; exit 0; fi
 if [ "$2" = "/compact" ]; then
   if [ "$mode" = "sleep" ]; then : > "$log.ready"; sleep 30 & wait $!; fi
+  if [ -n "\${FAKE_CLAUDE_COMPACTS_UNTIL:-}" ]; then
+    echo $$ > "$log.compacting"
+    until [ -e "$FAKE_CLAUDE_COMPACTS_UNTIL" ]; do sleep 0.05; done
+    : > "$log.compacted"
+  fi
   echo '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}'; exit 0
 fi
 if [ "$mode" = "early" ]; then exit 3; fi

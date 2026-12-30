@@ -12,6 +12,8 @@ import { killRun } from "./commands.ts";
 const KEPT = 256;
 /** Telling a long conversation's summary takes the model a while. */
 const COMPACT_MS = 5 * 60_000;
+/** How long one asked to end has before it is made to: a turn may wait for it. */
+const ENDS_MS = 5_000;
 const stored = z.record(z.string(), z.string());
 
 const shape = z.object({
@@ -295,7 +297,10 @@ export async function compact({
     "",
     ...(model ? ["--model", model] : []),
   ]);
-  const late = setTimeout(() => killRun(proc), COMPACT_MS);
+  let late = setTimeout(() => {
+    killRun(proc);
+    late = setTimeout(() => killRun(proc, "SIGKILL"), ENDS_MS);
+  }, COMPACT_MS);
   const over = new AbortController();
   proc.exited.then(() => setTimeout(() => over.abort(), 500));
   let compacted = false;

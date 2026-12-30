@@ -1403,6 +1403,257 @@ exec sleep 30`,
     expect((await claudeCalls()).filter((call) => call.includes("/compact"))).toEqual([]);
   });
 
+  describe("while its conversation is compacted", () => {
+    const cli = (name: string) => join(home.home, `claude.${name}`);
+    const resumed = { ...start().agent, cliSessionId: "cli-sess-1" };
+    const letGo = () => writeFile(cli("go"), "");
+    const compactions = async () =>
+      (await claudeCalls()).filter((call) => call.startsWith("-p /compact")).length;
+    const doneOf = (turnId: string) => cloud.waitFor("turn.done", (d) => d.turnId === turnId, 5000);
+    const eventsOf = (turnId: string) =>
+      cloud.messages("turn.event").flatMap((m) => (m.turnId === turnId ? [m.event] : []));
+    const compacting = async () => {
+      await until(
+        () => existsSync(cli("compacting")) && readFileSync(cli("compacting"), "utf8") !== "",
+      );
+      return Number(readFileSync(cli("compacting"), "utf8"));
+    };
+    const runs = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    beforeEach(() => {
+      inherited = { FAKE_CLAUDE_COMPACTS_UNTIL: cli("go") };
+    });
+    /** Its agent rests after a turn, and its long conversation is being compacted. */
+    async function atRest(): Promise<number> {
+      await goesOn(5000);
+      restsMs = 20;
+      cloud.send(start({ turnId: "before", agent: { ...resumed, cliSessionId: undefined } }));
+      await doneOf("before");
+      const pid = await compacting();
+      restsMs = 60_000;
+      return pid;
+    }
+    const report = (turnId: string) =>
+      start({ turnId, agent: resumed, source: "report", text: "the report" });
+    const waits = (turnId: string) =>
+      cloud.waitFor("turn.event", (m) => m.turnId === turnId && m.event.kind === "queued", 2000);
+
+    for (const [what, input] of [
+      ["the turn", { source: "report" }],
+      ["work an agent hands on", { source: "operator", from: { kind: "agent", id: "ag2" } }],
+    ] as const)
+      test(`the cloud hears of ${what} as that begins, so that it can be cut short`, async () => {
+        await goesOn(300_000);
+        cloud.send({ ...report("turn1"), input: { ...input, text: "the work" } });
+        const pid = await compacting();
+        const heard = await cloud.waitFor("turn.event", (m) => m.turnId === "turn1", 2000);
+        expect(heard.event).toEqual({ kind: "text_delta", text: "" });
+        expect(heard.seq).toBe(0);
+        expect(runs(pid)).toBe(true);
+        await letGo();
+        expect((await doneOf("turn1")).status).toBe("ok");
+      });
+
+    test("a turn that compacts nothing says nothing before its CLI does", async () => {
+      await goesOn(10);
+      cloud.send(report("turn1"));
+      await doneOf("turn1");
+      expect(eventsOf("turn1")[0]?.kind).toBe("init");
+      expect(await compactions()).toBe(0);
+    });
+
+    test("of the operator's own message it does not: cut short before it was read, it would be lost", async () => {
+      await goesOn(300_000);
+      cloud.send(start({ agent: resumed }));
+      await compacting();
+      await sleep(200);
+      expect(eventsOf("turn1")).toEqual([]);
+      await letGo();
+      expect((await doneOf("turn1")).status).toBe("ok");
+    });
+
+    test("cutting it short ends the compaction, and the next turn takes the messages", async () => {
+      await goesOn(200_000);
+      cloud.send(report("turn1"));
+      const pid = await compacting();
+      await cloud.waitFor("turn.event", (m) => m.turnId === "turn1", 2000);
+      cloud.send({ v: 1, type: "turn.cancel", turnId: "turn1" });
+      expect((await doneOf("turn1")).status).toBe("cancelled");
+      expect(runs(pid)).toBe(false);
+      cloud.send(start({ turnId: "turn2", agent: resumed, text: "read this now" }));
+      expect((await doneOf("turn2")).status).toBe("ok");
+      expect(await Bun.file(cli("stdin")).text()).toContain("read this now");
+      expect(existsSync(cli("compacted"))).toBe(false);
+      expect(await compactions()).toBe(1);
+    });
+
+    for (const [what, input] of [
+      ["a report", { source: "report" }],
+      ["an answer to a card", { source: "report", from: { kind: "operator" } }],
+      [
+        "abuse case: work an agent hands on in the operator's name",
+        { source: "operator", from: { kind: "agent", id: "ag2" } },
+      ],
+    ] as const)
+      test(`at rest, ${what} waits until it is over, and then runs`, async () => {
+        const pid = await atRest();
+        const turn = report("turn2");
+        cloud.send({ ...turn, input: { ...input, text: "the report" } });
+        expect((await waits("turn2")).event).toEqual({ kind: "queued", reason: "limit", ahead: 0 });
+        await sleep(200);
+        expect(runs(pid)).toBe(true);
+        expect(cloud.messages("turn.done").map((d) => d.turnId)).toEqual(["before"]);
+        await letGo();
+        expect((await doneOf("turn2")).status).toBe("ok");
+        expect(existsSync(cli("compacted"))).toBe(true);
+        expect(await Bun.file(cli("stdin")).text()).toContain("the report");
+        expect(await compactions()).toBe(1);
+      });
+
+    test("at rest, a turn that waits for it and then for a place says so once", async () => {
+      node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 1 };
+      await atRest();
+      // It takes the only place once the compaction gives it back, and says nothing more.
+      mode = "sleep";
+      cloud.send(
+        start({ turnId: "long", agent: { ...resumed, id: "ag2", cliSessionId: undefined } }),
+      );
+      await waits("long");
+      cloud.send(report("turn2"));
+      await waits("turn2");
+      await letGo();
+      await cloud.waitFor(
+        "turn.event",
+        (m) => m.turnId === "long" && m.event.kind === "text_delta",
+        3000,
+      );
+      await sleep(200);
+      mode = "ok";
+      cloud.send({ v: 1, type: "turn.cancel", turnId: "long" });
+      expect((await doneOf("turn2")).status).toBe("ok");
+      expect(eventsOf("turn2").filter((event) => event.kind === "queued")).toHaveLength(1);
+    }, 12_000);
+
+    test("at rest with the only place, another agent's report waits and the operator's message to it stops it", async () => {
+      node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 1 };
+      const pid = await atRest();
+      const other = (id: string) => ({ ...resumed, id, cliSessionId: undefined });
+      cloud.send(start({ turnId: "theirs", agent: other("ag2"), source: "report" }));
+      await waits("theirs");
+      await sleep(200);
+      expect(runs(pid)).toBe(true);
+      cloud.send(start({ turnId: "asked", agent: other("ag3"), text: "the operator asks" }));
+      expect((await doneOf("asked")).status).toBe("ok");
+      expect(runs(pid)).toBe(false);
+      expect(existsSync(cli("compacted"))).toBe(false);
+      expect((await doneOf("theirs")).status).toBe("ok");
+      // The operator's went first, though it came last.
+      expect(cloud.messages("turn.done").map((d) => d.turnId)).toEqual([
+        "before",
+        "asked",
+        "theirs",
+      ]);
+    }, 12_000);
+
+    test("at rest with the only place, a message whose priority the cloud lowered waits for it", async () => {
+      node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 1 };
+      const pid = await atRest();
+      const agent = { ...resumed, id: "ag2", cliSessionId: undefined };
+      cloud.send({ ...start({ turnId: "later", agent }), priority: "background" });
+      await waits("later");
+      await sleep(200);
+      expect(runs(pid)).toBe(true);
+    });
+
+    test("abuse case: at rest, a person's message that names the owner's conversation stops nothing, nor passes a report that waits", async () => {
+      const pid = await atRest();
+      cloud.send({ ...start({ turnId: "anas1", agent: resumed }), personId: "ana" });
+      expect((await doneOf("anas1")).status).toBe("error");
+      expect(runs(pid)).toBe(true);
+      cloud.send(report("turn2"));
+      await waits("turn2");
+      cloud.send({ ...start({ turnId: "anas2", agent: resumed }), personId: "ana" });
+      expect((await doneOf("anas2")).status).toBe("error");
+      expect(runs(pid)).toBe(true);
+      await letGo();
+      expect((await doneOf("turn2")).status).toBe("ok");
+    });
+
+    test("at rest with the only place, the operator's message to it that is cancelled as it stops it never runs", async () => {
+      node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 1 };
+      const pid = await atRest();
+      cloud.send(start({ turnId: "asked", agent: resumed }));
+      cloud.send({ v: 1, type: "turn.cancel", turnId: "asked" });
+      expect((await doneOf("asked")).status).toBe("cancelled");
+      expect(runs(pid)).toBe(false);
+      // Its place is free again.
+      const agent = { ...resumed, id: "ag2", cliSessionId: undefined };
+      cloud.send(start({ turnId: "next", agent }));
+      expect((await doneOf("next")).status).toBe("ok");
+    });
+
+    test("at rest beside a free place, the operator's message to another agent leaves it be", async () => {
+      node.settings.ceiling = { ...node.settings.ceiling, maxTurns: 2 };
+      const pid = await atRest();
+      const agent = { ...resumed, id: "ag2", cliSessionId: undefined };
+      cloud.send(start({ turnId: "asked", agent }));
+      expect((await doneOf("asked")).status).toBe("ok");
+      expect(runs(pid)).toBe(true);
+    });
+
+    test("at rest, a report stops it for a cloud that keeps no turn waiting", async () => {
+      capabilities = [];
+      cloud.dropAll();
+      await until(() => node.connection.online && !node.cloudCan("queue"), 10_000);
+      const pid = await atRest();
+      cloud.send(report("turn2"));
+      expect((await doneOf("turn2")).status).toBe("ok");
+      expect(runs(pid)).toBe(false);
+      expect(existsSync(cli("compacted"))).toBe(false);
+    }, 12_000);
+
+    test("at rest, the operator's message stops it and runs at once", async () => {
+      const pid = await atRest();
+      cloud.send(start({ turnId: "turn2", agent: resumed }));
+      expect((await doneOf("turn2")).status).toBe("ok");
+      expect(runs(pid)).toBe(false);
+      expect(existsSync(cli("compacted"))).toBe(false);
+      expect(eventsOf("turn2")[0]?.kind).toBe("init");
+    });
+
+    test("at rest, the operator's message goes before a report that waits for it", async () => {
+      const pid = await atRest();
+      cloud.send(report("turn2"));
+      await waits("turn2");
+      cloud.send(start({ turnId: "turn3", agent: resumed }));
+      // The cloud sends it again after the operator's.
+      expect((await doneOf("turn2")).error?.code).toBe("limit");
+      expect((await doneOf("turn3")).status).toBe("ok");
+      expect(runs(pid)).toBe(false);
+      expect(existsSync(cli("compacted"))).toBe(false);
+    });
+
+    test("at rest, a turn that waits for it ends at once when cancelled or taken back", async () => {
+      const pid = await atRest();
+      cloud.send(report("turn2"));
+      await waits("turn2");
+      cloud.send({ v: 1, type: "turn.cancel", turnId: "turn2" });
+      expect((await doneOf("turn2")).status).toBe("cancelled");
+      cloud.send(report("turn3"));
+      await waits("turn3");
+      cloud.send({ v: 1, type: "turn.withdraw", id: "w1", turnId: "turn3" });
+      const back = await cloud.waitFor("turn.withdrawn", (m) => m.re === "w1", 5000);
+      expect(back.status).toBe("withdrawn");
+      expect(runs(pid)).toBe(true);
+      expect(await claudeCalls()).toHaveLength(2);
+    });
+  });
+
   test("the Assistant's own reports load none of the CLI's servers", async () => {
     // Loading them is refused here, so a turn that asks for them fails.
     const mcp = { servers: [], loadCliServers: true };
