@@ -1,11 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { availableParallelism, cpus } from "node:os";
 import {
   Ceilings,
   Clock,
-  type Computer,
   ceilingOf,
-  computer,
   type Free,
   nodePaths,
   Resources,
@@ -61,9 +58,9 @@ const settle = () => Bun.sleep(1);
 async function ask(
   id: string,
   priority: WorkPriority = "agent",
-  more: { kind?: WorkKind; size?: number } = {},
+  more: { kind?: WorkKind; size?: number; person?: boolean } = {},
 ) {
-  const { kind = "turn", size = 10 } = more;
+  const { kind = "turn", size = 10, person } = more;
   supervisor
     .place({
       kind,
@@ -71,6 +68,7 @@ async function ask(
       agentId: id,
       priority,
       size,
+      ...(person ? { person } : {}),
       onWait: (waiting) => waits.set(id, waiting),
     })
     .then((work) => {
@@ -123,10 +121,6 @@ describe("what waits to start", () => {
     await pass(MINUTE);
     await ask("b");
     expect(told().message).toContain("short of memory");
-    free = { availableBytes: 16 * GB, load1: 99 };
-    await pass(MINUTE);
-    await ask("c");
-    expect(told("session").message).toContain("busy");
   });
 
   test("the log has the figures behind a refusal, whatever it was", async () => {
@@ -138,13 +132,10 @@ describe("what waits to start", () => {
     expect(said("turn", "operator")).toEqual({ reason: "limit", running: 2, max: 2 });
     // What just started still has its memory to take, so past that minute.
     await pass(MINUTE);
-    free = { availableBytes: GB, load1: 0 };
+    free = { availableBytes: GB, load1: 9.5 };
     await ask("b", "agent", { kind: "session" });
     // A tenth of the 16 GB, and a quarter over it until it is no longer short.
-    expect(said("session")).toEqual({ reason: "memory", freeMb: 1024, floorMb: 2048 });
-    free = { availableBytes: 16 * GB, load1: 9.5 };
-    await pass(MINUTE);
-    expect(said("session")).toEqual({ reason: "load", load: 9.5, maxLoad: 8 });
+    expect(said("session")).toEqual({ reason: "memory", freeMb: 1024, floorMb: 2048, load: 9.5 });
     free = { availableBytes: 16 * GB, load1: 0 };
     await pass(MINUTE);
     expect(said("session")).toEqual({ reason: "waited", running: 1, max: 4, keptForOperator: 1 });
@@ -212,35 +203,36 @@ describe("what waits to start", () => {
     expect(waits.get("b")?.reason).toBe("memory");
   });
 
-  test("busy processors hold back all but the operator", async () => {
-    limits.turn = 4;
-    free.load1 = 8.5;
-    await ask("a");
-    await ask("me", "operator");
-    expect(started).toEqual(["me"]);
-    expect(waits.get("a")).toEqual({ reason: "load", ahead: 0 });
-    free.load1 = 7;
-    await pass(5000);
-    expect(started).toEqual(["me", "a"]);
+  test("busy processors hold back nothing, whoever asked and whatever it is", async () => {
+    limits = { turn: 9, session: 9, extraction: 9 };
+    free.load1 = 400;
+    for (const priority of ["agent", "schedule", "background", "operator"] as const)
+      for (const kind of ["turn", "session", "extraction"] as const)
+        await ask(`${priority} ${kind}`, priority, { kind });
+    expect(started).toHaveLength(12);
+    expect([waits.size, refused.length]).toEqual([0, 0]);
+    expect(supervisor.shortages).toEqual([]);
   });
 
-  test("in a container the load is the whole computer's, spread over all it has", async () => {
-    const look = async () => ({ availableBytes: 16 * GB, load1: 8.5 });
-    const short = async (total: Computer) => {
-      const resources = new Resources(total, look);
-      await resources.refresh();
-      return resources.shortages;
-    };
-    expect(await short({ cores: 2, totalBytes: 8 * GB })).toEqual(["load"]);
-    expect(await short({ cores: 2, totalBytes: 8 * GB, loadCores: 12 })).toEqual([]);
-    expect(computer().loadCores).toBe(cpus().length);
-    expect(computer().cores).toBeLessThanOrEqual(availableParallelism());
+  test("short of memory still holds back every start, busy processors or not", async () => {
+    limits.turn = 4;
+    free = { availableBytes: GB, load1: 400 };
+    await ask("a");
+    await ask("me", "operator");
+    expect(started).toEqual([]);
+    expect(waits.get("a")).toEqual({ reason: "memory", ahead: 0 });
+    expect(supervisor.shortages).toEqual(["memory"]);
+    // The load still there, only the memory is back.
+    free = { availableBytes: 16 * GB, load1: 400 };
+    await pass(5000);
+    expect(started).toEqual(["me", "a"]);
   });
 
   test("with the disk full nothing starts nor waits, the operator's included; what runs goes on", async () => {
     await ask("runs");
     await ask("waits");
-    free = { ...free, diskBytes: 50 * 2 ** 20 };
+    // Busy processors change nothing in that.
+    free = { ...free, diskBytes: 50 * 2 ** 20, load1: 400 };
     await ask("mine", "operator");
     expect(started).toEqual(["runs"]);
     expect(refused.toSorted()).toEqual(["mine", "waits"]);
@@ -277,6 +269,57 @@ describe("what waits to start", () => {
     expect(refused).toEqual(["doc-agent"]);
     await ask("doc3", "operator", { size });
     expect(refused).toEqual(["doc-agent", "doc3"]);
+  });
+
+  test("the owner's messages start before a team person's that waited longer, and those before agents'", async () => {
+    limits.turn = 1;
+    await ask("now");
+    await ask("a");
+    await ask("ana", "operator", { person: true });
+    await ask("me", "operator");
+    // Waiting makes neither of them the owner's.
+    await pass(20 * MINUTE);
+    for (const id of ["now", "me", "ana", "a"]) await end(id);
+    expect(started).toEqual(["now", "me", "ana", "a"]);
+  });
+
+  test("the last place is not a team person's, whatever they ask for", async () => {
+    await ask("ana", "operator", { person: true });
+    await ask("bia", "operator", { person: true });
+    expect(started).toEqual(["ana"]);
+    await ask("me", "operator");
+    expect(started).toEqual(["ana", "me"]);
+  });
+
+  test("a queue full of a team's messages refuses one of theirs, never the owner's", async () => {
+    limits.turn = 1;
+    await ask("now");
+    for (let i = 0; i < 100; i++) await ask(`p${i}`, "operator", { person: true });
+    expect(refused).toEqual([]);
+    await ask("me", "operator");
+    expect(refused).toEqual(["p99"]);
+    await ask("late", "operator", { person: true });
+    expect(refused).toEqual(["p99", "late"]);
+  });
+
+  test("the owner's document is not refused for the size of what a team's people or agents have waiting", async () => {
+    limits.turn = 1;
+    await ask("now");
+    const small = { size: 320_000 };
+    const doc = { size: 14 * 1024 * 1024 };
+    // Waiting first, and coming last.
+    await ask("first", "operator", doc);
+    for (let i = 0; i < 40; i++) await ask(`p${i}`, "operator", { ...small, person: true });
+    for (let i = 0; i < 40; i++) await ask(`a${i}`, "agent", small);
+    expect(refused).not.toContain("first");
+    await end("now");
+    expect(started).toEqual(["now", "first"]);
+    for (let i = 0; i < 40; i++) await ask(`q${i}`, "operator", { ...small, person: true });
+    await ask("words", "agent");
+    await ask("last", "operator", doc);
+    expect(refused).not.toContain("last");
+    // What takes no room is not refused to make some.
+    expect(refused).not.toContain("words");
   });
 
   test("what may not wait is refused; what is cancelled leaves; a session and a NanoBot wait an hour at most", async () => {

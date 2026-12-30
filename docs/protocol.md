@@ -495,6 +495,11 @@ the memory itself, as before, and nothing below is sent.
 - **`compacted`** (a `turn.event`, `trigger` `manual` or `auto`): the CLI
   compacted the conversation, so what it was told may be gone; the next turn is
   told it again.
+- **A turn whose conversation is compacted before its CLI starts** says an empty
+  `text_delta` as that begins, so that the cloud knows it as begun and may cut it
+  short. A turn of the operator's own message does not: its CLI was not given the
+  message yet. One that waits for the compaction of an agent at rest says `queued`
+  (`limit`, `ahead` 0), as one that waits for a place does.
 - **Secrets.** The node refuses a save that may hold one (`secret`), and the
   cloud does again.
 - **Offline.** Only `memory_save` waits, at most 100, each with the same
@@ -518,17 +523,17 @@ the memory itself, as before, and nothing below is sent.
 
 ### A full node (since 1.2)
 
-The node runs as many sessions and turns as its limits, memory and processors
-allow. To a cloud that announces `queue` in `welcome.capabilities` it says what
-waits, once: a turn with the event `queued {reason, ahead}`, a session with the
+The node runs as many sessions and turns as its limits and memory allow. To a
+cloud that announces `queue` in `welcome.capabilities` it says what waits, once: a turn with the event `queued {reason, ahead}`, a session with the
 same on its `starting` state. `reason` is `limit` (as many run as may),
-`memory` or `load`; `ahead` is how many of its kind start before it. Nothing
-else is sent about a turn until it starts, and its clocks count from there.
+`memory`, or `load` from nodes up to 0.8.8; `ahead` is how many of its kind
+start before it. Nothing else is sent about a turn until it starts, and its clocks count from there.
 
 Order: `operator`, `agent`, `schedule`, `background`, first come first served
 in each; what waited 5 minutes moves up one class, never among the operator's.
-The last turn place (of 2 or more) and session place (of 4 or more) are kept
-for the operator. `turn.cancel` and `session.stop` take out what waits. A
+What comes for a person of a team (`personId`) with the class `operator` goes
+after the operator's own. The last turn place (of 2 or more) and session place
+(of 4 or more) are kept for the operator alone. `turn.cancel` and `session.stop` take out what waits. A
 dropped connection drops the turns that wait, without a word: the cloud sends
 them again. Sessions that wait stay, up to an hour, and so do NanoBots, of which
 the cloud is told nothing until they end. Everything the node checks
@@ -557,7 +562,8 @@ turns that run, and the cloud fails them as `node_lost`. With it:
   node, and answers one it ended meanwhile with `turn.cancel`.
 - `turn.start` of a turn that ended here lately is answered with that end, in
   place of `already_ran`.
-- While away, `text_delta` is not kept to be sent, and tools the cloud answers fail.
+- While away, `text_delta` is not kept to be sent, but for the empty one that says a turn compacts
+  its conversation, and tools the cloud answers fail.
 
 ## Pairing (ADR-0011)
 

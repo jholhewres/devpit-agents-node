@@ -47,12 +47,15 @@ export const ACCOUNT_VAR = "DEVPIT_ACCOUNT_PROGRAM";
 export const programIn = (env: Env | undefined, bin: string): string => env?.[ACCOUNT_VAR] || bin;
 
 /** Ends a run whole: with a command account, a shell is between it and Claude Code. */
-export function killRun(proc: { pid: number; kill(): void }): void {
+export function killRun(
+  proc: { pid: number; kill(signal?: "SIGTERM" | "SIGKILL"): void },
+  signal: "SIGTERM" | "SIGKILL" = "SIGTERM",
+): void {
   try {
     if (process.platform === "win32") return void proc.kill();
-    process.kill(-proc.pid, "SIGTERM");
+    process.kill(-proc.pid, signal);
   } catch {
-    proc.kill();
+    proc.kill(signal);
   }
 }
 

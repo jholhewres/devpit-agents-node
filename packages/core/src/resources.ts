@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
-import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
+import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import type { Limits } from "@devpit/protocol";
 import { exec } from "./exec.ts";
 
@@ -8,15 +8,11 @@ const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
 /** What this computer, or the container the node runs in, has to give. */
-export type Computer = {
-  cores: number;
-  totalBytes: number;
-  /** Those its load is spread over: the whole computer's, whatever a container has of them. */
-  loadCores?: number;
-};
+export type Computer = { cores: number; totalBytes: number };
 /** What it has free now. */
 export type Free = {
   availableBytes: number;
+  /** Over the last minute. It is only told in the log, and holds nothing back. */
   load1: number;
   /** On the disk the node keeps its files on; left out when it cannot be told. */
   diskBytes?: number;
@@ -47,9 +43,7 @@ const number = (text: string | undefined): number | undefined => {
 };
 
 export function computer(): Computer {
-  // A container has its own processors, while the load it sees is of all the computer's.
   let cores = availableParallelism();
-  const loadCores = Math.max(cores, cpus().length);
   let totalBytes = totalmem();
   for (const group of groups()) {
     // `<quota> <period>`, or `max <period>` for none.
@@ -57,7 +51,7 @@ export function computer(): Computer {
     if (quota && period) cores = Math.min(cores, quota / period);
     totalBytes = Math.min(totalBytes, number(read(`${group}/memory.max`)) ?? totalBytes);
   }
-  return { cores: Math.max(1, Math.floor(cores)), totalBytes, loadCores };
+  return { cores: Math.max(1, Math.floor(cores)), totalBytes };
 }
 
 /** Free memory as Linux counts it, in the tightest of the groups the node is in. */
@@ -115,8 +109,6 @@ export function ceilingOf({ cores, totalBytes }: Computer): Required<Limits> {
 /** What a CLI takes some seconds after it starts, held back for it until it has. */
 const START_BYTES = 400 * MB;
 const START_MS = 60_000;
-/** Over this many waiting on each processor, only what the operator asked for starts. */
-const BUSY_LOAD = 2;
 /** With less free than this nothing new starts: what runs still has its files to write. */
 const DISK_BYTES = 200 * MB;
 /** Why work was refused then, as the cloud is told. */
@@ -125,7 +117,7 @@ export const DISK_FULL = {
   message: "This computer's disk is full, so nothing new starts on it.",
 };
 
-export type Shortage = "memory" | "load";
+export type Shortage = "memory";
 
 /**
  * Says whether the computer can take more. Memory is short under a tenth of
@@ -167,10 +159,10 @@ export class Resources {
 
   /**
    * What says whether it is short, as last looked at, for the log: the memory
-   * left once what just started has taken its own, the load, and what each is
-   * held to. Undefined when the computer could not be read.
+   * left once what just started has taken its own, what it is held to, and the
+   * load. Undefined when the computer could not be read.
    */
-  get figures(): Record<"freeMb" | "floorMb" | "load" | "maxLoad", number> | undefined {
+  get figures(): Record<"freeMb" | "floorMb" | "load", number> | undefined {
     const { free } = this;
     if (!free) return undefined;
     // Sets whether memory is short, which raises its floor.
@@ -179,12 +171,7 @@ export class Resources {
       freeMb: Math.floor(this.left(free) / MB),
       floorMb: Math.ceil((this.floorBytes * (this.short ? 1.25 : 1)) / MB),
       load: Math.round(free.load1 * 100) / 100,
-      maxLoad: this.maxLoad,
     };
-  }
-
-  private get maxLoad(): number {
-    return BUSY_LOAD * (this.total.loadCores ?? this.total.cores);
   }
 
   private left(free: Free): number {
@@ -197,9 +184,6 @@ export class Resources {
     const now = this.now();
     this.starts = this.starts.filter((at) => now - at < START_MS);
     this.short = this.left(this.free) < this.floorBytes * (this.short ? 1.25 : 1);
-    return [
-      ...(this.short ? (["memory"] as const) : []),
-      ...(this.free.load1 > this.maxLoad ? (["load"] as const) : []),
-    ];
+    return this.short ? ["memory"] : [];
   }
 }

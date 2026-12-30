@@ -2501,3 +2501,41 @@ ADRs in `docs/adr/`. Newest last.
     loaded as it opened: opening it again settles that.
   - It quiets only this question. The level's guard and the computer's ceiling are as they were.
   - Left open: these reads reach what the person's memory and board hold of other projects.
+
+- **2026-12-29 — The operator's message does not wait behind a compaction.** Compacting a long
+  conversation takes some three minutes, and the cloud heard nothing of the turn meanwhile, so it
+  neither showed nor took "Send now".
+  - A turn that compacts first says an empty `text_delta` as that begins. The cloud takes any event as
+    the turn having begun, keeps no `text_delta` and shows nothing of an empty one. `init` was not used:
+    the cloud then counts the turn's memory as told, which it is not when the turn is cut short.
+  - Not for the operator's own message, compacted from 250,000 tokens: cut short, the cloud does not
+    send it again, and its CLI had not been given it. Its text past 2,000 characters and its files
+    would be lost.
+  - The compaction of an agent at rest is stopped by the operator's message alone. It began anew after
+    each report. Any other turn waits, told as `queued`, which the operator's message goes before.
+    To a cloud that keeps no turn waiting (no `queue`) every turn stops it, as before.
+  - The operator's message to another agent that finds no place for its turn stops one too, the one
+    that began last. With one place for turns it waited up to five minutes.
+    The place it makes is its own, before what waited longer.
+  - Only the owner's agents are compacted at rest, and no message of a team's person stops that, also
+    one that names the owner's conversation, which is refused later.
+  - Left open: the cloud reads that first event as the agent's first word. A report whose turn ends in
+    an error during its compaction, as when the node stops, is not told again with the next turn.
+    Telling "begun" from "read" is the cloud's to change.
+- **2026-12-29 — A busy processor holds nothing back (operator's decision).** Over a load of 2 per
+  core all but what the operator asked for waited, so on a busy computer agents stood still for as
+  long as it was. Now the load is only told in the log.
+  - The floor of memory, the full disk and the limits of sessions, turns and NanoBots stay as they
+    were. With no load to wait for, those limits are all that keeps a slow computer from more work.
+  - A CLI kept between turns is no longer ended for the load, only for memory.
+  - `load` stays among the reasons of `queued` and in the state file: nodes up to 0.8.8 say it.
+- **2026-12-29 — In the queue the owner's messages come before their team's (operator's decision).** A
+  person's message had the owner's class, so a team could take the place kept for the owner, start
+  before them and have their message refused by a full queue.
+  - `Ask.person` says it, beside the class: a person's own messages still come before agents' work.
+    The protocol did not change, as `turn.start` has the `personId`.
+  - Past the size the queue holds, the owner's message goes only when nothing of the others' would make
+    the room. The largest of theirs goes first, so that few are refused.
+  - A session for a person counts the same. The cloud opens one with the class `agent` or `schedule`,
+    but one opened again from the web, or by a message typed in it, comes with `operator`. The owner
+    who opens a person's session again waits as that person would.

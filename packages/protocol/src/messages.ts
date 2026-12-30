@@ -142,7 +142,8 @@ export type WorkPriority = z.infer<typeof workPriority>;
 
 /**
  * Since 1.2: why something waits to start (as many run as may, the computer is
- * short of memory, or its processors are busy) and how many are before it.
+ * short of memory; `load`, busy processors, comes only from nodes up to 0.8.8)
+ * and how many are before it.
  */
 const queued = {
   reason: z.enum(["limit", "memory", "load"]),

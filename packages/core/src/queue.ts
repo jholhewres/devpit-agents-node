@@ -25,8 +25,14 @@ export type Ask = {
   id: string;
   agentId: string;
   priority: WorkPriority;
+  /** Asked by a person of a team: what they ask for themselves comes after the owner's. */
+  person?: boolean;
   /** How much the queue holds for it: the size of what asked. */
   size: number;
+  /** Before all others: a place is being made for it. */
+  first?: boolean;
+  /** Asked once when it finds no place, before the queue is held to its limits: whether one is made. */
+  makesPlace?: () => boolean;
   /** Told once when it has to wait. Without it, what does not fit now is refused. */
   onWait?: (waiting: Waiting) => void;
 };
@@ -51,6 +57,18 @@ const AGES_MS = 5 * 60_000;
  * waits as long as the cloud lets it.
  */
 const WAITS_MS = 60 * 60_000;
+
+/** Whether the operator of this node asked for it, not a person of their team. */
+export const isOwners = ({ priority, person }: Pick<Ask, "priority" | "person">): boolean =>
+  priority === "operator" && !person;
+
+/** Where it stands among the classes, 0 first: a person's own come between the owner's and agents'. */
+const standing = (ask: Ask): number =>
+  ask.priority === "operator" && ask.person ? 0.5 : rank(ask.priority);
+
+/** The newest of the lowest class. */
+const lowest = (among: Entry[]): Entry =>
+  among.reduce((a, b) => (standing(b) >= standing(a) ? b : a));
 
 /** What waits to start, in the order it will (docs/runtime.md). It starts nothing itself. */
 export class StartQueue {
@@ -90,9 +108,7 @@ export class StartQueue {
   /** Why one cannot start now; undefined when it can. */
   reason(entry: Ask, room: Room): Waiting["reason"] | undefined {
     if (!room.fits(entry)) return "limit";
-    if (room.shortages.includes("memory")) return "memory";
-    // Busy processors slow what runs; the operator decides whether that matters.
-    return entry.priority !== "operator" && room.shortages.includes("load") ? "load" : undefined;
+    return room.shortages.includes("memory") ? "memory" : undefined;
   }
 
   /** How many of its kind start before it. */
@@ -113,18 +129,31 @@ export class StartQueue {
   /**
    * Holds it to its limits: past them, the newest of the lowest class goes. For the size,
    * only of those that are large: a few with documents do not cost the others their place.
+   * What came last goes instead where that one is of a higher class than it. The owner's stays
+   * while the others' would make room enough, the largest of them first.
    */
   trim(): void {
     const over = () => {
-      const others = this.entries.filter((e) => e.priority !== "operator");
+      // One a place is being made for starts next, and there is one at most for each it is made by.
+      const all = this.entries.filter((e) => !e.first);
+      const others = all.filter((e) => e.priority !== "operator");
       if (others.length > MAX_ENTRIES - OPERATOR_ENTRIES) return others;
-      if (this.entries.length > MAX_ENTRIES) return this.entries;
-      const size = this.entries.reduce((sum, e) => sum + e.size, 0);
-      return size > MAX_SIZE ? this.entries.filter((e) => e.size > SMALL) : [];
+      if (all.length > MAX_ENTRIES) return all;
+      const size = all.reduce((sum, e) => sum + e.size, 0);
+      if (size <= MAX_SIZE) return [];
+      const large = all.filter((e) => e.size > SMALL);
+      const goes = lowest(large);
+      if (isOwners(goes)) {
+        const theirs = all.filter((e) => !isOwners(e));
+        const room = theirs.reduce((sum, e) => sum + e.size, 0);
+        if (size - room > MAX_SIZE) return large;
+        return [theirs.reduce((a, b) => (b.size >= a.size ? b : a))];
+      }
+      const came = all.slice(-1);
+      return came.some((e) => standing(e) > standing(goes)) ? came : large;
     };
     for (let among = over(); among.length; among = over()) {
-      const last = among.reduce((a, b) => (rank(b.priority) >= rank(a.priority) ? b : a));
-      this.settle(last, false);
+      this.settle(lowest(among), false);
     }
   }
 
@@ -135,9 +164,10 @@ export class StartQueue {
 
   private ordered(now: number): Entry[] {
     const place = (e: Entry) => {
-      const own = rank(e.priority);
+      if (e.first) return -1;
+      const own = standing(e);
       const up = Math.floor((now - e.at) / AGES_MS);
-      return own === 0 ? 0 : Math.max(1, own - up);
+      return own < 1 ? own : Math.max(1, own - up);
     };
     // Sorting keeps the order they came in within a class.
     return [...this.entries].sort((a, b) => place(a) - place(b) || a.at - b.at);

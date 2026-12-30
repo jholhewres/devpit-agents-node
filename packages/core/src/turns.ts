@@ -68,7 +68,7 @@ import type { DevpitNode } from "./node.ts";
 import { type People, PeopleError } from "./people/people.ts";
 import { profileBlock } from "./profile.ts";
 import { isStatusCheck, turnInput, turnSystemPrompt } from "./prompts.ts";
-import type { Ask } from "./queue.ts";
+import type { Ask, Waiting } from "./queue.ts";
 import { lower } from "./queue.ts";
 import { type Ending, RanTurns } from "./ran-turns.ts";
 import { OUTSIDE_SCOPE, outsideScope, projectRefInScope, scopeWithLink } from "./scope.ts";
@@ -195,6 +195,13 @@ export type TurnsOptions = {
   env?: Record<string, string | undefined>;
 };
 
+/**
+ * Whether a turn brings the operator's own message. Work an agent hands on has their source too,
+ * from that agent, and their click on a card comes as a report.
+ */
+const isOperators = ({ source, from }: TurnStart["input"]) =>
+  source === "operator" && (from?.kind ?? "operator") === "operator";
+
 /** What a turn is for, from who wrote its input: the cloud may say it matters less, never more. */
 export function turnPriority({ input, priority }: TurnStart): WorkPriority {
   const own =
@@ -202,8 +209,7 @@ export function turnPriority({ input, priority }: TurnStart): WorkPriority {
       ? "schedule"
       : input.source === "nanobot"
         ? "background"
-        : // A delegated turn carries the operator's source, and the agent that sent it.
-          input.source === "operator" && (input.from?.kind ?? "operator") === "operator"
+        : isOperators(input)
           ? "operator"
           : "agent";
   return lower(own, priority ?? own);
@@ -236,6 +242,8 @@ type Running = {
   withdrawn?: (() => void)[];
   /** Taken out of the queue for what the operator asked of the same agent. */
   passed?: boolean;
+  /** Has it wait no more for the compaction of its conversation at rest. */
+  letGo?: (() => void) | undefined;
   timedOut: boolean;
   /** Ended because its CLI said nothing for this many minutes. */
   stalled?: number;
@@ -324,14 +332,24 @@ type Told = [
 /** Why a turn began a new CLI conversation instead of the one the cloud named. */
 type TurnRestart = NonNullable<TurnDone["restarted"]>;
 
+/** A conversation at rest. */
+type Rest = {
+  /** Lets it go; what compacts it is gone when this settles. */
+  stop: () => Promise<void>;
+  /** Until its compaction is over; undefined while that has not begun. */
+  over: () => Promise<void> | undefined;
+  /** Whether its compaction has a place among the turns, and was not told to stop. */
+  holds: () => boolean;
+};
+
 /** Agent turns (N2.1, N2.3): one headless CLI process per turn, in the agent's home. */
 export class Turns {
   private running = new Map<string, Running>();
   private readonly engines: Engine[];
   /** Each turn until all of it is over, with whom it is for. */
   private readonly starts = new Map<Promise<void>, string | undefined>();
-  /** Conversations to be compacted while nobody waits for them, and how each is let go. */
-  private readonly resting = new Map<string, () => Promise<void>>();
+  /** Conversations to be compacted while nobody waits for them. */
+  private readonly resting = new Map<string, Rest>();
 
   /** What the node knows of a turn's process for the memory: whether its conversation read from outside. */
   private marksOf(identity: ProcessIdentity): MemoryCaller | undefined {
@@ -646,9 +664,8 @@ export class Turns {
       });
       return;
     }
-    const { files: sent, source, from } = message.input;
     // Work an agent hands on is `operator` too, from that agent.
-    if (sent && (source !== "operator" || (from?.kind ?? "operator") !== "operator")) {
+    if (message.input.files && !isOperators(message.input)) {
       this.done(turnId, "error", started, {
         ...by,
         error: {
@@ -740,11 +757,17 @@ export class Turns {
         asked: message.priority,
         priority,
       });
+    let toldItWaits = false;
+    const tellItWaits = (waiting: Waiting) => {
+      if (!toldItWaits) sendEvent({ kind: "queued", ...waiting });
+      toldItWaits = true;
+    };
     const ask: Ask = {
       kind: "turn",
       id: turnId,
       agentId: agent.id,
       priority,
+      ...(message.personId ? { person: true } : {}),
       size: [...(pictures?.blocks ?? []), ...files.blocks].reduce(
         (sum, { source }) => sum + source.data.length,
         JSON.stringify(message).length + files.text.length,
@@ -758,15 +781,26 @@ export class Turns {
                 ...this.supervisor.refusalFields(ask),
                 ...waiting,
               });
-              sendEvent({ kind: "queued", ...waiting });
+              tellItWaits(waiting);
             },
+            // Not for a person of a team: what rests is the owner's.
+            makesPlace: () => priority === "operator" && !message.personId && this.givePlace(),
           }
         : {}),
     };
     const timing = new Timing();
-    // Before it asks for a place: what it stops may hold the only one.
-    if (agent.cliSessionId) await this.resting.get(agent.cliSessionId)?.();
-    const work = await this.supervisor.place(ask);
+    // Before it asks for a place: the compaction at rest may hold the only one. Only the owner's
+    // conversations rest: a person's turn that names one is refused below, and stops nothing.
+    const conversation = message.personId ? undefined : agent.cliSessionId;
+    const rest = conversation ? this.resting.get(conversation) : undefined;
+    let work: Work | undefined;
+    if (rest?.holds() && priority === "operator" && ask.onWait)
+      work = await this.takePlace(ask, rest, running);
+    else {
+      if (conversation) await this.afterRest(message, running, conversation, tellItWaits);
+      const gone = running.cancelled || running.lost || running.passed || running.withdrawn;
+      work = gone ? undefined : await this.supervisor.place(ask);
+    }
     started = Date.now();
     // It may have waited: what it needs is looked for now.
     if (!work || running.withdrawn || !engine.installed()) {
@@ -1029,10 +1063,7 @@ export class Turns {
           }),
         );
       /** Not to be repeated in the log: what came from outside, or from an agent that may quote it. */
-      const unlogged = () =>
-        running.outside !== false ||
-        message.input.source !== "operator" ||
-        (message.input.from?.kind ?? "operator") !== "operator";
+      const unlogged = () => running.outside !== false || !isOperators(message.input);
       /** One start of the CLI: resuming `resumeId` when given. `strays` came up, so it was told nothing. */
       const startOnce = async (resumeId: string | undefined) => {
         // A conversation that begins here read nothing yet; one resumed, what its file says.
@@ -1243,6 +1274,10 @@ export class Turns {
             limit: message.input.source === "operator" ? LONG_FOR_OPERATOR : LONG,
           },
           async (cmd, env) => {
+            // The first the cloud hears of this turn, which until then it does not cut short for
+            // what the operator writes. Not of their own message: cut short, that one does not
+            // come back, and its CLI was not given it yet. Told also while the connection is away.
+            if (!isOperators(message.input)) told.tell({ kind: "text_delta", text: "" });
             const proc = await spawn(cmd, env);
             if (running.cancelled || running.lost || running.timedOut) this.end(running);
             return proc;
@@ -1328,7 +1363,13 @@ export class Turns {
                     this.options.longAtRest ??
                     (agent.type === "assistant" ? LONG_AT_REST_ASSISTANT : LONG_AT_REST),
                 },
-                (cmd, env) => place.spawn(cmd, { cwd: dir, env }),
+                async (cmd, env) => {
+                  // Stopped before there was a process to end: none starts, or it ends here.
+                  if (stopped()) throw new Error("stopped before it began");
+                  const proc = await place.spawn(cmd, { cwd: dir, env });
+                  if (stopped()) void place.stop();
+                  return proc;
+                },
               );
             });
       } else {
@@ -1404,8 +1445,68 @@ export class Turns {
   }
 
   /**
-   * Compacts a conversation once its agent rested a while. A turn of it stops that, and where
-   * there is no room to spare it is not done: the next turn sees to one that is far too long.
+   * Has a turn begin once its conversation is not being compacted at rest. The operator's message
+   * stops that; any other turn waits until it is over, as stopped it would begin anew. The cloud
+   * hears that it waits, so that the operator's message still goes before it.
+   */
+  private async afterRest(
+    { turnId, input }: TurnStart,
+    running: Running,
+    conversation: string,
+    tell: (waiting: Waiting) => void,
+  ): Promise<void> {
+    const rest = this.resting.get(conversation);
+    const over = rest?.over();
+    // To a cloud that keeps no turn waiting, the operator's message would wait behind this one.
+    if (!over || isOperators(input) || !this.options.node.cloudCan("queue")) {
+      await rest?.stop();
+      return;
+    }
+    this.log.info("turn waits for its conversation to be compacted", { turnId, conversation });
+    tell({ reason: "limit", ahead: 0 });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    running.letGo = resolve;
+    await Promise.race([over, promise]);
+    running.letGo = undefined;
+  }
+
+  /**
+   * Stops the compaction at rest of the conversation the operator's message goes to, and gives the
+   * message its place: it waits for one from before the stop, or what waited longer would take it.
+   */
+  private async takePlace(ask: Ask, rest: Rest, running: Running): Promise<Work | undefined> {
+    ask.first = true;
+    const placed = this.supervisor.place(ask);
+    // Two CLIs would write one conversation: it starts only once the compaction is gone.
+    await rest.stop();
+    const work = await placed;
+    if (!work || !(running.cancelled || running.lost)) return work;
+    await work.close();
+    return undefined;
+  }
+
+  /**
+   * Stops a compaction at rest, whosever it is, for the operator's message that waits for a place:
+   * the one that began last, which has the least to lose. The place goes to that message, though
+   * a message of a person of a team waited before it.
+   */
+  private givePlace(): boolean {
+    const rest = [...this.resting.values()].findLast((one) => one.holds());
+    if (!rest) return false;
+    this.log.info("a compaction at rest gives its place to the operator's message");
+    void rest.stop();
+    return true;
+  }
+
+  /** Has a turn that waits to start wait no more; false when it does not wait. */
+  private leave(turnId: string, { letGo }: Running): boolean {
+    letGo?.();
+    return this.supervisor.leave("turn", turnId) || letGo !== undefined;
+  }
+
+  /**
+   * Compacts a conversation once its agent rested a while. The operator's message stops that, and
+   * where there is no room to spare it is not done: the next turn sees to one that is far too long.
    */
   private rest(
     turnId: string,
@@ -1431,7 +1532,7 @@ export class Turns {
           });
       } finally {
         await place?.close();
-        if (this.resting.get(conversation) === stop) this.resting.delete(conversation);
+        if (this.resting.get(conversation) === rest) this.resting.delete(conversation);
       }
     };
     const alarm = this.clock.after(this.options.restsMs ?? RESTS_MS, () => {
@@ -1440,12 +1541,18 @@ export class Turns {
     const stop = async () => {
       stopped = true;
       alarm.cancel();
-      this.resting.delete(conversation);
+      // One that began is known until it is gone: whoever comes meanwhile waits for that too.
+      if (!over && this.resting.get(conversation) === rest) this.resting.delete(conversation);
       await place?.stop();
       await over;
     };
-    void this.resting.get(conversation)?.();
-    this.resting.set(conversation, stop);
+    const rest: Rest = {
+      stop,
+      over: () => over,
+      holds: () => place !== undefined && !stopped,
+    };
+    void this.resting.get(conversation)?.stop();
+    this.resting.set(conversation, rest);
   }
 
   /**
@@ -1459,14 +1566,16 @@ export class Turns {
     personId: string | undefined,
   ): string | undefined {
     for (const [turnId, other] of this.running) {
-      // For another person it runs in other folders, with another conversation.
-      const same = other.agentId === agent.id && other.personId === personId;
+      // For another person it runs in other folders, with another conversation: neither holds the
+      // other back nor goes before it. One that names another's conversation is refused later.
+      if (other.personId !== personId) continue;
+      const same = other.agentId === agent.id;
       // Two CLIs resuming one CLI session at once would interleave its history.
       if (!same && !(agent.cliSessionId && other.resume === agent.cliSessionId)) continue;
       // Cancelled before it had a CLI, it only has its end left to say.
       if (!other.work && (other.cancelled || other.lost || other.withdrawn)) continue;
       const passes = priority === "operator" && other.priority !== "operator";
-      if (!passes || !this.supervisor.leave("turn", turnId))
+      if (!passes || !this.leave(turnId, other))
         return same ? "This agent is already in a turn." : "This CLI session is already in a turn.";
       other.passed = true;
       this.log.info("a turn that waited gives way to the operator's", { turnId });
@@ -1491,7 +1600,7 @@ export class Turns {
     const running = this.running.get(turnId);
     if (!running) return;
     running.cancelled = true;
-    this.supervisor.leave("turn", turnId);
+    this.leave(turnId, running);
     this.stop(running);
   }
 
@@ -1513,7 +1622,7 @@ export class Turns {
     else {
       if (!running.withdrawn) this.log.info("a turn that waited is taken back", { turnId });
       running.withdrawn = [...(running.withdrawn ?? []), () => void tell("withdrawn")];
-      this.supervisor.leave("turn", turnId);
+      this.leave(turnId, running);
     }
   }
 
@@ -1568,7 +1677,7 @@ export class Turns {
       if (running.lost || !which(running)) continue;
       this.log.warn("connection lost: stopping a turn", { turnId, waiting: !running.work });
       running.lost = true;
-      this.supervisor.leave("turn", turnId);
+      this.leave(turnId, running);
       this.stop(running);
     }
   }
@@ -1598,12 +1707,12 @@ export class Turns {
     const all = [...this.running];
     for (const [turnId, running] of all) {
       running.cancelled = true;
-      this.supervisor.leave("turn", turnId);
+      this.leave(turnId, running);
       this.stop(running);
     }
     await Promise.all([
       ...all.map(([, running]) => running.work?.stop()),
-      ...[...this.resting.values()].map((stop) => stop()),
+      ...[...this.resting.values()].map((rest) => rest.stop()),
     ]);
   }
 

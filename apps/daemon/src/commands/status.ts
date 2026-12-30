@@ -66,6 +66,7 @@ const PROBLEM_WORDS: Record<Problem, string> = {
 /** What each shortage holds up, in words. */
 const PRESSURES: Record<NonNullable<NodeRuntime["pressure"]>[number], string> = {
   memory: "memory: nothing new starts until some is free",
+  // Only a node up to 0.8.8, still running as this one is installed, says it.
   load: "processor: only what you ask for starts",
   tmux: "tmux does not answer: sessions cannot be read or typed in",
   disk: "disk: full, so nothing new starts",

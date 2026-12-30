@@ -1854,6 +1854,7 @@ export class Sessions {
       id: start.sessionId,
       agentId: start.agentId,
       priority: classOf(start),
+      ...(start.personId ? { person: true } : {}),
       size: JSON.stringify(start).length,
       ...(this.options.node.cloudCan("queue") ? { onWait: (why) => this.wait(live, why) } : {}),
     };

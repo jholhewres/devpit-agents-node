@@ -14,7 +14,7 @@ import {
   type Root,
   rootOf,
 } from "./processes.ts";
-import { type Ask, type Entry, type Room, StartQueue, type WorkKind } from "./queue.ts";
+import { type Ask, type Entry, isOwners, type Room, StartQueue, type WorkKind } from "./queue.ts";
 import { DISK_FULL, type Resources, type Shortage } from "./resources.ts";
 import { endTree, Job } from "./windows/kernel.ts";
 import { runnable } from "./windows/programs.ts";
@@ -37,7 +37,9 @@ const KEEPS_ONE_FROM: Record<WorkKind, number> = {
   session: 4,
   extraction: Number.POSITIVE_INFINITY,
 };
-/** How often what waits for memory, a calmer computer or a higher limit is looked at. */
+/** What decides which places it may take. */
+type Place = Pick<Ask, "kind" | "priority" | "person">;
+/** How often what waits for memory or a higher limit is looked at. */
 const LOOK_MS = 5000;
 
 /**
@@ -244,7 +246,6 @@ export class Supervisor {
     if (this.diskFull) return DISK_FULL;
     const why = {
       memory: "This computer is short of memory",
-      load: "This computer is busy",
       limit: `This computer is running as many ${ask.kind === "session" ? "sessions" : "messages"} at once as it may`,
     }[this.queue.reason(ask, this.room()) ?? "limit"];
     return { code: "limit", message: `${why}, so this did not start. Try again in a while.` };
@@ -255,13 +256,12 @@ export class Supervisor {
    * would fit by now: it waited too long, or had no room to wait.
    */
   refusalFields(ask: Ask): LogFields {
-    const { kind, priority } = ask;
+    const { kind } = ask;
     if (this.diskFull) return { reason: "disk" };
     const reason = this.queue.reason(ask, this.room()) ?? "waited";
     const figures = this.options.resources?.figures;
-    if (reason === "memory") return { reason, freeMb: figures?.freeMb, floorMb: figures?.floorMb };
-    if (reason === "load") return { reason, load: figures?.load, maxLoad: figures?.maxLoad };
-    const kept = this.kept(kind, priority);
+    if (reason === "memory") return { reason, ...figures };
+    const kept = this.kept(ask);
     return {
       reason,
       running: this.count(kind),
@@ -289,6 +289,8 @@ export class Supervisor {
     this.queue.add(entry);
     await this.look();
     if (!this.queue.has(entry)) return promise;
+    if (ask.onWait && !entry.first && this.queue.reason(ask, this.room()) === "limit")
+      entry.first = ask.makesPlace?.() ?? false;
     if (!ask.onWait) this.queue.drop(ask.kind, ask.id);
     else this.queue.trim();
     if (ask.onWait && this.queue.has(entry)) {
@@ -322,18 +324,22 @@ export class Supervisor {
     return {
       shortages: this.shortages,
       // While agents' turns have no place left, no NanoBot starts either.
-      fits: ({ kind, priority }) =>
-        this.free(kind, priority) && (kind !== "extraction" || this.free("turn", "operator")),
+      fits: (ask) =>
+        this.free(ask) &&
+        (ask.kind !== "extraction" || this.free({ kind: "turn", priority: "operator" })),
     };
   }
 
-  private free(kind: WorkKind, priority: WorkPriority): boolean {
-    return this.count(kind) < this.options.limit(kind) - this.kept(kind, priority);
+  private free(ask: Place): boolean {
+    return this.count(ask.kind) < this.options.limit(ask.kind) - this.kept(ask);
   }
 
-  /** The last place is the operator's, so agents that write to each other cannot take every one. */
-  private kept(kind: WorkKind, priority: WorkPriority): number {
-    return priority !== "operator" && this.options.limit(kind) >= KEEPS_ONE_FROM[kind] ? 1 : 0;
+  /**
+   * The last place is the operator's, so neither agents that write to each other nor the people
+   * of a team can take every one.
+   */
+  private kept(ask: Place): number {
+    return !isOwners(ask) && this.options.limit(ask.kind) >= KEEPS_ONE_FROM[ask.kind] ? 1 : 0;
   }
 
   /** Takes back work that outlived a node, whatever the limit. */
