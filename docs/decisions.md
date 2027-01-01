@@ -2554,6 +2554,8 @@ ADRs in `docs/adr/`. Newest last.
     at most two seconds for its runs to end and two for the file.
   - Memory reviews are told apart from summaries by their `source`. A reader counts one it does not
     know, so that another can come without a new version of the format.
-  - Left open: Specialists keep no transcript and are not counted. devflow starts their Claude Code
-    and reads its output, which the node would have to copy on the way. Nor are the node's own login
-    checks.
+  - Left open: Specialists keep no transcript and are not counted. devflow (0.8.0) starts their
+    Claude Code and reads its output. Its `attack.json` has each attacker's tokens, but from `usage`
+    alone, under the model asked for, which may be an alias or none, and only once the attack
+    finished. Taking them would change what `model` means here. Nor are the node's own login checks
+    counted.

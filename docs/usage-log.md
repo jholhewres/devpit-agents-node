@@ -1,9 +1,12 @@
 # The usage log
 
-NanoBots, memory summaries and memory reviews run Claude Code with `--no-session-persistence`, so the
-CLI keeps no transcript to count tokens from. The node writes down what they used, in
-files of this computer for another local program to read. They hold token counts and
-ids, and are never sent to the cloud.
+NanoBots, memory summaries and memory reviews run Claude Code with `--no-session-persistence`, and
+a NanoBot on Codex runs in an `ephemeral` conversation, so the CLI keeps no transcript to count
+tokens from. The node writes down what they used, in files of this computer for another local
+program to read. They hold token counts and ids, and are never sent to the cloud.
+
+Only runs that keep no transcript are here, and that holds for any `source` to come: nothing is
+counted both here and in the CLI's transcripts.
 
 ## Where
 
@@ -82,4 +85,5 @@ Count a line whose `source` you do not know as any other, under that name or as 
   the disk refused until the node stopped. Up to 1,000 lines wait in memory meanwhile.
 - Agents' turns and sessions, whose CLI keeps its own transcripts.
 - Specialists. They keep no transcript either, but it is devflow that starts Claude Code and
-  reads what it says: the node sees only devflow's own output.
+  reads what it says. Its report of an attack that finished has counts, by the model asked for and
+  not the one the CLI named, without the CLI's helpers; one that failed or was stopped has none.
