@@ -1,6 +1,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { PAIRING_PATHS } from "@devpit/protocol";
+import { alone } from "./alone.ts";
 import { cloudEndpoint } from "./config.ts";
 import { type Credentials, loadCredentials } from "./credentials.ts";
 import { sweepParts } from "./files.ts";
@@ -71,8 +72,11 @@ export async function unpair(options: {
   }
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });
-  await rm(paths.services, { force: true });
-  await sweepParts(paths.services);
+  // Alone, or one that notes a use of a key would write it back.
+  await alone(paths.services, async () => {
+    await rm(paths.services, { force: true });
+    await sweepParts(paths.services);
+  });
   // Its folder stays: the app looks at it.
   for (const name of await readdir(paths.actions).catch(() => [] as string[]))
     await rm(join(paths.actions, name), { recursive: true, force: true });

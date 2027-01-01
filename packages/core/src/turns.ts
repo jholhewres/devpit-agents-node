@@ -911,7 +911,11 @@ export class Turns {
         ...(personId ? { personId } : {}),
         turnId,
         began: message.input.source,
-        ...(message.input.from ? { from: message.input.from.kind } : {}),
+        ...(message.input.source === "report" &&
+        message.input.from?.kind === "operator" &&
+        message.input.serviceKey
+          ? { serviceKey: message.input.serviceKey }
+          : {}),
         ...(message.input.files || message.input.images ? { files: true } : {}),
         ...(isStatusCheck(message.input) ? { checkOnly: true } : {}),
         ...(message.taskId ? { taskId: message.taskId } : {}),

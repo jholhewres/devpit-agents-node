@@ -34,7 +34,7 @@ const entry = z.object({
   usedAt: instant.optional(),
 });
 export type ServiceKey = z.infer<typeof entry>;
-const stored = z.object({ keys: z.array(entry).max(MAX_KEYS) });
+const stored = z.object({ keys: z.array(z.unknown()).max(MAX_KEYS) });
 
 /** Whose call it is, as the node knows its process. */
 export type KeyUser = { agentId: string; taskId?: string; session: boolean };
@@ -58,7 +58,12 @@ export class ServiceKeys {
     });
     if (data === undefined) return [];
     const read = stored.safeParse(data);
-    return read.success ? read.data.keys : [];
+    if (!read.success) return [];
+    // Nor does one entry of another version lose the others.
+    return read.data.keys.flatMap((one) => {
+      const key = entry.safeParse(one);
+      return key.success ? [key.data] : [];
+    });
   }
 
   /** Changes them while no other process does; what is over is erased on the way. */

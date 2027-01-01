@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { alone } from "./alone.ts";
-import { readJson, writePrivateFile } from "./files.ts";
+import { readJson, sweepParts, writePrivateFile } from "./files.ts";
 
 /** The person's own API key for Codex: no MCP server may be given it. */
 export const CODEX_KEY = "CODEX_API_KEY";
@@ -103,6 +103,11 @@ export class SecretStore {
       await this.write(all);
       return true;
     });
+  }
+
+  /** Erases what a crash left of a write. */
+  tidy(): Promise<void> {
+    return alone(this.path, () => sweepParts(this.path));
   }
 
   async remove(name: string): Promise<boolean> {

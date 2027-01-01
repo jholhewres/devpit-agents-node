@@ -2,13 +2,24 @@ import { formsOf } from "../hide-values.ts";
 
 const HIDDEN = "[hidden]";
 /** How a text writes one character by another way: a URL, JSON, a program or a page of the web. */
-const WRITTEN =
-  /%([0-9a-f]{2})|\\u00([0-9a-f]{2})|\\x([0-9a-f]{2})|&#x0{0,4}([0-9a-f]{2});|&#0{0,4}([0-9]{2,3});|&(amp|lt|gt|quot|apos|sol|plus|equals);|\\(["'/\\])|\0/gi;
+const WRITTEN = new RegExp(
+  [
+    String.raw`(?:%u00|%|\\u00|\\x|\\u\{0{0,4}|&#x0{0,8})([0-9a-f]{2})(?:\}|;)?`,
+    String.raw`&#0{0,8}([0-9]{2,3});?`,
+    String.raw`\\([0-3][0-7]{2})`,
+    String.raw`&(amp|lt|gt|quot|apos|sol|plus|equals);`,
+    String.raw`\\(["'/\\])`,
+    String.raw`\0`,
+  ].join("|"),
+  "gi",
+);
 const NAMED: Record<string, string> = {
   ...{ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", sol: "/", plus: "+", equals: "=" },
 };
 /** How many times one may be written inside another. */
 const DEPTH = 3;
+/** The most characters one of a key takes, written in all those ways. */
+const WIDEST = 40;
 
 type Read = {
   text: string /** Where each of its characters starts in the first text. */;
@@ -27,15 +38,13 @@ function undone({ text, at }: Read): Read | undefined {
   };
   for (const found of text.matchAll(WRITTEN)) {
     keep(found.index);
-    const [whole, percent, u, x, entity, decimal, name, escaped] = found;
-    const code = percent ?? u ?? x ?? entity;
+    const [whole, hex, decimal, octal, name, escaped] = found;
+    const code = hex ? Number.parseInt(hex, 16) : octal ? Number.parseInt(octal, 8) : decimal;
     const one = code
-      ? String.fromCharCode(Number.parseInt(code, 16))
-      : decimal
-        ? String.fromCharCode(Number(decimal))
-        : name
-          ? (NAMED[name.toLowerCase()] ?? "")
-          : (escaped ?? "");
+      ? String.fromCharCode(Number(code))
+      : name
+        ? (NAMED[name.toLowerCase()] ?? "")
+        : (escaped ?? "");
     if (one) {
       parts.push(one);
       next[size++] = at[found.index] as number;
@@ -54,22 +63,23 @@ function undone({ text, at }: Read): Read | undefined {
  */
 export function hideKey(key: string, text: string, cut = false): string {
   const forms = formsOf(key);
-  const hex = Buffer.from(key).toString("hex");
+  // In place, and not in a lower-case copy: some letters grow in lower case, and move the rest.
+  const hex = new RegExp(Buffer.from(key).toString("hex"), "gi");
   const places: [from: number, to: number][] = [];
-  const look = (read: Read, within: string, form: string) => {
-    for (let i = within.indexOf(form); i >= 0; i = within.indexOf(form, i + form.length))
-      places.push([read.at[i] as number, read.at[i + form.length] as number]);
-  };
+  const found = (read: Read, from: number, length: number) =>
+    places.push([read.at[from] as number, read.at[from + length] as number]);
   let read: Read | undefined = {
     text,
     at: Uint32Array.from({ length: text.length + 1 }, (_, i) => i),
   };
   for (let depth = 0; read && depth <= DEPTH; depth++) {
-    for (const form of forms) look(read, read.text, form);
-    look(read, read.text.toLowerCase(), hex);
+    for (const form of forms)
+      for (let i = read.text.indexOf(form); i >= 0; i = read.text.indexOf(form, i + form.length))
+        found(read, i, form.length);
+    for (const { index, 0: whole } of read.text.matchAll(hex)) found(read, index, whole.length);
     read = undone(read);
   }
-  const end = cut ? Math.max(0, text.length - 12 * key.length) : text.length;
+  const end = cut ? Math.max(0, text.length - WIDEST * key.length) : text.length;
   let clean = "";
   let last = 0;
   for (const [from, to] of places.sort((a, b) => a[0] - b[0] || b[1] - a[1])) {

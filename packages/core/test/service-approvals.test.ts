@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Approvals, DevpitNode, nodePaths, unpair } from "@devpit/node-core";
 import { type ApprovalGrant, approvalGrant } from "@devpit/protocol";
@@ -140,8 +140,10 @@ test("unpairing erases the keys of services and what waits for the person", asyn
   const paths = nodePaths(join(home.home, "node"));
   await mkdir(paths.actions, { recursive: true });
   await writeFile(paths.services, "{}");
+  await writeFile(join(paths.actions, "a1.json"), "{}");
   await writeFile(paths.credentials, "not one this node would use");
   await unpair({ paths });
   expect(existsSync(paths.services)).toBe(false);
-  expect(existsSync(paths.actions)).toBe(false);
+  // The folder itself stays: the app looks at it.
+  expect(await readdir(paths.actions)).toEqual([]);
 });

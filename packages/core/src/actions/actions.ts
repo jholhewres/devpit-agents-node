@@ -95,9 +95,10 @@ export class Actions {
   /** Looks at what the page left, and at the logins that are waited for. */
   look(): Promise<void> {
     return this.next(async () => {
-      await this.options.services.tidy().catch((error: Error) => {
-        this.log.error("the keys of services could not be read", { error: error.message });
-      });
+      for (const kept of [this.options.services, this.options.secrets])
+        await kept.tidy().catch((error: Error) => {
+          this.log.error("the keys kept here could not be read", { error: error.message });
+        });
       for (const id of await this.options.store.ids()) {
         const ask = await this.options.store.get(id);
         if (!ask) continue;

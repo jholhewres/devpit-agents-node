@@ -21,7 +21,17 @@ const asked = z.object({ host: serviceHost, calls: z.array(serviceCall).min(1).m
 
 /** What reads as an erasure or as several calls in one. */
 const ERASES =
-  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|(?<![a-z])(?:drop|batch|bulk)(?![a-z])/i;
+  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|(?<![a-z])(?:drop(?!down|box)|batch|bulk)/i;
+/** What was erased is only looked at, in a read: `include_deleted`, `status=terminated`. */
+const ERASED =
+  /delet(?:ed|ions?)|remov(?:ed|als?)|destroyed|purged|erased|wiped|truncated|terminated|revoked|batches/gi;
+/** More words of a write, and those that start a name run together: `/reboot`, `/createuser`. */
+const ACTS =
+  /(?<![a-z])(?:reboot|shutdown|restart|refund|suspend|(?:send|create|update|insert|publish|cancel|approve|transfer)(?!(?:s|d|r|rs)?(?![a-z]))[a-z]+)/i;
+/** Where a text to look for goes, which may say anything but an order to a database. */
+const SEARCHED = /^(?:q|query|search|term|terms|text|keywords?|phrase)$/i;
+const ORDER =
+  /^\s*(?:insert|update|alter|create|drop|replace|merge|grant|exec(?:ute)?|call)\s|[<;]|(?<![a-z])mutation(?![a-z])[\s\S]*\{/i;
 const wordy = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
 /** A text as a service may come to read it: its percents and escapes undone, as often as there are. */
@@ -31,31 +41,30 @@ function decoded(text: string): string {
   let now = text;
   for (let times = 0; times < 5; times++) {
     const next = now.replace(/%([0-7][0-9a-f])|\\u(00[0-7][0-9a-f])/gi, char);
-    if (next === now) break;
+    if (next === now) return now;
     now = next;
   }
-  return now;
+  // Nobody writes an honest text so deep: it is taken for what it hides.
+  return `${now} delete`;
 }
 const queryOf = ({ query = {} }: ServiceCallAsked) => Object.entries(query).flat().join(" ");
 const erases = (call: ServiceCallAsked): boolean =>
   call.method === "DELETE" ||
   ERASES.test(wordy(decoded(`${call.path} ${queryOf(call)} ${JSON.stringify(call.body ?? "")}`)));
 
-/** One word, as an action is named, and not a text that is looked for. */
-const ONE_WORD = /^[\w.-]{1,40}$/;
 /** Only a GET or HEAD with no word of a write in it is a read. */
-export const readsOnly = (call: ServiceCallAsked): boolean =>
-  (call.method === "GET" || call.method === "HEAD") &&
-  call.body === undefined &&
-  !erases(call) &&
-  !/(?:^|[^a-z])mutation(?![a-z])/i.test(decoded(queryOf(call))) &&
-  !namesWrite(decoded(call.path)) &&
-  // `start=10` is where to begin; `action=start` is what to do.
-  !Object.entries(call.query ?? {}).some(
-    ([name, value]) =>
-      namesWrite(decoded(name), false) ||
-      (ONE_WORD.test(decoded(value).trim()) && namesWrite(decoded(value))),
-  );
+export const readsOnly = (call: ServiceCallAsked): boolean => {
+  if ((call.method !== "GET" && call.method !== "HEAD") || call.body !== undefined) return false;
+  const path = decoded(call.path);
+  const query = Object.entries(call.query ?? {}).map((pair) => pair.map(decoded));
+  const all = wordy([path, ...query.flat()].join(" ")).replace(ERASED, "");
+  if (ERASES.test(all) || ACTS.test(path) || namesWrite(path)) return false;
+  return !query.some(([name = "", value = ""]) => {
+    // `start=10` is where to begin; `action=start` is what to do.
+    if (namesWrite(name, name.toLowerCase() !== "start") || ACTS.test(name)) return true;
+    return SEARCHED.test(name) ? ORDER.test(value) : namesWrite(value) || ACTS.test(value);
+  });
+};
 
 /** Whether a body has the service take the call for one of another method. */
 function bodyOverrides(body: unknown): boolean {
@@ -122,7 +131,7 @@ export class ServiceCalls {
   }
 
   async answer(raw: unknown, identity: ProcessIdentity): Promise<ToolOutcome> {
-    const { agentId, taskId, sessionId, turnId, began, from } = identity;
+    const { agentId, taskId, sessionId, turnId, began, serviceKey } = identity;
     const refuse = (why: string, code = "refused") => {
       this.log.info("service call refused", { code, ...(agentId ? { agentId } : {}) });
       return errorOutcome(why, code);
@@ -158,9 +167,9 @@ export class ServiceCalls {
     if (writes.length || !key.reads) {
       if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
         return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
-      // Only in a turn of the person's own, or the one that tells of what they did: not when a
-      // file, a picture or another agent's words may say what to write.
-      const theirs = began === "operator" || (began === "report" && from === "operator");
+      // Only in a turn of the person's own, or the one that tells of what they did with this key
+      // and nothing else: not when a file, a picture or another agent's words may say what to write.
+      const theirs = began === "operator" || (began === "report" && serviceKey === key.id);
       const free =
         writes.length > 0 &&
         key.reads &&

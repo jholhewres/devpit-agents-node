@@ -16,7 +16,6 @@ import {
   MEMORY_PLACES,
   type MemoryCaller,
   PLACEMENT_ARGS,
-  type Sender,
   STANDING_ARGS,
   STANDING_TOOLS,
   TOOLS,
@@ -56,8 +55,8 @@ export type ProcessIdentity = {
   skills?: boolean;
   /** What began its turn, as the cloud told it. */
   began?: "operator" | "report" | "peer" | "schedule" | "nanobot";
-  /** Whose words its turn brings, when the cloud named them. */
-  from?: Sender["kind"];
+  /** The key of a service whose typing or click by the person is all that its turn tells. */
+  serviceKey?: string;
   /** Files or pictures came with its turn: what they say may steer it. */
   files?: boolean;
 };
