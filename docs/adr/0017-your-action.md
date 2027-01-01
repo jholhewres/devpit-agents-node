@@ -13,11 +13,12 @@ receive it, and has a page of its own that only this computer opens.
 An **action of yours** (*ação sua*) is a request with a title, steps in plain words and an end. It
 is no question and no approval: doing it gives no agent a folder, a tool, a level or an address.
 
-### Three kinds
+### Four kinds
 | Kind | What the person does | Where | How "done" is checked |
 |---|---|---|---|
 | `steps` | something on a service's own site | there; says done on the web, any device | it cannot be by devpit: the agent is told it is the person's word, to check by itself |
 | `secret` | types one key that an MCP server of the agent's profile names | this page alone | asked without the key, the server refuses; asked with it, it does not. Anything else is `unchecked` |
+| `service` | types the key of a service that has no MCP server, for calls the node makes | this page alone | one read at the service: refused without the key, not with it. Anything else is `unchecked` |
 | `login` | signs a CLI's account in, by that CLI's own login | this page, Accounts | the CLI's own status command |
 
 ### Who asks, and what for
@@ -58,6 +59,45 @@ second click, and the cloud is told so.
 
 The page is a process of its own. It does the check and the save, so the value passes through no
 other, and leaves the outcome in a private file; the node reads it, and confirms in its store.
+
+### A key of a service, used and never read
+Many services have an API and no MCP server here. An agent that needs one asks for the key as a
+`service` action, and then asks the node for each call. It never holds the key.
+
+- **The address is a suggestion.** Here the agent does write it: one https host, no port, no path.
+  The page shows it in the largest text as "suggested by the agent", and saves nothing until the
+  person ticks that it is the service's own. Another address means declining, and another action.
+- **How the key goes is the person's choice**, among `Authorization: Bearer`, or one header by name.
+  The agent may suggest the header; it is shown and can be changed. Never in the address.
+- **It is kept apart**, in `services.json` (0600), not in the store profiles name: no
+  `${secret:NAME}` reaches it, so neither a profile nor the cloud can have it sent elsewhere.
+- **For whom.** The agent that asked, in the task it asked in (or its chat, when there was none).
+  Only a tick on the page makes it all the work of that agent, its sessions included. Never another
+  agent, a person of a team, a schedule or a NanoBot. Two agents that need one service are two keys.
+- **For how long.** The person picks 1, 7, 30 or 90 days, 7 unless they say. The page lists the keys,
+  with what each is for and when it was last used, and removes one at once.
+- **The call.** `service_call` takes the host, method, path, query and a JSON or text body. The agent
+  gives no header. The node builds the address from the host that was confirmed, refuses a path that
+  would change it, looks the name up, requires every address found to be the internet's, and connects
+  to the one it checked, each time. It follows no redirect: the agent is told there was one.
+- **Writing asks first.** `GET` and `HEAD` go as a connector's reads do. Any other method needs the
+  operator's click for exactly what will go: the signed approval of ADR-0003, one use, over the host,
+  method, path, query and body. Writes of one step go in one request of up to ten, all of them whole
+  on the card: one click lets through those, in that order, and the first that fails ends it. No
+  level of the agent skips it, and a status check makes no call.
+- **Or the person lets it write, in that task alone.** A choice on the page, off unless they turn it
+  on beside the address, lets that agent write to that service without a click each time. It never
+  outlives the task, never covers the agent's other work (so it cannot be on together with that
+  tick), and `DELETE` asks always. Only the page has it: no message of the cloud's turns it on or
+  asks for it, and the tool has no argument for it.
+- **What comes back** is the status, the kind and the body, cut at a length and marked as data. The
+  key is hidden in it, whatever its length, as it is and as base64, URL and JSON text write it. No
+  header is given. In the rest of a turn's text a short key is not hidden, as it could be any word:
+  the page says so when the key that was typed is that short.
+
+What does not hold: a service may have a `GET` that changes something, and the node cannot tell. A
+service that gives the key back in a form of its own shows it to the agent. Whoever runs as the
+person's account can read `services.json`, as said below.
 
 ### What the cloud knows
 The title, the steps, the server and key names, and one word: `waiting`, `done`, `unchecked`,
