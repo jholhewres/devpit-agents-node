@@ -47,8 +47,9 @@ is no question and no approval: doing it gives no agent a folder, a tool, a leve
   service there, and what to do when the address is not known: not type.
 - Nobody gives a link to it: no agent and no message of the cloud's opens the page or says where it
   is. The person opens devpit on the computer, and the card says that any link to it is false.
-- An action never changes once it is here. The save names the address that was on the screen, and is
-  refused when it is another.
+- An action never changes once it is here. What is typed, ticked and saved is bound to all that was
+  on the screen: another action under the same id is another, with empty fields. A new one goes last,
+  and moves nothing under the person's hand.
 
 ### Where the value goes
 From the page to this computer's memory, to the server at that one origin for the check, and to
@@ -79,7 +80,8 @@ Many services have an API and no MCP server here. An agent that needs one asks f
 - **For whom.** The agent that asked, in the task it asked in; with no task there is no such action.
   A tick on the page makes it all the work of that agent, its sessions included. The node knows from
   the turn itself what began it, and refuses a schedule, a message of another agent, a person of a
-  team, a NanoBot and a status check. Two agents that need one service are two keys.
+  team, a NanoBot and a status check. A report of work it gave out may read, and never writes without a
+  click. Two agents that need one service are two keys.
 - **For how long.** The person picks 1, 7, 30 or 90 days, 7 unless they say. The cloud may end it
   sooner, when the task ends; it can never make it longer. The page lists the keys, with what each is
   for and when it was last used, and removes one at once.
@@ -88,10 +90,11 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   sent is exactly what was asked: a path that parses to another, holds dot segments, an encoded
   slash, a backslash, `#` or a control character is refused, and so is a query or a body that
   overrides the method. Every address the name has must be the internet's, the connection goes to the
-  one checked, and the certificate is checked for that host whatever the environment says. No
-  redirect is followed: the agent is told there was one.
+  one checked, and the certificate is checked for that host: no variable turns that off, though the
+  person's own may add an authority, as a company's network needs. No redirect is followed: the agent is told there was one.
 - **Reading is free, unless the person says not**, on the page. Only a `GET` or `HEAD` whose path and
-  query have no word of a write (`send`, `delete`, `run`...) is a read; any other one asks.
+  query, read as often encoded as they are, have no word of a write (`send`, `delete`, `run`...) is a
+  read; any other one asks. A text that is searched for may hold such a word, if not one that erases.
 - **Writing asks first**, for exactly what will go: a signed approval of its own kind (ADR-0003), one
   use, bound to the digest of the calls, the task and the key itself. None is pre-approved. Writes of
   one step go in one request of up to ten, except `DELETE`, which goes alone. Node and cloud both
@@ -99,13 +102,14 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   first that is not a 2xx ends it, and nothing is repeated.
 - **Or the person lets it write, in that task alone.** A choice on the page, off unless they turn it
   on beside the address: for one hour and fifty writes by this node's clock and count, only in turns
-  the person began, with no file in them. `DELETE` asks always, and so does what reads as an erasure
+  the person began or that tell of what they did here, with no file or picture in them. `DELETE` asks always, and so does what reads as an erasure
   or a batch: that is a floor, not a promise. The page says that it can change **and delete** whatever
   the key can, also if something the agent reads tells it to. Not together with "all its work". Only
   the page has it: no message of the cloud's asks for it, and the tool has no argument for it.
 - **What comes back** is the status, the kind and the body, marked as data, with no header. The key
   is hidden in it before it is cut: as it is, in hex, in base64 wherever it starts, as a URL writes
-  it, and in each text of a JSON body once read. A key of fewer than 12 characters is not taken: it
+  it, and as JSON, a program or a page of the web escapes it, up to three deep; the rest stays to the
+  letter. The end of an answer too long to come whole is left out, as a key could begin there. A key of fewer than 12 characters is not taken: it
   could be guessed by what comes back hidden. In turns and sessions it is hidden as the others are.
 - **The check** reads one path the agent suggests, shown on the page, under the same rules.
 
