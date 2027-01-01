@@ -10,17 +10,25 @@ export const tellable = (value: string): boolean =>
   !/^[/~]|^[A-Za-z]:[\\/]|^https?:/.test(value) &&
   (value.length >= 32 || (/\d/.test(value) && /[A-Za-z]/.test(value)));
 
-/** A value as it is and as base64, a URL and JSON write it. */
-export function writtenAs(value: string): string[] {
-  const base64 = Buffer.from(value).toString("base64");
+/** A value as others write it: as a URL or JSON does, in hex, and in base64 wherever it starts. */
+export function formsOf(value: string): string[] {
+  const bytes = Buffer.from(value);
+  const base64 = [0, 1, 2].map((before) => {
+    const text = Buffer.concat([Buffer.alloc(before), bytes]).toString("base64");
+    // Its first and last letters also hold bits of what stands beside it.
+    const from = Math.ceil((before * 8) / 6);
+    return text.slice(from, Math.floor(((before + bytes.length) * 8) / 6));
+  });
+  const url = encodeURIComponent(value);
+  const hex = bytes.toString("hex");
   return [
     ...new Set([
-      value,
-      encodeURIComponent(value),
+      ...[value, url, url.replace(/%../g, (one) => one.toLowerCase())],
       JSON.stringify(value).slice(1, -1),
-      base64,
-      base64.replace(/=+$/, ""),
-      base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+      ...[hex, hex.toUpperCase()],
+      ...[bytes.toString("base64"), bytes.toString("base64url")],
+      ...base64,
+      ...base64.map((text) => text.replaceAll("+", "-").replaceAll("/", "_")),
     ]),
   ].sort((a, b) => b.length - a.length);
 }
@@ -31,10 +39,10 @@ export class HiddenValues {
   /** The end of a streamed text that may be the start of a value. */
   private held = "";
 
-  constructor(values: string[]) {
-    this.forms = values
-      .filter(tellable)
-      .flatMap(writtenAs)
+  /** `keys` are never words of a text, whatever they look like: they are always taken out. */
+  constructor(values: string[], keys: string[] = []) {
+    this.forms = [...values.filter(tellable), ...keys]
+      .flatMap(formsOf)
       .sort((a, b) => b.length - a.length);
   }
 

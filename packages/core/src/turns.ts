@@ -141,6 +141,8 @@ export type TurnsOptions = {
   secrets: SecretStore;
   /** Every value kept here, to hide them in what leaves. */
   values?: () => Promise<string[]>;
+  /** Those of services, which no turn tells in any form. */
+  keys?: () => Promise<string[]>;
   agentsDir: string;
   /** Where the node keeps which config dir each agent's CLI conversations were made under. */
   conversationsDir: string;
@@ -720,10 +722,6 @@ export class Turns {
       });
       return;
     }
-    // A server may repeat the key it was given: none of them leaves in what the turn tells.
-    const hidden = new HiddenValues(
-      await (this.options.values?.() ?? this.options.secrets.values()).catch(() => []),
-    );
     const priority = turnPriority(message);
     const taken = this.heldBy(agent, priority, message.personId);
     if (taken) {
@@ -743,6 +741,7 @@ export class Turns {
       ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
     };
     this.running.set(turnId, running);
+    let hidden = new HiddenValues([]);
     let seq = 0;
     const told = new ToldTools((event) => {
       if (running.lost || running.cancelled) return;
@@ -854,6 +853,12 @@ export class Turns {
     let cliProfile: string | undefined;
     let atRest: (() => void) | undefined;
     try {
+      // A server may repeat the key it was given: none of them leaves in what the turn tells.
+      // Read only now, as a turn is known from its first moment, or its cancelling is lost.
+      hidden = new HiddenValues(
+        await (this.options.values?.() ?? this.options.secrets.values()).catch(() => []),
+        await this.options.keys?.().catch(() => []),
+      );
       const { personId } = message;
       if (personId && !this.options.people)
         throw new PeopleError("people_not_apart", "This node does not keep people apart.");
@@ -906,7 +911,8 @@ export class Turns {
         ...(personId ? { personId } : {}),
         turnId,
         began: message.input.source,
-        ...(message.input.files ? { files: true } : {}),
+        ...(message.input.from ? { from: message.input.from.kind } : {}),
+        ...(message.input.files || message.input.images ? { files: true } : {}),
         ...(isStatusCheck(message.input) ? { checkOnly: true } : {}),
         ...(message.taskId ? { taskId: message.taskId } : {}),
         ...(message.project ? { projectId: message.project.id } : {}),

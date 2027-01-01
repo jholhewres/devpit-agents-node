@@ -76,7 +76,7 @@ describe("what an agent may ask of a service", () => {
 
 describe("a key in what a service gives back", () => {
   test("is hidden however it is written", () => {
-    const write = (text: string) => hideKey(KEY, text, false);
+    const write = (text: string) => hideKey(KEY, text);
     expect(write(`x${KEY}y`)).toBe("x[hidden]y");
     expect(write(Buffer.from(KEY).toString("hex").toUpperCase())).toBe("[hidden]");
     for (const before of ["", "u", "us", "user:"]) {
@@ -87,8 +87,8 @@ describe("a key in what a service gives back", () => {
   });
   test("also in escapes of JSON, in names and in values", () => {
     const escaped = [...KEY].map((c) => `\\u00${c.charCodeAt(0).toString(16)}`).join("");
-    expect(hideKey(KEY, `{"${escaped}":["${escaped}"]}`, true)).toBe('{"[hidden]":["[hidden]"]}');
-    expect(hideKey(KEY, `{"cut":"${escaped}`, true)).toBe('{"cut":"[hidden]');
+    expect(hideKey(KEY, `{"${escaped}":["${escaped}"]}`)).toBe('{"[hidden]":["[hidden]"]}');
+    expect(hideKey(KEY, `{"cut":"${escaped}`)).toBe('{"cut":"[hidden]');
   });
 });
 

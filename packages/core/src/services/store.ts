@@ -1,7 +1,7 @@
 import { entityId, instant, serviceHeader, serviceHost } from "@devpit/protocol";
 import { z } from "zod";
 import { alone } from "../alone.ts";
-import { readJson, writePrivateFile } from "../files.ts";
+import { readJson, sweepParts, writePrivateFile } from "../files.ts";
 
 /** A shorter one could be guessed by what comes back hidden. */
 export const SHORTEST_KEY = 12;
@@ -51,8 +51,14 @@ export class ServiceKeys {
   ) {}
 
   private async read(): Promise<ServiceKey[]> {
-    const data = await readJson(this.path, () => {});
-    return data === undefined ? [] : stored.parse(data).keys;
+    // One whose text is broken opens nothing: the person types the key again.
+    const data = await readJson(this.path, () => {}).catch((error) => {
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    });
+    if (data === undefined) return [];
+    const read = stored.safeParse(data);
+    return read.success ? read.data.keys : [];
   }
 
   /** Changes them while no other process does; what is over is erased on the way. */
@@ -66,9 +72,14 @@ export class ServiceKeys {
     });
   }
 
+  /** Those of this pairing that are not over, and with no more writing without a click than is left. */
   private good(keys: ServiceKey[]): ServiceKey[] {
     const node = this.nodeId();
-    return keys.filter((k) => k.nodeId === node && Date.parse(k.expiresAt) > this.now());
+    return keys
+      .filter((k) => k.nodeId === node && Date.parse(k.expiresAt) > this.now())
+      .map(({ writes, ...key }) =>
+        writes?.left && Date.parse(writes.until) > this.now() ? { ...key, writes } : key,
+      );
   }
 
   /** Those good now, without their values. */
@@ -165,8 +176,9 @@ export class ServiceKeys {
     }));
   }
 
-  /** Erases what is over. */
-  tidy(): Promise<void> {
-    return this.change((keys) => ({ keys, answer: undefined }));
+  /** Erases what is over, and what a crash left of a write. */
+  async tidy(): Promise<void> {
+    await this.change((keys) => ({ keys, answer: undefined }));
+    await alone(this.path, () => sweepParts(this.path));
   }
 }

@@ -21,7 +21,7 @@ export type ServiceCall = {
 };
 export type ServiceAnswer = {
   status: number;
-  /** As its header has it, lower case; empty when it says none. */
+  /** As its header has it; empty when it says none. */
   type: string;
   body: string;
   /** There was more of it than is here. */
@@ -107,7 +107,7 @@ export async function callService(
           res.destroy();
           resolve({
             status: res.statusCode ?? 0,
-            type: (res.headers["content-type"] ?? "").toLowerCase(),
+            type: res.headers["content-type"] ?? "",
             body: Buffer.concat(parts).subarray(0, most).toString("utf8"),
             cut,
           });

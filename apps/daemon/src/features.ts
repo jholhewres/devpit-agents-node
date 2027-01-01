@@ -458,6 +458,7 @@ export async function features(
 
   const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
   const services = new ServiceKeys(ctx.paths.services, () => credentials.nodeId);
+  const keys = () => services.values();
   const values = async () =>
     (await Promise.all([secrets, services].map((each) => each.values().catch(() => [])))).flat();
   const serviceCalls = new ServiceCalls({
@@ -647,6 +648,7 @@ export async function features(
     mcp,
     secrets,
     values,
+    keys,
     commands,
     cliServers,
     connectors: {

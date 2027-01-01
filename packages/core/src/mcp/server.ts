@@ -16,6 +16,7 @@ import {
   MEMORY_PLACES,
   type MemoryCaller,
   PLACEMENT_ARGS,
+  type Sender,
   STANDING_ARGS,
   STANDING_TOOLS,
   TOOLS,
@@ -55,7 +56,9 @@ export type ProcessIdentity = {
   skills?: boolean;
   /** What began its turn, as the cloud told it. */
   began?: "operator" | "report" | "peer" | "schedule" | "nanobot";
-  /** Files came with its turn: what they say may steer it. */
+  /** Whose words its turn brings, when the cloud named them. */
+  from?: Sender["kind"];
+  /** Files or pictures came with its turn: what they say may steer it. */
   files?: boolean;
 };
 

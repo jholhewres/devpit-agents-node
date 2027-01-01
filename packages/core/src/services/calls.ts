@@ -21,36 +21,55 @@ const asked = z.object({ host: serviceHost, calls: z.array(serviceCall).min(1).m
 
 /** What reads as an erasure or as several calls in one. */
 const ERASES =
-  /(?:^|[^a-z])(?:delete|remove|destroy|purge|erase|drop|wipe|truncate|terminate|revoke|batch|bulk)/i;
+  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|(?<![a-z])(?:drop|batch|bulk)(?![a-z])/i;
 const wordy = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
-const decoded = (path: string) => {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
+/** A text as a service may come to read it: its percents and escapes undone, as often as there are. */
+function decoded(text: string): string {
+  const char = (_: string, percent?: string, code?: string) =>
+    String.fromCharCode(Number.parseInt(percent ?? code ?? "", 16));
+  let now = text;
+  for (let times = 0; times < 5; times++) {
+    const next = now.replace(/%([0-7][0-9a-f])|\\u(00[0-7][0-9a-f])/gi, char);
+    if (next === now) break;
+    now = next;
   }
-};
+  return now;
+}
 const queryOf = ({ query = {} }: ServiceCallAsked) => Object.entries(query).flat().join(" ");
+const erases = (call: ServiceCallAsked): boolean =>
+  call.method === "DELETE" ||
+  ERASES.test(wordy(decoded(`${call.path} ${queryOf(call)} ${JSON.stringify(call.body ?? "")}`)));
+
+/** One word, as an action is named, and not a text that is looked for. */
+const ONE_WORD = /^[\w.-]{1,40}$/;
 /** Only a GET or HEAD with no word of a write in it is a read. */
 export const readsOnly = (call: ServiceCallAsked): boolean =>
   (call.method === "GET" || call.method === "HEAD") &&
   call.body === undefined &&
+  !erases(call) &&
+  !/(?:^|[^a-z])mutation(?![a-z])/i.test(decoded(queryOf(call))) &&
   !namesWrite(decoded(call.path)) &&
   // `start=10` is where to begin; `action=start` is what to do.
   !Object.entries(call.query ?? {}).some(
     ([name, value]) =>
-      namesWrite(name, false) || (/^[\w.-]{1,40}$/.test(value) && namesWrite(value)),
+      namesWrite(decoded(name), false) ||
+      (ONE_WORD.test(decoded(value).trim()) && namesWrite(decoded(value))),
   );
-
-const erases = (call: ServiceCallAsked): boolean =>
-  call.method === "DELETE" ||
-  ERASES.test(wordy(`${call.path} ${queryOf(call)} ${JSON.stringify(call.body ?? "")}`));
 
 /** Whether a body has the service take the call for one of another method. */
 function bodyOverrides(body: unknown): boolean {
-  if (typeof body === "string") return [...new URLSearchParams(body).keys()].some(overridesMethod);
-  return typeof body === "object" && body !== null && Object.keys(body).some(overridesMethod);
+  const among = (fields: Iterable<[string, unknown]>) =>
+    [...fields].some(([name, value]) => overridesMethod(name, value));
+  if (typeof body !== "string")
+    return typeof body === "object" && body !== null && among(Object.entries(body));
+  if (among(new URLSearchParams(body))) return true;
+  try {
+    const read = JSON.parse(body);
+    return typeof read === "object" && read !== null && among(Object.entries(read));
+  } catch {
+    return false;
+  }
 }
 
 /** The header a key goes in, and what goes with it. */
@@ -103,7 +122,7 @@ export class ServiceCalls {
   }
 
   async answer(raw: unknown, identity: ProcessIdentity): Promise<ToolOutcome> {
-    const { agentId, taskId, sessionId, turnId, began } = identity;
+    const { agentId, taskId, sessionId, turnId, began, from } = identity;
     const refuse = (why: string, code = "refused") => {
       this.log.info("service call refused", { code, ...(agentId ? { agentId } : {}) });
       return errorOutcome(why, code);
@@ -139,10 +158,13 @@ export class ServiceCalls {
     if (writes.length || !key.reads) {
       if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
         return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
-      // The person is there and is asked when a file may have said what to write.
+      // Only in a turn of the person's own, or the one that tells of what they did: not when a
+      // file, a picture or another agent's words may say what to write.
+      const theirs = began === "operator" || (began === "report" && from === "operator");
       const free =
         writes.length > 0 &&
         key.reads &&
+        theirs &&
         !session &&
         !identity.files &&
         !writes.some(erases) &&
@@ -202,7 +224,8 @@ export class ServiceCalls {
         { ...this.options.reach, maxBytes: ANSWER_BYTES },
       );
       this.log.info("service call", { host, method: call.method, status: answer.status });
-      const { status, type } = answer;
+      const { status } = answer;
+      const type = answer.type.toLowerCase();
       const redirect =
         status >= 300 && status < 400
           ? " It sends on to another address, which is not followed."
@@ -212,9 +235,9 @@ export class ServiceCalls {
         !/^(?:text\/|application\/(?:[\w.+-]*json|[\w.+-]*xml|javascript|x-www-form-urlencoded|x-ndjson))/.test(
           type,
         );
-      const clean = binary ? "" : hideKey(key.value, answer.body, /json/.test(type));
+      const clean = binary ? "" : hideKey(key.value, answer.body, answer.cut);
       const cut = answer.cut || clean.length > ANSWER_CHARS;
-      const kind = hideKey(key.value, type, false)
+      const kind = hideKey(key.value, answer.type)
         .replace(/[^\x20-\x7e]/g, "")
         .slice(0, 100);
       return {
