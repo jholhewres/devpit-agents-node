@@ -13,7 +13,7 @@ const here = ({ env }: CommandContext): Where => ({
 });
 
 const sh = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
-/** As the desktop entry format quotes one argument of `Exec`. */
+/** As the desktop entry format quotes one argument of `Exec`, before its strings' own escapes. */
 const quoted = (arg: string) => `"${arg.replace(/(["`$\\])/g, "\\$1").replaceAll("%", "%%")}"`;
 
 /** What opens the node's page with a click, as the system keeps such things. */
@@ -44,7 +44,7 @@ function filesOf({ platform, home }: Where, command: string[]) {
     };
   }
   const root = join(home, ".local", "share", "applications", "devpit-agents-node.desktop");
-  const text = `[Desktop Entry]\nType=Application\nName=${name}\nExec=${command.map(quoted).join(" ")}\nTerminal=false\nCategories=Utility;\n`;
+  const text = `[Desktop Entry]\nType=Application\nName=${name}\nExec=${command.map(quoted).join(" ").replaceAll("\\", "\\\\")}\nTerminal=false\nCategories=Utility;\n`;
   return { root, files: [{ path: root, text, mode: 0o644 }] };
 }
 

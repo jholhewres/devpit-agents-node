@@ -1,7 +1,9 @@
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { PAIRING_PATHS } from "@devpit/protocol";
 import { cloudEndpoint } from "./config.ts";
 import { type Credentials, loadCredentials } from "./credentials.ts";
+import { sweepParts } from "./files.ts";
 import type { NodePaths } from "./paths.ts";
 
 export type Unpaired = {
@@ -70,7 +72,10 @@ export async function unpair(options: {
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });
   await rm(paths.services, { force: true });
-  await rm(paths.actions, { recursive: true, force: true });
+  await sweepParts(paths.services);
+  // Its folder stays: the app looks at it.
+  for (const name of await readdir(paths.actions).catch(() => [] as string[]))
+    await rm(join(paths.actions, name), { recursive: true, force: true });
   await rm(paths.approvals, { force: true });
   await rm(paths.approvalKeys, { force: true });
   return result;
