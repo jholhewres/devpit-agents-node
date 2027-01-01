@@ -37,6 +37,8 @@ let watching = false;
 let holds: { back: boolean } | undefined;
 /** One thing is done to the node at a time: the rest is not taken meanwhile. */
 let busy = false;
+/** What the person was told that agents wait for. */
+let lastAsked = 0;
 /** Sessions the node had when it last said. */
 let lastOpen = 0;
 let leaving = false;
@@ -82,6 +84,9 @@ async function refresh(): Promise<void> {
     back: holds.back,
   };
   tray?.setMenu(menuOf(status, words, hold, busy));
+  const asked = status?.asked ?? 0;
+  if (asked > lastAsked) void tell(words.asked, words.askedTell);
+  lastAsked = asked;
   const { update } = status ?? {};
   // One it installs by itself in a moment is not worth a notice.
   if (update && !update.failed && !(update.auto && status?.idle) && node.toTell(update.version))
