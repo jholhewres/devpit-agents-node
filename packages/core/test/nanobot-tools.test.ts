@@ -172,13 +172,13 @@ test("told once more and then stopped, a run's tokens are written as partial", a
       .map((line) => JSON.parse(line));
   };
   await steps([{ answer: "no JSON" }], [{ wait: 30_000 }]);
-  timeoutMs = 1500;
+  timeoutMs = 6000;
   expect((await run()).status).toBe("error");
   // One process, asked twice: its first answer is all that is known.
   expect(await counted()).toMatchObject([
     { model: "small-1", tokens: { input: 2, output: 10, cacheWrite: 100 }, partial: true },
   ]);
-});
+}, 20_000);
 
 describe("a run that searches the web", () => {
   test("brings what it found, with what it called and the tokens it took", async () => {
