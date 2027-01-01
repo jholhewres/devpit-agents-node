@@ -45,6 +45,8 @@ A session's context gets the project and company memory of its folder.
 
 | Tool | What it does |
 |---|---|
+| `action_ask` | Since 1.2, with a cloud that announces `actions.local`: ask the operator for what only they can do: steps on a service's site (`steps`), a key an http MCP server of the profile names (`secret`), the key of a service used through `service_call` (`service`), or a CLI's login (`login`). Keys and logins go in on the computer's own window; the agent hears only how it went. |
+| `service_call` | Since 1.2, with such a cloud: call the API of a service whose key the operator typed for this agent. The node adds the key, and hides it in what comes back. Reads go at once unless the operator said not; writes wait for a click for exactly these calls. Data. (local) |
 | `skills_list` | Since 1.2, only in a turn whose agent has the CLI's own servers on (`loadCliServers`), on Claude Code: the skills of its profile and of the plugins turned on there, by name and description. One kept for the person (`disable-model-invocation`) is left out; one that cannot be read says why. The result never goes to the cloud. Data. (local) |
 | `skill_read` | Since 1.2, with `skills_list`: the text of one skill (`name`), or of another text file of its folder (`file`). Nothing in it runs, and what it says of tools, models and hooks is dropped. The result never goes to the cloud. Data. (local) |
 | `agents_list` | The account's agents, their type, node and state; with `archived: true`, the archived ones instead. |
@@ -106,6 +108,8 @@ A session's context gets the project and company memory of its folder.
 
 | Tool | What it does |
 |---|---|
+| `action_ask` | Since 1.2, with a cloud that announces `actions.local`: ask the operator for what only they can do: steps on a service's site (`steps`), a key an http MCP server of the profile names (`secret`), the key of a service used through `service_call` (`service`), or a CLI's login (`login`). Keys and logins go in on the computer's own window; the agent hears only how it went. |
+| `service_call` | Since 1.2, with such a cloud: call the API of a service whose key the operator typed for this agent. The node adds the key, and hides it in what comes back. Reads go at once unless the operator said not; writes wait for a click for exactly these calls. Data. (local) |
 | `skills_list` | Since 1.2, only in a turn whose agent has the CLI's own servers on (`loadCliServers`), on Claude Code: the skills of its profile and of the plugins turned on there, by name and description. One kept for the person (`disable-model-invocation`) is left out; one that cannot be read says why. The result never goes to the cloud. Data. (local) |
 | `skill_read` | Since 1.2, with `skills_list`: the text of one skill (`name`), or of another text file of its folder (`file`). Nothing in it runs, and what it says of tools, models and hooks is dropped. The result never goes to the cloud. Data. (local) |
 | `nodes_list` | Nodes this agent may use. |
@@ -144,6 +148,8 @@ one thing: that a session sets devflow up, never the person in a terminal.
 
 | Tool | What it does |
 |---|---|
+| `action_ask` | Since 1.2, with a cloud that announces `actions.local`: ask the operator for what only they can do: steps on a service's site (`steps`), a key an http MCP server of the profile names (`secret`), the key of a service used through `service_call` (`service`), or a CLI's login (`login`). Keys and logins go in on the computer's own window; the agent hears only how it went. |
+| `service_call` | Since 1.2, with such a cloud: call the API of a service whose key the operator typed for this agent. The node adds the key, and hides it in what comes back. Reads go at once unless the operator said not; writes wait for a click for exactly these calls. Data. (local) |
 | `skills_list` | Since 1.2, only in a turn whose agent has the CLI's own servers on (`loadCliServers`), on Claude Code: the skills of its profile and of the plugins turned on there, by name and description. One kept for the person (`disable-model-invocation`) is left out; one that cannot be read says why. The result never goes to the cloud. Data. (local) |
 | `skill_read` | Since 1.2, with `skills_list`: the text of one skill (`name`), or of another text file of its folder (`file`). Nothing in it runs, and what it says of tools, models and hooks is dropped. The result never goes to the cloud. Data. (local) |
 | `chat_search` | Since 1.2, with a cloud that announces `chat.search`: search the agent's whole conversation with this operator, also what was said before it changed CLI. Data. |
@@ -172,6 +178,7 @@ what it read cannot become a memory, a message or an order.
 
 | Tool | What it does |
 |---|---|
+| `service_call` | Since 1.2, with such a cloud: call the API of a service whose key the operator typed for this agent. The node adds the key, and hides it in what comes back. Reads go at once unless the operator said not; writes wait for a click for exactly these calls. Data. (local) |
 | `brief` | The task, its context and how to report, with what the operator and the agent wrote to the session since, dated, the latest holding. (local) |
 | `report` | Close this session's part: `done`, `blocked` or `question`, with a summary. Wakes the owning agent. |
 | `ask` | Ask the owning agent something without closing the task: a decision, with `options` (2 to 6). The answer is typed at the session's next idle prompt. |

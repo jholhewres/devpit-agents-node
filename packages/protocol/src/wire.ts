@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { actionAsk, actionDrop, actionState } from "./actions.ts";
 import { approvalAnswer, approvalGrantMessage, approvalRequest } from "./approvals.ts";
 import { fileQuery, fileState, turnFile, turnImage } from "./chat-files.ts";
 import { agentsKept, agentsRemoved } from "./cleanup.ts";
@@ -90,6 +91,8 @@ export const cloudToNode = z.discriminatedUnion("type", [
   turnImage,
   turnFile,
   foldersQuery,
+  actionAsk,
+  actionDrop,
 ]);
 
 /** Every message a node sends the cloud. */
@@ -122,6 +125,7 @@ export const nodeToCloud = z.discriminatedUnion("type", [
   agentsKept,
   fileState,
   foldersFound,
+  actionState,
 ]);
 
 export type CloudToNode = z.infer<typeof cloudToNode>;

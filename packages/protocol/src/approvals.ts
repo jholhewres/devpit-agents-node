@@ -8,6 +8,7 @@ import {
   label,
   message,
 } from "./envelope.ts";
+import { serviceHost } from "./services.ts";
 
 /**
  * Since 1.2: approvals the cloud signs from the operator's click (ADR-0003).
@@ -80,6 +81,15 @@ export const approvalGrant = z
       argsDigest,
       uses: z.literal(1),
     }),
+    /** One request of writes to a service, with the very key the person typed for it. */
+    granted.extend({
+      kind: z.literal("service"),
+      taskId: entityId,
+      host: serviceHost,
+      keyId: entityId,
+      argsDigest,
+      uses: z.literal(1),
+    }),
   ])
   .refine(
     (g) => {
@@ -144,6 +154,14 @@ export const approvalRequest = message("approval.request", {
       kind: z.literal("cli"),
       server: cliServerName,
       cliProfile: cliToken.optional(),
+      tool: connectionTool,
+      argsDigest,
+    }),
+    /** Only to a cloud that announces `actions.local`; `args` is its host and calls, in order. */
+    z.object({
+      kind: z.literal("service"),
+      host: serviceHost,
+      keyId: entityId,
       tool: connectionTool,
       argsDigest,
     }),

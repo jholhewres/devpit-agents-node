@@ -40,7 +40,7 @@ Cloud → node
 
 | Type | Purpose |
 |---|---|
-| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`, `memory.cloud`, `specialists` and `chat.search`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
+| `welcome` / `refused` | Accept the node (`nodeId`, `accountId`, `heartbeatSec`, and since 1.2 `approvalKeys` and `capabilities`: what the cloud understands beyond 1.1, today `queue`, `memory.cloud`, `specialists`, `chat.search` and `actions.local`; and `address`, the public IP address it sees the node at, when it knows it: the node opens no page there for a NanoBot) or refuse it (`invalid_token`, `revoked`, `outdated`, `replaced`) and close. |
 | `ping` | Keepalive; the node answers `pong` with `re`. |
 | `turn.start` / `turn.cancel` | Run or stop an agent turn: agent profile, input (`operator`, `report`, `peer`, `schedule`, and since 1.2 `nanobot`), project (with its learned `projectProfile`, when it has one) and company, resolved MCP profile. Since 1.2 the `workspace` (one per account for now, its id the account's) and the agent's `scope`: `free` (anywhere in the allow-list) or `folders` (only inside those folders, with the projects they hold; an empty list means nowhere on this node); none means free. Also `limits.stalledMinutes` (5 to 120, null for never, 10 when absent): a turn whose CLI says nothing for that long, with no tool of its own running, is ended with the error `stalled`. `priority` (since 1.2: `operator`, `agent`, `schedule`, `background`) may lower the class the node reads from the input, never raise it. A turn that does not fit waits (see "A full node"), or is refused with `limit`. Since 1.2 `memory`, to a node that announces `memory.cloud`: what the turn starts with (see Memory), and `carried`, to a node that announces `engine.codex` or `engine.opencode`: what was said before the agent changed CLI (see Engines). |
 | `turn.withdraw` | Since 1.2, only to a node that announces `turn.withdraw`: take back a turn that still waits to start, and no other. See Engines. |
@@ -57,6 +57,8 @@ Cloud → node
 | `file.query` | Since 1.2, to a node that announces `files.read`: a file an agent read or wrote (`queryId`, `agentId`, `path`), to show in the chat. See "Files and pictures in the chat". |
 | `turn.file` | Since 1.2, to a node that announces `input.files`, before the `turn.start` that names it: one part of a document of the turn's input (`turnId`, `fileId`, `part` from 0, base64 `data`). |
 | `turn.image` | Since 1.2, to a node that announces `input.images`, before the `turn.start` that names it: one picture of the turn's input (`turnId`, `imageId`, `mediaType`, base64 `data`). |
+| `action.ask` | Since 1.2, to a node that announces `actions.local`: something only the person can do on this computer (`actionId`, `agent`, `title`, `why`, `wanted`, `expiresAt`). Sent again after each `welcome` while it waits. See "What only the person can do". |
+| `action.drop` | Since 1.2, to such a node: the action ended; with `key`, the key kept for it ends too. |
 | `folders.query` | Since 1.2, to a node that announces `folders.suggest`: which project folders its operator already uses in the CLIs (`queryId`). See "Suggested folders". |
 | `session.start` / `session.stop` | Open a tmux session (`purpose` `task` with a brief, or `learn` with a learn target naming its project, and its company for a company) or stop it. It may carry the project's learned `projectProfile` (since 1.1) and the agent's `permission` level (since 1.2): `ask`, `default`, `auto` or `full` (`read-only`, of older clouds, is taken as `ask`), run as the CLI's `manual`, `acceptEdits`, `auto` or `bypassPermissions`; without it, the node's default. A level above the node's ceiling is refused with `permission_mode_refused`, one the installed CLI does not offer with `permission_mode_unsupported`; neither is ever lowered. Since 1.2 also `chain: assistant` for a session of a chain the Assistant started (only such a session takes an agent's answer to a permission prompt), the `workspace` and the agent's `scope` (a learn session's is its target's folder); a folder outside the scope is refused with `outside_scope`. With `resume` a session closed before opens again under its id, with its CLI conversation (`--resume`) and in its folder; its brief is not typed, and `conversation_missing` answers when the node no longer has the conversation. `limits.idleMinutes` (5 to 1440, null for never, 30 when absent) is how long it may sit idle before the node closes it. `priority` (since 1.2, `agent` when absent) orders it when the node is full. `memory` (since 1.2, to a node that announces `memory.cloud`) is what it starts with (see Memory). `session.stop` may carry a `reason`: with `done` or `idle` the node stops it only when it sits idle at its prompt with nothing open, queued, running in the background or just typed, and otherwise sends its `session.state` again; with `operator`, or none, it always stops. Since 1.2, to a node that announces `session.keep_open`, `keepOpen: true` gives it a longer idle limit: 4 hours, or `limits.idleMinutes` when longer (null is still never); `session.stop`, the operator and the limit on sessions still hold. `readOnly` and `readFolders` are taken and ignored: see Read-only sessions. |
 | `session.send` | Text typed at the session's next idle prompt; `kind: peer` is typed marked as peer text. Typed text (and a session's brief) has no control character but newline and tab: no CR, no ESC. Blank text is refused (`empty_text`). Since 1.2, to a node that announces `session.send.once`, its `id` is typed once: the node writes it down, then answers `session.state` with `re`, also when the text waits its turn, and answers the same again when the id comes again. An `error` with `re` says it was not typed, and the id may be sent again; a session that ends with a text it took and did not type says so (`session_ended`) before its `session.ended`. So does one whose text went in while somebody typed there (`typed_over`), as the node then presses no Enter: sent again at the next prompt, it is typed only if the conversation has not had it since, and only confirmed otherwise. Its `keepOpen`, when there, is the session's from then on: `false` undoes one from `session.start`, and `keepOpenUntil` goes with it. One sent again with the same `id` changes nothing. Since 1.2, to a node that announces `session.send.now`, one with `now: true` for a session at work waits for its next tool call instead of its next prompt: that call does not run, and its answer is the text. Only then does the node answer with `re`. A turn that ends first has it typed at the prompt, as any other. A subagent's calls are not held back. |
@@ -82,6 +84,7 @@ Node → cloud
 | `memory.summarized` | Since 1.2: the summary a `memory.summarize` asked for (`summaryId`), or why there is none. Data. See Memory. |
 | `agents.kept` | Since 1.2, to a cloud that announces `agents.cleanup`, about once a day: up to 500 agents this computer keeps a folder or a conversation of (`queryId`, `agentIds`); more go in other messages. |
 | `file.state` | Since 1.2: the answer to a `file.query` (`queryId`): its `mediaType`, `bytes`, and `text` (`truncated` past 512 KiB) or base64 `data` for a picture, or `refused`. |
+| `action.state` | Since 1.2: how an action stands (`waiting`, `done`, `unchecked`, `declined`, `failed`, with a `fault`). Never a value, nor what a service answered. |
 | `folders.found` | Since 1.2: the answer to a `folders.query` (`queryId`): up to 100 `folders` (`path`, `sources`, `usedAt`, `allowed`), how many are `outside` the allow-list, and `partial` when a limit was reached. Paths are data. See "Suggested folders". |
 | `nanobot.done` | Since 1.2: how a NanoBot's run ended (`ok`, `error`, `cancelled`), with its `outcome` (a `result` in the fields asked for, or a question to `ask`), tokens and duration. The outcome is data. |
 | `specialist.state` | Since 1.2: the Specialists installed and what isolates them here, on connect and on every change. See Specialists. |
@@ -798,6 +801,27 @@ Since 1.2:
   first and the last. Numbers alone; a part that did not happen is left out.
 - `turn.done` carries `startId`, the envelope `id` of the `turn.start` it ends, so a
   turn started again under its `turnId` is not ended by what ended the start before.
+
+## What only the person can do
+
+Since 1.2, with `actions.local` announced on both sides (ADR-0017). The cloud sends
+`action.ask`; the computer's own window shows it, and only the person there answers.
+
+- `wanted` is a key an http server of the agent's profile names (`secret`), the key of a
+  service with an API (`service`: `host`, `header`, `check`, `agentId`, `taskId`) or a CLI's
+  login (`login`). What the agent wrote is shown as the agent's.
+- **A value never leaves the computer but to the address the person confirmed.** No message
+  has a field for one, and no message keeps, reads, extends or replaces a key. The cloud may
+  only end one sooner, with `action.drop` and `key`.
+- `done` is said once the node checked it: the service refused without the key and took it
+  with it, or the CLI says it is logged in. Kept and not proven is `unchecked`.
+- The key of a service is used by `service_call` alone, for the agent and the task that
+  asked (or all the work of that agent, if the person ticks it), until its last day. The
+  tool goes to https on the web only, follows no redirect and takes no header of the agent.
+- A call that asks goes in `approval.request` with `action.kind` `service` (`host`, `keyId`,
+  `tool`, `argsDigest`), its `args` being `{host, calls}`. Its grant has that kind, the
+  task and the same key, and one use. There is no approval beforehand for it, and the cloud
+  shows the calls whole or refuses.
 
 ## Suggested folders
 

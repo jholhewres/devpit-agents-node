@@ -188,7 +188,9 @@
       "type": "session.deliver",
       "id": "sdn1",
       "sessionId": "sess1",
-      "by": { "kind": "operator" }
+      "by": {
+        "kind": "operator"
+      }
     },
     "terminal.open": {
       "v": 1,
@@ -309,8 +311,16 @@
       "reviewId": "rev_1",
       "model": "claude-haiku-4-5",
       "said": [
-        { "ref": "r1", "by": "operator", "text": "Deploy is always from the main branch." },
-        { "ref": "r2", "by": "tool", "text": "Bash: worked" }
+        {
+          "ref": "r1",
+          "by": "operator",
+          "text": "Deploy is always from the main branch."
+        },
+        {
+          "ref": "r2",
+          "by": "tool",
+          "text": "Bash: worked"
+        }
       ],
       "most": 3,
       "lang": "pt-BR"
@@ -487,6 +497,28 @@
       "v": 1,
       "type": "folders.query",
       "queryId": "q3"
+    },
+    "action.ask": {
+      "v": 1,
+      "type": "action.ask",
+      "actionId": "act1",
+      "agent": "Ana",
+      "title": "Key of the DNS service",
+      "why": "To point the new site at the server.",
+      "wanted": {
+        "kind": "service",
+        "host": "api.example.com",
+        "check": "/v1/me",
+        "agentId": "ag1",
+        "taskId": "task1"
+      },
+      "expiresAt": "2026-12-20T12:00:00.000Z"
+    },
+    "action.drop": {
+      "v": 1,
+      "type": "action.drop",
+      "actionId": "act1",
+      "key": true
     }
   },
   "nodeToCloud": {
@@ -768,7 +800,13 @@
       "id": "mr2",
       "reviewId": "rev_1",
       "status": "ok",
-      "proposals": [{ "refs": ["r1"], "category": "fact", "content": "Deploys go from main." }],
+      "proposals": [
+        {
+          "refs": ["r1"],
+          "category": "fact",
+          "content": "Deploys go from main."
+        }
+      ],
       "durationMs": 1900
     },
     "specialist.state": {
@@ -873,6 +911,12 @@
       ],
       "outside": 2,
       "partial": false
+    },
+    "action.state": {
+      "v": 1,
+      "type": "action.state",
+      "actionId": "act1",
+      "state": "done"
     }
   }
 }

@@ -13,6 +13,13 @@ import {
   typedText,
 } from "./envelope.ts";
 import { nanobotBudgets, nanobotMission, nanobotSelection } from "./nanobot-policy.ts";
+import {
+  MAX_SERVICE_CALLS,
+  serviceCall,
+  serviceHeader,
+  serviceHost,
+  servicePath,
+} from "./services.ts";
 
 /**
  * Announced by a cloud that takes, and by a node that checks, an agent or project
@@ -777,6 +784,51 @@ export const TOOLS = {
     data: false,
   }),
 
+  action_ask: tool({
+    description:
+      "Ask the operator for what only they can do: something on a service's own site (steps), a key that an http MCP server of your profile names (secret), the key of a service with an API and no MCP server here (service), or the login of your CLI (login). Never ask for a key, a password or a command in words: a key is typed on their computer and you never see it. It wakes you when it ends.",
+    args: z.object({
+      kind: z.enum(["steps", "secret", "service", "login"]),
+      title: label(160).pipe(z.string().min(1)).describe("What they do, in plain words."),
+      why: label(600).optional().describe("What it is for, in one sentence."),
+      steps: z
+        .array(label(300).pipe(z.string().min(1)))
+        .min(1)
+        .max(8)
+        .optional()
+        .describe("For steps: what to click and where, on a screen. Never a command."),
+      server: z.string().min(1).max(64).optional().describe("For secret: the server's name."),
+      key: z
+        .string()
+        .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
+        .optional()
+        .describe("For secret: the key's name in the profile."),
+      host: serviceHost
+        .optional()
+        .describe("For service: the host of its API, as api.example.com. They confirm it."),
+      header: serviceHeader
+        .optional()
+        .describe("For service: the header it takes the key in, when not Authorization: Bearer."),
+      check: servicePath
+        .optional()
+        .describe("For service: a path that only reads and needs the key, to check it."),
+    }),
+    categories: ["assistant", "technical", "normal"],
+    local: false,
+    data: false,
+  }),
+  service_call: tool({
+    description:
+      "Call the API of a service whose key the operator typed on their computer for you (action_ask, kind service). The node adds the key; you never see it. Reads go at once. Writes wait for the operator's click for exactly these calls: put those of one step together, and a DELETE alone.",
+    args: z.object({
+      host: serviceHost,
+      calls: z.array(serviceCall).min(1).max(MAX_SERVICE_CALLS),
+    }),
+    categories: ["assistant", "technical", "normal", "session"],
+    local: true,
+    data: true,
+  }),
+
   brief: tool({
     description: "The task, its context and how to report.",
     args: z.object({}),
@@ -910,6 +962,9 @@ export const STANDING_TOOLS = [
   "followup_set",
   "followup_drop",
 ] as const satisfies readonly ToolName[];
+
+/** The tools a node offers only to a cloud that announces `ACTIONS_LOCAL`. */
+export const ACTION_TOOLS = ["action_ask", "service_call"] as const satisfies readonly ToolName[];
 
 /** The arguments a node offers only to a cloud that announces `WORK_STANDING`. */
 export const STANDING_ARGS = {
