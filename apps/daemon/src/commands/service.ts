@@ -32,6 +32,7 @@ import {
   turn,
   turnedOff,
 } from "../launchd.ts";
+import { takeLauncher } from "../launcher.ts";
 import { profileProblem } from "../local-settings.ts";
 import { endSessions } from "../pairing.ts";
 import {
@@ -792,6 +793,7 @@ export const serviceCommand: Command = async (args, ctx) => {
     ctx.err(`No service is installed: ${commandFor(which)} service install`);
     return 1;
   }
+  if (action === "uninstall") await takeLauncher(ctx).catch(() => {});
   if (action === "uninstall" && manager === "launchd") {
     if (!(await removeAgent(ctx, which))) {
       ctx.err("The service did not stop, so it was left installed. Try again.");

@@ -4,6 +4,8 @@ import { basename, join, resolve } from "node:path";
 import {
   type AcpCli,
   AcpEngine,
+  ActionStore,
+  Actions,
   Approvals,
   AssistantAnswers,
   Ceilings,
@@ -56,6 +58,8 @@ import {
   RunTools,
   Sandboxes,
   SecretStore,
+  ServiceCalls,
+  ServiceKeys,
   Sessions,
   SettingSources,
   SpecialistAdmission,
@@ -82,6 +86,7 @@ import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
   CONNECTORS_DELETES_ASK,
+  DEFAULT_PROFILE,
   ENGINE_CODEX,
   ENGINE_OPENCODE,
   MEMORY_CLOUD,
@@ -452,6 +457,15 @@ export async function features(
   mcp.start();
 
   const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
+  const services = new ServiceKeys(ctx.paths.services, () => credentials.nodeId);
+  const values = async () =>
+    (await Promise.all([secrets, services].map((each) => each.values().catch(() => [])))).flat();
+  const serviceCalls = new ServiceCalls({
+    keys: services,
+    permit: (call) => approvals.permit(call),
+    logger,
+  });
+  mcp.register("service_call", (args, identity) => serviceCalls.answer(args, identity));
   const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () => {
     const { claude } = ctx.config;
@@ -632,6 +646,7 @@ export async function features(
     ran,
     mcp,
     secrets,
+    values,
     commands,
     cliServers,
     connectors: {
@@ -708,6 +723,7 @@ export async function features(
     cloudMemory,
     tmux,
     secrets,
+    values,
     commands,
     cliServers,
     profiles,
@@ -778,6 +794,28 @@ export async function features(
       node.sayAgain(ENGINE_OPENCODE);
     }),
   );
+  new Actions({
+    node,
+    store: new ActionStore(ctx.paths.actions),
+    services,
+    secrets,
+    commands,
+    loggedIn: async ({ cli, cliProfile = DEFAULT_PROFILE }) => {
+      if (cli === "codex") return keepsCodexKey(ctx.paths);
+      if (cli === "opencode") {
+        await openCode.look();
+        return node.detection.clis.find(({ name }) => name === cli)?.loggedIn === true;
+      }
+      if (cliProfile === DEFAULT_PROFILE)
+        return profiles.choose([cliProfile]).then(
+          () => true,
+          () => false,
+        );
+      const account = (await profiles.list()).find(({ name }) => name === cliProfile);
+      return account && account.loggedIn === true;
+    },
+    logger,
+  });
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
   node.announce(CONNECTORS_DELETES_ASK);

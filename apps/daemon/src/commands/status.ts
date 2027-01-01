@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import {
+  ActionStore,
   type DiskUse,
   diskUse,
   isAlive,
@@ -35,6 +36,8 @@ export type StatusReport = {
   autostart?: boolean;
   /** The service here is a server's, which no app takes the place of. */
   system?: true;
+  /** How many things an agent asked that only the person can do, on the page. */
+  asked?: number;
   /** The desktop app can run this version itself. */
   app?: true;
   /** A version let out to this computer; `auto`, that the node installs it by itself once idle. */
@@ -123,9 +126,16 @@ export const statusCommand: Command = async (args, ctx) => {
     const update = version && {
       update: { version, auto: auto === true, ...(failed ? { failed } : {}) },
     };
+    const asked = (await new ActionStore(ctx.paths.actions).waiting()).length;
     // No disk here: an update waits for this answer, and a large folder takes long to count.
     ctx.out(
-      JSON.stringify({ ...report, ...own, ...(update || {}), app: true } satisfies StatusReport),
+      JSON.stringify({
+        ...report,
+        ...own,
+        ...(update || {}),
+        ...(asked ? { asked } : {}),
+        app: true,
+      } satisfies StatusReport),
     );
     return credentials ? 0 : 1;
   }

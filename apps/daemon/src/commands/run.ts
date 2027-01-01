@@ -21,9 +21,10 @@ import {
 import { type Command, type CommandContext, defaultCommand } from "../context.ts";
 import { warnExposed } from "../exposed.ts";
 import { features } from "../features.ts";
-import { isCompiled, layoutOf } from "../install.ts";
+import { isCompiled, layoutOf, selfCommand } from "../install.ts";
 import { holdInstance } from "../instance.ts";
 import { logPath, trimLog } from "../launchd.ts";
+import { putLauncher } from "../launcher.ts";
 import { profileProblem } from "../local-settings.ts";
 import { defaultName, nodeArch, nodeOs } from "../platform.ts";
 import { VERSION } from "../version.ts";
@@ -131,6 +132,9 @@ export const runCommand: Command = async (args, given) => {
   });
   const kept = values.service || values.app;
   if (values.service && process.platform === "darwin") await trimLog(logPath(ctx, ctx.nodeEnv));
+  // Not worth failing for: the page still opens the way it did.
+  if (values.service && isCompiled())
+    await putLauncher(ctx, selfCommand("screen", "--open")).catch(() => {});
   const level = new LogLevel(ctx.paths.diagnosis, values.debug);
   const logger = streamLogger(undefined, level.get);
   const look = () => level.look(logger);

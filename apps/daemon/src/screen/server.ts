@@ -13,6 +13,7 @@ import {
   launcherOfClaude,
   McpCommands,
   type PairFailure,
+  type ReachOptions,
   refusedClaude,
   SecretStore,
   SettingsStore,
@@ -21,6 +22,7 @@ import {
 } from "@devpit/node-core";
 import { DATA_PLACES } from "@devpit/protocol";
 import { Accounts, type Done } from "../accounts.ts";
+import { ActionDesk } from "../actions.ts";
 import { ours, updateSeen } from "../auto-update.ts";
 import { commandOf } from "../command-words.ts";
 import { checksOf } from "../commands/doctor.ts";
@@ -68,6 +70,8 @@ const UPDATE_END_MS = 60 * 60_000;
 /** What may take longer than the page's other requests. */
 const SLOW = new Set([
   "GET /api/check",
+  "POST /api/actions/keep",
+  "POST /api/actions/service",
   "GET /api/accounts/logins",
   "GET /api/skills",
   "POST /api/accounts/look",
@@ -204,6 +208,8 @@ export type ScreenOptions = {
   /** Told once, when another version of the node came into use after this page's. */
   onOutdated?: () => void;
   onPairError?: (message: string) => void;
+  /** How a service is reached (tests). */
+  reach?: ReachOptions;
   /** Told of each change made from the page and of requests turned away; never the token. */
   log?: (line: string) => void;
 };
@@ -226,6 +232,7 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
   const missing = missingHere(ctx);
   const accounts = new Accounts(ctx);
   const engines = new EngineStore(ctx);
+  const desk = new ActionDesk(ctx, options.reach);
   const held = () => heldByApp(ctx.paths).catch(() => undefined);
   /** How a stopped node is started: from this page, from the app, or by a command where there is neither. */
   const starting = async () => {
@@ -427,6 +434,41 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
       const engine = needed(body, "engine");
       return changing(`${engine} was updated`, engines.update(engine));
     },
+    "POST /api/actions/keep": async (body) => {
+      const kept = await desk.keep(
+        needed(body, "id"),
+        needed(body, "origin"),
+        needed(body, "value"),
+        field(body, "sure") === "yes",
+      );
+      if (kept.ok) options.log?.("Changed from the page: a key an agent asked for was kept");
+      return kept;
+    },
+    "POST /api/actions/service": async (body) => {
+      const yes = (name: string) => field(body, name) === "yes";
+      const kept = await desk.keepService(
+        needed(body, "id"),
+        needed(body, "value"),
+        {
+          host: needed(body, "host"),
+          confirm: needed(body, "confirm"),
+          header: field(body, "header") ?? "",
+          days: needed(body, "days"),
+          allWork: yes("allWork"),
+          reads: yes("reads"),
+          freeWrites: yes("freeWrites"),
+        },
+        yes("sure"),
+      );
+      if (kept.ok) options.log?.("Changed from the page: the key of a service was kept");
+      return kept;
+    },
+    "POST /api/services/remove": (body) =>
+      changing(
+        "the key of a service was removed",
+        desk.removeKey(needed(body, "id")) as Promise<Done>,
+      ),
+    "POST /api/actions/decline": (body) => desk.decline(needed(body, "id")),
     "POST /api/secrets": async (body) => {
       const [name, value] = [needed(body, "name").trim(), needed(body, "value")];
       const origin = field(body, "origin")?.trim();
@@ -519,6 +561,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
         isolated: process.platform !== "win32",
         missing: missing(),
         sessions: status.report.sessions,
+        asked: await desk.list(),
+        serviceKeys: await desk.keys(),
         ...(status.report.idle === false ? { atWork: true } : {}),
         runtime: status.report.runtime,
         disk: diskSeen(),
