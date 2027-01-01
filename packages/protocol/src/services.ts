@@ -19,7 +19,7 @@ export const servicePath = z
   });
 
 const OVERRIDES = /^_*(?:x[-_]?)?(?:http[-_]?)?method(?:[-_]?override)?_*$/i;
-const VERB = /^\s*(?:get|head|post|put|patch|delete|options|merge|move|copy)\s*$/i;
+const VERB = /^\s*(?:get|head|post|put|patch|delete|options|merge|move|copy|purge)\s*$/i;
 /**
  * Whether a name in a query or a body has a service take the call for one of another method.
  * `method` alone is a name of many things (JSON-RPC's too), unless its value is one of HTTP's.
