@@ -147,8 +147,17 @@ describe("what a run used", () => {
     tally.spawning();
     hear(tally, INIT, answer({ "small-1": model(10, 5) }));
     tally.again();
-    hear(tally, said("m2", { input_tokens: 500 }), answer({ "small-1": model(10, 5) }));
-    expect(tally.lines(OF)).toMatchObject([{ tokens: { input: 10 }, partial: true }]);
+    hear(tally, said("m2", { input_tokens: 500 }), answer({ "small-1": model(11, 5) }));
+    // And what the message told is not given up for it.
+    expect(tally.lines(OF)).toMatchObject([{ tokens: { input: 510, output: 5 }, partial: true }]);
+  });
+
+  test("a model's name on Google Cloud is kept, and an address is no model", () => {
+    const tally = new UsageTally("claude");
+    tally.spawning();
+    const names = ["claude-a-4-5@20251001", "claude-b-4-1@default[1m]", "someone@example.com"];
+    hear(tally, answer(Object.fromEntries(names.map((name) => [name, model(1, 1)]))));
+    expect(tally.lines(OF).map((l) => l.model)).toEqual([...names.slice(0, 2), null]);
   });
 
   test("an old Claude Code, with no total by model, is told as partial", () => {
@@ -263,6 +272,32 @@ describe("the files it goes to", () => {
     await log.flush();
     expect(await ids()).toHaveLength(1000);
     expect(warned).toEqual(["token counts were dropped: too many waited"]);
+  });
+
+  test("past the most while the disk refuses, each line is written, waits or is told as lost", async () => {
+    await writeFile(dir, "in the way");
+    const told: unknown[] = [];
+    const log = new UsageLog({ dir, logger: { ...logger, warn: (_, f) => told.push(f?.lines) } });
+    log.add([line("first")]);
+    log.add(Array.from({ length: 1005 }, (_, i) => line(`r${i}`)));
+    await log.flush();
+    expect(told.at(-1)).toBe(1006);
+  });
+
+  test("a line that comes just as the writer ends is written, and none is told as lost", async () => {
+    for (let after = 0; after < 16; after++)
+      for (const flushed of [false, true]) {
+        const written: string[] = [];
+        const log = new UsageLog({ dir, logger });
+        log["append"] = async (lines: string) => void written.push(lines);
+        log.add([line("a")]);
+        for (let i = 0; i < after; i++) await Promise.resolve();
+        log.add([line("b")]);
+        if (flushed) await log.flush();
+        else await Bun.sleep(0);
+        expect(written.join("")).toContain('"runId":"b"');
+      }
+    expect(warned).toEqual([]);
   });
 
   test("half a line left by a crash spoils no other", async () => {

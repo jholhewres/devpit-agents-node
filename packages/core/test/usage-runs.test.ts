@@ -219,7 +219,14 @@ test("one that the node's own stop ends is written before the node is gone", asy
   await says("stop", [INIT, MESSAGE], { hang: true });
   cloud.send(order("stop"));
   await eventually(() => Bun.file(join(home.home, "stop.hangs")).exists(), 10_000);
+  const added: UsageLine[] = [];
+  const add = usage.add.bind(usage);
+  usage.add = (some) => {
+    added.push(...some);
+    add(some);
+  };
   await nanobots.stopAll();
+  expect(added).toHaveLength(1);
   expect(await lines()).toMatchObject([{ runId: "stop", partial: true }]);
 });
 

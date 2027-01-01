@@ -52,8 +52,14 @@ export type UsageLine = UsageOf & {
   partial?: true;
 };
 
+/** What looks like a model's name; Google Cloud puts a date or `default` after an `@`. */
+const nameOfModel = (said: string | null | undefined): string | null =>
+  cliToken.safeParse(said?.replace(/@(?:\d{8}|default)(?=\[|$)/, "")).success
+    ? (said ?? null)
+    : null;
+
 const add = (to: ByModel, said: string | null | undefined, { ...more }: Tokens): void => {
-  const model = cliToken.safeParse(said).data ?? null;
+  const model = nameOfModel(said);
   const sum = to.get(model) ?? {};
   for (const kind of KINDS) if (more[kind] !== undefined) sum[kind] = (sum[kind] ?? 0) + more[kind];
   to.set(model, sum);
@@ -111,9 +117,10 @@ export class UsageTally {
       const all = models && total(Object.values(models));
       const known = total(Object.values(this.running)) + total(this.messages.values());
       // One that failed may leave out the call that was cut, as may a total below what was told.
-      if (!item.result.ok || (all && all < known)) this.partial = true;
-      // After a crash the CLI may answer with zeros: what was known before stands.
-      if (all && all >= total(Object.values(this.running))) this.running = models;
+      if (!item.result.ok || (all !== undefined && all < known)) this.partial = true;
+      // Below it, as with the zeros of a crash, what was told before stands. All models together:
+      // a message and a total may name the same one differently.
+      if (all && all >= known) this.running = models;
       else if (!models && tokens && total([tokens])) {
         add(this.answers, this.model ?? this.given, tokens);
         // Claude Code tells there what its main conversation used, and not the rest.
@@ -188,8 +195,9 @@ export class UsageLog {
     this.waiting.push(...lines.map((line) => `${JSON.stringify(line)}\n`));
     const over = this.waiting.length - MAX_WAITING;
     if (over > 0) {
-      // The oldest go, but for those at the front that are being written.
-      this.waiting.splice(this.writing ? BATCH : 0, over);
+      // The oldest go. As many lines go as are told, also when those in front are being written:
+      // the same number leaves with them.
+      this.waiting.splice(0, over);
       this.lost += over;
     }
     void this.write();
@@ -202,7 +210,9 @@ export class UsageLog {
     await Promise.race([this.write().then(() => this.write()), promise]);
     clearTimeout(timer);
     if (this.waiting.length)
-      this.log.warn("token counts were not written and are lost", { lines: this.waiting.length });
+      this.log.warn("token counts were not written in time and may be lost", {
+        lines: this.waiting.length + this.lost,
+      });
   }
 
   /** One writer at a time, until nothing waits or the disk refuses. */
