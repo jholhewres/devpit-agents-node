@@ -153,6 +153,10 @@ const wordsOf = (name: string) =>
     .toUpperCase()
     .split(/[^A-Z0-9]+/);
 
+/** Whether a name or a path says that something is changed. */
+export const namesWrite = (name: string, acts = true): boolean =>
+  wordsOf(name).some((word) => WRITE_WORDS.has(word) || (acts && ACT_WORDS.has(word)));
+
 /** Words of a tool that goes to the web, and of an argument that says where to. */
 const WEB_WORDS = new Set(
   "URL URLS URI URIS WEB WEBPAGE WEBPAGES WEBSITE WEBSITES WEBHOOK BROWSER BROWSE SCRAPE SCRAPER CRAWL CRAWLER HTTP HTTPS INTERNET".split(

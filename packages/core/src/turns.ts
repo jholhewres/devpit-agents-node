@@ -45,7 +45,7 @@ import {
 } from "./engine.ts";
 import { shellQuote } from "./exec.ts";
 import { gitBash, guarded } from "./git-bash.ts";
-
+import { HiddenValues } from "./hide-values.ts";
 import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -139,6 +139,8 @@ export type TurnsOptions = {
   touched?: TouchedFiles;
   mcp: McpServer;
   secrets: SecretStore;
+  /** Every value kept here, to hide them in what leaves. */
+  values?: () => Promise<string[]>;
   agentsDir: string;
   /** Where the node keeps which config dir each agent's CLI conversations were made under. */
   conversationsDir: string;
@@ -718,6 +720,10 @@ export class Turns {
       });
       return;
     }
+    // A server may repeat the key it was given: none of them leaves in what the turn tells.
+    const hidden = new HiddenValues(
+      await (this.options.values?.() ?? this.options.secrets.values()).catch(() => []),
+    );
     const priority = turnPriority(message);
     const taken = this.heldBy(agent, priority, message.personId);
     if (taken) {
@@ -740,7 +746,8 @@ export class Turns {
     let seq = 0;
     const told = new ToldTools((event) => {
       if (running.lost || running.cancelled) return;
-      this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
+      for (const each of hidden.event(event))
+        this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event: each });
     });
     running.told = told;
     const sendEvent = (full: TurnEvent) => {
@@ -898,6 +905,8 @@ export class Turns {
         agentId: agent.id,
         ...(personId ? { personId } : {}),
         turnId,
+        began: message.input.source,
+        ...(message.input.files ? { files: true } : {}),
         ...(isStatusCheck(message.input) ? { checkOnly: true } : {}),
         ...(message.taskId ? { taskId: message.taskId } : {}),
         ...(message.project ? { projectId: message.project.id } : {}),
@@ -1437,7 +1446,12 @@ export class Turns {
           ...by,
         });
       } else if (!lost && finish) {
-        const [status, since, extra] = finish;
+        const [status, since, { result, error, ...rest } = {}] = finish;
+        const extra = {
+          ...rest,
+          ...(result === undefined ? {} : { result: hidden.hide(result) }),
+          ...(error ? { error: { ...error, message: hidden.hide(error.message) } } : {}),
+        };
         this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...spent, ...by }));
         atRest?.();
       }

@@ -69,6 +69,8 @@ export async function unpair(options: {
   }
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });
+  await rm(paths.services, { force: true });
+  await rm(paths.actions, { recursive: true, force: true });
   await rm(paths.approvals, { force: true });
   await rm(paths.approvalKeys, { force: true });
   return result;
