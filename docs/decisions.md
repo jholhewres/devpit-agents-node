@@ -2539,3 +2539,17 @@ ADRs in `docs/adr/`. Newest last.
   - A session for a person counts the same. The cloud opens one with the class `agent` or `schedule`,
     but one opened again from the web, or by a message typed in it, comes with `operator`. The owner
     who opens a person's session again waits as that person would.
+- **2027-01-01 — What NanoBots and memory summaries use is written down on this computer.** They run
+  with `--no-session-persistence`, so a program that counts tokens from the CLI's transcripts missed
+  them. `docs/usage-log.md` has the format.
+  - Counts, ids and the model's name alone. What does not look like a model's name is written as none.
+    It stays on the computer, and the protocol did not change: `DATA_PLACES` does not name it yet.
+  - Claude Code's `modelUsage` is a running total of its process (2.1.358), so the newest counts and
+    none is added to the one before. Its `usage` leaves out helpers and searches.
+  - A run that was cut short has what its messages told, marked as partial. Their `output_tokens` is
+    counted before the message is written, so it is left out.
+  - Files are numbered and never renamed, 16 of 4 MiB: the node does not know what was read, so the
+    oldest goes by size alone.
+  - No run waits for the file, and what the disk refuses waits in memory. As it stops, the node waits
+    at most two seconds for its runs to end and two for the file.
+  - Left open: memory reviews, Specialists and the node's own login checks are not counted.
