@@ -38,7 +38,7 @@ One for each model of each run, written when the run ends:
 | `runId` | The cloud's id of the NanoBot's run, of the summary or of the review. The cloud may hand the same one out again, which is another `execution` with tokens of its own. |
 | `nanobotId` | The NanoBot's id; only with `nanobot`. |
 | `cli` | `claude` or `codex`. |
-| `model` | As the CLI names it, or `null` when it is not known. |
+| `model` | As the CLI names it, or `null` when it is not known or does not look like a model's name. |
 | `at` | When the run ended, in UTC. |
 | `tokens` | See below. A kind that is not known is left out: that is not zero. |
 | `partial` | `true` when the run may have used more than is written here; otherwise left out. |
@@ -80,7 +80,9 @@ Count a line whose `source` you do not know as any other, under that name or as 
 - A run stopped before the CLI told anything has no line. One stopped later has what its
   messages told, with `partial`. From Claude Code that is the input and the cache: not the
   output since its last answer, nor the calls of its own helpers and searches. One that failed
-  is `partial` too, as the call that failed may not be counted.
+  is `partial` too, as the call that failed may not be
+  counted. When its total is below what its messages told, the messages stand and the output that
+  only the total had is left out.
 - What a run used when the node itself is killed or the computer goes down, and lines
   the disk refused until the node stopped. Up to 1,000 lines wait in memory meanwhile.
 - Agents' turns and sessions, whose CLI keeps its own transcripts.
