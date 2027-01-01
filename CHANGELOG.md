@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- The tokens that NanoBots and memory summaries use are written to a file on this computer, for
-  another program of yours to count. It holds numbers and ids, never a text or a name, and is not
-  sent to devpit Agents. See `docs/usage-log.md`.
+- The tokens that NanoBots, memory summaries and memory reviews use are written to a file on this
+  computer, for another program of yours to count. It holds numbers and ids, never a text or a name,
+  and is not sent to devpit Agents. See `docs/usage-log.md`.
 
 ## 0.8.9
 

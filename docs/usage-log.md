@@ -1,6 +1,6 @@
 # The usage log
 
-NanoBots and memory summaries run Claude Code with `--no-session-persistence`, so the
+NanoBots, memory summaries and memory reviews run Claude Code with `--no-session-persistence`, so the
 CLI keeps no transcript to count tokens from. The node writes down what they used, in
 files of this computer for another local program to read. They hold token counts and
 ids, and are never sent to the cloud.
@@ -31,14 +31,27 @@ One for each model of each run, written when the run ends:
 | `v` | The format's version, `1`. Skip a line with one you do not know; new fields may come without a new version. |
 | `key` | Unique to the line and never changed: count each key once. |
 | `execution` | One run on this computer, made up by the node. The lines of a run's models share it. |
-| `source` | `nanobot` or `memory_summary`. |
-| `runId` | The cloud's id of the NanoBot's run or of the summary. The cloud may hand the same one out again, which is another `execution` with tokens of its own. |
+| `source` | `nanobot`, `memory_summary` or `memory_review`. More may come under the same `v`: see below. |
+| `runId` | The cloud's id of the NanoBot's run, of the summary or of the review. The cloud may hand the same one out again, which is another `execution` with tokens of its own. |
 | `nanobotId` | The NanoBot's id; only with `nanobot`. |
 | `cli` | `claude` or `codex`. |
 | `model` | As the CLI names it, or `null` when it is not known. |
 | `at` | When the run ended, in UTC. |
 | `tokens` | See below. A kind that is not known is left out: that is not zero. |
 | `partial` | `true` when the run may have used more than is written here; otherwise left out. |
+
+`source`:
+
+- `nanobot`: a NanoBot's run, also one that runs as its agent or as a mission.
+- `memory_summary`: an agent's conversation summed up (`memory.summarize`).
+- `memory_review`: finished work looked at for something to learn (`memory.review`).
+
+```json
+{"v":1,"key":"9d2f6a10-7b3c-4e8d-8f21-1c4b5a6d7e8f/claude-haiku-4-5","execution":"9d2f6a10-7b3c-4e8d-8f21-1c4b5a6d7e8f","source":"memory_review","runId":"review_example","cli":"claude","model":"claude-haiku-4-5","at":"2030-01-02T03:05:00.000Z","tokens":{"input":800,"output":60,"cacheRead":0,"cacheWrite":0},"partial":true}
+```
+
+Count a line whose `source` you do not know as any other, under that name or as "other": its
+`key` and `tokens` mean the same. Do not skip it, or what it used is missing from the total.
 
 `tokens`:
 
@@ -67,5 +80,6 @@ One for each model of each run, written when the run ends:
   is `partial` too, as the call that failed may not be counted.
 - What a run used when the node itself is killed or the computer goes down, and lines
   the disk refused until the node stopped. Up to 1,000 lines wait in memory meanwhile.
-- Agents' turns and sessions, whose CLI keeps its own transcripts. Memory reviews
-  (`memory.review`) and Specialists are not written down either.
+- Agents' turns and sessions, whose CLI keeps its own transcripts.
+- Specialists. They keep no transcript either, but it is devflow that starts Claude Code and
+  reads what it says: the node sees only devflow's own output.

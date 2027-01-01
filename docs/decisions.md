@@ -2539,7 +2539,7 @@ ADRs in `docs/adr/`. Newest last.
   - A session for a person counts the same. The cloud opens one with the class `agent` or `schedule`,
     but one opened again from the web, or by a message typed in it, comes with `operator`. The owner
     who opens a person's session again waits as that person would.
-- **2027-01-01 — What NanoBots and memory summaries use is written down on this computer.** They run
+- **2027-01-01 — What NanoBots and memory work use is written down on this computer.** They run
   with `--no-session-persistence`, so a program that counts tokens from the CLI's transcripts missed
   them. `docs/usage-log.md` has the format.
   - Counts, ids and the model's name alone. What does not look like a model's name is written as none.
@@ -2552,4 +2552,8 @@ ADRs in `docs/adr/`. Newest last.
     oldest goes by size alone.
   - No run waits for the file, and what the disk refuses waits in memory. As it stops, the node waits
     at most two seconds for its runs to end and two for the file.
-  - Left open: memory reviews, Specialists and the node's own login checks are not counted.
+  - Memory reviews are told apart from summaries by their `source`. A reader counts one it does not
+    know, so that another can come without a new version of the format.
+  - Left open: Specialists keep no transcript and are not counted. devflow starts their Claude Code
+    and reads its output, which the node would have to copy on the way. Nor are the node's own login
+    checks.
