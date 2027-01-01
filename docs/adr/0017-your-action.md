@@ -49,7 +49,7 @@ is no question and no approval: doing it gives no agent a folder, a tool, a leve
   is. The person opens devpit on the computer, and the card says that any link to it is false.
 - An action never changes once it is here. What is typed, ticked and saved is bound to all that was
   on the screen: another action under the same id is another, with empty fields. A new one goes last,
-  and moves nothing under the person's hand.
+  and for a moment after one goes, which moves the others, no click counts.
 
 ### Where the value goes
 From the page to this computer's memory, to the server at that one origin for the check, and to
@@ -68,7 +68,8 @@ Many services have an API and no MCP server here. An agent that needs one asks f
 - **The address is a suggestion.** Here the agent does write it: one https host in its plain ASCII
   form, with no port, user, path or final dot, and never an IP. The page shows it whole in the
   largest text, its end marked, as "suggested by the agent". For a host this computer never sent a
-  key to, the person types its last part (`example.com`) before anything is kept; for one it knows,
+  key to, the person types its last part (`example.com`; the whole host where anyone may have a name, which
+  goes by a list, so not all) before anything is kept; for one it knows,
   they tick it. Another address means declining, and another action.
 - **How the key goes is the person's choice**: `Authorization: Bearer`, or one header by name. The
   agent may suggest the name. Refused are those that steer the request or end in logs (`Host`,
@@ -82,6 +83,8 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   the turn itself what began it, and refuses a schedule, a message of another agent, a person of a
   team, a NanoBot and a status check. A report of work it gave out may read, and never writes without a
   click. Two agents that need one service are two keys.
+  A session may read with a key of all the work whatever opened it, a schedule too, and each of its
+  writes asks.
 - **For how long.** The person picks 1, 7, 30 or 90 days, 7 unless they say. The cloud may end it
   sooner, when the task ends; it can never make it longer. The page lists the keys, with what each is
   for and when it was last used, and removes one at once.
@@ -102,7 +105,8 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   first that is not a 2xx ends it, and nothing is repeated.
 - **Or the person lets it write, in that task alone.** A choice on the page, off unless they turn it
   on beside the address: for one hour and fifty writes by this node's clock and count, only in turns
-  the person began or that tell of what they did here, with no file or picture in them. `DELETE` asks always, and so does what reads as an erasure
+  the person began, or that tell of what they did with this very key and bring nobody else's words
+  (`serviceKey` in the turn's input), with no file or picture in them. `DELETE` asks always, and so does what reads as an erasure
   or a batch: that is a floor, not a promise. The page says that it can change **and delete** whatever
   the key can, also if something the agent reads tells it to. Not together with "all its work". Only
   the page has it: no message of the cloud's asks for it, and the tool has no argument for it.
