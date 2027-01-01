@@ -142,6 +142,15 @@ describe("what a run used", () => {
     expect(line?.partial).toBeUndefined();
   });
 
+  test("a total that leaves out what a message told is told as partial", () => {
+    const tally = new UsageTally("claude");
+    tally.spawning();
+    hear(tally, INIT, answer({ "small-1": model(10, 5) }));
+    tally.again();
+    hear(tally, said("m2", { input_tokens: 500 }), answer({ "small-1": model(10, 5) }));
+    expect(tally.lines(OF)).toMatchObject([{ tokens: { input: 10 }, partial: true }]);
+  });
+
   test("an old Claude Code, with no total by model, is told as partial", () => {
     const tally = new UsageTally("claude");
     tally.spawning();
@@ -246,6 +255,14 @@ describe("the files it goes to", () => {
     log.add([line("d")]);
     await log.flush();
     expect(await ids()).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("past the most that may wait the oldest are dropped, and that is told", async () => {
+    const log = new UsageLog({ dir, logger });
+    log.add(Array.from({ length: 1005 }, (_, i) => line(`r${i}`)));
+    await log.flush();
+    expect(await ids()).toHaveLength(1000);
+    expect(warned).toEqual(["token counts were dropped: too many waited"]);
   });
 
   test("half a line left by a crash spoils no other", async () => {

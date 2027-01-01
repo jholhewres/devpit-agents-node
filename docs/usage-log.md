@@ -62,8 +62,9 @@ One for each model of each run, written when the run ends:
 
 - Runs from before this log: nothing tells what they used.
 - A run stopped before the CLI told anything has no line. One stopped later has what its
-  messages told, with `partial`: the input and the cache, without `output` for what was being
-  written, nor the calls of the CLI's own helpers and searches.
+  messages told, with `partial`. From Claude Code that is the input and the cache: not the
+  output since its last answer, nor the calls of its own helpers and searches. One that failed
+  is `partial` too, as the call that failed may not be counted.
 - What a run used when the node itself is killed or the computer goes down, and lines
   the disk refused until the node stopped. Up to 1,000 lines wait in memory meanwhile.
 - Agents' turns and sessions, whose CLI keeps its own transcripts. Memory reviews

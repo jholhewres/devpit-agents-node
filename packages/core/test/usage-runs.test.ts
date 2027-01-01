@@ -189,14 +189,14 @@ test("an answer asked for again is another process: both count, in one line", as
   expect(await lines()).toHaveLength(1);
 });
 
-test("one that fails tells what it used", async () => {
+test("one that fails tells what is known of it, as partial", async () => {
   const failed = { subtype: "error_during_execution", is_error: true, result: "SECRETANSWER" };
   await says("fails", [INIT, answer({ "small-1": model(30, 10) }, failed)]);
   cloud.send(order("fails"));
   expect((await done("fails")).status).toBe("error");
   const [line] = await lines();
-  expect(line?.tokens).toMatchObject({ input: 30, output: 10 });
-  expect(line?.partial).toBeUndefined();
+  // The call that failed may not be in what the CLI told.
+  expect(line).toMatchObject({ tokens: { input: 30, output: 10 }, partial: true });
   expect(await text()).not.toContain("SECRETANSWER");
 });
 

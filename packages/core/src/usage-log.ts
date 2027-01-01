@@ -105,6 +105,9 @@ export class UsageTally {
     else if (item.kind === "result") {
       const { models, tokens } = item.result;
       const all = models && total(Object.values(models));
+      const known = total(Object.values(this.running)) + total(this.messages.values());
+      // One that failed may leave out the call that was cut, as may a total below what was told.
+      if (!item.result.ok || (all && all < known)) this.partial = true;
       // After a crash the CLI may answer with zeros: what was known before stands.
       if (all && all >= total(Object.values(this.running))) this.running = models;
       else if (!models && tokens && total([tokens])) {
@@ -192,7 +195,7 @@ export class UsageLog {
   async flush(): Promise<void> {
     const { promise, resolve } = Promise.withResolvers<void>();
     const timer = setTimeout(resolve, FLUSH_MS);
-    await Promise.race([this.write(), promise]);
+    await Promise.race([this.write().then(() => this.write()), promise]);
     clearTimeout(timer);
     if (this.waiting.length)
       this.log.warn("token counts were not written and are lost", { lines: this.waiting.length });
@@ -202,6 +205,8 @@ export class UsageLog {
   private write(): Promise<void> {
     this.writing ??= this.drain().finally(() => {
       this.writing = undefined;
+      // One that came as the last were done.
+      if (this.waiting.length && !this.failing) void this.write();
     });
     return this.writing;
   }
@@ -213,8 +218,9 @@ export class UsageLog {
         await this.append(some.join(""));
         this.waiting.splice(0, some.length);
       }
-      if (this.failing)
-        this.log.info("token counts are written again", this.lost ? { lost: this.lost } : {});
+      if (this.failing) this.log.info("token counts are written again");
+      if (this.lost)
+        this.log.warn("token counts were dropped: too many waited", { lines: this.lost });
       this.failing = false;
       this.lost = 0;
     } catch (error) {
