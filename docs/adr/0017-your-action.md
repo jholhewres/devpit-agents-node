@@ -64,40 +64,56 @@ other, and leaves the outcome in a private file; the node reads it, and confirms
 Many services have an API and no MCP server here. An agent that needs one asks for the key as a
 `service` action, and then asks the node for each call. It never holds the key.
 
-- **The address is a suggestion.** Here the agent does write it: one https host, no port, no path.
-  The page shows it in the largest text as "suggested by the agent", and saves nothing until the
-  person ticks that it is the service's own. Another address means declining, and another action.
-- **How the key goes is the person's choice**, among `Authorization: Bearer`, or one header by name.
-  The agent may suggest the header; it is shown and can be changed. Never in the address.
+- **The address is a suggestion.** Here the agent does write it: one https host in its plain ASCII
+  form, with no port, user, path or final dot, and never an IP. The page shows it whole in the
+  largest text, its end marked, as "suggested by the agent". For a host this computer never sent a
+  key to, the person types its last part (`example.com`) before anything is kept; for one it knows,
+  they tick it. Another address means declining, and another action.
+- **How the key goes is the person's choice**: `Authorization: Bearer`, or one header by name. The
+  agent may suggest the name. Refused are those that steer the request or end in logs (`Host`,
+  `Cookie`, `User-Agent`, `Referer`, `Content-*`, `X-Forwarded-*`, method overrides and the like).
+  Never in the address.
 - **It is kept apart**, in `services.json` (0600), not in the store profiles name: no
-  `${secret:NAME}` reaches it, so neither a profile nor the cloud can have it sent elsewhere.
-- **For whom.** The agent that asked, in the task it asked in (or its chat, when there was none).
-  Only a tick on the page makes it all the work of that agent, its sessions included. Never another
-  agent, a person of a team, a schedule or a NanoBot. Two agents that need one service are two keys.
-- **For how long.** The person picks 1, 7, 30 or 90 days, 7 unless they say. The page lists the keys,
-  with what each is for and when it was last used, and removes one at once.
-- **The call.** `service_call` takes the host, method, path, query and a JSON or text body. The agent
-  gives no header. The node builds the address from the host that was confirmed, refuses a path that
-  would change it, looks the name up, requires every address found to be the internet's, and connects
-  to the one it checked, each time. It follows no redirect: the agent is told there was one.
-- **Writing asks first.** `GET` and `HEAD` go as a connector's reads do. Any other method needs the
-  operator's click for exactly what will go: the signed approval of ADR-0003, one use, over the host,
-  method, path, query and body. Writes of one step go in one request of up to ten, all of them whole
-  on the card: one click lets through those, in that order, and the first that fails ends it. No
-  level of the agent skips it, and a status check makes no call.
+  `${secret:NAME}` reaches it, so neither a profile nor the cloud can have it sent elsewhere. It
+  belongs to this pairing: unpairing erases it, and so does its last day.
+- **For whom.** The agent that asked, in the task it asked in; with no task there is no such action.
+  A tick on the page makes it all the work of that agent, its sessions included. The node knows from
+  the turn itself what began it, and refuses a schedule, a message of another agent, a person of a
+  team, a NanoBot and a status check. Two agents that need one service are two keys.
+- **For how long.** The person picks 1, 7, 30 or 90 days, 7 unless they say. The cloud may end it
+  sooner, when the task ends; it can never make it longer. The page lists the keys, with what each is
+  for and when it was last used, and removes one at once.
+- **The call.** `service_call` takes the host, method, path, query and a JSON or text body. The
+  methods are `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`. The agent gives no header. What is
+  sent is exactly what was asked: a path that parses to another, holds dot segments, an encoded
+  slash, a backslash, `#` or a control character is refused, and so is a query or a body that
+  overrides the method. Every address the name has must be the internet's, the connection goes to the
+  one checked, and the certificate is checked for that host whatever the environment says. No
+  redirect is followed: the agent is told there was one.
+- **Reading is free, unless the person says not**, on the page. Only a `GET` or `HEAD` whose path and
+  query have no word of a write (`send`, `delete`, `run`...) is a read; any other one asks.
+- **Writing asks first**, for exactly what will go: a signed approval of its own kind (ADR-0003), one
+  use, bound to the digest of the calls, the task and the key itself. None is pre-approved. Writes of
+  one step go in one request of up to ten, except `DELETE`, which goes alone. Node and cloud both
+  refuse to ask for what the card cannot show whole. The use is spent before the first call; the
+  first that is not a 2xx ends it, and nothing is repeated.
 - **Or the person lets it write, in that task alone.** A choice on the page, off unless they turn it
-  on beside the address, lets that agent write to that service without a click each time. It never
-  outlives the task, never covers the agent's other work (so it cannot be on together with that
-  tick), and `DELETE` asks always. Only the page has it: no message of the cloud's turns it on or
-  asks for it, and the tool has no argument for it.
-- **What comes back** is the status, the kind and the body, cut at a length and marked as data. The
-  key is hidden in it, whatever its length, as it is and as base64, URL and JSON text write it. No
-  header is given. In the rest of a turn's text a short key is not hidden, as it could be any word:
-  the page says so when the key that was typed is that short.
+  on beside the address: for one hour and fifty writes by this node's clock and count, only in turns
+  the person began, with no file in them. `DELETE` asks always, and so does what reads as an erasure
+  or a batch: that is a floor, not a promise. The page says that it can change **and delete** whatever
+  the key can, also if something the agent reads tells it to. Not together with "all its work". Only
+  the page has it: no message of the cloud's asks for it, and the tool has no argument for it.
+- **What comes back** is the status, the kind and the body, marked as data, with no header. The key
+  is hidden in it before it is cut: as it is, in hex, in base64 wherever it starts, as a URL writes
+  it, and in each text of a JSON body once read. A key of fewer than 12 characters is not taken: it
+  could be guessed by what comes back hidden. In turns and sessions it is hidden as the others are.
+- **The check** reads one path the agent suggests, shown on the page, under the same rules.
 
-What does not hold: a service may have a `GET` that changes something, and the node cannot tell. A
-service that gives the key back in a form of its own shows it to the agent. Whoever runs as the
-person's account can read `services.json`, as said below.
+What does not hold: a service may have a `GET` that changes something under a harmless name. What an
+agent knows can leave in the path of a read, to that host. A service that gives the key back in a
+form of its own shows it to the agent. **Who has the cloud can use a kept key at its host, reading
+and, as the clicks are signed there, writing, while it lasts**; it never sees the key nor takes it
+elsewhere. Whoever runs as the person's account can read `services.json`, as said below.
 
 ### What the cloud knows
 The title, the steps, the server and key names, and one word: `waiting`, `done`, `unchecked`,
