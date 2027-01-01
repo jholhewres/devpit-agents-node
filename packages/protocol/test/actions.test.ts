@@ -26,6 +26,6 @@ describe("what only the person can do (since 1.2)", () => {
       JSON.stringify({ v, type, actionId: "a", state: "done", value: "made-up-key" }),
     );
     expect(JSON.stringify(decoded)).not.toContain("made-up-key");
-    expect(cloud({ ...messages.cloudToNode["action.drop"], key: false })).toBe(false);
+    expect(cloud({ ...messages.cloudToNode["action.drop"], key: true })).toBe(false);
   });
 });

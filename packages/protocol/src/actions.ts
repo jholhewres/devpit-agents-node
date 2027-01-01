@@ -58,11 +58,12 @@ export const actionAsk = message("action.ask", {
 
 /**
  * Cloud → node: the action ended or is not wanted any more. With `key`, what was kept for a
- * service ends too, as its task did; nothing the cloud says makes it last longer.
+ * service ends too: `task`, as the one it was for is over, unless the person gave it to all the
+ * work of the agent; `all`, as the agent is gone. Nothing the cloud says makes it last longer.
  */
 export const actionDrop = message("action.drop", {
   actionId: entityId,
-  key: z.literal(true).optional(),
+  key: z.enum(["task", "all"]).optional(),
 });
 
 /** Why an action cannot be done on this node. Never what anything answered. */

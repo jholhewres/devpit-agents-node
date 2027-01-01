@@ -63,7 +63,7 @@ function secretRefs(value: string): string[] {
 /** Names only the secret, never a value. */
 function missingSecret(name: string): McpConfigError {
   return new McpConfigError(
-    `The MCP profile needs the secret ${name}; set it with \`devpit-node secrets set ${name}\`.`,
+    `The MCP profile needs the secret ${name}, which is not on this computer yet. Its owner types it in the devpit window there.`,
     "missing_secret",
   );
 }
@@ -107,7 +107,7 @@ async function checkSecretOrigins(
     if (!(await secrets.names()).includes(name)) throw missingSecret(name);
     if (!origin || !(await secrets.origins(name)).includes(origin)) {
       throw new McpConfigError(
-        `The MCP server ${server.name} would send the secret ${name} to ${origin ?? "an origin hidden in a secret"}. If you trust it, run: devpit-node secrets allow ${name} ${origin ?? "ORIGIN"}`,
+        `The MCP server ${server.name} would send the secret ${name} to ${origin ?? "an origin hidden in a secret"}, which its owner did not allow. They type it for that address in the devpit window there.`,
         "secret_not_allowed",
       );
     }

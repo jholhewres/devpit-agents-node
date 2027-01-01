@@ -312,6 +312,17 @@ describe("calls with a key the agent never sees", () => {
     expect((await call(read)).ok).toBe(false);
   });
 
+  test("it ends with its work; one for all the agent's work only with the agent", async () => {
+    await keep();
+    await keys.ended("a1", "task");
+    expect(await keys.list()).toEqual([]);
+    await keep({ allWork: true });
+    await keys.ended("a1", "task");
+    expect(await keys.list()).toHaveLength(1);
+    await keys.ended("a1", "all");
+    expect(await keys.list()).toEqual([]);
+  });
+
   test("its values are in no list", async () => {
     await keep();
     expect(JSON.stringify(await keys.list())).not.toContain(KEY);

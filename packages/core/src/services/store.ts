@@ -126,6 +126,14 @@ export class ServiceKeys {
     }));
   }
 
+  /** The work of one is over: one given to all the work of its agent ends only with that. */
+  ended(id: string, what: "task" | "all"): Promise<void> {
+    return this.change((keys) => ({
+      keys: keys.filter((key) => key.id !== id || (what === "task" && key.allWork)),
+      answer: undefined,
+    }));
+  }
+
   /** The key a process may use at a host: its own agent's, the task's before the agent's. */
   async of(host: string, user: KeyUser): Promise<ServiceKey | undefined> {
     const own = this.good(await this.read()).filter(

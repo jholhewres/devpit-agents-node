@@ -48,7 +48,7 @@ export class Actions {
     node.on("action.ask", (ask) => this.next(() => this.take(ask)));
     node.on("action.drop", ({ actionId, key }) =>
       this.next(async () => {
-        if (key) await options.services.remove(actionId);
+        if (key) await options.services.ended(actionId, key);
         this.told.delete(actionId);
         await store.drop(actionId);
       }),

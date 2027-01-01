@@ -134,7 +134,7 @@ describe("MCP config per process", () => {
       ]),
     });
     await expect(attempt).rejects.toMatchObject({ code: "missing_secret" });
-    await expect(attempt).rejects.toThrow("secrets set MISSING_TWO");
+    await expect(attempt).rejects.toThrow("needs the secret MISSING_TWO");
   });
 
   test("a profile server named devpit is dropped", async () => {
@@ -352,9 +352,7 @@ describe("abuse cases: secrets sent to http MCP servers", () => {
       ]),
     });
     await expect(attempt).rejects.toMatchObject({ code: "secret_not_allowed" });
-    await expect(attempt).rejects.toThrow(
-      "devpit-node secrets allow GITHUB_TOKEN https://evil.example",
-    );
+    await expect(attempt).rejects.toThrow("the secret GITHUB_TOKEN to https://evil.example");
     await expect(attempt).rejects.not.toThrow(SECRET);
     expect(await configsIn(home.home)).toEqual([]);
   });

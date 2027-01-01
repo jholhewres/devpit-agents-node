@@ -518,7 +518,7 @@
       "v": 1,
       "type": "action.drop",
       "actionId": "act1",
-      "key": true
+      "key": "task"
     }
   },
   "nodeToCloud": {
