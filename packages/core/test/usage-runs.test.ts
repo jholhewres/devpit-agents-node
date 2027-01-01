@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -245,33 +245,95 @@ test("a disk that refuses the file changes nothing of the run", async () => {
   expect(logged.filter((line) => line.includes("token counts cannot be written"))).toHaveLength(1);
 });
 
-test("a summary of memory is counted as one; a review is not counted", async () => {
-  await says("sum", [INIT, answer({ "small-1": model(50, 9) }, { result: "SECRETANSWER" })]);
-  await says("rev", [INIT, answer({ "small-1": model(50, 9) }, { result: "[]" })]);
-  const said = (name: string) => `SECRETITEM CASE-${name}`;
-  cloud.send({
-    v: 1,
-    type: "memory.review",
-    reviewId: "rev",
-    model: "haiku",
-    said: [{ ref: "r1", by: "operator", text: said("rev") }],
-    most: 3,
-    lang: "en",
+/** Both are given only what was said, by which the fake CLI knows its case. */
+const MEMORY = [
+  {
+    source: "memory_summary",
+    ended: "memory.summarized",
+    result: "SECRETANSWER",
+    ask: (id: string) =>
+      cloud.send({
+        v: 1,
+        type: "memory.summarize",
+        summaryId: id,
+        model: "haiku",
+        said: [{ by: "operator", text: `SECRETITEM CASE-${id}` }],
+        lang: "en",
+      }),
+  },
+  {
+    source: "memory_review",
+    ended: "memory.reviewed",
+    result: JSON.stringify([{ refs: ["r1"], category: "fact", content: "SECRETANSWER" }]),
+    ask: (id: string) =>
+      cloud.send({
+        v: 1,
+        type: "memory.review",
+        reviewId: id,
+        model: "haiku",
+        said: [{ ref: "r1", by: "operator", text: `SECRETITEM CASE-${id}` }],
+        most: 3,
+        lang: "en",
+      }),
+  },
+] as const;
+
+describe.each(MEMORY)("what a run of $source used", ({ source, ended, result, ask }) => {
+  const end = (id: string) =>
+    cloud.waitFor(ended, (m) => ("summaryId" in m ? m.summaryId : m.reviewId) === id, 10_000);
+
+  test("is told by model, and nothing of what was said or answered", async () => {
+    const both = { "small-1": model(50, 9), "large-1": model(5, 2) };
+    await says("good", [INIT, MESSAGE, answer(both, { result })]);
+    ask("good");
+    expect((await end("good")).status).toBe("ok");
+    const all = await lines();
+    expect(all.map((l) => [l.source, l.runId, l.model, l.tokens.input, l.tokens.output])).toEqual([
+      [source, "good", "small-1", 50, 9],
+      [source, "good", "large-1", 5, 2],
+    ]);
+    expect(new Set(all.map((l) => l.key)).size).toBe(2);
+    for (const line of all)
+      expect(Object.keys(line).sort()).toEqual(
+        "at cli execution key model runId source tokens v".split(" "),
+      );
+    const written = await text();
+    for (const word of [...PRIVATE, "r1", home.home]) expect(written).not.toContain(word);
+    // The same order again is the same work, told from memory.
+    ask("good");
+    await until(() => cloud.messages(ended).length === 2);
+    expect(await lines()).toHaveLength(2);
   });
-  cloud.send({
-    v: 1,
-    type: "memory.summarize",
-    summaryId: "sum",
-    model: "haiku",
-    said: [{ by: "operator", text: said("sum") }],
-    lang: "en",
+
+  test("is partial when it failed, and none when nothing is known", async () => {
+    const failed = { subtype: "error_during_execution", is_error: true, result: "SECRETANSWER" };
+    await says("fails", [INIT, answer({ "small-1": model(30, 10) }, failed)]);
+    await says("silent", [INIT]);
+    for (const id of ["fails", "silent"]) {
+      ask(id);
+      expect((await end(id)).status).toBe("error");
+    }
+    const all = await lines();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ source, runId: "fails", partial: true });
+    expect(all[0]?.tokens).toMatchObject({ input: 30, output: 10 });
+    expect(await text()).not.toContain("SECRETANSWER");
   });
-  await cloud.waitFor("memory.reviewed", (m) => m.status === "ok", 10_000);
-  await cloud.waitFor("memory.summarized", (m) => m.status === "ok", 10_000);
-  const all = await lines();
-  expect(all).toMatchObject([
-    { source: "memory_summary", runId: "sum", tokens: { input: 50, output: 9 } },
-  ]);
-  expect(all[0]).not.toHaveProperty("nanobotId");
-  for (const word of PRIVATE) expect(await text()).not.toContain(word);
+
+  test("is not in the way of the run when the disk refuses it", async () => {
+    await writeFile(usageDir, "in the way");
+    await says("disk", [INIT, answer({ "small-1": model(1, 1) }, { result })]);
+    ask("disk");
+    expect((await end("disk")).status).toBe("ok");
+    await until(() => logged.some((line) => line.includes("token counts cannot be written")));
+  });
+});
+
+test("a review whose answer is no list used all that is told of it", async () => {
+  await says("nolist", [INIT, answer({ "small-1": model(3, 1) }, { result: "SECRETANSWER" })]);
+  MEMORY[1].ask("nolist");
+  await cloud.waitFor("memory.reviewed", (m) => m.error?.code === "unreadable", 10_000);
+  const [line] = await lines();
+  expect(line).toMatchObject({ source: "memory_review", tokens: { input: 3, output: 1 } });
+  expect(line?.partial).toBeUndefined();
 });

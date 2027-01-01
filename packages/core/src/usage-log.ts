@@ -34,7 +34,11 @@ type Tokens = Partial<Record<(typeof KINDS)[number], number>>;
 type ByModel = Map<string | null, Tokens>;
 
 /** What ran, in ids alone: never a name, a text or a path. */
-export type UsageOf = { source: "nanobot" | "memory_summary"; runId: string; nanobotId?: string };
+export type UsageOf = {
+  source: "nanobot" | "memory_summary" | "memory_review";
+  runId: string;
+  nanobotId?: string;
+};
 
 export type UsageLine = UsageOf & {
   v: typeof FORMAT;

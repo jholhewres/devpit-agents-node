@@ -28,7 +28,7 @@ export type SmallRunsOptions = {
   engine?: Engine;
   env?: Record<string, string | undefined>;
   logger?: Logger;
-  /** Where the tokens of the runs that `counts` names are written down. */
+  /** Where the tokens of each run are written down. */
   usage?: UsageLog;
   timeoutMs?: number;
 };
@@ -53,8 +53,8 @@ export abstract class SmallRuns<Order extends { model: string }> {
 
   /** What it is called in the log and among this computer's work. */
   protected abstract readonly kind: string;
-  /** What its tokens are written down as; not at all without it. */
-  protected readonly counts?: UsageOf["source"];
+  /** What its tokens are written down as. */
+  protected abstract readonly counts: UsageOf["source"];
   protected abstract idOf(order: Order): string;
   protected abstract prompt(order: Order): string;
   protected abstract input(order: Order): string;
@@ -170,8 +170,7 @@ export abstract class SmallRuns<Order extends { model: string }> {
       return { text, ...(usage ? { usage } : {}) };
     } finally {
       timer.cancel();
-      if (this.counts)
-        this.options.usage?.add(tally.lines({ source: this.counts, runId: this.idOf(order) }));
+      this.options.usage?.add(tally.lines({ source: this.counts, runId: this.idOf(order) }));
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }
