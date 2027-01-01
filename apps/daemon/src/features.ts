@@ -76,6 +76,7 @@ import {
   textOutcome,
   tryCanonical,
   turnOf,
+  UsageLog,
   watchChanges,
 } from "@devpit/node-core";
 import {
@@ -550,6 +551,8 @@ export async function features(
   // An agent's conversation summed up for the cloud, by a small model as a NanoBot runs.
   const summariesDir = join(ctx.paths.run, "summaries");
   await rm(summariesDir, { recursive: true, force: true });
+  // What these runs and NanoBots use, for another program of the operator's to count.
+  const usage = new UsageLog({ dir: ctx.paths.usage, logger });
   const small = {
     node,
     supervisor,
@@ -558,6 +561,7 @@ export async function features(
     claudeBin,
     env: ctx.env,
     logger,
+    usage,
   };
   const summaries = new Summaries(small);
   node.announce(MEMORY_SUMMARIZE);
@@ -576,6 +580,7 @@ export async function features(
     operations,
     approvals,
     attempts: new RanTurns(ctx.paths.ranAttempts, logger),
+    usage,
     tools: new RunTools({
       mcp,
       version: VERSION,
@@ -826,14 +831,16 @@ export async function features(
     stopServers();
     await Promise.all([terminals.closeAll(), cleaned]);
   };
-  const stopRuns = (clean = false) =>
-    Promise.all([
+  const stopRuns = async (clean = false) => {
+    await Promise.all([
       summaries.stopAll(),
       reviews.stopAll(),
       turns.stopAll(),
       nanobots.stopAll(),
       specialists?.stopAll({ clean }),
     ]);
+    await usage.flush();
+  };
   return {
     stop: async () => {
       await quiet();
