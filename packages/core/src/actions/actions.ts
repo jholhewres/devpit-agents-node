@@ -48,9 +48,9 @@ export class Actions {
     node.on("action.ask", (ask) => this.next(() => this.take(ask)));
     node.on("action.drop", ({ actionId, key }) =>
       this.next(async () => {
-        if (key) await options.services.ended(actionId, key);
         this.told.delete(actionId);
         await store.drop(actionId);
+        if (key) await options.services.ended(actionId, key);
       }),
     );
     this.timer = setInterval(() => void this.look(), options.lookMs ?? LOOK_MS);
@@ -95,7 +95,9 @@ export class Actions {
   /** Looks at what the page left, and at the logins that are waited for. */
   look(): Promise<void> {
     return this.next(async () => {
-      await this.options.services.tidy();
+      await this.options.services.tidy().catch((error: Error) => {
+        this.log.error("the keys of services could not be read", { error: error.message });
+      });
       for (const id of await this.options.store.ids()) {
         const ask = await this.options.store.get(id);
         if (!ask) continue;

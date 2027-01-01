@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   ActionStore,
   CallError,
@@ -17,7 +18,7 @@ import {
   SHORTEST_KEY,
   takenElsewhere,
 } from "@devpit/node-core";
-import { serviceHeader } from "@devpit/protocol";
+import { type ActionAsk, serviceHeader } from "@devpit/protocol";
 import type { CommandContext } from "./context.ts";
 import { readLocalState } from "./local.ts";
 
@@ -47,6 +48,16 @@ export type ServiceChoice = {
   reads: boolean;
   freeWrites: boolean;
 };
+
+/**
+ * An action as it is on the screen: its id, and what it says. Another under the same id is
+ * another, so nothing typed or ticked for one is ever taken for the other.
+ */
+const shownAs = (ask: ActionAsk) =>
+  `${ask.actionId}~${createHash("sha256").update(JSON.stringify(ask)).digest("hex").slice(0, 32)}`;
+/** A name inside the page's own sentence: it closes no quotes, and nothing in it is blank. */
+const plainName = (name: string) =>
+  name.replace(/["“”„‟«»＂]/g, "'").replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, "") || "?";
 
 /**
  * What only the person can do, for the page that asks them. The value of a key goes from here
@@ -82,8 +93,8 @@ export class ActionDesk {
     const alone = ceiling === "auto" || ceiling === "full";
     const hosts = new Set((await (await this.paired()).list()).map(({ host }) => host));
     const all = waiting.map(async (ask) => {
-      const { actionId: id, agent, title, why, expiresAt, wanted } = ask;
-      const said = { id, agent, title, why, expiresAt };
+      const { agent, title, why, expiresAt, wanted } = ask;
+      const said = { id: shownAs(ask), agent: plainName(agent), title, why, expiresAt };
       if (wanted.kind === "login")
         return { ...said, kind: wanted.kind, cli: wanted.cli, account: wanted.cliProfile };
       if (wanted.kind === "service") {
@@ -111,8 +122,9 @@ export class ActionDesk {
     return { ok: await (await this.paired()).remove(id) };
   }
 
+  /** The action that was on the screen, while it is the one that waits. */
   private async open(id: string) {
-    return (await this.store.waiting()).find((ask) => ask.actionId === id);
+    return (await this.store.waiting()).find((ask) => shownAs(ask) === id);
   }
 
   /** Keeps a key for the address that was on the screen, once its server was asked about it. */
@@ -132,7 +144,7 @@ export class ActionDesk {
     if (!(await this.open(id))) return no("gone");
     if (await taken()) return no("taken");
     await this.secrets.set(wanted.key, value, [origin]);
-    await this.store.end(id, { state: found === "proven" ? "done" : "unchecked" });
+    await this.store.end(ask.actionId, { state: found === "proven" ? "done" : "unchecked" });
     return { ok: true, checked: found === "proven" };
   }
 
@@ -170,7 +182,7 @@ export class ActionDesk {
     if (found !== "proven" && !(found === "unproven" && sure)) return no(found);
     if (!(await this.open(id))) return no("gone");
     await keys.keep({
-      id,
+      id: ask.actionId,
       host,
       ...(header ? { header } : {}),
       value,
@@ -182,7 +194,7 @@ export class ActionDesk {
       freeWrites: choice.freeWrites && choice.reads && !choice.allWork,
       days,
     });
-    await this.store.end(id, { state: found === "proven" ? "done" : "unchecked" });
+    await this.store.end(ask.actionId, { state: found === "proven" ? "done" : "unchecked" });
     return { ok: true, checked: found === "proven" };
   }
 
@@ -198,8 +210,9 @@ export class ActionDesk {
   }
 
   async decline(id: string): Promise<{ ok: boolean }> {
-    if (!(await this.open(id))) return { ok: false };
-    await this.store.end(id, { state: "declined" });
+    const ask = await this.open(id);
+    if (!ask) return { ok: false };
+    await this.store.end(ask.actionId, { state: "declined" });
     return { ok: true };
   }
 }

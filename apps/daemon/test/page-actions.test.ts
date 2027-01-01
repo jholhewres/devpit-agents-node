@@ -104,8 +104,15 @@ const choice = {
   reads: "yes",
   freeWrites: "no",
 };
-const keep = async (over: object = {}) =>
-  JSON.parse((await call("/api/actions/service", { ...choice, ...over })).text);
+/** The id an action has on the screen now. */
+const shown = async (id = "act1"): Promise<string> =>
+  JSON.parse((await call("/api/state")).text).asked.find((one: { id: string }) =>
+    one.id.startsWith(`${id}~`),
+  )?.id ?? id;
+const keep = async (over: Record<string, string> = {}) =>
+  JSON.parse(
+    (await call("/api/actions/service", { ...choice, ...over, id: await shown(over.id) })).text,
+  );
 
 /** Every file under the node's folder but the two stores of keys. */
 async function elsewhere(): Promise<string> {
@@ -123,7 +130,7 @@ describe("a key typed on the computer's own window", () => {
   test("goes to its address, is checked and kept, and is told nowhere else", async () => {
     await ask(ofServer);
     const { text } = await call("/api/actions/keep", {
-      id: "act1",
+      id: await shown(),
       origin: `https://${HOST}`,
       value: KEY,
     });
@@ -190,7 +197,7 @@ describe("a key typed on the computer's own window", () => {
 
   test("declined, over or unknown, it is gone", async () => {
     await ask(ofService);
-    await call("/api/actions/decline", { id: "act1" });
+    await call("/api/actions/decline", { id: await shown() });
     expect(await keep()).toEqual({ ok: false, why: "gone" });
     await ask(ofService, { actionId: "act2", expiresAt: new Date(Date.now() - 1).toISOString() });
     expect(await keep({ id: "act2" })).toEqual({ ok: false, why: "gone" });
@@ -203,7 +210,7 @@ test.if(CHROME !== undefined)(
     await ask({ ...ofService }, { title: "<b>devpit says</b> type it" });
     const page = await browse(screen.url);
     tab = page;
-    const at = (id: string) => `document.getElementById("${id}")`;
+    const at = (id: string) => `document.querySelector('[id^="${id}"]')`;
     await eventually(() => page.read(`!!${at("ask-end-act1")}`), 10_000);
     const card = await page.read<string>(`document.querySelector(".asked").textContent`);
     expect(card).toContain("“Ana”");
@@ -214,7 +221,7 @@ test.if(CHROME !== undefined)(
     expect(await page.read(`${at("ask-writes-act1")}.checked`)).toBe(false);
     await page.read(`${at("ask-writes-act1")}.click()`);
     // All its work and writing without a click never go together.
-    await page.read(`document.querySelector('[name="ask-work-act1"][value="all"]').click()`);
+    await page.read(`document.querySelector('[name^="ask-work-act1"][value="all"]').click()`);
     expect(await page.read(`${at("ask-writes-act1")}.checked`)).toBe(false);
     await page.read(`${at("ask-end-act1")}.focus()`);
     await page.type("example.com");

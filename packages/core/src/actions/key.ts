@@ -14,15 +14,18 @@ const HEADER_VALUE = /^[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?$/;
 /** Names of this computer or of the network it is on, whatever they lead to. */
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|lan|home|arpa)\.?$/i;
 
-/** Whether a host is a name of the web's by its look; where it leads is checked at each call. */
+/** Where anyone may have a name of their own before the last two parts. */
+const SHARED =
+  /(?:^|\.)(?:workers|pages|fly|deno|web|firebaseapp|herokuapp|vercel|netlify|onrender|railway|ngrok|ngrok-free|trycloudflare|azurewebsites|cloudapp|cloudfront|amazonaws|blogspot|wordpress|myshopify|replit|glitch|surge|render|supabase|appspot|run|repl)\.[a-z]+$/;
 /** The end of a host that says whose it is: what a look-alike puts something before. */
 export function lastPart(host: string): string {
   const parts = host.split(".");
-  const [second = "", top = ""] = parts.slice(-2);
-  // `com.br`, `co.uk`: the name is the one before them.
-  return parts.slice(top.length === 2 && second.length <= 3 ? -3 : -2).join(".");
+  const top = parts.at(-1) ?? "";
+  // `com.br`, `blog.br`, `co.uk`: under a country the last two may be anyone's.
+  return parts.slice(top.length === 2 || SHARED.test(host) ? -3 : -2).join(".");
 }
 
+/** Whether a host is a name of the web's by its look; where it leads is checked at each call. */
 export const webHost = (host: string): boolean =>
   !isIP(host.replace(/^\[|\]$/g, "")) && /\.[a-z0-9-]+$/i.test(host) && !LOCAL_NAME.test(host);
 
@@ -53,7 +56,10 @@ export async function takenElsewhere(
   secrets: SecretStore,
   commands: McpCommands,
 ): Promise<boolean> {
-  if ((await secrets.origins(key)).some((each) => each !== origin)) return true;
+  const origins = await secrets.origins(key);
+  if (origins.some((each) => each !== origin)) return true;
+  // One kept with no address is a program's, or not placed yet: it is not written over.
+  if (!origins.length && (await secrets.get(key)) !== undefined) return true;
   const ref = `\${secret:${key}}`;
   return (await commands.list()).some(({ env }) =>
     Object.values(env).some((value) => value.includes(ref)),

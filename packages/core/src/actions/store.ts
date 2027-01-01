@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { type ActionAsk, actionAsk, actionFault, entityId, instant } from "@devpit/protocol";
 import { z } from "zod";
@@ -68,11 +68,19 @@ export class ActionStore {
   /** Those the person can still do, the oldest first. */
   async waiting(now = Date.now()): Promise<ActionAsk[]> {
     const all = await Promise.all(
-      (await this.ids()).map(async (id) => ((await this.ending(id)) ? undefined : this.get(id))),
+      (await this.ids()).map(async (id) => {
+        const ask = (await this.ending(id)) ? undefined : await this.get(id);
+        const came = ask && (await stat(this.at(id)).catch(() => undefined))?.mtimeMs;
+        return ask && came !== undefined ? { ask, came } : undefined;
+      }),
     );
-    return all
-      .filter((ask) => ask !== undefined)
-      .filter((ask) => Date.parse(ask.expiresAt) > now)
-      .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+    return (
+      all
+        .filter((one) => one !== undefined)
+        .filter(({ ask }) => Date.parse(ask.expiresAt) > now)
+        // As they came: a new one moves no other under the person's hand.
+        .sort((a, b) => a.came - b.came || a.ask.actionId.localeCompare(b.ask.actionId))
+        .map(({ ask }) => ask)
+    );
   }
 }

@@ -142,6 +142,7 @@ main[data-alone] > * { width: min(100%, 400px); }
 .asked .before { color: var(--muted); font-weight: 400; }
 .asked .days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .asked .day { display: inline-flex; align-items: center; gap: 6px; }
+.asked .day input { accent-color: var(--accent); }
 .asked .goes { display: grid; gap: 4px; padding: 14px 16px; border-radius: 12px; background: var(--sunken); box-shadow: 0 0 0 1px var(--line); }
 .asked .goes code { overflow-wrap: anywhere; }
 .says { display: grid; gap: 4px; margin: 0; padding-left: 14px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
@@ -474,7 +475,7 @@ const TEXTS = {
       check: (path) => "To check it, this computer reads " + path + " there once without the key and once with it.",
       why: {
         too_short: "A key of fewer than 12 characters could be guessed by the agent, so it was not kept.", not_confirmed: "The address was not confirmed.", bad_header: "A key cannot go in that header.",
-        gone: "This is not waiting any more.", changed: "The address changed. Read it again.", taken: "This name already holds the key of another address, so nothing was kept. Give it another name in the MCP profile.",
+        gone: "This is not waiting any more.", changed: "The address changed. Read it again.", taken: "This name already holds another key, so nothing was kept. Give it another name in the MCP profile, or remove the old one in Access.",
         not_a_key: "That does not look like a key: it has line breaks or characters a key has not.", closed: "That address is on this computer or on a private network, so nothing was sent.",
         refused: "The server refused this key, so it was not kept.", unproven: "It was not possible to know whether the server takes this key. You can keep it all the same.",
       },
@@ -676,7 +677,7 @@ const TEXTS = {
       check: (path) => "Para conferir, este computador lê " + path + " lá uma vez sem a chave e uma vez com ela.",
       why: {
         too_short: "Uma chave com menos de 12 caracteres poderia ser adivinhada pelo agente, então não foi guardada.", not_confirmed: "O endereço não foi confirmado.", bad_header: "Uma chave não pode ir nesse cabeçalho.",
-        gone: "Isto não está mais esperando.", changed: "O endereço mudou. Leia de novo.", taken: "Este nome já guarda a chave de outro endereço, então nada foi guardado. Dê outro nome a ela no perfil MCP.",
+        gone: "Isto não está mais esperando.", changed: "O endereço mudou. Leia de novo.", taken: "Este nome já guarda outra chave, então nada foi guardado. Dê outro nome a ela no perfil MCP ou remova a antiga em Acesso.",
         not_a_key: "Isso não parece uma chave: tem quebra de linha ou caracteres que chave não tem.", closed: "Esse endereço é deste computador ou de uma rede privada, então nada foi enviado.",
         refused: "O servidor recusou esta chave, então ela não foi guardada.", unproven: "Não deu para saber se o servidor aceita esta chave. Você pode guardar mesmo assim.",
       },
