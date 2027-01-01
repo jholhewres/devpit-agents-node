@@ -55,9 +55,14 @@ export type ServiceChoice = {
  */
 const shownAs = (ask: ActionAsk) =>
   `${ask.actionId}~${createHash("sha256").update(JSON.stringify(ask)).digest("hex").slice(0, 32)}`;
-/** A name inside the page's own sentence: it closes no quotes, and nothing in it is blank. */
-const plainName = (name: string) =>
-  name.replace(/["“”„‟«»＂]/g, "'").replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, "") || "?";
+/** A name inside the page's own sentence: it closes no quotes, and has something to be seen. */
+function plainName(name: string): string {
+  const plain = name
+    .replace(/[\p{Pi}\p{Pf}\p{Default_Ignorable_Code_Point}"„‟″‴⁗ʺ˝״〝〞〟＂❛-❠🙶-🙸\u2800]/gu, "'")
+    .replace(/'[\s']*'/g, "'")
+    .trim();
+  return /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(plain) ? plain : "?";
+}
 
 /**
  * What only the person can do, for the page that asks them. The value of a key goes from here
@@ -91,7 +96,7 @@ export class ActionDesk {
     if (!waiting.length) return [];
     const { ceiling } = await new PermissionPolicy(this.ctx.paths.permissions).get();
     const alone = ceiling === "auto" || ceiling === "full";
-    const hosts = new Set((await (await this.paired()).list()).map(({ host }) => host));
+    const hosts = new Set((await this.keys()).map(({ host }) => host));
     const all = waiting.map(async (ask) => {
       const { agent, title, why, expiresAt, wanted } = ask;
       const said = { id: shownAs(ask), agent: plainName(agent), title, why, expiresAt };
@@ -115,7 +120,8 @@ export class ActionDesk {
 
   /** The keys of services kept here, never their values. */
   async keys() {
-    return (await this.paired()).list();
+    // One it may not read, as others can write it, leaves the page the rest.
+    return (await this.paired()).list().catch(() => []);
   }
 
   async removeKey(id: string): Promise<{ ok: boolean }> {

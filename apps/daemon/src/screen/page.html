@@ -1589,7 +1589,12 @@ let shown;
 /** What only the person can do: the node's words first, the agent's apart, as text. */
 const CLIS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const unproven = new Set();
+/** When one left the page: the others moved, and a click of that moment was meant for what was there. */
+let askedLeft = -1000;
+let askedOnPage = [];
+const justMoved = () => performance.now() - askedLeft < 800;
 const keepKey = (one) => async () => {
+  if (justMoved()) return;
   const input = $("ask-" + one.id);
   const sure = unproven.has(one.id) ? { sure: "yes" } : {};
   const on = (name) => ($("ask-" + name + "-" + one.id)?.checked ? "yes" : "no");
@@ -1606,6 +1611,7 @@ const keepKey = (one) => async () => {
   await refresh();
 };
 const notDone = (one) => async () => {
+  if (justMoved()) return;
   const answer = await ask("/api/actions/decline", { id: one.id });
   if (answer?.ok) toast(T.asked.declined);
   await refresh();
@@ -1661,6 +1667,9 @@ function render(focus) {
   const key = JSON.stringify([view, look, asking, connecting, wrong, askedWrong, state.asked, state.serviceKeys, [...unproven], settings, rest, view === "home" || view === "accounts" ? [accounts, logins] : 0, [...working], checks]);
   if ((key !== drawn && !document.querySelector("#app .menu")) || focus) {
     drawn = key;
+    const ids = (state.asked || []).map(({ id }) => id);
+    if (ids.length && askedOnPage.some((id) => !ids.includes(id))) askedLeft = performance.now();
+    askedOnPage = ids;
     const held = focus || document.activeElement?.id;
     const within = $("app").contains(document.activeElement);
     const typed = [...document.querySelectorAll("#app input.input")].filter((field) => field.value !== field.dataset.was).map((field) => [field.id, field.value]);
