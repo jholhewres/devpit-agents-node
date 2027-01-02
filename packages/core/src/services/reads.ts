@@ -102,11 +102,14 @@ const ways = (text: string) => [wordy(text), text.toLowerCase()];
 
 /** A text as a service may come to read it: its percents and escapes undone, as often as there are. */
 function decoded(text: string): string {
-  const char = (_: string, percent?: string, code?: string) =>
-    String.fromCharCode(Number.parseInt(percent ?? code ?? "", 16));
+  const char = (_: string, hex?: string, ten?: string) =>
+    String.fromCharCode(hex ? Number.parseInt(hex, 16) : Number(ten));
   let now = text;
   for (let times = 0; times < 5; times++) {
-    const next = now.replace(/%([0-7][0-9a-f])|\\u(00[0-7][0-9a-f])/gi, char);
+    const next = now.replace(
+      /(?:%(?:u00)?|\\u00|\\x|\\u\{0*|&#x0*)([0-7][0-9a-f])(?:\}|;)?|&#0*(\d{2,3});?/gi,
+      char,
+    );
     if (next === now) return now;
     now = next;
   }
@@ -114,13 +117,19 @@ function decoded(text: string): string {
   return `${now} delete`;
 }
 
+/** What a page drops between two letters. */
+const MARKS = /<!--[\s\S]*?-->|<!\[CDATA\[|\]\]>/gi;
+
 /** What always asks, whatever the person let go: what reads as an erasure, in any part of a call. */
 export function erases(call: ServiceCallAsked): boolean {
   if (call.method === "DELETE") return true;
   const query = Object.entries(call.query ?? {}).flat();
   const { body = "" } = call;
   const sent = typeof body === "string" ? body : JSON.stringify(body);
-  return ways(decoded([call.path, ...query, sent].join(" "))).some((text) => ERASES.test(text));
+  const text = decoded([call.path, ...query, sent].join(" "));
+  // A page that names its own words may write any: `<!ENTITY`.
+  if (/<!(?:entity|doctype)/i.test(text)) return true;
+  return ways(text.replace(MARKS, "")).some((way) => ERASES.test(way));
 }
 
 /** Whether a text has an order to erase, and not what was erased. */

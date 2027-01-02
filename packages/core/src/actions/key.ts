@@ -26,6 +26,10 @@ const SHARED = new RegExp(
     "surge.sh supabase.co lovable.app hf.space github.io gitlab.io bitbucket.io readthedocs.io",
     "r2.dev ondigitalocean.app firebaseio.com wixsite.com framer.app framer.website notion.site",
     "streamlit.app pythonanywhere.com duckdns.org co.com amazonaws.com.cn webflow.io wixstudio.com",
+    "pipedream.net webhook.site requestbin.com requestbin.net beeceptor.com mockapi.io hookdeck.com",
+    "requestcatcher.com mocky.io ngrok.com localtunnel.me localhost.run serveo.net pagekite.me",
+    "interact.sh oast.pro oast.live oast.fun oast.site oast.online oast.me oastify.com",
+    "burpcollaborator.net smee.io pipedream.com zrok.io bore.pub tunnelmole.net val.run",
     "uk.com us.com eu.com br.com cn.com de.com gb.net za.com ts.net loca.lt base44.app",
   ]
     .join(" ")
@@ -37,7 +41,9 @@ export function lastPart(host: string): string {
   if (SHARED.test(host)) return host;
   const parts = host.split(".");
   // `com.br`, `blog.br`, `co.uk`: under a country the last two may be anyone's.
-  return parts.slice(parts.at(-1)?.length === 2 ? -3 : -2).join(".");
+  const end = parts.slice(parts.at(-1)?.length === 2 ? -3 : -2);
+  // With more than one name before it, what anyone may have there is not told from the owner's.
+  return parts.length - end.length > 1 ? host : end.join(".");
 }
 
 /** Whether a host is a name of the web's by its look; where it leads is checked at each call. */

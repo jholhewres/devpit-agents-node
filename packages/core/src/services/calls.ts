@@ -7,7 +7,7 @@ import {
 } from "@devpit/protocol";
 import { z } from "zod";
 import type { Permit, WantedCall } from "../approvals.ts";
-import { type Logger, silentLogger } from "../logger.ts";
+import { type LogFields, type Logger, silentLogger } from "../logger.ts";
 import { markData } from "../mcp/data.ts";
 import { errorOutcome, type ProcessIdentity, type ToolOutcome } from "../mcp/server.ts";
 import { CallError, callService, type ReachOptions } from "../web/call.ts";
@@ -117,6 +117,7 @@ export class ServiceCalls {
     )
       return refuse("A GET or a HEAD takes no body.", "bad_args");
     const writes = calls.filter((call) => !readsOnly(call));
+    let clicked = false;
     if (writes.length || !key.reads) {
       if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
         return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
@@ -149,6 +150,7 @@ export class ServiceCalls {
           service: { keyId: key.id },
         });
         if (!permit.ok) return refuse(permit.message, "needs_approval");
+        clicked = true;
       }
     }
     const said: string[] = [];
@@ -159,7 +161,13 @@ export class ServiceCalls {
         said.push(`${call.method} ${call.path}: not sent, as the key is gone.`);
         break;
       }
-      const { text, fine } = await this.send(host, call, key);
+      const { text, fine } = await this.send(host, call, key, {
+        agentId,
+        keyId: key.id,
+        ...(taskId ? { taskId } : {}),
+        ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
+        clicked,
+      });
       said.push(text);
       if (!fine && writes.length) {
         const left = calls.length - at - 1;
@@ -176,16 +184,19 @@ export class ServiceCalls {
     host: string,
     call: ServiceCallAsked,
     key: ServiceKey,
+    /** Whose it is, for the log. */
+    by: LogFields,
   ): Promise<{ text: string; fine: boolean }> {
     const what = `${call.method} ${call.path}`;
     const write = !readsOnly(call);
+    const told = { host, method: call.method, write, ...by };
     try {
       const request = requestOf(host, call);
       const answer = await callService(
         { ...request, headers: { ...request.headers, ...headerOf(key) } },
         { ...this.options.reach, maxBytes: ANSWER_BYTES },
       );
-      this.log.info("service call", { host, method: call.method, status: answer.status });
+      this.log.info("service call", { ...told, status: answer.status });
       const { status } = answer;
       const type = answer.type.toLowerCase();
       const redirect =
@@ -211,7 +222,10 @@ export class ServiceCalls {
       };
     } catch (error) {
       const why = error instanceof CallError ? error.message : "The node failed.";
-      if (!(error instanceof CallError)) this.log.error("a service call failed on the node", {});
+      // It may have reached the service all the same.
+      if (error instanceof CallError)
+        this.log.warn("service call with no answer", { ...told, code: error.code });
+      else this.log.error("a service call failed on the node", told);
       return {
         fine: false,
         text: `${what}: ${why}${write ? " It may have gone through: look before asking again." : ""}`,

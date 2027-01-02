@@ -77,6 +77,7 @@ export * from "./resources.ts";
 export * from "./revoked.ts";
 export * from "./run-tools.ts";
 export * from "./scope.ts";
+export * from "./secret-parts.ts";
 export * from "./secrets.ts";
 export * from "./services/calls.ts";
 export * from "./services/hide.ts";

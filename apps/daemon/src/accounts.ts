@@ -33,6 +33,7 @@ import {
   ownProfile,
   ProfileSkills,
   parseStatus,
+  partsOf,
   probeCommand,
   profileEnv,
   profileFolders,
@@ -867,7 +868,7 @@ export class Accounts {
     // The provider may repeat what it was given: taken out whole, before anything is cut.
     const told = text(answer.result) || errors || said.stderr.trim();
     const why = keys
-      ? keys.reduce((left, key) => left.replaceAll(key, "***"), told)
+      ? keys.flatMap(partsOf).reduce((left, key) => left.replaceAll(key, "***"), told)
       : told.replaceAll(/[\w.+/=~-]{16,}/g, "***");
     const silent = said.stdout.trim() ? "said something else" : "said nothing";
     return (

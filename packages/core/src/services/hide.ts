@@ -1,4 +1,5 @@
 import { formsOf } from "../hide-values.ts";
+import { partsOf } from "../secret-parts.ts";
 
 const HIDDEN = "[hidden]";
 /** How a text writes one character by another way: a URL, JSON, a program or a page of the web. */
@@ -79,9 +80,16 @@ function writtenIn(key: string): string[] {
  */
 export function hideKey(key: string, text: string, cut = false): string {
   // One that itself looks written another way is undone with the text around it.
-  const forms = [...new Set(writtenIn(key).flatMap(formsOf))];
+  const parts = [...new Set(partsOf(key).flatMap(writtenIn))];
+  const forms = [...new Set(parts.flatMap(formsOf))];
   // In place, and not in a lower-case copy: some letters grow in lower case, and move the rest.
-  const hex = new RegExp(Buffer.from(key).toString("hex"), "gi");
+  const hex = new RegExp(
+    parts
+      .map((part) => Buffer.from(part).toString("hex"))
+      .sort((a, b) => b.length - a.length)
+      .join("|"),
+    "gi",
+  );
   const places: [from: number, to: number][] = [];
   const found = (read: Read, from: number, length: number) =>
     places.push([read.at[from] as number, read.at[from + length] as number]);

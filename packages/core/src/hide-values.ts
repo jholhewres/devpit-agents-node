@@ -1,15 +1,7 @@
 import type { TurnEvent } from "@devpit/protocol";
+import { partsOf, tellable } from "./secret-parts.ts";
 
 const HIDDEN = "***";
-/** Shorter, it may be any word of the text. */
-const SHORTEST = 12;
-
-/** Whether a value cannot be taken for a word, a number or a path of an ordinary text. */
-export const tellable = (value: string): boolean =>
-  value.length >= SHORTEST &&
-  !/^[/~]|^[A-Za-z]:[\\/]|^https?:/.test(value) &&
-  (value.length >= 32 || (/\d/.test(value) && /[A-Za-z]/.test(value)));
-
 /** A value as others write it: as a URL or JSON does, in hex, and in base64 wherever it starts. */
 export function formsOf(value: string): string[] {
   const bytes = Buffer.from(value);
@@ -41,7 +33,7 @@ export class HiddenValues {
 
   /** `keys` are never words of a text, whatever they look like: they are always taken out. */
   constructor(values: string[], keys: string[] = []) {
-    this.forms = [...values.filter(tellable), ...keys]
+    this.forms = [...values.flatMap(partsOf).filter(tellable), ...keys.flatMap(partsOf)]
       .flatMap(formsOf)
       .sort((a, b) => b.length - a.length);
   }
