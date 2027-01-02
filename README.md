@@ -17,12 +17,19 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-runs-on-your-computer">What runs here</a> ·
   <a href="#security-and-isolation">Security</a> ·
+  <a href="https://devpit.app/docs/agents-introduction">Docs</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-Pair your computer with [devpit Agents](https://agents.devpit.app) and let your
-agents work on it. The node runs your own Claude Code, opens tmux sessions in
-your folders, and reports everything back to the web.
+**Orchestrate coding agents from your browser.** In [devpit Agents](https://devpit.app),
+an Assistant hands the work to your agents. They open real terminal sessions on your
+own computers, and you watch them live. This repository is the node: the program that
+runs them on each computer you pair.
+
+devpit Agents is free with a devpit account: sign in at
+[agents.devpit.app](https://agents.devpit.app). The node is open source, under
+[Apache 2.0](LICENSE); the web app is not. It is not devpit desktop, a separate app with
+terminals and boards for working on your own machine.
 
 <p align="center">
   <picture>
@@ -33,8 +40,16 @@ your folders, and reports everything back to the web.
   <br><sub>A session on the web: Claude Code's own terminal, running on your computer, and the permission it asks you for.</sub>
 </p>
 
-Status: MVP. See `docs/mvp.md`, `docs/protocol.md`, `docs/mcp-tools.md`,
-`docs/decisions.md` and `CHANGELOG.md`. License: Apache-2.0.
+Guides: [introduction](https://devpit.app/docs/agents-introduction) ·
+[connect a computer](https://devpit.app/docs/agents-connect-a-computer) ·
+[sessions and terminal](https://devpit.app/docs/agents-sessions-and-terminal) ·
+[approvals](https://devpit.app/docs/agents-approvals) ·
+[schedules](https://devpit.app/docs/agents-schedules) ·
+[NanoBots](https://devpit.app/docs/agents-nanobots) ·
+[connectors](https://devpit.app/docs/agents-connectors) ·
+[projects and memory](https://devpit.app/docs/agents-projects-and-memory) ·
+[where your data is](https://devpit.app/docs/agents-where-your-data-is).
+What is new in the product: [devpit.app/changelog/agents](https://devpit.app/changelog/agents).
 
 ## What it is
 
@@ -42,10 +57,10 @@ Status: MVP. See `docs/mvp.md`, `docs/protocol.md`, `docs/mcp-tools.md`,
   alt="A 3D character with glasses and a headset, holding an open laptop">
 
 devpit Agents is where you talk with your Assistant and your agents, on the web.
-The node is the part that lives on your computer: a small background service
-that runs, right here, everything those agents do.
+The node is the part that lives on your computer: a small program in the
+background that runs, right here, everything those agents do.
 
-- **The cloud decides and records; the node runs.** No command, no Claude Code
+- **The cloud decides and records; the node runs.** No command, no coding agent
   and no session ever runs in the cloud.
 - **It connects out.** One WebSocket to devpit Agents, started by the node.
   Nothing on your computer listens on the network for it.
@@ -65,8 +80,8 @@ that runs, right here, everything those agents do.
       <img src="docs/assets/pair-node.webp" width="128"
         alt="A laptop joined to a cloud by a cable with a padlock on it"><br>
       <b>1. Pair</b><br>
-      <code>devpit-node pair</code> shows a code and a link. Confirm it on the web:
-      the node never asks for your e-mail or password.
+      Your computer shows a code. Type it on the web and approve: the node never
+      asks for your e-mail or password.
     </td>
     <td align="center" width="33%">
       <img src="docs/assets/allow-folders.webp" width="128"
@@ -91,9 +106,9 @@ that runs, right here, everything those agents do.
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-pairing-dark.webp">
       <img src="docs/assets/screen-pairing-light.webp" width="100%"
-        alt="The web page that pairs a new computer: the code it shows, the computer's name, system and version, and Approve">
+        alt="The web page that pairs a new computer: its name, system and version, a field where you type the code the computer shows, and the Approve and Deny buttons">
     </picture>
-    <br><sub>Pairing: approve only the code your own computer shows.</sub>
+    <br><sub>Pairing: type the code your own computer shows, then approve.</sub>
     </td>
     <td width="50%" valign="top">
     <picture>
@@ -113,18 +128,36 @@ that runs, right here, everything those agents do.
     alt="Three small computer screens and a keyboard on a wooden shelf">
 </p>
 
-- **Turns.** Each message to an agent is one headless run of Claude Code, with
-  none of its built-in tools: only the devpit Agents tools of that agent.
-- **Sessions.** A technical agent opens Claude Code in tmux, in one allowed
-  folder, with a brief. You can watch its terminal live from the web. Sessions
-  live apart from the node: they outlive its restarts and updates, and one left
-  idle closes after 30 minutes.
-- **NanoBots.** Short runs that only read: they fill the fields you ask for,
-  and search the web or read a connected service only when their order says so.
+- **Turns.** Each message to an agent runs its coding agent here, with no terminal and
+  none of its own file or shell tools: only the devpit Agents tools of that agent, and
+  the [MCP servers](#mcp-servers-from-a-profile) you let it use.
+- **Sessions.** A technical agent opens Claude Code in a real terminal, in one allowed
+  folder, with a brief. You watch it live from the web. A session closes by itself once
+  its work is done, or after 30 minutes idle at its prompt, a time you can change on the
+  web. Pausing one keeps its conversation, and a closed one can be reopened where it
+  stopped. [More on sessions](https://devpit.app/docs/agents-sessions-and-terminal).
+- **NanoBots.** Small helpers with one job each, such as reading a support inbox. They
+  work apart from your agents and bring back only the result. Connected services are only
+  read; the tools of an MCP server you give one may make changes.
+  [More on NanoBots](https://devpit.app/docs/agents-nanobots).
 - **Schedules.** A schedule set on the web runs its agent's turn here when its
   time comes.
 - **The devpit Agents MCP**, served on this computer to every process the node
   starts, with the tools of its role.
+
+What each coding agent does on the node today:
+
+| | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| Chats with the Assistant and agents | Yes | Yes | Yes |
+| Terminal sessions, and so technical agents | Yes | No | No |
+| NanoBots | Yes | Yes, without web search | No |
+| MCP servers and skills you set up in it | Yes, and you can turn it off | No | No |
+| PDFs in a message | Yes | No | With a model that takes them |
+| What it runs on | Your own login | Your OpenAI API key | Your API key for the model's provider |
+| Needs | Claude Code logged in | Codex 0.177 or newer | OpenCode 2.6 and Linux 6.12, or newer |
+
+How to set up [Codex](#codex) and [OpenCode](#opencode).
 
 <table>
   <tr>
@@ -172,10 +205,13 @@ A session's state reaches the web as it changes:
   node's own folder never open, whatever the cloud asks. The folders known to keep keys and
   logins (`.ssh`, Claude Code's own) open only if you add them on this computer, which we
   recommend against. [How to choose](#choose-the-folders).
-- **Levels this computer sets.** Each session runs at a level from `ask`
-  to `full`, never above the ceiling set here. At the levels that ask, a guard
-  checks every call: a plain read in the session's folder goes
-  on, and what it does not know asks you.
+- **Levels this computer sets.** Each session runs at a level, never above the highest
+  one set here: `ask` (every edit waits for you, and so does every command that does more than
+  read), `default` (edits in its folder; commands that do more than read wait), `auto` (Claude Code decides what is safe) or `full` (any command, without
+  asking; only what deletes with your own MCP servers still asks). It is `default` until you
+  choose. At the first two, a guard checks every call:
+  a plain read in the session's folder goes on, and what it does not know asks you.
+  [More on approvals](https://devpit.app/docs/agents-approvals).
 - **Prompts told whole, or not at all.** A permission prompt shows on the web,
   on a phone too, with the exact call it guards. A command or an edit that may hold a secret is
   not shown there: you read it in the session.
@@ -188,10 +224,10 @@ A session's state reaches the web as it changes:
   does not copy a token or a key you set yourself, so one a project writes while
   a session is open may be used, at your address, and the session says so at the
   next message.
-- **Local secrets stay local.** Tokens and secrets are files only you can read
-  (0600), and never leave the computer. Passwords in a prompt or
-  in a session's activity are hidden on the node; the live terminal shows the
-  screen as it is.
+- **Local secrets stay local.** Secret values are in files only you can read (0600).
+  devpit Agents knows only their names, and the node gives one only to what you allowed it
+  for. What looks like a password in a prompt or in a session's activity is hidden on the
+  node; the live terminal shows the screen as it is.
 - **Typing from the web is off** until you turn it on here
   (`devpit-node terminal input allow`).
 - **What a screen or a page says is data**, never an instruction to the node.
@@ -201,16 +237,30 @@ A session's state reaches the web as it changes:
 Releases are signed. The installer and the node refuse one whose signature is not
 the project's, or that changed since.
 
+### What stays here, and what is kept
+
+| Stays on your computer | Passes through, not stored | Kept by devpit Agents |
+|---|---|---|
+| Your project files | The live terminal | Chats and tasks |
+| Your logins and secret values | A file you open from the chat | Agent memory |
+| Full session transcripts | | What agents and sessions did, with short excerpts |
+| | | The last lines of closed sessions |
+| | | Schedules, connections and settings |
+
+What is kept can contain parts of your code. The whole list, and how to export or delete it:
+[where your data is](https://devpit.app/docs/agents-where-your-data-is).
+
 ## Requirements
 
 - Linux (x64 or arm64), macOS (Apple silicon or Intel), or Windows 10 (1809) and later
   on x64, by itself or through WSL2.
-- On Linux: systemd, for the service, tmux and git. The installer adds the last two on a server.
+- On Linux: systemd, for the service, tmux and git. The `.deb` app brings the last two, and so
+  does the installer on a server with `apt`.
 - On a Mac: tmux and git, with `brew install tmux git`. The service is launchd's.
 - On Windows by itself: Git for Windows, whose Bash runs the agents' commands. The installer offers it.
-- Claude Code, logged in with your own account (`claude auth login`). The node
-  only asks `claude auth status` whether you are logged in; it never reads your
-  credentials.
+- Claude Code, logged in with your own account (`claude auth login`).
+
+The same, step by step: [connect a computer](https://devpit.app/docs/agents-connect-a-computer).
 
 ## Install
 
@@ -224,9 +274,13 @@ Run it again to repair an install.
 Download
 [`devpit-agents-setup.exe`](https://github.com/jholhewres/devpit-agents-node/releases/latest/download/devpit-agents-setup.exe)
 and open it with a double click, not as administrator. It offers Git for Windows
-and Claude Code where they are missing, then Claude Code's login and the pairing.
-The node starts when you log on. The installer has no Windows certificate yet, so
-SmartScreen warns about it.
+and Claude Code where they are missing, then Claude Code's login and the pairing: your
+browser opens the node's page, with the code to type on the web. The installer has no
+Windows certificate yet, so SmartScreen warns about it.
+
+The node starts when you log on and works in the background, with no window or tray icon.
+Its settings are on that page: open it again with devpit Agents in the Start menu. Closing
+it stops nothing.
 
 Nothing isolates the commands agents run there: they can do what your account can.
 The guard still asks at the levels that ask. Sessions have no PowerShell tool.
@@ -274,18 +328,24 @@ and install it (`sudo apt install ./devpit-agents-linux-x64.deb`). It is an app 
 tray icon: it installs the node in your account, pairs the computer and has all the settings.
 Tried on Ubuntu 24.04 with GNOME.
 
+Agents work while the app is open, and it starts when you log in. Closing the window leaves
+it in the tray. Quit, in the tray's menu, stops the agents and ends their sessions; it asks
+first if any is open. With no tray on your desktop, closing the window quits too, and the app
+asks before it does. If the node was already a service there, the service goes on, and
+Quit asks whether to keep it running.
+
 With no app, or on arm64:
 
 ```
 curl -fsSL https://github.com/jholhewres/devpit-agents-node/releases/latest/download/install.sh | sh
-devpit-node pair --open             # shows a code and opens its page; approve it there
+devpit-node pair --open             # shows a code and opens the page where you type it
 devpit-node doctor
 ```
 
-The node goes in `~/.local`, as a systemd service of your own account. The
-installer turns lingering on, so it starts with the computer, before you log
-in. If your system does not let it, it prints the `sudo loginctl
-enable-linger` line to run.
+If the name is not found, use `~/.local/bin/devpit-node`. The node goes in
+`~/.local`, as a systemd service of your own account. The installer turns
+lingering on, so it starts with the computer, before you log in. If your system
+does not let it, it prints the `sudo loginctl enable-linger` line to run.
 
 ### Mac
 
@@ -319,8 +379,8 @@ and nothing else. Sessions open in its home; for a project elsewhere, as in
 account you already have. The node refuses to run as root, and its sessions
 cannot use `sudo`.
 
-Pairing needs no browser on the server: open the link on any device and check
-the code.
+Pairing needs no browser on the server: open the link on any device and type
+the code there.
 
 ### Choose the folders
 
@@ -380,8 +440,11 @@ journalctl --user -u devpit-node -f     # sudo journalctl -u devpit-node -f on a
 ```
 
 It is started again whenever it stops, and connects again by itself when the
-network or the cloud comes back. Sessions live in tmux, apart from the node:
-they outlive its restarts and updates, and end when the computer restarts.
+network or the cloud comes back. Sessions live apart from the node, in tmux, or in a process
+of their own on Windows: they outlive its restarts and updates, and end when the computer
+restarts. Where the [Linux app](#linux-desktop) runs the node, there is no service: the app
+starts and stops it. On Windows `service` has only `install`, `uninstall` and `status`, and the
+node always starts when you log on.
 
 It starts with the computer. For one that runs only when you start it, turn that off
 on the local page, with `devpit-node config set autostart off`, or as you install it
@@ -434,8 +497,8 @@ the cloud it was paired with; moving it to another means `pair --cloud URL
 another, use `ssh -L 8787:127.0.0.1:8787 HOST`.
 
 The state is in `~/.devpit-node`, or `~/.devpit-node-dev` for dev
-(`DEVPIT_NODE_HOME` to change it). Tokens and secrets there are 0600 and never
-leave the computer.
+(`DEVPIT_NODE_HOME` to change it). Tokens and secrets there are 0600: only your
+account reads them.
 
 ## Settings
 
@@ -461,7 +524,7 @@ above can be done there, in English or Portuguese, light or dark; a key typed in
 is never shown again. It loads nothing from the internet. On a server, reach it with
 `ssh -L 8790:127.0.0.1:8790 HOST` and `devpit-node screen --port 8790`.
 
-### Codex (in testing)
+### Codex
 
 Agents and NanoBots can run on Codex instead of Claude Code, chosen on the web.
 That needs Codex 0.177 or newer and an OpenAI API key of yours, which is charged for
@@ -473,9 +536,9 @@ devpit-node secrets set CODEX_API_KEY
 
 The key stays on this computer and is given only to Codex. The node runs Codex in a
 folder of its own: your Codex login, settings and servers are not used, and a
-ChatGPT login does not work here. Sessions in the terminal run on Claude Code.
+ChatGPT login does not work here. On Codex there are no terminal sessions, web search or PDFs.
 
-### OpenCode (in testing)
+### OpenCode
 
 Agents' turns can run on OpenCode too, with the model of the provider you pick, written
 as `PROVIDER/MODEL` on the web. That needs OpenCode 2.6 or newer, Linux 6.12 or newer and
@@ -489,11 +552,12 @@ The name holds the provider's, in capitals: `OPENCODE_ANTHROPIC_KEY`, `OPENCODE_
 The key stays on this computer and is given only to OpenCode, which the system closes in: it
 reads and writes nothing of yours, and your own OpenCode settings and logins are not used.
 Where the system cannot do that (macOS, Windows, an older Linux), it is not offered. NanoBots,
-sessions and a team's people do not run on it. `devpit-node doctor` says what is missing.
+sessions and a team's people do not run on it, and of MCP servers it takes only remote ones.
+`devpit-node doctor` says what is missing.
 
 ### Claude Code profiles
 
-Agents run with the login this computer's Claude Code has. To offer others, such
+On Claude Code, agents run with the login it has on this computer. To offer others, such
 as a work account or another provider's with your key, add it on the page, under
 Accounts and engines. In a terminal, log in to each in a folder of its own and give it a name:
 
@@ -620,6 +684,11 @@ DEVPIT_TEST_REAL_CLAUDE=1 bun test packages/core/test/real-claude.test.ts
 
 Building needs [Bun](https://bun.sh) 1.4 or newer. How a release is made, signed
 and let out is in [docs/releasing.md](docs/releasing.md).
+
+Technical docs: the [glossary](CONTEXT.md), the [protocol](docs/protocol.md) with the cloud,
+the [MCP tools](docs/mcp-tools.md), the [runtime](docs/runtime.md), the
+[decisions](docs/decisions.md) and the larger ones in [docs/adr](docs/adr), the
+[MVP](docs/mvp.md) it began with and the [roadmap](docs/roadmap.md).
 
 A release also has `devpit-protocol.tgz`, the wire contract (`packages/protocol`)
 as a package. The cloud pins one by the release's address, so a change to the
