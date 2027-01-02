@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { PAIRING_PATHS } from "@devpit/protocol";
@@ -42,6 +43,7 @@ export async function revokeToken(
 
 /** Erases the keys of services, and what waits for the person. */
 async function eraseKeys(paths: NodePaths): Promise<void> {
+  if (!existsSync(paths.home)) return;
   // Alone, or one that notes a use of a key would write it back.
   const erase = async () => {
     await rm(paths.services, { force: true });
@@ -66,7 +68,8 @@ export async function unpair(options: {
 }): Promise<Unpaired | undefined> {
   const { paths } = options;
   // First, and with no pairing too: cut short later, it would leave them here.
-  await eraseKeys(paths);
+  // What cannot be erased does not keep the token: it is tried again, and told, at the end.
+  await eraseKeys(paths).catch(() => {});
   let found: Credentials | undefined;
   let unreadable = false;
   try {
@@ -75,7 +78,10 @@ export async function unpair(options: {
     // Not one this node would use: there is no token to send, and it goes too.
     unreadable = true;
   }
-  if (!found && !unreadable) return undefined;
+  if (!found && !unreadable) {
+    await eraseKeys(paths);
+    return undefined;
+  }
   const result: Unpaired = {
     ...(found ? { nodeId: found.nodeId } : {}),
     revoked: false,
@@ -90,5 +96,7 @@ export async function unpair(options: {
   await rm(paths.privateKey, { force: true });
   await rm(paths.approvals, { force: true });
   await rm(paths.approvalKeys, { force: true });
+  // One typed meanwhile, while the cloud was asked.
+  await eraseKeys(paths);
   return result;
 }

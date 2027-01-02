@@ -76,7 +76,9 @@ export class ServiceKeys {
   }
 
   /** Changes them while no other process does; what is over is erased on the way. */
-  private change<T>(work: (keys: ServiceKey[]) => { keys: ServiceKey[]; answer: T }): Promise<T> {
+  private async change<T>(
+    work: (keys: ServiceKey[]) => { keys: ServiceKey[]; answer: T },
+  ): Promise<T> {
     // Of no pairing none is good: that is not when to erase them.
     if (!this.nodeId()) throw new Error("This computer is not paired.");
     return alone(this.path, async () => {

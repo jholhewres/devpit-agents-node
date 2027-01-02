@@ -146,7 +146,7 @@ const callResult = z.object({
 /** The words of a name, however it joins them; `URLs` and `imageURLs` keep their `s`. */
 const wordsOf = (name: string) =>
   name
-    .replace(/([A-Z]{2,})s(?![a-z])/g, "$1S")
+    .replace(/(?<![A-Z])([A-Z]{2,})s(?![a-z])/g, "$1S")
     .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, a, b, c) =>
       c ? `${c}_` : `${a}_${b}`,
     )

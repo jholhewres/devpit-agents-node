@@ -9,7 +9,7 @@ import { namesWrite } from "../mcp/connections.ts";
 
 /** What reads as an erasure or as several calls in one. */
 const ERASES =
-  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|flush|rebuild|trash|prune|(?<![a-z])(?:(?:clear|empty|del|unlink|reset)(?![a-z])|drop(?!down|box|lets?(?![a-z])|ped(?![a-z]))|batch|bulk)/;
+  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|flush|rebuild|trash|prune|(?<![a-z])(?:(?:clear(?:all)?|cleanup|empty|h?del|kill|uninstall|unlink|reset)(?![a-z])|drop(?!down|box|lets?(?![a-z])|ped(?![a-z]))|batch|bulk)/;
 /** What was erased is only looked at, in a read: `include_deleted`, `deletedAt`, `status=terminated`. */
 const ERASED =
   /(?<![a-z])(?:include|with|show|only|is|has|hide|exclude|not)?(?:deleted|deletions?|removed|removals?|destroyed|purged|erased|wiped|truncated|terminated|revoked|trashed|pruned|flushed|rebuilt|batches)(?:at|by|on|since|before|after|until)?(?![a-z])/g;
@@ -18,67 +18,78 @@ const ACTS =
   /(?<![a-z])(?:reboot|shutdown|restart|refund|suspend|send|create|update|insert|publish|cancel|approve|transfer|enable|disable|toggle|reset|start|stop|flush|rotate|trigger|execute|invoke|activate|deactivate|register|subscribe|unsubscribe|import|install|uninstall|upload|assign|archive|restore|rollback|renew|regenerate|ban|kick|block|unblock|lock|unlock)(?!(?:s|e?rs?|(?:le|re|e)?d(?:at|by|on|since|before|after|until)?|l?ations?)(?![a-z]))/;
 /** Things, alone or many. Any other word may be an order, and asks. */
 const THINGS = new Set(
-  `access account action activity address admin alarm alert alias analytics app application area
-  article artifact asset audit auth availability badge balance bank bill billing blob board body
-  book booking box branch brand bucket budget business calendar campaign card cart case cashflow
-  catalog category cell certificate channel chart checkout child city class client cloud cluster
-  code collection column comment commit company compare component condition config configuration
-  connection contact container content context contract conversation cookie cost country coupon
-  course credential credit cron currency current custom customer cycle d1 daily dashboard data
-  database dataset date day default deal delivery department deployment destination detail device
-  diff digest dimension directory discount dispute dns document domain droplet early email employee
-  endpoint entity entry environment error event exchange expense experiment external feature fee
-  feed field file filter firewall firmware flag floating folder follower font forecast form forward
-  function game gateway general geo git global goal graph group guest guide head header health
-  healthz heartbeat help history holiday home host hour hourly icon identity image inbox incident
-  index info initiative instance integration intent interface internal inventory invite invoice ip
-  issue item job journal json key kv label language last latency latest layer layout lead league
-  leaderboard ledger lesson level library license limit line link listing live load local locale
-  location log login machine mail mailbox main map market master match me media medium meeting
-  member membership menu merge message meta metadata method metric migration milestone minute mode
-  model module monitor month monthly my name namespace nearby network news node note notification
-  number object offer office offset open openapi operator option order org organisation
-  organization origin outage output overview owner package page parameter part participant partner
-  party path payment payout peer people performance period permission person phone photo ping pipeline
-  place plan platform player playlist plugin pod point policy poll pool popular port portfolio
-  position preference presence price pricing primary priority private process product profile
-  program project promotion property proposal protocol provider proxy public pull purchase quarter
-  query question queue quiz quota quote r2 range rate rating raw reaction readme reason receipt
-  recent recipe recipient record redirect reference region registry relation remote reply repo
-  repository request reservation resource response result review revision reward role room root
-  round route router row rss rule sale sample scan schema scope score script season section secret
-  segment self seller sender server service session setting shard share sheet shift shipment shop
-  sidebar signature site size sla slot snippet social source space spec ssl stage standard
-  standing state statement station stat statistic status step stock storage store story stream
-  string subject subnet subscriber subscription summary supplier support survey symbol system
-  tab table tag target task tax team template tenant term text theme thread ticket tier tile
-  time timeline timesheet timezone tls today token tool top topic total track trade traffic trend
-  transaction translation tree trend trip tunnel type unit unread upcoming uptime url usage user
-  value variable variant vendor version video visit visitor vm volume voucher wallet warehouse
-  weather web website week weekly whoami widget wiki window word worker workflow workspace xml
-  yaml year zone`.split(/\s+/),
+  `access account action activity address admin alarm alias analytics app application area article
+  artifact asset auth availability badge balance balancer bank billing blob board body booking
+  box branch brand bucket budget business calendar campaign card cart case cashflow catalog
+  category cell certificate channel chart chat child city class client cloud cluster code
+  collaborator collection column comment company compare component condition config
+  configuration connection container content context contract conversation cookie cost country
+  coupon course credential cron currency current custom customer d1 daily dashboard data
+  database dataset date day deal delivery department deployment destination detail device diff
+  digest dimension directory dns document domain droplet early employee endpoint entity entry
+  environment error event expense experiment external feature fee field firewall firmware
+  floating folder follower font forecast form function game gateway general geo git global gmail
+  goal graph group guest guide head header health healthz heartbeat help history holiday home
+  hour hourly icon identity image inbox incident index info initiative instance integration
+  intent interface internal inventory ip item job journal json key kv language last latency
+  latest layer layout lead leaderboard league ledger lesson level library license limit line
+  listing local locale location machine mailbox main map master me media medium meeting member
+  membership menu meta metadata method metric migration milestone minute mode model module month
+  monthly my name namespace nearby network news node notification number object office offset
+  openapi operator option org organisation organization origin outage output overview owner
+  package parameter part participant partner party path payment payout peer people performance
+  period permalink permission person phone photo pipeline plan platform player playlist plugin
+  pod point policy pool popular port portfolio position preference presence price pricing
+  priority product profile program project promotion property proposal protection protocol
+  provider proxy quarter question quiz quota r2 range rating raw reaction readme reason receipt
+  recent recipe recipient reference region registry relation remote repo repository reservation
+  resource response result revision role room root round router row rss rule sale schema scope
+  script season secret section segment self seller sender server service session setting shard
+  sheet shift shipment shop sidebar signature site size sla slot snippet social source space
+  spec ssh ssl stage standard standing stat state statement station statistic status step stock
+  storage story string subject subnet subscriber subscription summary supplier support survey
+  symbol system tab table target task tax team template tenant term theme thread ticket tier
+  tile time timeline timesheet timezone tls today token tool top topic total traffic transaction
+  translation tree trend tunnel type unit unread upcoming uptime url usage user value variable
+  variant vendor version video visit visitor vm volume voucher wallet warehouse weather web
+  website week weekly whoami widget wiki window word worker workflow workspace xml yaml year
+  zone`.split(/\s+/),
 );
 /** Things only when many: alone each is an order too, as in `/numbers/7/release`. */
 const MANY = new Set(
-  `backup batch block build charge check deploy download email export hook import install lock mention
-  plan post push refund release run schedule search snapshot start test transfer update view
-  watch webhook`.split(/\s+/),
+  `alert audit backup batch bill block book build charge check checkout commit contact credit cycle
+  default deploy discount dispute download email exchange export feed file filter flag forward
+  hook host import install invite invoice issue label link live load lock log login mail market
+  match mention merge message monitor note offer open order page ping place plan poll post
+  primary private process public pull purchase push query queue quote rate record redirect
+  refund release reply request review reward route run sample scan schedule score search share
+  snapshot start store stream tag test text track trade transfer trip update view watch webhook`.split(
+    /\s+/,
+  ),
 );
 /** Collections whose things have two names: `/repos/owner/name`. */
 const TWICE = /^(?:repos|repositories)$/;
 /** The verbs that look: `users.list`, `getUser`. */
-const LOOKS =
-  /^(?:list|get|info|search|history|find|show|read|view|lookup|count|all|by|of|for|and)$/;
+const LOOKS = /^(?:list|get|info|search|history|find|show|read|view|lookup|count|by|of)$/;
 /** An ending that says how to write the answer, and nothing of what is asked. */
 const FORMAT = /\.(?:json|xml|csv|txt|ya?ml|rss|atom|html)$/i;
-/** Parts of a repository, whose own names follow: branches, folders and files. */
-const INSIDE = /^(?:contents|commits|branches|git|compare|readme|tags|releases|src)$/;
+/** Parts of a repository followed by folders and files, which may have any name. */
+const FILES = /^(?:contents|src|compare|git\/(?:refs?|trees|blobs|commits|tags))(?:\/|$)/;
+/** Those followed by one name of their own. */
+const BRANCHES = /^(?:commits|branches|tags|releases)\/[^/]+$/;
+/** Names of two words whose first alone would be an order. */
+const PAIRS =
+  /(?<![a-z])(?:(?:pull|merge)[-_]?(?=requests)|(?:order|invoice|line)[-_]?(?=items)|rate[-_]?(?=limit)|issue[-_]?(?=comments)|message[-_]?(?=templates)|primary[-_]?(?=ips)|load[-_]?(?=balancers)|checkout\/(?=sessions))/gi;
+/** Names of a query that only sound like an order. */
+const BEGINS = /^start(?:ing[ _-]after|[ _-](?:date|time|cursor|index))?$/;
+/** Nobody looks at things with so long a question. */
+const MAX_QUERY = 8_000;
 /** A name that is an order whatever its value: `?action=x`. */
 const ORDERS =
   /^(?:actions?|act|cmd|command|op|operation|do|func|function|call|verb|exec|execute|run|proc|procedure|trigger|mutation|method)$/;
 /** What may be just on or off: how to look, which to show, how many. Of any other, `?rotate=1` is an order. */
 const SWITCHES =
-  /^(?:(?:include|with|without|show|only|is|has|hide|exclude|no|not|max|min|per|page|sort|order|filter|group|count|expand|return|use|starting|ending)(?![a-z]).*|.*(?<![a-z])(?:id|ids|page|size|limit|count|offset|number|version|level|depth|only)|all|active|inactive|archived|asc|deleted|removed|desc|descending|details?|draft|embed|enabled|disabled|favou?rite|first|last|from|to|full|hidden|limit|mine|n|open|closed|paginate|pretty|private|public|published|raw|recursive|reverse|skip|start|strict|summary|take|total|unread|unique|v|verbose|visible|after|before|since|day|month|year|week|quantity|rows|top|step|interval|days|hours)$/;
+  /^(?:(?:include|with|without|show|only|is|has|hide|exclude|no|not|max|min|per|page|sort|order|filter|group|count|expand|return|use|starting|ending)(?![a-z]).*|.*(?<![a-z])(?:id|ids|page|size|limit|count|offset|number|version|level|depth|only)|all|active|inactive|archived|asc|deleted|removed|desc|descending|details?|draft|embed|enabled|disabled|favou?rite|first|last|from|to|full|hidden|limit|mine|n|open|closed|completed|paginate|pretty|private|public|published|raw|recursive|reverse|skip|start|strict|summary|take|total|unread|unique|v|verbose|visible|after|before|since|day|month|year|week|quantity|rows|top|step|interval|days|hours)$/;
 const ON = /^(?:|[01]|true|false|yes|no|on|off|[ynt])$/;
 /** Where a text to look for goes, which may say anything but an order to a database. */
 const SEARCHED = /^(?:q|query|search|term|terms|text|keywords?|phrase)$/;
@@ -135,26 +146,17 @@ const one = (word: string) =>
 
 /** What a segment names: `dns_records` is many, `userProfile` is one. Each of its words is known. */
 function named(segment: string): "many" | "one" | undefined {
-  // Of `chat.getPermalink` only what comes last is done.
-  const last = segment.replace(FORMAT, "").split(".").pop() ?? "";
-  const words = wordy(last)
+  const words = wordy(segment.replace(FORMAT, ""))
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
+  const known = (word: string, at: number) =>
+    THINGS.has(word) ||
+    THINGS.has(one(word)) ||
+    LOOKS.test(word) ||
+    // After a word that looks, one alone is what it looks at: `lookupByEmail`.
+    (MANY.has(one(word)) && (word !== one(word) || LOOKS.test(words[at - 1] ?? "")));
+  if (!words.length || !words.every(known)) return undefined;
   const end = words.at(-1) ?? "";
-  // A name that starts by looking looks, whatever it is at.
-  if (words.length > 1 && /^(?:get|list|lookup|find|show|search)$/.test(words[0] ?? ""))
-    return "one";
-  if (
-    !words.length ||
-    !words.every(
-      (word) =>
-        THINGS.has(word) ||
-        THINGS.has(one(word)) ||
-        LOOKS.test(word) ||
-        (word !== one(word) && MANY.has(one(word))),
-    )
-  )
-    return undefined;
   return end !== one(end) ? "many" : "one";
 }
 
@@ -175,7 +177,8 @@ function namesThings(path: string): boolean {
       names--;
       if (!what || twice) continue;
     } else if (!what) return false;
-    if (twice && INSIDE.test(segment)) return true;
+    const rest = all.slice(start + at).join("/");
+    if (twice && (FILES.test(rest) || BRANCHES.test(rest))) return true;
     twice = TWICE.test(segment.toLowerCase());
     names = twice ? 2 : 1;
     if (what === "one" && !isId(all[start + at + 1] ?? "")) names = 0;
@@ -186,24 +189,22 @@ function namesThings(path: string): boolean {
 /** Only a GET or HEAD that plainly looks at things is a read. */
 export function readsOnly(call: ServiceCallAsked): boolean {
   if ((call.method !== "GET" && call.method !== "HEAD") || call.body !== undefined) return false;
-  // Two that only sound like an order.
+  // Some only sound like an order.
   const path = decoded(call.path)
-    .replace(/merge([-_]?)requests/gi, "pull$1requests")
+    .replace(PAIRS, "")
     .replace(/(\/tokens?)\/verify$/i, "$1");
-  if (says(path) || !namesThings(path)) return false;
   const query = Object.entries(call.query ?? {});
-  return (
-    query.length <= 50 &&
-    query.every(([rawName, rawValue]) => {
-      const [name, value] = [decoded(rawName), decoded(rawValue)];
-      const low = wordy(name);
-      if (ORDERS.test(low) || ORDERS.test(name.toLowerCase())) return false;
-      // `start=10` is where to begin; `rotate=1` is what to do.
-      if (SWITCHES.test(low) ? saysErase(name) : says(name)) return false;
-      if (ON.test(value.trim().toLowerCase()) && !SWITCHES.test(low)) return false;
-      return SEARCHED.test(low)
-        ? !ORDER.test(value.toLowerCase()) && !saysErase(value)
-        : !says(value);
-    })
-  );
+  if (query.length > 50 || query.flat().join("").length > MAX_QUERY) return false;
+  if (says(path) || !namesThings(path)) return false;
+  return query.every(([rawName, rawValue]) => {
+    const [name, value] = [decoded(rawName), decoded(rawValue)];
+    const low = wordy(name);
+    if (ORDERS.test(low) || ORDERS.test(name.toLowerCase())) return false;
+    // `start=10` is where to begin; `rotate=1` is what to do.
+    if (BEGINS.test(low) ? saysErase(name) : says(name)) return false;
+    if (ON.test(value.trim().toLowerCase()) && !SWITCHES.test(low)) return false;
+    return SEARCHED.test(low)
+      ? !ORDER.test(value.toLowerCase()) && !saysErase(value)
+      : !says(value);
+  });
 }
