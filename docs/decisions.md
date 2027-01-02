@@ -2550,8 +2550,12 @@ ADRs in `docs/adr/`. Newest last.
     counted before the message is written, so it is left out.
   - Files are numbered and never renamed, 16 of 4 MiB: the node does not know what was read, so the
     oldest goes by size alone.
-  - No run waits for the file, and what the disk refuses waits in memory. As it stops, the node waits
-    at most two seconds for its runs to end and two for the file.
+  - No run waits for the file, and what the disk refuses waits in memory. As it stops, and
+    once their processes are over, the node waits at most two seconds for NanoBots' runs to end, and
+    then two for the file. On Windows itself an update or an install kills the node instead, so what
+    was running or waiting then is lost.
+  - Accepted: an entry the node cannot write to, in the place of the newest file, holds the log up
+    until it is taken away. The node says so once, without where.
   - Memory reviews are told apart from summaries by their `source`. A reader counts one it does not
     know, so that another can come without a new version of the format.
   - Left open: Specialists keep no transcript and are not counted. devflow (0.8.0) starts their

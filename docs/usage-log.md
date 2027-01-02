@@ -3,23 +3,27 @@
 NanoBots, memory summaries and memory reviews run Claude Code with `--no-session-persistence`, and
 a NanoBot on Codex runs in an `ephemeral` conversation, so the CLI keeps no transcript to count
 tokens from. The node writes down what they used, in files of this computer for another local
-program to read. They hold token counts and ids, and are never sent to the cloud.
+program to read. They hold token counts, ids and the model's name, and are never sent to the cloud.
 
 Only runs that keep no transcript are here, and that holds for any `source` to come: nothing is
 counted both here and in the CLI's transcripts.
 
 ## Where
 
-`<node home>/usage/headless-NNNNNN.jsonl`. The node home is `~/.devpit-node`, or
-`DEVPIT_NODE_HOME` when it is set. The folder is 0700 and each file 0600. UTF-8, one JSON
-object per line.
+`<node home>/usage/headless-NNNNNN.jsonl`. The node home is `~/.devpit-node`
+(`~/.devpit-node-dev` with `--env dev`), or `DEVPIT_NODE_HOME` when it is set. The folder is 0700 and a file is made 0600: the folder
+is what keeps other accounts out of all of them. On Windows itself, the folder's access list does.
+UTF-8, one JSON object per line.
 
 - Lines are only added. A file is never renamed or rewritten, so an offset kept by file
-  name stays good.
+  name stays good. If you empty the folder the numbers begin again, so have the reader
+  forget its offsets too.
 - A file that reached 4 MiB gets no more lines, and the one with the next number begins.
 - The newest 16 files are kept, the one being written among them. The node does not know
   what was read: **a line is lost to a reader that stays away while 60 MiB or more are
   written after it**, some 170,000 lines of 350 bytes. No file goes by its age.
+- They stay when the node is unpaired or paired with another account, and a line does not say which
+  account it was. Delete the folder to be rid of them.
 
 ## A line
 
@@ -38,7 +42,7 @@ One for each model of each run, written when the run ends:
 | `runId` | The cloud's id of the NanoBot's run, of the summary or of the review. The cloud may hand the same one out again, which is another `execution` with tokens of its own. |
 | `nanobotId` | The NanoBot's id; only with `nanobot`. |
 | `cli` | `claude` or `codex`. |
-| `model` | As the CLI names it, or `null` when it is not known or does not look like a model's name. |
+| `model` | As the CLI names it, or `null` when it is not known or does not look like a model's name. Only its form is looked at: a name you gave a deployment of your own is written as it is. |
 | `at` | When the run ended, in UTC. |
 | `tokens` | See below. A kind that is not known is left out: that is not zero. |
 | `partial` | `true` when the run may have used more than is written here; otherwise left out. |
@@ -81,10 +85,11 @@ Count a line whose `source` you do not know as any other, under that name or as 
   messages told, with `partial`. From Claude Code that is the input and the cache: not the
   output since its last answer, nor the calls of its own helpers and searches. One that failed
   is `partial` too, as the call that failed may not be
-  counted. When its total is below what its messages told, the messages stand and the output that
-  only the total had is left out.
+  counted. When its total is below what its messages told, the messages stand and what only the
+  total had is left out: the output, and the calls of helpers and searches.
 - What a run used when the node itself is killed or the computer goes down, and lines
-  the disk refused until the node stopped. Up to 1,000 lines wait in memory meanwhile.
+  the disk refused until the node stopped. Up to 1,000 lines wait in memory meanwhile. On Windows
+  itself, updating the node, installing over it and uninstalling it kill it.
 - Agents' turns and sessions, whose CLI keeps its own transcripts.
 - Specialists. They keep no transcript either, but it is devflow that starts Claude Code and
   reads what it says. Its report of an attack that finished has counts, by the model asked for and
