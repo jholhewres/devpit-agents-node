@@ -216,6 +216,18 @@ test("stopped with something known it says so, as partial; with nothing known it
 });
 
 test("one that the node's own stop ends is written before the node is gone", async () => {
+  // Its run ends a while after its process: the stop waits for the run.
+  const [engine] = nanobots["engines"];
+  if (!engine) throw new Error("no engine");
+  const open = engine.open.bind(engine);
+  engine.open = async (...given) => {
+    const proc = await open(...given);
+    const exited = proc.exited.then(async (code) => {
+      await Bun.sleep(300);
+      return code;
+    });
+    return Object.assign(Object.create(proc), { exited });
+  };
   await says("stop", [INIT, MESSAGE], { hang: true });
   cloud.send(order("stop"));
   await eventually(() => Bun.file(join(home.home, "stop.hangs")).exists(), 10_000);
