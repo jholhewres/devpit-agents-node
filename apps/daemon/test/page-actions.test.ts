@@ -182,7 +182,9 @@ describe("a key typed on the computer's own window", () => {
     answer = () => Response.json({ open: "to all" });
     await ask(ofService);
     expect(await keep()).toEqual({ ok: false, why: "unproven" });
+    const sent = service.seen.length;
     expect(await keep({ sure: "yes" })).toEqual({ ok: true, checked: false });
+    expect(service.seen).toHaveLength(sent);
   });
 
   test("abuse case: another site's page and one without the token keep nothing", async () => {

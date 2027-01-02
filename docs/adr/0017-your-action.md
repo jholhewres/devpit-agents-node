@@ -104,8 +104,9 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   it, and as JSON, a program or a page of the web escapes it, up to three deep; the rest stays to the
   letter. The end of an answer too long to come whole is left out, as a key could begin there. A key of fewer than 12 characters is not taken: it
   could be guessed by what comes back hidden. In turns, sessions and NanoBots it is hidden as the others are, before any text is cut.
-- **The check** is one `GET` of a path the agent suggests. The page shows it and says who suggested
-  it, and it goes only when the person presses the button that checks and keeps.
+- **The check** asks for one path the agent suggests, once without the key and once with it. The
+  page shows the path and says who suggested it, and it goes only when the person presses the button
+  that checks and keeps. Keeping without checking sends nothing.
 
 What does not hold: what an agent knows can leave in the path of a call the person lets go. A
 service that gives the key back in a form of its own shows it to the agent. **Who has the cloud can

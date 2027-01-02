@@ -174,14 +174,16 @@ export class ActionDesk {
     if (value.length < SHORTEST_KEY) return no("too_short");
     const days = KEY_DAYS.find((each) => String(each) === choice.days) ?? 7;
     const call = check ? { method: "GET" as const, path: check } : undefined;
-    const found = call
-      ? await this.offer(() => {
-          const { url, method, headers } = requestOf(host, call);
-          const template = header ? "${secret:K}" : "Bearer ${secret:K}";
-          const place = { url: url.href, header: header || "authorization", template };
-          return offerKey(place, value, { method, headers }, this.reach);
-        })
-      : "unproven";
+    // Kept without checking, nothing is sent: what the check asks for goes out once.
+    const found =
+      call && !sure
+        ? await this.offer(() => {
+            const { url, method, headers } = requestOf(host, call);
+            const template = header ? "${secret:K}" : "Bearer ${secret:K}";
+            const place = { url: url.href, header: header || "authorization", template };
+            return offerKey(place, value, { method, headers }, this.reach);
+          })
+        : "unproven";
     if (found !== "proven" && !(found === "unproven" && sure)) return no(found);
     if (!(await this.open(id))) return no("gone");
     await keys.keep({
