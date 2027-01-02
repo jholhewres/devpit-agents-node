@@ -36,13 +36,19 @@ export function partsOf(value: string): string[] {
       pairs.push(pair);
     }
   }
-  // What a name has before it is the key, whatever it looks like: `id:secret`, `a:b:secret`.
+  // What a name has before it is the key, whatever it looks like and whatever parts them:
+  // `id:secret`, `12|secret`. The signs a key is itself made of part it only into long pieces.
   for (const pair of pairs)
-    if (!/\s/.test(pair))
-      for (const [at, part] of pair.split(":").entries()) {
-        const left = pair.split(":").slice(at).join(":");
-        if (at) for (const one of [part, left]) if (one.length >= 6) all.add(one);
+    if (!/\s/.test(pair)) {
+      for (const { index } of pair.matchAll(/[^\w.+/~-]/g)) {
+        const left = pair.slice(index + 1);
+        for (const one of [left, left.split(/[^\w.+/~-]/, 1)[0] ?? ""])
+          if (one.length >= 6) all.add(one);
       }
+      if (!/^https?:/i.test(pair))
+        for (const part of [...pair.split(/[^A-Za-z0-9]+/), ...pair.split(/[^\w-]+/)])
+          if (tellable(part) || part.length >= 16) all.add(part);
+    }
   const password = URL.parse(whole)?.password ?? "";
   for (const one of [password, unescaped(password)]) if (one.length >= 6) all.add(one);
   for (const pair of pairs) {

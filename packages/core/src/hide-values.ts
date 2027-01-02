@@ -33,7 +33,13 @@ export class HiddenValues {
 
   /** `keys` are never words of a text, whatever they look like: they are always taken out. */
   constructor(values: string[], keys: string[] = []) {
-    this.forms = [...values.flatMap(partsOf).filter(tellable), ...keys.flatMap(partsOf)]
+    this.forms = [
+      ...values.flatMap((value) =>
+        // A part of what is no word is none either, were it all letters.
+        partsOf(value).filter((part) => tellable(part) || (tellable(value) && part.length >= 12)),
+      ),
+      ...keys.flatMap(partsOf),
+    ]
       .flatMap(formsOf)
       .sort((a, b) => b.length - a.length);
   }
@@ -42,7 +48,8 @@ export class HiddenValues {
     return this.forms.reduce((left, form) => left.replaceAll(form, HIDDEN), text);
   }
 
-  private deep(value: unknown): unknown {
+  /** Every text in a value, its names too. */
+  deep(value: unknown): unknown {
     if (typeof value === "string") return this.hide(value);
     if (Array.isArray(value)) return value.map((each) => this.deep(each));
     if (typeof value !== "object" || value === null) return value;

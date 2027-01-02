@@ -31,9 +31,9 @@ import type { ClaudeProfiles } from "./claude/profiles.ts";
 import { type CliServers, leftOut, straysIn } from "./claude/servers.ts";
 import { ProfileSkills } from "./claude/skills.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
+import { sized, sizedError, sizedResult } from "./cli-output.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { Conversations } from "./conversations.ts";
-
 import {
   CliLoginMissing,
   CliMissing,
@@ -746,7 +746,13 @@ export class Turns {
     const told = new ToldTools((event) => {
       if (running.lost || running.cancelled) return;
       for (const each of hidden.event(event))
-        this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event: each });
+        this.send({
+          v: PROTOCOL_MAJOR,
+          type: "turn.event",
+          turnId,
+          seq: seq++,
+          event: sized(each),
+        });
     });
     running.told = told;
     const sendEvent = (full: TurnEvent) => {
@@ -1460,8 +1466,10 @@ export class Turns {
         const [status, since, { result, error, ...rest } = {}] = finish;
         const extra = {
           ...rest,
-          ...(result === undefined ? {} : { result: hidden.hide(result) }),
-          ...(error ? { error: { ...error, message: hidden.hide(error.message) } } : {}),
+          ...(result === undefined ? {} : { result: sizedResult(hidden.hide(result)) }),
+          ...(error
+            ? { error: { ...error, message: sizedError(hidden.hide(error.message)) } }
+            : {}),
         };
         this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...spent, ...by }));
         atRest?.();

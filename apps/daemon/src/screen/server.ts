@@ -459,8 +459,8 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
           freeWrites: yes("freeWrites"),
         },
         yes("sure"),
+        (what) => options.log?.(`Changed from the page: the key of a service was kept ${what}`),
       );
-      if (kept.ok) options.log?.("Changed from the page: the key of a service was kept");
       return kept;
     },
     "POST /api/services/remove": (body) =>

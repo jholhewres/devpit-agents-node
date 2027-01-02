@@ -22,6 +22,7 @@ import { ClaudeEngine } from "./claude/engine.ts";
 import type { ClaudeProfiles } from "./claude/profiles.ts";
 import type { CliServers } from "./claude/servers.ts";
 import { WITH_HOOKS } from "./claude/with-hooks.ts";
+import { sizedError } from "./cli-output.ts";
 import type { Clock } from "./clock.ts";
 import {
   CliLoginMissing,
@@ -34,6 +35,7 @@ import {
   type StreamResult,
 } from "./engine.ts";
 import { writePrivateFile } from "./files.ts";
+import { HiddenValues } from "./hide-values.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
 import { McpConfigError } from "./mcp/config.ts";
@@ -79,6 +81,9 @@ export type AgentRunDeps = {
 };
 
 export type NanobotsOptions = {
+  /** Every value kept here, to hide them in what leaves, and those of services. */
+  values?: () => Promise<string[]>;
+  keys?: () => Promise<string[]>;
   node: DevpitNode;
   supervisor: Supervisor;
   clock: Clock;
@@ -468,9 +473,17 @@ export class Nanobots {
       ended = { ...ended, calls: [...(run.called?.values() ?? [])] };
     if ((run.missionCalls ?? 0) >= limits.calls)
       ended = { ...ended, reached: [...(ended.reached ?? []), "calls"] };
+    // A server may repeat the key it was given: none leaves in what the run tells.
+    const hidden = new HiddenValues(
+      (await this.options.values?.().catch(() => [])) ?? [],
+      await this.options.keys?.().catch(() => []),
+    );
+    ended = hidden.deep(ended) as Ended;
+    if (ended.error)
+      ended = { ...ended, error: { ...ended.error, message: sizedError(ended.error.message) } };
     // What a run as its agent had written, when it did not finish: plain text, its end.
     if (order.agent && ended.status !== "ok" && PARTIAL_ENDS.has(run.stopped ?? "")) {
-      const partial = partialOf(run.wrote);
+      const partial = partialOf(run.wrote && hidden.hide(run.wrote));
       if (partial) ended = { ...ended, partial };
     }
     // Neither its CLI nor anything that one started runs on.

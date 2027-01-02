@@ -1,6 +1,8 @@
 import { cliServerName, type TurnEvent } from "@devpit/protocol";
 
 const MAX_TEXT = 64_000;
+/** The most of a whole text. */
+const WHOLE = 256_000;
 export const clip = (text: string, max = MAX_TEXT) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
@@ -10,6 +12,16 @@ export const ends = (text: string) =>
   text.length > 2 * TOOL_END
     ? `${text.slice(0, TOOL_END)}\n… ${text.length - 2 * TOOL_END} characters left out …\n${text.slice(-TOOL_END)}`
     : text;
+
+/** An event as it is sent: cut only now, after what it holds of a key was hidden. */
+export function sized(event: TurnEvent): TurnEvent {
+  if (event.kind === "text_delta") return { ...event, text: clip(event.text) };
+  if (event.kind === "text") return { ...event, text: clip(event.text, WHOLE) };
+  return event.kind === "tool_result" ? { ...event, text: ends(event.text) } : event;
+}
+/** What a turn or a run ended with, and what it says of a failure. */
+export const sizedResult = (text: string) => clip(text, WHOLE);
+export const sizedError = (text: string) => clip(text, 2000);
 
 export function obj(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)

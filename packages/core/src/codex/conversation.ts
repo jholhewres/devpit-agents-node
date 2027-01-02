@@ -1,4 +1,4 @@
-import { clip, ends, num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
+import { num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
 import type { StreamItem, StreamResult } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
 import type { InputBlock } from "../turn-images.ts";
@@ -301,7 +301,7 @@ export class Conversation {
         return [];
       case "item/agentMessage/delta": {
         const text = str(params.delta);
-        return text ? [{ kind: "event", event: { kind: "text_delta", text: clip(text) } }] : [];
+        return text ? [{ kind: "event", event: { kind: "text_delta", text } }] : [];
       }
       case "item/started":
         return this.started(item);
@@ -343,7 +343,7 @@ export class Conversation {
       const text = str(item.text);
       if (!text) return [];
       this.last = text;
-      return [{ kind: "event", event: { kind: "text", text: clip(text, 256_000) } }];
+      return [{ kind: "event", event: { kind: "text", text } }];
     }
     if (type !== "mcpToolCall") return [];
     const result = obj(item.result);
@@ -360,7 +360,7 @@ export class Conversation {
           toolUseId: (str(item.id) ?? "").slice(0, 128),
           isError: item.status !== "completed",
           // Codex's own words of a failure hold the server's address.
-          text: ends(text || (item.error ? "The tool could not be reached." : "")),
+          text: text || (item.error ? "The tool could not be reached." : ""),
         },
       },
     ];
@@ -391,7 +391,7 @@ export class Conversation {
       kind: "result",
       result: {
         ok,
-        ...(this.last ? { result: clip(this.last, 256_000) } : {}),
+        ...(this.last ? { result: this.last } : {}),
         cliSessionId: this.thread.slice(0, 128),
         usage: { inputTokens: input, outputTokens: output },
         ...(cacheWrite ? { cachedTokens: cacheWrite } : {}),

@@ -160,6 +160,8 @@ export class ActionDesk {
     typed: string,
     choice: ServiceChoice,
     sure: boolean,
+    /** Told what was let, for the log: never the key. */
+    tell: (what: string) => void = () => {},
   ): Promise<Kept> {
     const ask = await this.open(id);
     if (ask?.wanted.kind !== "service") return no("gone");
@@ -199,6 +201,11 @@ export class ActionDesk {
       freeWrites: choice.freeWrites && choice.reads && !choice.allWork,
       days,
     });
+    const freely = choice.freeWrites && choice.reads && !choice.allWork;
+    const plain = (text: string) => text.replace(/[^\w-]/g, "");
+    tell(
+      `for ${host}: agent ${plain(agentId)}, ${choice.allWork ? "all its work" : `task ${plain(taskId)}`}, ${days} days, ${choice.reads ? "reads without a click" : "each read asks"}, ${freely ? "writes without a click for an hour" : "each write asks"}`,
+    );
     await this.store.end(ask.actionId, { state: found === "proven" ? "done" : "unchecked" });
     return { ok: true, checked: found === "proven" };
   }

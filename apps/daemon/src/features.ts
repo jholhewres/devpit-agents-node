@@ -582,6 +582,8 @@ export async function features(
   const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
+    values,
+    keys,
     engines: [codex],
     supervisor,
     clock,

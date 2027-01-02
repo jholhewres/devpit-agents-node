@@ -163,10 +163,16 @@ const says = (text: string) =>
 /** Where a path starts, which says nothing of what comes next: `/api/v4`, `/2.0`. */
 const ROOT = /^(?:api|rest|admin|client|v?\d+(?:[.-]\d+)*)$/i;
 /** One thing among many by its look: a number, a code, an address. */
-const isId = (segment: string) =>
-  /\d|@/.test(segment) ||
-  segment.length >= 24 ||
-  /^[a-z]{2,6}_(?=.*[A-Z])[A-Za-z]{8,}$/.test(segment);
+function isId(segment: string): boolean {
+  if (/^\d[\dTZ.:_+-]*$|^[^\s:@]+@[\w-]+(?:\.[\w-]+)+$/.test(segment)) return true;
+  if (!/\d/.test(segment) || !/^[\w-]+$/.test(segment)) return false;
+  if (/^[0-9a-f-]{7,}$/i.test(segment)) return true;
+  // `cus_9sK2…`: letters that stand together may be an order, as in `defrost7`, and ask.
+  const code = segment.replace(/^[a-z]{1,3}[_-]/i, "");
+  const long = code.length >= 16 && code.replace(/\D/g, "").length >= 3;
+  const most = long ? 4 : code.length >= 10 ? 3 : 2;
+  return (code.match(/[a-z]+|[A-Z]+/g) ?? []).every((run) => run.length <= most);
+}
 
 /** What a word may be one of: `releases` of `release`, `boxes` of `box`. Empty when it is no plural. */
 const singles = (word: string) =>
@@ -178,15 +184,21 @@ const singles = (word: string) =>
         ...(/ies$/.test(word) ? [`${word.slice(0, -3)}y`] : []),
       ];
 
+const isKnown = (word: string) =>
+  THINGS.has(word) ||
+  LOOKS.test(word) ||
+  singles(word).some((one) => THINGS.has(one) || MANY.has(one));
+/** More words of a question, which say how to look. */
+const HOWS =
+  /^(?:\d+|a|after|all|and|any|as|asc|at|before|created|cursor|desc|direction|distinct|embed|end|ending|eq|exclude|expand|expands|extend|fields|from|gt|gte|ids|in|include|is|lang|like|limit|locale|lt|lte|max|min|ne|next|not|on|only|or|order|page|per|pretty|prev|previous|published|q|ref|select|sha|since|size|slug|sort|starting|sub|to|until|updated|with|without)$/;
+
 /** What a segment names: `dns_records` is many, `userProfile` is one. Each of its words is known. */
 function named(segment: string): "many" | "one" | undefined {
   const words = wordy(segment.replace(FORMAT, ""))
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
   const known = (word: string, at: number) =>
-    THINGS.has(word) ||
-    LOOKS.test(word) ||
-    singles(word).some((one) => THINGS.has(one) || MANY.has(one)) ||
+    isKnown(word) ||
     // After a word that looks, one alone is what it looks at: `lookupByEmail`.
     (MANY.has(word) && LOOKS.test(words[at - 1] ?? ""));
   if (!words.length || !words.every(known)) return undefined;
@@ -231,9 +243,19 @@ export function readsOnly(call: ServiceCallAsked): boolean {
   if (query.length > 50 || query.flat().join("").length > MAX_QUERY) return false;
   if (says(path) || !namesThings(path)) return false;
   return query.every(([rawName, rawValue]) => {
-    const [name, value] = [decoded(rawName), decoded(rawValue)];
+    const value = decoded(rawValue);
+    // As a service may read a name: ` action`, `action[]` and `a[action]` are `action`.
+    const parts = decoded(rawName)
+      .split(/[^A-Za-z0-9_-]+|^_+|_+$/)
+      .filter(Boolean);
+    const name = parts.join("_");
     const low = wordy(name);
-    if (ORDERS.test(low) || ORDERS.test(name.toLowerCase())) return false;
+    if ([name, ...parts].some((one) => ORDERS.test(wordy(one)) || ORDERS.test(one.toLowerCase())))
+      return false;
+    const words = low.split(/[^a-z0-9]+/).filter(Boolean);
+    const plain = words.every((word) => isKnown(word) || MANY.has(word) || HOWS.test(word));
+    // A name nobody knows may be an order, whatever its value.
+    if (!plain && !SWITCHES.test(low) && !SEARCHED.test(low)) return false;
     // `start=10` is where to begin; `rotate=1` is what to do.
     if (BEGINS.test(low) ? saysErase(name) : says(name)) return false;
     if (ON.test(value.trim().toLowerCase()) && !SWITCHES.test(low)) return false;

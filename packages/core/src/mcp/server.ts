@@ -925,7 +925,8 @@ export class McpServer {
           })),
           ...(outcome.next ? [{ type: "text", text: outcome.next }] : []),
         ];
-        served.text = ends(parts.flatMap(({ text }) => text || []).join("\n"));
+        // Whole: what it holds of a key is hidden before any of it is cut.
+        served.text = parts.flatMap(({ text }) => text || []).join("\n");
         return rpcResult(id, {
           content: parts,
           isError: !outcome.ok,

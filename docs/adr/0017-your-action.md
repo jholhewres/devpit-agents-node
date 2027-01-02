@@ -97,7 +97,7 @@ Many services have an API and no MCP server here. An agent that needs one asks f
 - **Reading is free, unless the person says not**, on the page. The shape of a call decides, as no
   list holds every word of a write: a `GET` or `HEAD` is a read only when its path goes from things
   to things (`/v1/zones/7/records`) and each part of its query says how to look at them. A path that
-  ends in a word nobody knows, a switch nobody knows that is on (`?rotate=1`) and a name that is an
+  ends in a word nobody knows, a name in the query nobody knows (`?rotate=1`) and a name that is an
   order (`?action=`) ask, and so does any word of a write, read as often encoded as it is and
   whatever its capitals. In doubt it asks: some plain reads get a click. A service that changes
   something on a `GET` that looks like a read still does. A text that is searched for may hold a
@@ -111,14 +111,14 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   on beside the address: for one hour and fifty writes by this node's clock and count, only in turns
   the person began, or that tell of what they did with this very key and bring nobody else's words
   (`serviceKey` in the turn's input), with no file or picture in them. `DELETE` asks always, and so does what reads as an erasure
-  or a batch: that is a floor, not a promise. The page says that it can change **and delete** whatever
+  or a batch. What protects is that it is off, turned on only here, and for a short time. The page says that it can change **and delete** whatever
   the key can, also if something the agent reads tells it to. Not together with "all its work". Only
   the page has it: no message of the cloud's asks for it, and the tool has no argument for it.
 - **What comes back** is the status, the kind and the body, marked as data, with no header. The key
   is hidden in it before it is cut: as it is, in hex, in base64 wherever it starts, as a URL writes
   it, and as JSON, a program or a page of the web escapes it, up to three deep; the rest stays to the
   letter. The end of an answer too long to come whole is left out, as a key could begin there. A key of fewer than 12 characters is not taken: it
-  could be guessed by what comes back hidden. In turns and sessions it is hidden as the others are.
+  could be guessed by what comes back hidden. In turns, sessions and NanoBots it is hidden as the others are, before any text is cut.
 - **The check** reads one path the agent suggests, shown on the page, under the same rules.
 
 What does not hold: a service may have a `GET` that changes something under a harmless name. What an

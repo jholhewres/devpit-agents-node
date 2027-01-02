@@ -1,4 +1,4 @@
-import { clip, ends, num, obj, startedServers, str } from "../cli-output.ts";
+import { clip, num, obj, startedServers, str } from "../cli-output.ts";
 import type { StreamItem, StreamResult } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
 import type { InputBlock } from "../turn-images.ts";
@@ -283,8 +283,8 @@ export class AcpConversation {
         if (!text) return [];
         const id = str(update.messageId) ?? this.saying.id;
         const before = id === this.saying.id ? [] : this.whole();
-        this.saying = { id, text: clip(this.saying.text + text, 256_000) };
-        return [...before, { kind: "event", event: { kind: "text_delta", text: clip(text) } }];
+        this.saying = { id, text: clip(this.saying.text + text, 1_000_000) };
+        return [...before, { kind: "event", event: { kind: "text_delta", text } }];
       }
       case "tool_call":
       case "tool_call_update":
@@ -350,7 +350,7 @@ export class AcpConversation {
           kind: "tool_result",
           toolUseId: id,
           isError: status === "failed",
-          text: ends(text),
+          text,
         },
       });
     }

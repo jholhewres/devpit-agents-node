@@ -173,6 +173,15 @@ describe("a key typed on the computer's own window", () => {
     expect(JSON.parse((await call("/api/state")).text).serviceKeys).toEqual([]);
   });
 
+  test("the log says what was let, and never the key", async () => {
+    await ask(ofService);
+    expect(await keep({ freeWrites: "yes" })).toEqual({ ok: true, checked: true });
+    const line = logged.find((one) => one.includes("service was kept")) ?? "";
+    for (const part of [HOST, "agent ag1", "task t1", "7 days", "writes without a click"])
+      expect(line).toContain(part);
+    expect(logged.join("\n")).not.toContain(KEY);
+  });
+
   test("one that cannot be proven is kept only once the person says so", async () => {
     answer = () => Response.json({ open: "to all" });
     await ask(ofService);
