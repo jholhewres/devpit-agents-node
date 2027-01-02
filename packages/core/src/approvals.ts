@@ -23,6 +23,7 @@ import {
 import { z } from "zod";
 import { alone } from "./alone.ts";
 import { readJson, writePrivateFile } from "./files.ts";
+import type { HiddenValues } from "./hide-values.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
 
@@ -203,6 +204,8 @@ export class Approvals {
       nodeId: string;
       path: string;
       keysPath: string;
+      /** The values kept here: a call that holds one is not told to the cloud. */
+      kept?: () => Promise<HiddenValues>;
       logger?: Logger;
       /** How long a call waits for the cloud's answer. */
       waitMs?: number;
@@ -479,6 +482,11 @@ export class Approvals {
       this.asked.get(call.sessionId ?? call.turnId ?? call.agentId)?.delete(key);
       return { ok: true, grant: held };
     }
+    // What is approved is what runs, so nothing of it is hidden: it is not asked for at all.
+    if ((await this.options.kept?.())?.holds(call.args))
+      return no(
+        `${call.tool} did not run: its arguments hold a key kept on this computer, which is never sent to devpit Agents. Leave it out.`,
+      );
     if (Buffer.byteLength(JSON.stringify(call.args)) > APPROVAL_ARGS_MAX_BYTES)
       return no(
         `${call.tool} did not run: it needs the operator's approval, and its arguments are over ${APPROVAL_ARGS_MAX_BYTES / 1024} KB, too large to show them. Make them smaller.`,

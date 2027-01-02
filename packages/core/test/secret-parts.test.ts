@@ -80,3 +80,37 @@ test("the start of a part waits in a streamed text", () => {
   );
   expect(JSON.stringify(out)).not.toContain(KEY.slice(0, 9));
 });
+
+const stream = (values: HiddenValues, events: TurnEvent[]) =>
+  [...events, { kind: "text", text: "" } as TurnEvent]
+    .flatMap((event) => values.event(event))
+    .map((event) => (event.kind === "text_delta" ? event.text : ""))
+    .join("");
+const piece = (text: string): TurnEvent => ({ kind: "text_delta", text });
+const step: TurnEvent = { kind: "tool_use", toolUseId: "u1", name: "look", input: {} };
+test("a key in other capitals is hidden", () => {
+  expect(new HiddenValues([], [KEY]).hide(`İİİ ${KEY.toUpperCase()} ok`)).toBe("İİİ *** ok");
+  const hex = "3f9a0c4f8911d33f2504e0aa";
+  const text = `The credential ${hex.toUpperCase()} is not valid`;
+  expect(hideKey(hex, text)).not.toContain(hex.toUpperCase());
+  expect(new HiddenValues([], [hex]).hide(text)).not.toContain(hex.toUpperCase());
+  expect(masking([hex])(text)).not.toContain(hex.toUpperCase());
+});
+test("a streamed key is hidden wherever it is cut, and with another event in its middle", () => {
+  for (const key of [KEY, "0305e82c3301-9a0c-4f89-11d3-3f2504e0", `Token ${KEY}`])
+    for (let at = 1; at < key.length; at++)
+      for (const between of [[], [step]]) {
+        const hidden = new HiddenValues([], [key]);
+        const said = stream(hidden, [
+          piece(`It is ${key.slice(0, at)}`),
+          ...between,
+          piece(`${key.slice(at)} ok`),
+        ]);
+        expect(said).toMatch(/^It is \*{3}(?: \*{3})? ok$/);
+      }
+});
+test("most of a key at the end of a stream is not told, and a word is", () => {
+  const end = (text: string) => stream(new HiddenValues([], [KEY]), [piece(text)]);
+  expect(end(`It is ${KEY.slice(0, -1)}`)).toBe("It is ***");
+  expect(end("It is mad")).toBe("It is mad");
+});

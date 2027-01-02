@@ -449,7 +449,7 @@ const TEXTS = {
     trayTell: "Pausing the agents, going back to the background service and quitting are in the icon beside the clock.",
     placesLead_: "What never leaves this computer, and what goes to devpit Agents.", see: "See",
     keysTitle: "Keys of services", keysLead: "Keys you typed for an agent to use without seeing them.",
-    keyFor: (k, until, used) => "For “" + k.agent + "”, " + (k.allWork ? "in all its work" : "only in one task") + ". Good until " + until + ". " + (used ? "Last used " + used + "." : "Never used.") + (k.writes ? " It may write without asking for now." : "") + (k.reads ? "" : " Each call asks you."),
+    keyFor: (k, until, used) => "For “" + k.agent + "”, " + (k.allWork ? "in all its work" : "only in one task") + ". Good until " + until + ". " + (used ? "Last used " + used + "." : "Never used.") + (k.reads ? "" : " Each call asks you."),
     keyRemove: "Remove", keyRemoveAsk: "Remove this key?", keyRemoveTell: "The agent can no longer call this service. At the service itself the key stays good until you take it away there.",
     asked: {
       title: (agent) => "“" + agent + "” needs something only you can do",
@@ -470,7 +470,6 @@ const TEXTS = {
       forWhat: "What it is good for", work: { task: ["Only the task that asked", "The key ends with it, or on the last day."], all: ["All the work of this agent", "Its next conversations and its sessions too, until the last day."] },
       days: "Good for", day: (n) => many(n, "day", "days"),
       reads: ["Let it read without asking", "Some services change things even on a read. Turned off, each call waits for your click."],
-      writes: ["Let it write here without asking each time", "Only in this task, for one hour and up to 50 times. It can change and delete anything this key can, also if something it reads tells it to. Asking to delete still waits for your click."],
       check: (path) => "To check it, this computer reads " + path + " there once without the key and once with it.",
       why: {
         too_short: "A key of fewer than 12 characters could be guessed by the agent, so it was not kept.", not_confirmed: "The address was not confirmed.", bad_header: "A key cannot go in that header.",
@@ -651,7 +650,7 @@ const TEXTS = {
     trayTell: "Pausar os agentes, voltar ao serviço em segundo plano e sair ficam no ícone ao lado do relógio.",
     placesLead_: "O que nunca sai deste computador, e o que vai para o devpit Agents.", see: "Ver",
     keysTitle: "Chaves de serviços", keysLead: "Chaves que você digitou para um agente usar sem ver.",
-    keyFor: (k, until, used) => "Para “" + k.agent + "”, " + (k.allWork ? "em todo o trabalho dele" : "só em uma tarefa") + ". Vale até " + until + ". " + (used ? "Último uso: " + used + "." : "Nunca usada.") + (k.writes ? " Por enquanto, pode gravar sem perguntar." : "") + (k.reads ? "" : " Cada chamada pergunta a você."),
+    keyFor: (k, until, used) => "Para “" + k.agent + "”, " + (k.allWork ? "em todo o trabalho dele" : "só em uma tarefa") + ". Vale até " + until + ". " + (used ? "Último uso: " + used + "." : "Nunca usada.") + (k.reads ? "" : " Cada chamada pergunta a você."),
     keyRemove: "Remover", keyRemoveAsk: "Remover esta chave?", keyRemoveTell: "O agente não consegue mais chamar este serviço. No próprio serviço, a chave continua valendo até você tirá-la lá.",
     asked: {
       title: (agent) => "“" + agent + "” precisa de algo que só você pode fazer",
@@ -672,7 +671,6 @@ const TEXTS = {
       forWhat: "Para o que ela vale", work: { task: ["Só a tarefa que pediu", "A chave acaba junto com ela ou no último dia."], all: ["Todo o trabalho deste agente", "As próximas conversas e as sessões dele também, até o último dia."] },
       days: "Vale por", day: (n) => many(n, "dia", "dias"),
       reads: ["Deixar ler sem perguntar", "Há serviços que mudam coisas até numa leitura. Desligado, cada chamada espera o seu clique."],
-      writes: ["Deixar gravar aqui sem perguntar a cada vez", "Só nesta tarefa, por uma hora e até 50 vezes. Ele pode mudar e apagar tudo o que esta chave permite, mesmo se for algo que ele leu que mandou. Pedido para apagar continua esperando o seu clique."],
       check: (path) => "Para conferir, este computador lê " + path + " lá uma vez sem a chave e uma vez com ela.",
       why: {
         too_short: "Uma chave com menos de 12 caracteres poderia ser adivinhada pelo agente, então não foi guardada.", not_confirmed: "O endereço não foi confirmado.", bad_header: "Uma chave não pode ir nesse cabeçalho.",
@@ -1605,7 +1603,7 @@ const keepKey = (one) => async () => {
   const on = (name) => ($("ask-" + name + "-" + one.id)?.checked ? "yes" : "no");
   const answer = one.kind === "service" ? await ask("/api/actions/service", { id: one.id, host: one.host, value: input?.value || "", ...sure,
     confirm: one.known ? (on("host") === "yes" ? one.host : "") : $("ask-end-" + one.id).value, header: $("ask-header-" + one.id).value, days: chosenIn("ask-days-" + one.id) || "7",
-    allWork: chosenIn("ask-work-" + one.id) === "all" ? "yes" : "no", reads: on("reads"), freeWrites: on("writes") }) : await ask("/api/actions/keep", { id: one.id, origin: one.origin, value: input?.value || "", ...(unproven.has(one.id) ? { sure: "yes" } : {}) });
+    allWork: chosenIn("ask-work-" + one.id) === "all" ? "yes" : "no", reads: on("reads") }) : await ask("/api/actions/keep", { id: one.id, origin: one.origin, value: input?.value || "", ...(unproven.has(one.id) ? { sure: "yes" } : {}) });
   if (!answer) return;
   askedWrong = answer.ok ? undefined : { id: one.id, text: T.asked.why[answer.why] || said(answer.reason) };
   if (answer.ok) {
@@ -1626,20 +1624,14 @@ const tickLine = (id, [title, tell], props = {}) => h("label", { class: "choice"
 /** Where a key of a service goes and how it may be used: the address is the agent's suggestion. */
 const serviceParts = (one) => {
   const at = (name) => "ask-" + name + "-" + one.id;
-  const writes = () => $(at("writes"));
-  const only = () => {
-    const off = chosenIn(at("work")) === "all" || !$(at("reads")).checked;
-    writes().disabled = off;
-    if (off) writes().checked = false;
-  };
   return {
     goes: [h("div", { class: "goes" }, h("p", { class: "hint" }, T.asked.goes), h("p", { class: "host" }, one.host), h("p", { class: "hint" }, T.asked.also)),
       h("p", {}, h("strong", {}, T.asked.suggested(one.agent)), " ", T.asked.runs), h("p", { class: "hint" }, T.asked.uses), one.alone && h("div", { class: "alert" }, T.asked.alone)],
     confirm: one.known ? tickLine(at("host"), [T.asked.tick(one.host)])
       : h("label", { class: "field" }, h("span", { class: "title" }, T.asked.type(one.host)), h("input", { id: at("end"), class: "input", type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": at("end") + "-hint" }), h("span", { class: "hint", id: at("end") + "-hint" }, T.asked.typeHint)),
-    uses: [choices(at("work"), T.asked.forWhat, Object.entries(T.asked.work), "task", only),
+    uses: [choices(at("work"), T.asked.forWhat, Object.entries(T.asked.work), "task"),
       h("fieldset", { class: "choices days" }, h("legend", { class: "title" }, T.asked.days), ...[1, 7, 30, 90].map((n) => h("label", { class: "day" }, h("input", { type: "radio", name: at("days"), id: at("days") + n, value: String(n), checked: n === 7 }), T.asked.day(n)))),
-      tickLine(at("reads"), T.asked.reads, { checked: true, onchange: only }), tickLine(at("writes"), T.asked.writes),
+      tickLine(at("reads"), T.asked.reads, { checked: true }),
       h("details", { id: at("how"), open: !!one.header }, h("summary", {}, T.asked.how), h("label", { class: "field" }, h("span", { class: "title" }, T.asked.header), h("input", { id: at("header"), class: "input", type: "text", autocomplete: "off", spellcheck: "false", value: one.header || "" }), h("span", { class: "hint" }, T.asked.headerHint))),
       one.check && h("p", { class: "hint" }, T.asked.check(one.check))],
   };

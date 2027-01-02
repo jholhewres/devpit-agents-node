@@ -456,7 +456,6 @@ export function startScreen(ctx: CommandContext, options: ScreenOptions = {}): S
           days: needed(body, "days"),
           allWork: yes("allWork"),
           reads: yes("reads"),
-          freeWrites: yes("freeWrites"),
         },
         yes("sure"),
         (what) => options.log?.(`Changed from the page: the key of a service was kept ${what}`),

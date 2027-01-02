@@ -45,7 +45,6 @@ export type ServiceChoice = {
   days: string;
   allWork: boolean;
   reads: boolean;
-  freeWrites: boolean;
 };
 
 /**
@@ -198,13 +197,11 @@ export class ActionDesk {
       taskId,
       allWork: choice.allWork,
       reads: choice.reads,
-      freeWrites: choice.freeWrites && choice.reads && !choice.allWork,
       days,
     });
-    const freely = choice.freeWrites && choice.reads && !choice.allWork;
     const plain = (text: string) => text.replace(/[^\w-]/g, "");
     tell(
-      `for ${host}: agent ${plain(agentId)}, ${choice.allWork ? "all its work" : `task ${plain(taskId)}`}, ${days} days, ${choice.reads ? "reads without a click" : "each read asks"}, ${freely ? "writes without a click for an hour" : "each write asks"}`,
+      `for ${host}: agent ${plain(agentId)}, ${choice.allWork ? "all its work" : `task ${plain(taskId)}`}, ${days} days, ${choice.reads ? "reads without a click" : "each read asks"}, each write asks`,
     );
     await this.store.end(ask.actionId, { state: found === "proven" ? "done" : "unchecked" });
     return { ok: true, checked: found === "proven" };

@@ -102,7 +102,6 @@ const choice = {
   days: "7",
   allWork: "no",
   reads: "yes",
-  freeWrites: "no",
 };
 /** The id an action has on the screen now. */
 const shown = async (id = "act1"): Promise<string> =>
@@ -175,9 +174,9 @@ describe("a key typed on the computer's own window", () => {
 
   test("the log says what was let, and never the key", async () => {
     await ask(ofService);
-    expect(await keep({ freeWrites: "yes" })).toEqual({ ok: true, checked: true });
+    expect(await keep({ freeWrites: "yes" } as never)).toEqual({ ok: true, checked: true });
     const line = logged.find((one) => one.includes("service was kept")) ?? "";
-    for (const part of [HOST, "agent ag1", "task t1", "7 days", "writes without a click"])
+    for (const part of [HOST, "agent ag1", "task t1", "7 days", "each write asks"])
       expect(line).toContain(part);
     expect(logged.join("\n")).not.toContain(KEY);
   });
@@ -227,11 +226,9 @@ test.if(CHROME !== undefined)(
     expect(await page.read<string>(`document.querySelector(".asked .host").textContent`)).toBe(
       HOST,
     );
-    expect(await page.read(`${at("ask-writes-act1")}.checked`)).toBe(false);
-    await page.read(`${at("ask-writes-act1")}.click()`);
-    // All its work and writing without a click never go together.
+    // No choice lets it write without a click.
+    expect(await page.read(`!!${at("ask-writes-act1")}`)).toBe(false);
     await page.read(`document.querySelector('[name^="ask-work-act1"][value="all"]').click()`);
-    expect(await page.read(`${at("ask-writes-act1")}.checked`)).toBe(false);
     await page.read(`${at("ask-end-act1")}.focus()`);
     await page.type(HOST);
     const value = `document.querySelector('.asked input[type="password"]')`;
@@ -244,7 +241,6 @@ test.if(CHROME !== undefined)(
     await eventually(() => page.read(`!document.querySelector(".asked")`), 10_000);
     const [kept] = JSON.parse((await call("/api/state")).text).serviceKeys;
     expect(kept).toMatchObject({ host: HOST, allWork: true, reads: true });
-    expect(kept.writes).toBeUndefined();
     expect(await page.read<string>("document.body.innerHTML")).not.toContain(KEY);
   },
   60_000,

@@ -45,6 +45,7 @@ export * from "./env.ts";
 export * from "./exec.ts";
 export * from "./files.ts";
 export * from "./git-bash.ts";
+export * from "./hide-values.ts";
 export * from "./lane.ts";
 export * from "./logger.ts";
 export * from "./mcp/commands.ts";

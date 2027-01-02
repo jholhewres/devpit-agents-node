@@ -1,3 +1,4 @@
+import { anyCase } from "./hide-values.ts";
 import { partsOf } from "./secret-parts.ts";
 
 /** A part of a text: where it starts and where it ends. */
@@ -384,8 +385,7 @@ function joined(spans: Span[]): Span[] {
 const SHORTEST = 6;
 
 function* placesOfLine(line: string, text: string): Generator<Span> {
-  for (let at = text.indexOf(line); at >= 0; at = text.indexOf(line, at + line.length))
-    yield [at, at + line.length];
+  for (const { index, 0: it } of text.matchAll(anyCase(line))) yield [index, index + it.length];
 }
 
 const NEXT_LINE = /[ \t\r]*\n\s*/y;

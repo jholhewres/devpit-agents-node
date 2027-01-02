@@ -6,7 +6,7 @@ import type { ProcessIdentity } from "../src/mcp/server.ts";
 import { ServiceCalls } from "../src/services/calls.ts";
 import { hideKey } from "../src/services/hide.ts";
 import { readsOnly } from "../src/services/reads.ts";
-import { FREE_WRITES, ServiceKeys } from "../src/services/store.ts";
+import { ServiceKeys } from "../src/services/store.ts";
 import { fakeService, type Seen } from "./fake-service.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -65,7 +65,8 @@ describe("what an agent may ask of a service", () => {
   test("a read has no word of a write", () => {
     const reads = (path: string, query?: Record<string, string>) =>
       readsOnly({ method: "GET", path, ...(query ? { query } : {}) });
-    expect(reads("/v1/zones", { start: "10", q: "how to send it" })).toBe(true);
+    expect(reads("/v1/zones", { start: "10", q: "send it" })).toBe(true);
+    expect(reads("/v1/zones", { q: "how to send it" })).toBe(false);
     expect(reads("/posts/1")).toBe(true);
     expect(reads("/api/chat.postMessage")).toBe(false);
     expect(reads("/v1/zones/1/delete")).toBe(false);
@@ -142,7 +143,6 @@ describe("calls with a key the agent never sees", () => {
       taskId: "t1",
       allWork: false,
       reads: true,
-      freeWrites: false,
       days: 7,
       ...over,
     });
@@ -153,7 +153,6 @@ describe("calls with a key the agent never sees", () => {
     taskId: "t1",
     turnId: "u1",
     began: "operator",
-    theirs: true,
   };
   const session: ProcessIdentity = { ...me, category: "session", sessionId: "s1" };
   const call = (list: object[], who = me, host = HOST) => calls.answer({ host, calls: list }, who);
@@ -269,34 +268,12 @@ describe("calls with a key the agent never sees", () => {
     expect(asked).toHaveLength(1);
   });
 
-  test("let to write in its task, it writes without a click, for a while and so many times", async () => {
-    await keep({ freeWrites: true });
-    expect((await call(write)).ok).toBe(true);
-    expect(asked).toEqual([]);
-    expect((await keys.list())[0]?.writes?.left).toBe(FREE_WRITES - 1);
-    now += 61 * 60_000;
-    expect((await call(write)).ok).toBe(false);
-  });
-
-  test("abuse case: let to write, it still asks to erase, or when a file came with the turn", async () => {
-    await keep({ freeWrites: true });
-    for (const one of [
-      { method: "DELETE", path: "/v1/zones/1" },
-      { method: "POST", path: "/v1/zones/1/delete" },
-      { method: "POST", path: "/graphql", body: { query: "mutation { deleteZone(id: 1) }" } },
-      { method: "POST", path: "/batch", body: [] },
-    ])
-      expect((await call([one])).ok).toBe(false);
-    expect((await call(write, { ...me, files: true })).ok).toBe(false);
-    expect((await call([{ method: "POST", path: "/a", body: { _method: "DELETE" } }])).ok).toBe(
-      false,
-    );
+  test("abuse case: every write waits for its click, whatever came with the turn", async () => {
+    await keep();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"])
+      expect((await call([{ method, path: "/v1/zones" }])).ok).toBe(false);
+    expect(asked).toHaveLength(4);
     expect(service.seen).toEqual([]);
-  });
-
-  test("abuse case: free writes never go with all the work of an agent", async () => {
-    await keep({ freeWrites: true, allWork: true });
-    expect((await keys.list())[0]?.writes).toBeUndefined();
   });
 
   test("it ends on its last day, when it is removed and with another pairing", async () => {

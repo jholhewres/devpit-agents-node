@@ -12,7 +12,7 @@ import { markData } from "../mcp/data.ts";
 import { errorOutcome, type ProcessIdentity, type ToolOutcome } from "../mcp/server.ts";
 import { CallError, callService, type ReachOptions } from "../web/call.ts";
 import { hideKey } from "./hide.ts";
-import { erases, readsOnly } from "./reads.ts";
+import { readsOnly } from "./reads.ts";
 import type { ServiceKey, ServiceKeys } from "./store.ts";
 
 const ANSWER_BYTES = 2 * 1024 * 1024;
@@ -84,7 +84,7 @@ export class ServiceCalls {
   }
 
   async answer(raw: unknown, identity: ProcessIdentity): Promise<ToolOutcome> {
-    const { agentId, taskId, sessionId, turnId, began, serviceKey } = identity;
+    const { agentId, taskId, sessionId, turnId, began } = identity;
     const refuse = (why: string, code = "refused") => {
       this.log.info("service call refused", { code, ...(agentId ? { agentId } : {}) });
       return errorOutcome(why, code);
@@ -121,37 +121,24 @@ export class ServiceCalls {
     if (writes.length || !key.reads) {
       if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
         return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
-      // Only in a turn of the person's own, or the one that tells of what they did with this key
-      // and nothing else: not when a file, a picture or another agent's words may say what to write.
-      const theirs = identity.theirs === true || (began === "report" && serviceKey === key.id);
-      const free =
-        writes.length > 0 &&
-        key.reads &&
-        theirs &&
-        !session &&
-        !identity.files &&
-        !writes.some(erases) &&
-        (await this.options.keys.spendWrites(key.id, writes.length));
-      if (!free) {
-        const shown = { host, calls };
-        if (!taskId) return refuse("A write needs a task of yours to be approved in.");
-        if (JSON.stringify(shown).length > MAX_SERVICE_SHOWN)
-          return refuse(
-            `Nothing was sent: these calls are too long to show the operator whole. Ask for fewer at once, under ${MAX_SERVICE_SHOWN} characters in all.`,
-            "too_large",
-          );
-        const permit = await this.options.permit({
-          agentId,
-          taskId,
-          ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
-          server: host,
-          tool: "service_call",
-          args: shown,
-          service: { keyId: key.id },
-        });
-        if (!permit.ok) return refuse(permit.message, "needs_approval");
-        clicked = true;
-      }
+      const shown = { host, calls };
+      if (!taskId) return refuse("A write needs a task of yours to be approved in.");
+      if (JSON.stringify(shown).length > MAX_SERVICE_SHOWN)
+        return refuse(
+          `Nothing was sent: these calls are too long to show the operator whole. Ask for fewer at once, under ${MAX_SERVICE_SHOWN} characters in all.`,
+          "too_large",
+        );
+      const permit = await this.options.permit({
+        agentId,
+        taskId,
+        ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
+        server: host,
+        tool: "service_call",
+        args: shown,
+        service: { keyId: key.id },
+      });
+      if (!permit.ok) return refuse(permit.message, "needs_approval");
+      clicked = true;
     }
     const said: string[] = [];
     for (const [at, call] of calls.entries()) {

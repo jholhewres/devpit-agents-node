@@ -67,16 +67,10 @@ const MANY = new Set(
     /\s+/,
   ),
 );
-/** Collections whose things have two names: `/repos/owner/name`. */
-const TWICE = /^(?:repos|repositories)$/;
 /** The verbs that look: `users.list`, `getUser`. */
 const LOOKS = /^(?:list|get|info|search|history|find|show|read|view|lookup|count|by|of)$/;
 /** An ending that says how to write the answer, and nothing of what is asked. */
 const FORMAT = /\.(?:json|xml|csv|txt|ya?ml|rss|atom|html)$/i;
-/** Parts of a repository followed by folders and files, which may have any name. */
-const FILES = /^(?:contents|src|compare|git\/(?:refs?|trees|blobs|commits|tags))(?:\/|$)/;
-/** Those followed by one name of their own. */
-const BRANCHES = /^(?:commits|branches|tags|releases)\/[^/]+$/;
 /** Names of two words whose first alone would be an order. */
 const PAIRS =
   /(?<![a-z])(?:(?:pull|merge)[-_]?(?=requests)|(?:order|invoice|line)[-_]?(?=items)|rate[-_]?(?=limit)|issue[-_]?(?=comments)|message[-_]?(?=templates)|primary[-_]?(?=ips)|load[-_]?(?=balancers)|checkout\/(?=sessions))/gi;
@@ -132,26 +126,6 @@ function decoded(text: string): string {
   return `${now} delete`;
 }
 
-/** A comment and a tag of a page, each up to the next sign: so a text is gone over once. */
-const COMMENT = /<!--[^<>]*-->/g;
-const TAG = /<[a-z/][^<>]*>/gi;
-
-/** What always asks, whatever the person let go: what reads as an erasure, in any part of a call. */
-export function erases(call: ServiceCallAsked): boolean {
-  if (call.method === "DELETE") return true;
-  const query = Object.entries(call.query ?? {}).flat();
-  const { body = "" } = call;
-  const sent = typeof body === "string" ? body : JSON.stringify(body);
-  const text = decoded([call.path, ...query, sent].join(" "));
-  if (ways(text).some((way) => ERASES.test(way))) return true;
-  // What reads a page drops its marks, and a word split by them is whole again.
-  const bare = text.replace(COMMENT, "");
-  const said = bare.replace(TAG, "");
-  // A page with more than plain tags and comments may be read as any other.
-  if (/<[!?]/.test(bare) || (said !== bare && /[<>]/.test(said))) return true;
-  return ways(said).some((way) => ERASES.test(way));
-}
-
 /** Whether a text has an order to erase, and not what was erased. */
 const saysErase = (text: string) => ways(text).some((way) => ERASES.test(way.replace(ERASED, " ")));
 const says = (text: string) =>
@@ -192,45 +166,47 @@ const isKnown = (word: string) =>
 const HOWS =
   /^(?:\d+|a|after|all|and|any|as|asc|at|before|created|cursor|desc|direction|distinct|embed|end|ending|eq|exclude|expand|expands|extend|fields|from|gt|gte|ids|in|include|is|lang|like|limit|locale|lt|lte|max|min|ne|next|not|on|only|or|order|page|per|pretty|prev|previous|published|q|ref|select|sha|since|size|slug|sort|starting|sub|to|until|updated|with|without)$/;
 
-/** What a segment names: `dns_records` is many, `userProfile` is one. Each of its words is known. */
-function named(segment: string): "many" | "one" | undefined {
+/** Whether each word of a segment is known: `dns_records`, `userProfile`. */
+function named(segment: string): boolean {
   const words = wordy(segment.replace(FORMAT, ""))
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
-  const known = (word: string, at: number) =>
-    isKnown(word) ||
-    // After a word that looks, one alone is what it looks at: `lookupByEmail`.
-    (MANY.has(word) && LOOKS.test(words[at - 1] ?? ""));
-  if (!words.length || !words.every(known)) return undefined;
-  const end = words.at(-1) ?? "";
-  return singles(end).length ? "many" : "one";
+  // After a word that looks, one alone is what it looks at: `lookupByEmail`.
+  return (
+    words.length > 0 &&
+    words.every((word, at) => isKnown(word) || (MANY.has(word) && LOOKS.test(words[at - 1] ?? "")))
+  );
 }
 
 /**
- * Whether a path goes from things to things: `/v1/zones/7/records`, `/repos/ana/site/issues`. It
- * may not end in a word nobody knows, even where a name may stand: `/servers/defrost` is no read.
+ * Whether each part of a path is a thing by its name, or one of many by its look: a word nobody
+ * knows may be an order wherever it stands, as in `/servers/defrost/latest`.
  */
 function namesThings(path: string): boolean {
   const all = path.split("/").filter(Boolean);
   const start = all.findIndex((segment) => !ROOT.test(segment));
-  let names = 0;
-  let twice = false;
-  for (const [at, segment] of (start < 0 ? [] : all.slice(start)).entries()) {
-    const what = named(segment);
-    const isLast = start + at === all.length - 1;
-    if (names > 0 && (isId(segment) || !isLast || (twice && names === 1))) {
-      // A word that names things begins anew, but where a name must stand.
-      names--;
-      if (!what || twice) continue;
-    } else if (!what) return false;
-    const rest = all.slice(start + at).join("/");
-    if (twice && (FILES.test(rest) || BRANCHES.test(rest))) return true;
-    twice = TWICE.test(segment.toLowerCase());
-    names = twice ? 2 : 1;
-    if (what === "one" && !isId(all[start + at + 1] ?? "")) names = 0;
-  }
-  return true;
+  return (
+    start < 0 ||
+    all.slice(start).every((segment, at) => named(segment) || (at > 0 && isId(segment)))
+  );
 }
+
+/** One or two plain words: no order in any language of queries is so short and known to nobody. */
+const WORDS = /^[\p{L}\p{N}@._-]+(?: [\p{L}\p{N}@._-]+)?$/u;
+/** What a question is answered with: names, numbers and ids, with nothing of a language. */
+const ANSWER = /^[\w.,:+@/-]*$/;
+/** Whether each word of an answer is one of a thing, says how to look, or what was done. */
+const saysThings = (value: string) =>
+  value.split(",").every(
+    (one) =>
+      isId(one) ||
+      wordy(one)
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
+        .every(
+          (word) => isKnown(word) || MANY.has(word) || HOWS.test(word) || /[a-z]{3}ed$/.test(word),
+        ),
+  );
 
 /** Only a GET or HEAD that plainly looks at things is a read. */
 export function readsOnly(call: ServiceCallAsked): boolean {
@@ -259,8 +235,10 @@ export function readsOnly(call: ServiceCallAsked): boolean {
     // `start=10` is where to begin; `rotate=1` is what to do.
     if (BEGINS.test(low) ? saysErase(name) : says(name)) return false;
     if (ON.test(value.trim().toLowerCase()) && !SWITCHES.test(low)) return false;
-    return SEARCHED.test(low)
-      ? !ordersData(value.toLowerCase()) && !saysErase(value)
-      : !says(value);
+    if (SEARCHED.test(low))
+      return WORDS.test(value) && !ordersData(value.toLowerCase()) && !saysErase(value);
+    if (says(value) || !ANSWER.test(value)) return false;
+    // Of a name that says how to look any answer does; of a thing's, only one that is plain.
+    return words.every((word) => HOWS.test(word)) || SWITCHES.test(low) || saysThings(value);
   });
 }

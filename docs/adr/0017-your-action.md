@@ -96,24 +96,16 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   person's own may add an authority, as a company's network needs. No redirect is followed: the agent is told there was one.
 - **Reading is free, unless the person says not**, on the page. The shape of a call decides, as no
   list holds every word of a write: a `GET` or `HEAD` is a read only when its path goes from things
-  to things (`/v1/zones/7/records`) and each part of its query says how to look at them. A path that
-  ends in a word nobody knows, a name in the query nobody knows (`?rotate=1`) and a name that is an
-  order (`?action=`) ask, and so does any word of a write, read as often encoded as it is and
-  whatever its capitals. In doubt it asks: some plain reads get a click. A service that changes
-  something on a `GET` that looks like a read still does. A text that is searched for may hold a
-  word of a write, if not one that erases or an order to a database.
+  to things (`/v1/zones/7/records`) and each part of its query says how to look at them. A word nobody
+  knows asks, wherever in the path it stands and as a name in the query, and so does an answer that is
+  not plain. Of a text that is searched for, one or two words go; a longer one asks. In doubt it asks:
+  many plain reads get a click, such as those of names people choose (`/repos/ana/site`). A service
+  that changes something on a `GET` that looks like a read still does.
 - **Writing asks first**, for exactly what will go: a signed approval of its own kind (ADR-0003), one
-  use, bound to the digest of the calls, the task and the key itself. None is pre-approved. Writes of
+  use, bound to the digest of the calls, the task and the key itself. None is pre-approved, and no choice lets a write go without its click. Writes of
   one step go in one request of up to ten, except `DELETE`, which goes alone. Node and cloud both
   refuse to ask for what the card cannot show whole. The use is spent before the first call; the
   first that is not a 2xx ends it, and nothing is repeated.
-- **Or the person lets it write, in that task alone.** A choice on the page, off unless they turn it
-  on beside the address: for one hour and fifty writes by this node's clock and count, only in turns
-  the person began, or that tell of what they did with this very key and bring nobody else's words
-  (`serviceKey` in the turn's input), with no file or picture in them. `DELETE` asks always, and so does what reads as an erasure
-  or a batch. What protects is that it is off, turned on only here, and for a short time. The page says that it can change **and delete** whatever
-  the key can, also if something the agent reads tells it to. Not together with "all its work". Only
-  the page has it: no message of the cloud's asks for it, and the tool has no argument for it.
 - **What comes back** is the status, the kind and the body, marked as data, with no header. The key
   is hidden in it before it is cut: as it is, in hex, in base64 wherever it starts, as a URL writes
   it, and as JSON, a program or a page of the web escapes it, up to three deep; the rest stays to the

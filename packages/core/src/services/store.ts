@@ -5,9 +5,6 @@ import { readJson, sweepParts, writePrivateFile } from "../files.ts";
 
 /** A shorter one could be guessed by what comes back hidden. */
 export const SHORTEST_KEY = 12;
-/** How long the person may let an agent write without a click, and how many times. */
-export const FREE_WRITES_MS = 60 * 60_000;
-export const FREE_WRITES = 50;
 export const KEY_DAYS = [1, 7, 30, 90] as const;
 const DAY_MS = 86_400_000;
 const MAX_KEYS = 100;
@@ -28,8 +25,6 @@ const entry = z.object({
   allWork: z.boolean(),
   /** A read goes without a click. */
   reads: z.boolean(),
-  /** Writes go without one, until then and so many more. */
-  writes: z.object({ until: instant, left: z.number().int().min(0) }).optional(),
   expiresAt: instant,
   usedAt: instant.optional(),
 });
@@ -91,14 +86,10 @@ export class ServiceKeys {
     });
   }
 
-  /** Those of this pairing that are not over, and with no more writing without a click than is left. */
+  /** Those of this pairing that are not over. */
   private good(keys: ServiceKey[]): ServiceKey[] {
     const node = this.nodeId();
-    return keys
-      .filter((k) => k.nodeId === node && Date.parse(k.expiresAt) > this.now())
-      .map(({ writes, ...key }) =>
-        writes?.left && Date.parse(writes.until) > this.now() ? { ...key, writes } : key,
-      );
+    return keys.filter((k) => k.nodeId === node && Date.parse(k.expiresAt) > this.now());
   }
 
   /** Those good now, without their values. */
@@ -116,23 +107,18 @@ export class ServiceKeys {
 
   /** Keeps a key in place of the one that agent had there for the same work. */
   async keep(
-    key: Omit<ServiceKey, "nodeId" | "expiresAt" | "writes" | "usedAt"> & {
+    key: Omit<ServiceKey, "nodeId" | "expiresAt" | "usedAt"> & {
       days: (typeof KEY_DAYS)[number];
-      freeWrites: boolean;
     },
   ): Promise<void> {
     const nodeId = this.nodeId();
     if (!nodeId) throw new Error("This computer is not paired.");
-    const { days, freeWrites, ...rest } = key;
+    const { days, ...rest } = key;
     const at = (ms: number) => new Date(this.now() + ms).toISOString();
     const kept = entry.parse({
       ...rest,
       nodeId,
       expiresAt: at(days * DAY_MS),
-      // One task alone: never together with all the work of an agent.
-      ...(freeWrites && !rest.allWork
-        ? { writes: { until: at(FREE_WRITES_MS), left: FREE_WRITES } }
-        : {}),
     });
     await this.change((keys) => {
       const others = keys.filter(
@@ -173,18 +159,6 @@ export class ServiceKeys {
         (key.allWork || (!user.session && user.taskId !== undefined && key.taskId === user.taskId)),
     );
     return own.find((key) => !key.allWork) ?? own[0];
-  }
-
-  /** Counts `n` writes the person let go without a click; on disk before they go. */
-  spendWrites(id: string, n: number): Promise<boolean> {
-    return this.change((keys) => {
-      const key = keys.find((each) => each.id === id);
-      const free = key?.writes;
-      if (!free || Date.parse(free.until) <= this.now() || free.left < n)
-        return { keys, answer: false };
-      const next = { ...key, writes: { ...free, left: free.left - n } };
-      return { keys: keys.map((each) => (each === key ? next : each)), answer: true };
-    });
   }
 
   used(id: string): Promise<void> {

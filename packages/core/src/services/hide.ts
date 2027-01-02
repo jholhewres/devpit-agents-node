@@ -1,4 +1,4 @@
-import { formsOf } from "../hide-values.ts";
+import { anyCase, formsOf } from "../hide-values.ts";
 import { partsOf } from "../secret-parts.ts";
 
 const HIDDEN = "[hidden]";
@@ -81,7 +81,7 @@ function writtenIn(key: string): string[] {
 export function hideKey(key: string, text: string, cut = false): string {
   // One that itself looks written another way is undone with the text around it.
   const parts = [...new Set(partsOf(key).flatMap(writtenIn))];
-  const forms = [...new Set(parts.flatMap(formsOf))];
+  const forms = [...new Set(parts.flatMap(formsOf))].map(anyCase);
   // In place, and not in a lower-case copy: some letters grow in lower case, and move the rest.
   const hex = new RegExp(
     parts
@@ -99,8 +99,7 @@ export function hideKey(key: string, text: string, cut = false): string {
   };
   for (let depth = 0; read && depth <= DEPTH; depth++) {
     for (const form of forms)
-      for (let i = read.text.indexOf(form); i >= 0; i = read.text.indexOf(form, i + form.length))
-        found(read, i, form.length);
+      for (const { index, 0: whole } of read.text.matchAll(form)) found(read, index, whole.length);
     for (const { index, 0: whole } of read.text.matchAll(hex)) found(read, index, whole.length);
     read = undone(read);
   }

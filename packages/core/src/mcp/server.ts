@@ -55,12 +55,6 @@ export type ProcessIdentity = {
   skills?: boolean;
   /** What began its turn, as the cloud told it. */
   began?: "operator" | "report" | "peer" | "schedule" | "nanobot";
-  /** The person's own message began it: handed work has their source too, from who handed it. */
-  theirs?: boolean;
-  /** The key of a service whose typing or click by the person is all that its turn tells. */
-  serviceKey?: string;
-  /** Files or pictures came with its turn: what they say may steer it. */
-  files?: boolean;
 };
 
 const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([

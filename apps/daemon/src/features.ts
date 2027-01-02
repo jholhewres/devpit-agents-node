@@ -31,6 +31,7 @@ import {
   FolderTrust,
   forwardThrough,
   freeNow,
+  HiddenValues,
   inScope,
   keepsCodexKey,
   type Logger,
@@ -409,8 +410,15 @@ export async function features(
   revoked = false,
 ): Promise<Features> {
   const credentials = node.credentials;
+  const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
+  const services = new ServiceKeys(ctx.paths.services, () => credentials.nodeId);
+  const keys = () => services.values();
+  const values = async () =>
+    (await Promise.all([secrets, services].map((each) => each.values().catch(() => [])))).flat();
+  const kept = async () => new HiddenValues(await values(), await keys().catch(() => []));
   const approvals = new Approvals({
     node,
+    kept,
     nodeId: credentials.nodeId,
     path: ctx.paths.approvals,
     keysPath: ctx.paths.approvalKeys,
@@ -420,7 +428,7 @@ export async function features(
   node.announce(AGENTS_PLACEMENT);
   const mcp = new McpServer({
     cloudCan: (capability) => node.cloudCan(capability),
-    forward: forwardThrough(node.connection),
+    forward: forwardThrough(node.connection, kept),
     version: VERSION,
     logger,
     connections: new ConnectionRelay({
@@ -439,7 +447,7 @@ export async function features(
     on: () => node.cloudCan(MEMORY_CLOUD),
     online: () => node.connection.online,
     accountId: () => credentials.accountId,
-    forward: forwardThrough(node.connection),
+    forward: forwardThrough(node.connection, kept),
     path: join(ctx.paths.memory, "cloud-saves.json"),
     logger,
   });
@@ -456,11 +464,6 @@ export async function features(
   registerDevflow(mcp, node, ctx.env);
   mcp.start();
 
-  const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
-  const services = new ServiceKeys(ctx.paths.services, () => credentials.nodeId);
-  const keys = () => services.values();
-  const values = async () =>
-    (await Promise.all([secrets, services].map((each) => each.values().catch(() => [])))).flat();
   const serviceCalls = new ServiceCalls({
     keys: services,
     permit: (call) => approvals.permit(call),
