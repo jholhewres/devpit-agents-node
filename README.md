@@ -206,8 +206,8 @@ A session's state reaches the web as it changes:
   logins (`.ssh`, Claude Code's own) open only if you add them on this computer, which we
   recommend against. [How to choose](#choose-the-folders).
 - **Levels this computer sets.** Each session runs at a level, never above the highest
-  one set here: `ask` (every edit and command waits for you), `default` (edits in its folder;
-  commands wait), `auto` (Claude Code decides what is safe) or `full` (any command, without
+  one set here: `ask` (every edit waits for you, and so does every command that does more than
+  read), `default` (edits in its folder; commands that do more than read wait), `auto` (Claude Code decides what is safe) or `full` (any command, without
   asking; only what deletes with your own MCP servers still asks). It is `default` until you
   choose. At the first two, a guard checks every call:
   a plain read in the session's folder goes on, and what it does not know asks you.
