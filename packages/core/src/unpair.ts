@@ -40,6 +40,20 @@ export async function revokeToken(
   }
 }
 
+/** Erases the keys of services, and what waits for the person. */
+async function eraseKeys(paths: NodePaths): Promise<void> {
+  // Alone, or one that notes a use of a key would write it back.
+  const erase = async () => {
+    await rm(paths.services, { force: true });
+    await sweepParts(paths.services);
+  };
+  // A lock that cannot be had keeps no key here.
+  await alone(paths.services, erase).catch(erase);
+  // Its folder stays: the app looks at it.
+  for (const name of await readdir(paths.actions).catch(() => [] as string[]))
+    await rm(join(paths.actions, name), { recursive: true, force: true });
+}
+
 /**
  * Ends this node's pairing: asks the cloud to revoke its token, then deletes
  * the token, the node's key and the approvals here whatever it answered. Undefined when there
@@ -51,6 +65,8 @@ export async function unpair(options: {
   timeoutMs?: number;
 }): Promise<Unpaired | undefined> {
   const { paths } = options;
+  // First, and with no pairing too: cut short later, it would leave them here.
+  await eraseKeys(paths);
   let found: Credentials | undefined;
   let unreadable = false;
   try {
@@ -72,16 +88,6 @@ export async function unpair(options: {
   }
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });
-  // Alone, or one that notes a use of a key would write it back.
-  const erase = async () => {
-    await rm(paths.services, { force: true });
-    await sweepParts(paths.services);
-  };
-  // A lock that cannot be had keeps no key here.
-  await alone(paths.services, erase).catch(erase);
-  // Its folder stays: the app looks at it.
-  for (const name of await readdir(paths.actions).catch(() => [] as string[]))
-    await rm(join(paths.actions, name), { recursive: true, force: true });
   await rm(paths.approvals, { force: true });
   await rm(paths.approvalKeys, { force: true });
   return result;

@@ -50,20 +50,21 @@ export class ServiceKeys {
     private readonly now: () => number = Date.now,
   ) {}
 
-  private async raw(): Promise<unknown[]> {
+  /** What the file has; undefined when it is not understood, which is written over. */
+  private async raw(): Promise<unknown[] | undefined> {
     // One whose text is broken opens nothing: the person types the key again.
     const data = await readJson(this.path, () => {}).catch((error) => {
-      if (error instanceof SyntaxError) return undefined;
+      if (error instanceof SyntaxError) return null;
       throw error;
     });
     if (data === undefined) return [];
     const read = stored.safeParse(data);
-    if (!read.success) return [];
+    if (!read.success) return undefined;
     return read.data.keys;
   }
 
   private async read(): Promise<ServiceKey[]> {
-    return this.known(await this.raw());
+    return this.known((await this.raw()) ?? []);
   }
 
   /** One entry that is not understood does not lose the others. */
@@ -76,10 +77,12 @@ export class ServiceKeys {
 
   /** Changes them while no other process does; what is over is erased on the way. */
   private change<T>(work: (keys: ServiceKey[]) => { keys: ServiceKey[]; answer: T }): Promise<T> {
+    // Of no pairing none is good: that is not when to erase them.
+    if (!this.nodeId()) throw new Error("This computer is not paired.");
     return alone(this.path, async () => {
       // One not understood goes too: nobody could see it, take it off or hide it from a text.
       const before = await this.raw();
-      const { keys, answer } = work(this.good(this.known(before)));
+      const { keys, answer } = work(this.good(this.known(before ?? [])));
       if (!Bun.deepEquals(before, keys))
         await writePrivateFile(this.path, `${JSON.stringify({ keys })}\n`);
       return answer;
@@ -192,6 +195,7 @@ export class ServiceKeys {
 
   /** Erases what is over, and what a crash left of a write. */
   async tidy(): Promise<void> {
+    if (!this.nodeId()) return;
     await this.change((keys) => ({ keys, answer: undefined }));
     await alone(this.path, () => sweepParts(this.path));
   }
