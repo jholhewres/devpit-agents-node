@@ -181,9 +181,16 @@ export async function unpairNode(
   ctx: CommandContext,
   stopMs = STOP_MS,
 ): Promise<{ ended?: Unpaired; running: boolean } & EndedSessions> {
-  const ended = await unpair({ paths: ctx.paths });
+  let failed: { error: unknown } | undefined;
+  const ended = await unpair({ paths: ctx.paths }).catch((error) => {
+    failed = { error };
+    return undefined;
+  });
   // Both without a pairing too: an unpair cut short may have left a node still
   // stopping, which could open one more session, and the sessions it had.
   const running = await stillRunning(ctx, stopMs);
-  return { ...(ended ? { ended } : {}), running, ...(await endSessions(ctx)) };
+  const sessions = await endSessions(ctx);
+  // Told only once its sessions are over too.
+  if (failed) throw failed.error;
+  return { ...(ended ? { ended } : {}), running, ...sessions };
 }

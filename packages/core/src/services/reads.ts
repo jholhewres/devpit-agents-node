@@ -89,7 +89,7 @@ const ORDERS =
   /^(?:actions?|act|cmd|command|op|operation|do|func|function|call|verb|exec|execute|run|proc|procedure|trigger|mutation|method)$/;
 /** What may be just on or off: how to look, which to show, how many. Of any other, `?rotate=1` is an order. */
 const SWITCHES =
-  /^(?:(?:include|with|without|show|only|is|has|hide|exclude|no|not|max|min|per|page|sort|order|filter|group|count|expand|return|use|starting|ending)(?![a-z]).*|.*(?<![a-z])(?:id|ids|page|size|limit|count|offset|number|version|level|depth|only)|all|active|inactive|archived|asc|deleted|removed|desc|descending|details?|draft|embed|enabled|disabled|favou?rite|first|last|from|to|full|hidden|limit|mine|n|open|closed|completed|paginate|pretty|private|public|published|raw|recursive|reverse|skip|start|strict|summary|take|total|unread|unique|v|verbose|visible|after|before|since|day|month|year|week|quantity|rows|top|step|interval|days|hours)$/;
+  /^(?:(?:include|with|without|show|only|is|has|hide|exclude|no|not|max|min|per|page|sort|filter|count|expand|starting|ending)(?![a-z]).*|(?:order|group|return|use)(?:[ _-](?:by|fields?|type|format|dir|direction|total|counts?|cache|ids?))?|.*(?<![a-z])(?:id|ids|page|size|limit|count|offset|number|version|level|depth|only)|all|active|inactive|archived|asc|deleted|removed|desc|descending|details?|draft|embed|enabled|disabled|favou?rite|first|last|from|to|full|hidden|limit|mine|n|open|closed|completed|paginate|pretty|private|public|published|raw|recursive|reverse|skip|start|strict|summary|take|total|unread|unique|v|verbose|visible|after|before|since|day|month|year|week|quantity|rows|top|step|interval|days|hours)$/;
 const ON = /^(?:|[01]|true|false|yes|no|on|off|[ynt])$/;
 /** Where a text to look for goes, which may say anything but an order to a database. */
 const SEARCHED = /^(?:q|query|search|term|terms|text|keywords?|phrase)$/;
@@ -139,10 +139,15 @@ const isId = (segment: string) =>
   segment.length >= 24 ||
   /^[a-z]{2,6}_(?=.*[A-Z])[A-Za-z]{8,}$/.test(segment);
 
-const one = (word: string) =>
+/** What a word may be one of: `releases` of `release`, `boxes` of `box`. Empty when it is no plural. */
+const singles = (word: string) =>
   word === "children"
-    ? "child"
-    : word.replace(/ies$/, "y").replace(/(?<=[sxz]|ch|sh)es$|(?<!s)s$/, "");
+    ? ["child"]
+    : [
+        ...(/(?<!s)s$/.test(word) ? [word.slice(0, -1)] : []),
+        ...(/(?:[sxz]|ch|sh)es$/.test(word) ? [word.slice(0, -2)] : []),
+        ...(/ies$/.test(word) ? [`${word.slice(0, -3)}y`] : []),
+      ];
 
 /** What a segment names: `dns_records` is many, `userProfile` is one. Each of its words is known. */
 function named(segment: string): "many" | "one" | undefined {
@@ -151,13 +156,13 @@ function named(segment: string): "many" | "one" | undefined {
     .filter(Boolean);
   const known = (word: string, at: number) =>
     THINGS.has(word) ||
-    THINGS.has(one(word)) ||
     LOOKS.test(word) ||
+    singles(word).some((one) => THINGS.has(one) || MANY.has(one)) ||
     // After a word that looks, one alone is what it looks at: `lookupByEmail`.
-    (MANY.has(one(word)) && (word !== one(word) || LOOKS.test(words[at - 1] ?? "")));
+    (MANY.has(word) && LOOKS.test(words[at - 1] ?? ""));
   if (!words.length || !words.every(known)) return undefined;
   const end = words.at(-1) ?? "";
-  return end !== one(end) ? "many" : "one";
+  return singles(end).length ? "many" : "one";
 }
 
 /**

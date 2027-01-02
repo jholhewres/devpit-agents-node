@@ -97,6 +97,9 @@ export async function unpair(options: {
   await rm(paths.approvals, { force: true });
   await rm(paths.approvalKeys, { force: true });
   // One typed meanwhile, while the cloud was asked.
-  await eraseKeys(paths);
+  await eraseKeys(paths).catch((error: Error) => {
+    const token = result.reason ? ` The token may still be taken: ${result.reason}.` : "";
+    throw new Error(`The keys of services could not be erased: ${error.message}.${token}`);
+  });
   return result;
 }
