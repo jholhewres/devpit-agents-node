@@ -59,6 +59,8 @@ export type NodePaths = {
   /** What it saw of releases: its place in a rollout, and the one that failed here. */
   updateState: string;
   memory: string;
+  /** The tokens of runs whose CLI keeps no record (docs/usage-log.md). */
+  usage: string;
   /** Signed Specialists, what they have installed and their reports. */
   specialists: string;
   /** What only the person can do, asked for and not done yet. */
@@ -129,6 +131,7 @@ export function nodePaths(home: string): NodePaths {
     updates: join(home, "updates.json"),
     updateState: join(home, "update-state.json"),
     memory: join(home, "memory"),
+    usage: join(home, "usage"),
     specialists: join(home, "specialists"),
     actions: join(home, "actions"),
     people: join(home, "people"),

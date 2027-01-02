@@ -251,6 +251,14 @@ describe.if(enabled)("the node on native Windows", () => {
         status: "ok",
         outcome: { kind: "result", items: [{ number: "4821" }] },
       });
+      // What it used is written down on this computer (docs/usage-log.md).
+      const used = join(home, "usage", "headless-000001.jsonl");
+      const written = () => readFile(used, "utf8").catch(() => "");
+      await eventually(async () => (await written()).endsWith("\n"), 10_000);
+      const lines = (await written()).trim().split("\n");
+      expect(lines.map((line) => JSON.parse(line))).toContainEqual(
+        expect.objectContaining({ v: 1, source: "nanobot", runId: "run1", cli: "claude" }),
+      );
     });
   }, 120_000);
 

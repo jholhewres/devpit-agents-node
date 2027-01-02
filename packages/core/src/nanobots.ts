@@ -59,6 +59,7 @@ import { projectRefInScope } from "./scope.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { Supervisor, Work } from "./supervisor.ts";
 import { Timing } from "./timing.ts";
+import { type UsageLog, UsageTally } from "./usage-log.ts";
 import { Given, plainText, textsIn } from "./web/links.ts";
 
 const MAX_WAITING = 20;
@@ -68,6 +69,8 @@ const ANSWER_MS = 60_000;
 /** How long an end is kept to be told again: as long as the cloud waits for one. */
 const KEPT_MS = 75 * 60_000;
 const MAX_KEPT = 50;
+/** How long the node waits, as it stops, for its runs to write down what they used. */
+const LAST_MS = 2000;
 
 /** What a NanoBot's run as its agent needs of the node: what its agents' turns have. */
 export type AgentRunDeps = {
@@ -106,6 +109,8 @@ export type NanobotsOptions = {
   attempts?: RanTurns;
   env?: Record<string, string | undefined>;
   logger?: Logger;
+  /** Where the tokens of each run are written down. */
+  usage?: UsageLog;
   /** How long a run may take (tests). */
   timeoutMs?: number;
 };
@@ -131,6 +136,7 @@ type Run = {
   order: NanobotStart;
   engine: Engine;
   timing: Timing;
+  tally: UsageTally;
   /** Settles once nothing of it runs or waits any more. */
   over: PromiseWithResolvers<void>;
   /** Its place among what the node runs; none while it waits for one. */
@@ -318,6 +324,7 @@ export class Nanobots {
       order,
       engine,
       timing: new Timing(),
+      tally: new UsageTally(engine.id, order.model),
       over: Promise.withResolvers(),
     };
     if (order.agent || (!web && order.limits?.tokens)) run.spent = new Map();
@@ -460,6 +467,13 @@ export class Nanobots {
         runId: order.runId,
         of: order.agent?.mission ? "mission" : order.agent ? "agent_run" : "nanobot",
       });
+    this.options.usage?.add(
+      run.tally.lines({
+        source: "nanobot",
+        runId: order.runId,
+        nanobotId: order.nanobot.id,
+      }),
+    );
     if (run.tools) {
       const { reached, calls } = run.tools;
       if (run.stopped === "timeout") reached.add("seconds");
@@ -850,6 +864,7 @@ export class Nanobots {
   ): Promise<StreamResult | undefined> {
     if (run.stopped) return;
     run.timing.spawning();
+    run.tally.spawning();
     const proc = await run.engine.open(launch, (cmd, env) => work.spawn(cmd, { cwd, env }));
     // Stopped while it started: nothing had its processes to end yet.
     if (run.stopped) await work.stop();
@@ -880,6 +895,7 @@ export class Nanobots {
     };
     for await (const item of proc.items) {
       run.timing.hear(item);
+      run.tally.hear(item);
       if (item.kind === "setup") {
         bare =
           item.permissionMode === "dontAsk" &&
@@ -944,8 +960,10 @@ export class Nanobots {
         if (item.result.ok && !(bare && serverless)) more(item.kind);
         const again = item.result.ok && !run.stopped ? judge(item.result) : undefined;
         result = { ...item.result, usage: sum(result, item.result, shape.open) };
-        if (again) proc.say(again);
-        else if (shape.open) await proc.hangUp();
+        if (again) {
+          run.tally.again();
+          proc.say(again);
+        } else if (shape.open) await proc.hangUp();
       }
     }
     const code = await proc.exited;
@@ -1043,6 +1061,12 @@ export class Nanobots {
     const all = [...this.runs.values()];
     for (const run of all) this.stop(run, "cancelled");
     await Promise.all(all.map((run) => run.work?.stop()));
+    if (!this.options.usage) return;
+    // Each then writes down what it used; one that does not come to it holds nothing up.
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, LAST_MS);
+    await Promise.race([Promise.all(all.map((run) => run.over.promise)), promise]);
+    clearTimeout(timer);
   }
 }
 

@@ -378,7 +378,8 @@ export class Conversation {
     this.used.cacheWrite += cacheWrite;
     this.used.output += output;
     const id = `${this.turn}:${++this.messages}`;
-    return [{ kind: "spent", id, tokens: input + cacheWrite + output, context }];
+    const counted = { input, cacheRead, cacheWrite, output };
+    return [{ kind: "spent", id, tokens: input + cacheWrite + output, context, counted }];
   }
 
   private resultOf(turn: Json | undefined): StreamItem {

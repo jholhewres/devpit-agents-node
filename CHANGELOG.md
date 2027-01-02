@@ -11,6 +11,9 @@
 - The node checks a key before it says it is done: the service refuses without it and takes it with it.
 - Keys kept on this computer are hidden in what an agent's answers send to devpit Agents.
 - On macOS, and on Linux without the app, the window opens from the list of programs.
+- The tokens that NanoBots, memory summaries and memory reviews use are written to a file on this
+  computer, for another program of yours to count. It holds numbers, ids and the model's name, never
+  what was asked or answered, and is not sent to devpit Agents. See `docs/usage-log.md`.
 
 Known issues:
 

@@ -52,6 +52,7 @@ export function proposalsIn(text: string, most: number) {
 /** Looks for what an agent may learn from work it finished (`memory.review`). */
 export class Reviews extends SmallRuns<MemoryReview> {
   protected readonly kind = "review";
+  protected readonly counts = "memory_review";
 
   constructor(options: SmallRunsOptions) {
     super(options);

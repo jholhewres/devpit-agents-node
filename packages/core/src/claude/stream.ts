@@ -1,6 +1,6 @@
 import type { TurnEvent } from "@devpit/protocol";
 import { num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
-import type { StreamItem } from "../engine.ts";
+import type { Counted, StreamItem } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
 
 /**
@@ -57,6 +57,38 @@ const tokensOf = (usage: Record<string, unknown> | undefined) => {
     output: of("output_tokens"),
   };
 };
+
+/** The cache's two lifetimes, each only when the CLI told it. */
+const lifetimes = (fiveMinutes: unknown, hour: unknown) => {
+  const [short, long] = [num(fiveMinutes), num(hour)];
+  return {
+    ...(short === undefined ? {} : { cacheWrite5m: Math.max(0, Math.floor(short)) }),
+    ...(long === undefined ? {} : { cacheWrite1h: Math.max(0, Math.floor(long)) }),
+  };
+};
+
+/** `modelUsage` of a result: a running total of the process, helpers and searches included. */
+function modelsOf(all: Record<string, unknown>): Record<string, Counted> {
+  return Object.fromEntries(
+    Object.entries(all).flatMap(([model, each]) => {
+      const usage = obj(each);
+      if (!usage) return [];
+      const of = (name: string) => Math.max(0, Math.floor(num(usage[name]) ?? 0));
+      const counted: Counted = {
+        input: of("inputTokens"),
+        cacheRead: of("cacheReadInputTokens"),
+        cacheWrite: of("cacheCreationInputTokens"),
+        // Claude Code 2.1.358 tells them; older ones leave them out.
+        ...lifetimes(
+          usage.cacheCreationEphemeral5mInputTokens,
+          usage.cacheCreationEphemeral1hInputTokens,
+        ),
+        output: of("outputTokens"),
+      };
+      return [[model, counted]];
+    }),
+  );
+}
 
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -144,9 +176,25 @@ export function parseStreamLine(line: string): StreamItem[] {
     const message = obj(value.message);
     const id = str(message?.id);
     if (id && message?.usage) {
-      const { input, cacheRead, cacheWrite, output } = tokensOf(obj(message.usage));
+      const usage = obj(message.usage);
+      const { input, cacheRead, cacheWrite, output } = tokensOf(usage);
       const context = input + cacheRead + cacheWrite;
-      items.push({ kind: "spent", id, tokens: input + cacheWrite + output, context });
+      const model = str(message.model);
+      const written = obj(usage?.cache_creation);
+      items.push({
+        kind: "spent",
+        id,
+        tokens: input + cacheWrite + output,
+        context,
+        // Not its output: what stands there was counted before the message was written.
+        counted: {
+          ...(model ? { model } : {}),
+          input,
+          cacheRead,
+          cacheWrite,
+          ...lifetimes(written?.ephemeral_5m_input_tokens, written?.ephemeral_1h_input_tokens),
+        },
+      });
     }
     const content = message?.content;
     if (!Array.isArray(content)) return items;
@@ -203,6 +251,7 @@ export function parseStreamLine(line: string): StreamItem[] {
 
   if (type === "result") {
     const usage = obj(value.usage);
+    const models = obj(value.modelUsage);
     const input = num(usage?.input_tokens);
     const output = num(usage?.output_tokens);
     const cost = num(value.total_cost_usd);
@@ -241,6 +290,7 @@ export function parseStreamLine(line: string): StreamItem[] {
           ? { cachedTokens: Math.floor(num(usage?.cache_creation_input_tokens) ?? 0) }
           : {}),
         ...(usage ? { tokens: tokensOf(usage) } : {}),
+        ...(models ? { models: modelsOf(models) } : {}),
         ...(isError
           ? {
               // `errors` quotes what its servers wrote: only the kind of failure is told.

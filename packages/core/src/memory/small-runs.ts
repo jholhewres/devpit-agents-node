@@ -8,6 +8,7 @@ import { writePrivateFile } from "../files.ts";
 import { type Logger, silentLogger } from "../logger.ts";
 import type { DevpitNode } from "../node.ts";
 import type { Supervisor, Work } from "../supervisor.ts";
+import { type UsageLog, type UsageOf, UsageTally } from "../usage-log.ts";
 
 /** How long a run may take. */
 const RUN_MS = 3 * 60_000;
@@ -27,6 +28,8 @@ export type SmallRunsOptions = {
   engine?: Engine;
   env?: Record<string, string | undefined>;
   logger?: Logger;
+  /** Where the tokens of each run are written down. */
+  usage?: UsageLog;
   timeoutMs?: number;
 };
 
@@ -50,6 +53,8 @@ export abstract class SmallRuns<Order extends { model: string }> {
 
   /** What it is called in the log and among this computer's work. */
   protected abstract readonly kind: string;
+  /** What its tokens are written down as. */
+  protected abstract readonly counts: UsageOf["source"];
   protected abstract idOf(order: Order): string;
   protected abstract prompt(order: Order): string;
   protected abstract input(order: Order): string;
@@ -117,6 +122,7 @@ export abstract class SmallRuns<Order extends { model: string }> {
     if (!engine.installed()) return fails("cli_missing", engine.missing());
     await mkdir(this.options.runDir, { recursive: true, mode: 0o700 });
     const dir = await mkdtemp(join(this.options.runDir, `${this.kind}-`));
+    const tally = new UsageTally(engine.id, order.model);
     const timer = this.options.clock.after(this.options.timeoutMs ?? RUN_MS, () => {
       work.stop().catch(() => {});
     });
@@ -127,6 +133,7 @@ export abstract class SmallRuns<Order extends { model: string }> {
       const promptPath = join(dir, "prompt");
       await writePrivateFile(configPath, JSON.stringify({ mcpServers: {} }));
       await writePrivateFile(promptPath, this.prompt(order));
+      tally.spawning();
       const proc = await engine.open(
         { kind: "bare", model: order.model, configPath, promptPath },
         (cmd, env) => work.spawn(cmd, { cwd: folder, env }),
@@ -138,6 +145,7 @@ export abstract class SmallRuns<Order extends { model: string }> {
       let result: StreamResult | undefined;
       let bare = false;
       for await (const item of proc.items) {
+        tally.hear(item);
         // Nothing but the model: a CLI that started with a tool, or called one, is not believed.
         if (item.kind === "setup")
           bare = item.permissionMode === "dontAsk" && (item.tools ?? ["?"]).length === 0;
@@ -162,6 +170,7 @@ export abstract class SmallRuns<Order extends { model: string }> {
       return { text, ...(usage ? { usage } : {}) };
     } finally {
       timer.cancel();
+      this.options.usage?.add(tally.lines({ source: this.counts, runId: this.idOf(order) }));
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }

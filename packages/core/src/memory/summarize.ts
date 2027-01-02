@@ -42,6 +42,7 @@ const told = (text: string) =>
 /** Sums an agent's conversation up for the cloud (`memory.summarize`). */
 export class Summaries extends SmallRuns<MemorySummarize> {
   protected readonly kind = "summary";
+  protected readonly counts = "memory_summary";
 
   constructor(options: SmallRunsOptions) {
     super(options);
