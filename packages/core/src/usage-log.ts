@@ -18,7 +18,7 @@ const MAX_WAITING = 1000;
 const BATCH = 100;
 /** How long the node waits, as it stops, for the lines that are left. */
 const FLUSH_MS = 2000;
-const FILE = /^headless-(\d{6})\.jsonl$/;
+const FILE = /^headless-(\d{6,15})\.jsonl$/;
 
 const KINDS = [
   "input",
@@ -249,17 +249,21 @@ export class UsageLog {
   private async append(text: string): Promise<void> {
     const { maxBytes = MAX_BYTES, maxFiles = MAX_FILES } = this.options;
     const dir = await privateDir(this.options.dir);
-    const files = (await readdir(dir)).filter((name) => FILE.test(name)).sort();
-    const newest = Number(FILE.exec(files.at(-1) ?? "")?.[1] ?? 1);
+    const newest = (await numbersIn(dir)).at(-1) ?? 1;
     if (!(await appendTo(join(dir, nameOf(newest)), text, maxBytes)))
       await appendTo(join(dir, nameOf(newest + 1)), text);
     // Only once the lines are safe; one that stays goes the next time.
-    const old = (await readdir(dir)).filter((name) => FILE.test(name)).sort();
-    for (const name of old.slice(0, -maxFiles))
-      await rm(join(dir, name), { force: true }).catch(() => {});
+    for (const n of (await numbersIn(dir)).slice(0, -maxFiles))
+      await rm(join(dir, nameOf(n)), { force: true }).catch(() => {});
   }
 }
 
+/** The numbers of the files there, the oldest first. */
+const numbersIn = async (dir: string) =>
+  (await readdir(dir))
+    .map((name) => Number(FILE.exec(name)?.[1]))
+    .filter((n) => !Number.isNaN(n))
+    .sort((a, b) => a - b);
 const nameOf = (n: number) => `headless-${String(n).padStart(6, "0")}.jsonl`;
 
 /** Adds whole lines to a file of this account's alone; false when it is full already. */

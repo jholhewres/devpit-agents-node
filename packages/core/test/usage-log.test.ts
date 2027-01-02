@@ -252,6 +252,18 @@ describe("the files it goes to", () => {
     expect(await ids()).toEqual(["d", "e", "f"]);
   });
 
+  test("files go on past the number that fills the name, and the oldest still goes", async () => {
+    await mkdir(dir, { mode: 0o700 });
+    for (const n of [999998, 999999]) await writeFile(join(dir, `headless-${n}.jsonl`), "\n");
+    const log = new UsageLog({ dir, logger, maxBytes: 1, maxFiles: 2 });
+    for (const id of ["a", "b", "c"]) {
+      log.add([line(id)]);
+      await log.flush();
+    }
+    expect(await files()).toEqual(["headless-1000001.jsonl", "headless-1000002.jsonl"]);
+    expect(await ids()).toEqual(["b", "c"]);
+  });
+
   test("what the disk refuses is told once, throws nothing and is written later", async () => {
     await writeFile(dir, "in the way");
     const log = new UsageLog({ dir, logger });
