@@ -1593,6 +1593,12 @@ const unproven = new Set();
 let askedLeft = -1000;
 let askedOnPage = [];
 const justMoved = () => performance.now() - askedLeft < 800;
+// Nor does a click meant for a card that left land on what moved up in its place.
+$("app").addEventListener("click", (e) => {
+  if (!e.detail || !justMoved()) return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
 const keepKey = (one) => async () => {
   if (justMoved()) return;
   const input = $("ask-" + one.id);
@@ -1668,7 +1674,7 @@ function render(focus) {
   if ((key !== drawn && !document.querySelector("#app .menu")) || focus) {
     drawn = key;
     const ids = (state.asked || []).map(({ id }) => id);
-    if (ids.length && askedOnPage.some((id) => !ids.includes(id))) askedLeft = performance.now();
+    if (askedOnPage.some((id) => !ids.includes(id))) askedLeft = performance.now();
     askedOnPage = ids;
     const held = focus || document.activeElement?.id;
     const within = $("app").contains(document.activeElement);

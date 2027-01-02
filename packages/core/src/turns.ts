@@ -911,6 +911,7 @@ export class Turns {
         ...(personId ? { personId } : {}),
         turnId,
         began: message.input.source,
+        ...(isOperators(message.input) ? { theirs: true } : {}),
         ...(message.input.source === "report" &&
         message.input.from?.kind === "operator" &&
         message.input.serviceKey

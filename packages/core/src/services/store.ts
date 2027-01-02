@@ -50,7 +50,7 @@ export class ServiceKeys {
     private readonly now: () => number = Date.now,
   ) {}
 
-  private async read(): Promise<ServiceKey[]> {
+  private async raw(): Promise<unknown[]> {
     // One whose text is broken opens nothing: the person types the key again.
     const data = await readJson(this.path, () => {}).catch((error) => {
       if (error instanceof SyntaxError) return undefined;
@@ -59,8 +59,16 @@ export class ServiceKeys {
     if (data === undefined) return [];
     const read = stored.safeParse(data);
     if (!read.success) return [];
-    // Nor does one entry of another version lose the others.
-    return read.data.keys.flatMap((one) => {
+    return read.data.keys;
+  }
+
+  private async read(): Promise<ServiceKey[]> {
+    return this.known(await this.raw());
+  }
+
+  /** One entry that is not understood does not lose the others. */
+  private known(all: unknown[]): ServiceKey[] {
+    return all.flatMap((one) => {
       const key = entry.safeParse(one);
       return key.success ? [key.data] : [];
     });
@@ -69,8 +77,9 @@ export class ServiceKeys {
   /** Changes them while no other process does; what is over is erased on the way. */
   private change<T>(work: (keys: ServiceKey[]) => { keys: ServiceKey[]; answer: T }): Promise<T> {
     return alone(this.path, async () => {
-      const before = await this.read();
-      const { keys, answer } = work(this.good(before));
+      // One not understood goes too: nobody could see it, take it off or hide it from a text.
+      const before = await this.raw();
+      const { keys, answer } = work(this.good(this.known(before)));
       if (!Bun.deepEquals(before, keys))
         await writePrivateFile(this.path, `${JSON.stringify({ keys })}\n`);
       return answer;

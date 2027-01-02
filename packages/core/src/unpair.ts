@@ -73,10 +73,12 @@ export async function unpair(options: {
   await rm(paths.credentials, { force: true });
   await rm(paths.privateKey, { force: true });
   // Alone, or one that notes a use of a key would write it back.
-  await alone(paths.services, async () => {
+  const erase = async () => {
     await rm(paths.services, { force: true });
     await sweepParts(paths.services);
-  });
+  };
+  // A lock that cannot be had keeps no key here.
+  await alone(paths.services, erase).catch(erase);
   // Its folder stays: the app looks at it.
   for (const name of await readdir(paths.actions).catch(() => [] as string[]))
     await rm(join(paths.actions, name), { recursive: true, force: true });

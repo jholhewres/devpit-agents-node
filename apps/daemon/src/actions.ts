@@ -58,7 +58,8 @@ const shownAs = (ask: ActionAsk) =>
 /** A name inside the page's own sentence: it closes no quotes, and has something to be seen. */
 function plainName(name: string): string {
   const plain = name
-    .replace(/[\p{Pi}\p{Pf}\p{Default_Ignorable_Code_Point}"„‟″‴⁗ʺ˝״〝〞〟＂❛-❠🙶-🙸\u2800]/gu, "'")
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .replace(/[\p{Pi}\p{Pf}"ˮʼ′„‟″‴⁗ʺ˝״〝〞〟＂❛-❠🙶-🙸\u2800]/gu, "'")
     .replace(/'[\s']*'/g, "'")
     .trim();
   return /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(plain) ? plain : "?";
@@ -121,7 +122,8 @@ export class ActionDesk {
   /** The keys of services kept here, never their values. */
   async keys() {
     // One it may not read, as others can write it, leaves the page the rest.
-    return (await this.paired()).list().catch(() => []);
+    const keys = await (await this.paired()).list().catch(() => []);
+    return keys.map((key) => ({ ...key, agent: plainName(key.agent) }));
   }
 
   async removeKey(id: string): Promise<{ ok: boolean }> {

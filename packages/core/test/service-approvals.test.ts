@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Approvals, DevpitNode, nodePaths, unpair } from "@devpit/node-core";
 import { type ApprovalGrant, approvalGrant } from "@devpit/protocol";
@@ -142,6 +142,8 @@ test("unpairing erases the keys of services and what waits for the person", asyn
   await writeFile(paths.services, "{}");
   await writeFile(join(paths.actions, "a1.json"), "{}");
   await writeFile(paths.credentials, "not one this node would use");
+  // A folder others may write in gives no lock, and the key goes all the same.
+  await chmod(join(home.home, "node"), 0o777);
   await unpair({ paths });
   expect(existsSync(paths.services)).toBe(false);
   // The folder itself stays: the app looks at it.
