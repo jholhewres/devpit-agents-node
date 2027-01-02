@@ -5,7 +5,6 @@ import {
   fitsHeader,
   KEY_DAYS,
   keyPlace,
-  lastPart,
   MCP_PROBE,
   McpCommands,
   offerKey,
@@ -105,8 +104,7 @@ export class ActionDesk {
         return { ...said, kind: wanted.kind, cli: wanted.cli, account: wanted.cliProfile };
       if (wanted.kind === "service") {
         const { kind, host, header, check } = wanted;
-        const end = lastPart(host);
-        return { ...said, kind, host, end, header, check, known: hosts.has(host), alone };
+        return { ...said, kind, host, header, check, known: hosts.has(host), alone };
       }
       const place = keyPlace(wanted);
       if ("fault" in place) return undefined;
@@ -168,9 +166,8 @@ export class ActionDesk {
     const { host, check, agentId, taskId } = ask.wanted;
     if (choice.host !== host) return no("changed");
     const keys = await this.paired();
-    const known = (await keys.list()).some((key) => key.host === host);
-    const confirm = choice.confirm.trim().toLowerCase();
-    if (confirm !== lastPart(host) && !(known && confirm === host)) return no("not_confirmed");
+    // All of it: what stands before its end may be anyone's, and no list says where.
+    if (choice.confirm.trim().toLowerCase() !== host) return no("not_confirmed");
     const header = choice.header.trim();
     if (header && !serviceHeader.safeParse(header).success) return no("bad_header");
     const value = typed.trim();

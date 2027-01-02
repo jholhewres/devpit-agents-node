@@ -139,7 +139,6 @@ main[data-alone] > * { width: min(100%, 400px); }
 .alert .actions { margin-top: 8px; }
 .alert[data-tone="ok"] { background: var(--ok-soft); color: color-mix(in srgb, var(--ok) 85%, var(--ink)); }
 .asked .host { font: 600 24px/32px var(--mono); overflow-wrap: anywhere; }
-.asked .before { color: var(--muted); font-weight: 400; }
 .asked .days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .asked .day { display: inline-flex; align-items: center; gap: 6px; }
 .asked .day input { accent-color: var(--accent); }
@@ -1627,7 +1626,6 @@ const tickLine = (id, [title, tell], props = {}) => h("label", { class: "choice"
 /** Where a key of a service goes and how it may be used: the address is the agent's suggestion. */
 const serviceParts = (one) => {
   const at = (name) => "ask-" + name + "-" + one.id;
-  const head = one.host.slice(0, -one.end.length);
   const writes = () => $(at("writes"));
   const only = () => {
     const off = chosenIn(at("work")) === "all" || !$(at("reads")).checked;
@@ -1635,10 +1633,10 @@ const serviceParts = (one) => {
     if (off) writes().checked = false;
   };
   return {
-    goes: [h("div", { class: "goes" }, h("p", { class: "hint" }, T.asked.goes), h("p", { class: "host" }, head && h("span", { class: "before" }, head), one.end), h("p", { class: "hint" }, T.asked.also)),
+    goes: [h("div", { class: "goes" }, h("p", { class: "hint" }, T.asked.goes), h("p", { class: "host" }, one.host), h("p", { class: "hint" }, T.asked.also)),
       h("p", {}, h("strong", {}, T.asked.suggested(one.agent)), " ", T.asked.runs), h("p", { class: "hint" }, T.asked.uses), one.alone && h("div", { class: "alert" }, T.asked.alone)],
     confirm: one.known ? tickLine(at("host"), [T.asked.tick(one.host)])
-      : h("label", { class: "field" }, h("span", { class: "title" }, T.asked.type(one.end)), h("input", { id: at("end"), class: "input", type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": at("end") + "-hint" }), h("span", { class: "hint", id: at("end") + "-hint" }, T.asked.typeHint)),
+      : h("label", { class: "field" }, h("span", { class: "title" }, T.asked.type(one.host)), h("input", { id: at("end"), class: "input", type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": at("end") + "-hint" }), h("span", { class: "hint", id: at("end") + "-hint" }, T.asked.typeHint)),
     uses: [choices(at("work"), T.asked.forWhat, Object.entries(T.asked.work), "task", only),
       h("fieldset", { class: "choices days" }, h("legend", { class: "title" }, T.asked.days), ...[1, 7, 30, 90].map((n) => h("label", { class: "day" }, h("input", { type: "radio", name: at("days"), id: at("days") + n, value: String(n), checked: n === 7 }), T.asked.day(n)))),
       tickLine(at("reads"), T.asked.reads, { checked: true, onchange: only }), tickLine(at("writes"), T.asked.writes),

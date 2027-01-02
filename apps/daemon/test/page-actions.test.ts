@@ -97,7 +97,7 @@ const call = async (path: string, body?: object, headers: Record<string, string>
 const choice = {
   id: "act1",
   host: HOST,
-  confirm: "example.com",
+  confirm: HOST,
   value: KEY,
   days: "7",
   allWork: "no",
@@ -158,7 +158,7 @@ describe("a key typed on the computer's own window", () => {
 
   test("abuse case: an address the person did not confirm gets nothing", async () => {
     await ask(ofService);
-    for (const confirm of ["", "yes", HOST, "example.org"])
+    for (const confirm of ["", "yes", "example.com", "example.org"])
       expect(await keep({ confirm })).toEqual({ ok: false, why: "not_confirmed" });
     expect(await keep({ host: "api.example.org" })).toEqual({ ok: false, why: "changed" });
     expect(service.seen).toEqual([]);
@@ -224,7 +224,7 @@ test.if(CHROME !== undefined)(
     await page.read(`document.querySelector('[name^="ask-work-act1"][value="all"]').click()`);
     expect(await page.read(`${at("ask-writes-act1")}.checked`)).toBe(false);
     await page.read(`${at("ask-end-act1")}.focus()`);
-    await page.type("example.com");
+    await page.type(HOST);
     const value = `document.querySelector('.asked input[type="password"]')`;
     await page.read(`${value}.focus()`);
     await page.type(KEY);

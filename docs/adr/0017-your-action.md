@@ -67,9 +67,8 @@ Many services have an API and no MCP server here. An agent that needs one asks f
 
 - **The address is a suggestion.** Here the agent does write it: one https host in its plain ASCII
   form, with no port, user, path or final dot, and never an IP. The page shows it whole in the
-  largest text, its end marked, as "suggested by the agent". For a host this computer never sent a
-  key to, the person types its last part (`example.com`; the whole host where anyone may have a name, which
-  goes by a list, so not all) before anything is kept; for one it knows,
+  largest text, as "suggested by the agent". For a host this computer never sent a
+  key to, the person types it whole, as no list says under which names anyone may have one, before anything is kept; for one it knows,
   they tick it. Another address means declining, and another action.
 - **How the key goes is the person's choice**: `Authorization: Bearer`, or one header by name. The
   agent may suggest the name. Refused are those that steer the request or end in logs (`Host`,

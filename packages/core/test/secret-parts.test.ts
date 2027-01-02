@@ -14,6 +14,8 @@ test.each([
   ["named after a scheme", `Token token="${KEY}", email="ana@example.com"`],
   ["in a cookie", `session=${KEY}; theme=dark`],
   ["in a pair", `ana@example.com:${KEY}`],
+  ["in the last of three", `acct:eu:${KEY}`],
+  ["in an address", `https://ana:${KEY}@db.example.com/a`],
   ["in a Basic pair", `Basic ${PAIR}`],
 ])("a key kept %s is hidden wherever it stands alone", (_, value) => {
   const text = `The credential ${KEY} is not valid here`;
@@ -24,6 +26,13 @@ test.each([
   expect(hideKey(value, encodeURIComponent(text))).not.toContain(KEY);
   expect(hideKey(value, `got ${value}.`)).toBe("got [hidden].");
 });
+test.each(["QwErTyUiOpAsDfGhJkLz", "73519284"])(
+  "the secret half %s of a pair is hidden",
+  (half) => {
+    expect(hideKey(`acct:${half}`, `The secret ${half} is not valid`)).not.toContain(half);
+    expect(masking([`acct:${half}`])(`The secret ${half} is not valid`)).not.toContain(half);
+  },
+);
 test("a short key after its scheme is hidden too, and its scheme is not", () => {
   expect(hideKey("Token ab12", "Token ab12, or ab12 alone: a Token")).toBe(
     "[hidden], or [hidden] alone: a Token",

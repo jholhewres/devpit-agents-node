@@ -9,7 +9,7 @@ import { namesWrite } from "../mcp/connections.ts";
 
 /** What reads as an erasure or as several calls in one. */
 const ERASES =
-  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|flush|rebuild|trash|prune|(?<![a-z])(?:(?:clear(?:all)?|cleanup|empty|h?del|kill|uninstall|unlink|reset)(?![a-z])|drop(?!down|box|lets?(?![a-z])|ped(?![a-z]))|batch|bulk)/;
+  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|flush|rebuild|trash|prune|(?<!un|nu)clear(?![a-z])|(?<!s|over)kill(?![a-z])|(?<!p)reset(?![a-z])|empty(?![a-z])|cleanup|(?<![a-z])(?:clear(?!ance|ed|er|est|ing|ly)|empty(?!ing|set|state|string)|kill(?!ed|er|ing|s(?![a-z]))|(?:uninstall|unlink)(?!ed|ing)|reset(?!s?(?:at|by|on)|s(?![a-z])|ted|table)|h?del(?![a-z])|drop(?!down|box|lets?(?![a-z])|ped(?![a-z]))|batch|bulk)/;
 /** What was erased is only looked at, in a read: `include_deleted`, `deletedAt`, `status=terminated`. */
 const ERASED =
   /(?<![a-z])(?:include|with|show|only|is|has|hide|exclude|not)?(?:deleted|deletions?|removed|removals?|destroyed|purged|erased|wiped|truncated|terminated|revoked|trashed|pruned|flushed|rebuilt|batches)(?:at|by|on|since|before|after|until)?(?![a-z])/g;
@@ -93,8 +93,23 @@ const SWITCHES =
 const ON = /^(?:|[01]|true|false|yes|no|on|off|[ynt])$/;
 /** Where a text to look for goes, which may say anything but an order to a database. */
 const SEARCHED = /^(?:q|query|search|term|terms|text|keywords?|phrase)$/;
+/** How an order in any language of queries starts, after its signs and brackets. */
+const STATEMENT =
+  /^[^a-z0-9]*(?:insert|upsert|update|alter|create|drop|replace|merge|grant|exec(?:ute)?|call|set|with|begin|do|declare|match|optional|unwind|foreach|rename|copy|load|attach|detach|vacuum|reindex|handler|pragma|explain|analyze|lock|kill|let|define|put|refresh|cluster|comment|export|import|into|outfile)\s/;
+/** Words that change something, which only a text with the signs of a language says as an order. */
+const CLAUSE =
+  /(?<![a-z])(?:set|create|merge|insert|upsert|update|copy|rename|load|call|foreach|into|outfile|dumpfile|store|put|add|write|replace|alter|grant|detach)(?![a-z])/;
+const SIGNS = /[({=|]/;
+/** A function may do anything: `select setval(…)`. */
+const CALLS = /(?<![a-z])select(?![a-z])[\s\S]*\(/;
 const ORDER =
   /^\s*(?:insert|update|alter|create|drop|replace|merge|grant|exec(?:ute)?|call|set|with|begin|do)\s|[<;]|\/\*|--|(?<![a-z])(?:update\s[\s\S]*\sset|insert\s+into|select\s[\s\S]*\sinto|delete\s+from|set\s+password)(?![a-z])|(?<![a-z])mutation(?![a-z])[\s\S]*\{/;
+
+const ordersData = (text: string) =>
+  ORDER.test(text) ||
+  STATEMENT.test(text) ||
+  CALLS.test(text) ||
+  (SIGNS.test(text) && CLAUSE.test(text));
 
 const wordy = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
 /** A text both as its capitals part it and with none: a server may not care about `/dElete`. */
@@ -117,8 +132,9 @@ function decoded(text: string): string {
   return `${now} delete`;
 }
 
-/** What a page drops between two letters. */
-const MARKS = /<!--[\s\S]*?-->|<!\[CDATA\[|\]\]>/gi;
+/** A comment and a tag of a page, each up to the next sign: so a text is gone over once. */
+const COMMENT = /<!--[^<>]*-->/g;
+const TAG = /<[a-z/][^<>]*>/gi;
 
 /** What always asks, whatever the person let go: what reads as an erasure, in any part of a call. */
 export function erases(call: ServiceCallAsked): boolean {
@@ -127,9 +143,13 @@ export function erases(call: ServiceCallAsked): boolean {
   const { body = "" } = call;
   const sent = typeof body === "string" ? body : JSON.stringify(body);
   const text = decoded([call.path, ...query, sent].join(" "));
-  // A page that names its own words may write any: `<!ENTITY`.
-  if (/<!(?:entity|doctype)/i.test(text)) return true;
-  return ways(text.replace(MARKS, "")).some((way) => ERASES.test(way));
+  if (ways(text).some((way) => ERASES.test(way))) return true;
+  // What reads a page drops its marks, and a word split by them is whole again.
+  const bare = text.replace(COMMENT, "");
+  const said = bare.replace(TAG, "");
+  // A page with more than plain tags and comments may be read as any other.
+  if (/<[!?]/.test(bare) || (said !== bare && /[<>]/.test(said))) return true;
+  return ways(said).some((way) => ERASES.test(way));
 }
 
 /** Whether a text has an order to erase, and not what was erased. */
@@ -218,7 +238,7 @@ export function readsOnly(call: ServiceCallAsked): boolean {
     if (BEGINS.test(low) ? saysErase(name) : says(name)) return false;
     if (ON.test(value.trim().toLowerCase()) && !SWITCHES.test(low)) return false;
     return SEARCHED.test(low)
-      ? !ORDER.test(value.toLowerCase()) && !saysErase(value)
+      ? !ordersData(value.toLowerCase()) && !saysErase(value)
       : !says(value);
   });
 }
