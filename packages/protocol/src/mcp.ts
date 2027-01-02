@@ -819,7 +819,7 @@ export const TOOLS = {
   }),
   service_call: tool({
     description:
-      "Call the API of a service whose key the operator typed on their computer for you (action_ask, kind service). The node adds the key; you never see it. Reads go at once. Writes wait for the operator's click for exactly these calls: put those of one step together, and a DELETE alone.",
+      "Call the API of a service whose key the operator typed on their computer for you (action_ask, kind service). The node adds the key; you never see it. Plain reads go at once. Writes, and what does not plainly read, wait for the operator's click for exactly these calls: put those of one step together, and a DELETE alone.",
     args: z.object({
       host: serviceHost,
       calls: z.array(serviceCall).min(1).max(MAX_SERVICE_CALLS),

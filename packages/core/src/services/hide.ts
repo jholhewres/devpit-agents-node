@@ -4,22 +4,27 @@ const HIDDEN = "[hidden]";
 /** How a text writes one character by another way: a URL, JSON, a program or a page of the web. */
 const WRITTEN = new RegExp(
   [
-    String.raw`(?:%u00|%|\\u00|\\x|\\u\{0{0,4}|&#x0{0,8})([0-9a-f]{2})(?:\}|;)?`,
+    String.raw`(?:%u00|%|\\u00|\\x|\\u\{0{0,4}|\\U000000|&#x0{0,8})([0-9a-f]{2})(?:\}|;)?`,
     String.raw`&#0{0,8}([0-9]{2,3});?`,
     String.raw`\\([0-3][0-7]{2})`,
-    String.raw`&(amp|lt|gt|quot|apos|sol|plus|equals);`,
+    String.raw`&(amp|lt|gt|quot|apos|sol|plus|equals|lowbar|period|colon);`,
     String.raw`\\(["'/\\])`,
     String.raw`\0`,
+    // Lines broken to fit, as in base64 and in mail.
+    String.raw`=?\r?\n[ \t]*|(?:\\r)?\\n`,
   ].join("|"),
   "gi",
 );
 const NAMED: Record<string, string> = {
   ...{ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", sol: "/", plus: "+", equals: "=" },
+  ...{ lowbar: "_", period: ".", colon: ":" },
 };
 /** How many times one may be written inside another. */
 const DEPTH = 3;
 /** The most characters one of a key takes, written in all those ways. */
 const WIDEST = 40;
+/** Less than this left of a key may be any word. */
+const SHORTEST = 8;
 
 type Read = {
   text: string /** Where each of its characters starts in the first text. */;
@@ -57,12 +62,24 @@ function undone({ text, at }: Read): Read | undefined {
   return { text: parts.join(""), at: next.subarray(0, size + 1) };
 }
 
+/** A key, and what is left of it each time a text with it is undone. */
+function writtenIn(key: string): string[] {
+  const all = [key];
+  let read: Read | undefined = { text: key, at: new Uint32Array(key.length + 1) };
+  for (let depth = 0; read && depth < DEPTH; depth++) {
+    read = undone(read);
+    if (read && read.text.length >= SHORTEST) all.push(read.text);
+  }
+  return all;
+}
+
 /**
  * Takes a key out of what a service answered, before any of it is cut; the rest stays to the
  * letter. Of an answer that did not come whole, the end goes too: a key may begin in it.
  */
 export function hideKey(key: string, text: string, cut = false): string {
-  const forms = formsOf(key);
+  // One that itself looks written another way is undone with the text around it.
+  const forms = [...new Set(writtenIn(key).flatMap(formsOf))];
   // In place, and not in a lower-case copy: some letters grow in lower case, and move the rest.
   const hex = new RegExp(Buffer.from(key).toString("hex"), "gi");
   const places: [from: number, to: number][] = [];

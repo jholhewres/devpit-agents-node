@@ -24,6 +24,8 @@ const SHARED = new RegExp(
     "cloudapp.net cloudapp.azure.com windows.net cloudfront.net amazonaws.com awsapprunner.com",
     "elasticbeanstalk.com wordpress.com myshopify.com replit.app replit.dev repl.co glitch.me",
     "surge.sh supabase.co lovable.app hf.space github.io gitlab.io bitbucket.io readthedocs.io",
+    "r2.dev ondigitalocean.app firebaseio.com wixsite.com framer.app framer.website notion.site",
+    "streamlit.app pythonanywhere.com duckdns.org co.com amazonaws.com.cn webflow.io wixstudio.com",
     "uk.com us.com eu.com br.com cn.com de.com gb.net za.com ts.net loca.lt base44.app",
   ]
     .join(" ")

@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { actionWanted, serviceCall, serviceHeader, serviceHost, TOOLS } from "@devpit/protocol";
 import type { Permit, WantedCall } from "../src/approvals.ts";
 import type { ProcessIdentity } from "../src/mcp/server.ts";
-import { readsOnly, ServiceCalls } from "../src/services/calls.ts";
+import { ServiceCalls } from "../src/services/calls.ts";
 import { hideKey } from "../src/services/hide.ts";
+import { readsOnly } from "../src/services/reads.ts";
 import { FREE_WRITES, ServiceKeys } from "../src/services/store.ts";
 import { fakeService, type Seen } from "./fake-service.ts";
 import { tempHome } from "./helpers.ts";
@@ -152,6 +153,7 @@ describe("calls with a key the agent never sees", () => {
     taskId: "t1",
     turnId: "u1",
     began: "operator",
+    theirs: true,
   };
   const session: ProcessIdentity = { ...me, category: "session", sessionId: "s1" };
   const call = (list: object[], who = me, host = HOST) => calls.answer({ host, calls: list }, who);

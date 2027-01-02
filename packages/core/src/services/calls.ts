@@ -8,63 +8,16 @@ import {
 import { z } from "zod";
 import type { Permit, WantedCall } from "../approvals.ts";
 import { type Logger, silentLogger } from "../logger.ts";
-import { namesWrite } from "../mcp/connections.ts";
 import { markData } from "../mcp/data.ts";
 import { errorOutcome, type ProcessIdentity, type ToolOutcome } from "../mcp/server.ts";
 import { CallError, callService, type ReachOptions } from "../web/call.ts";
 import { hideKey } from "./hide.ts";
+import { erases, readsOnly } from "./reads.ts";
 import type { ServiceKey, ServiceKeys } from "./store.ts";
 
 const ANSWER_BYTES = 2 * 1024 * 1024;
 const ANSWER_CHARS = 60_000;
 const asked = z.object({ host: serviceHost, calls: z.array(serviceCall).min(1).max(10) });
-
-/** What reads as an erasure or as several calls in one. */
-const ERASES =
-  /delete|remove|destroy|purge|erase|wipe|truncate|terminate|revoke|(?<![a-z])(?:drop(?!down|box)|batch|bulk)/i;
-/** What was erased is only looked at, in a read: `include_deleted`, `status=terminated`. */
-const ERASED =
-  /delet(?:ed|ions?)|remov(?:ed|als?)|destroyed|purged|erased|wiped|truncated|terminated|revoked|batches/gi;
-/** More words of a write, and those that start a name run together: `/reboot`, `/createuser`. */
-const ACTS =
-  /(?<![a-z])(?:reboot|shutdown|restart|refund|suspend|(?:send|create|update|insert|publish|cancel|approve|transfer)(?!(?:s|d|r|rs)?(?![a-z]))[a-z]+)/i;
-/** Where a text to look for goes, which may say anything but an order to a database. */
-const SEARCHED = /^(?:q|query|search|term|terms|text|keywords?|phrase)$/i;
-const ORDER =
-  /^\s*(?:insert|update|alter|create|drop|replace|merge|grant|exec(?:ute)?|call)\s|[<;]|(?<![a-z])mutation(?![a-z])[\s\S]*\{/i;
-const wordy = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
-
-/** A text as a service may come to read it: its percents and escapes undone, as often as there are. */
-function decoded(text: string): string {
-  const char = (_: string, percent?: string, code?: string) =>
-    String.fromCharCode(Number.parseInt(percent ?? code ?? "", 16));
-  let now = text;
-  for (let times = 0; times < 5; times++) {
-    const next = now.replace(/%([0-7][0-9a-f])|\\u(00[0-7][0-9a-f])/gi, char);
-    if (next === now) return now;
-    now = next;
-  }
-  // Nobody writes an honest text so deep: it is taken for what it hides.
-  return `${now} delete`;
-}
-const queryOf = ({ query = {} }: ServiceCallAsked) => Object.entries(query).flat().join(" ");
-const erases = (call: ServiceCallAsked): boolean =>
-  call.method === "DELETE" ||
-  ERASES.test(wordy(decoded(`${call.path} ${queryOf(call)} ${JSON.stringify(call.body ?? "")}`)));
-
-/** Only a GET or HEAD with no word of a write in it is a read. */
-export const readsOnly = (call: ServiceCallAsked): boolean => {
-  if ((call.method !== "GET" && call.method !== "HEAD") || call.body !== undefined) return false;
-  const path = decoded(call.path);
-  const query = Object.entries(call.query ?? {}).map((pair) => pair.map(decoded));
-  const all = wordy([path, ...query.flat()].join(" ")).replace(ERASED, "");
-  if (ERASES.test(all) || ACTS.test(path) || namesWrite(path)) return false;
-  return !query.some(([name = "", value = ""]) => {
-    // `start=10` is where to begin; `action=start` is what to do.
-    if (namesWrite(name, name.toLowerCase() !== "start") || ACTS.test(name)) return true;
-    return SEARCHED.test(name) ? ORDER.test(value) : namesWrite(value) || ACTS.test(value);
-  });
-};
 
 /** Whether a body has the service take the call for one of another method. */
 function bodyOverrides(body: unknown): boolean {
@@ -169,7 +122,7 @@ export class ServiceCalls {
         return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
       // Only in a turn of the person's own, or the one that tells of what they did with this key
       // and nothing else: not when a file, a picture or another agent's words may say what to write.
-      const theirs = began === "operator" || (began === "report" && serviceKey === key.id);
+      const theirs = identity.theirs === true || (began === "report" && serviceKey === key.id);
       const free =
         writes.length > 0 &&
         key.reads &&

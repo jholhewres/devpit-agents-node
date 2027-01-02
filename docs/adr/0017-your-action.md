@@ -95,9 +95,14 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   overrides the method. Every address the name has must be the internet's, the connection goes to the
   one checked, and the certificate is checked for that host: no variable turns that off, though the
   person's own may add an authority, as a company's network needs. No redirect is followed: the agent is told there was one.
-- **Reading is free, unless the person says not**, on the page. Only a `GET` or `HEAD` whose path and
-  query, read as often encoded as they are, have no word of a write (`send`, `delete`, `run`...) is a
-  read; any other one asks. A text that is searched for may hold such a word, if not one that erases.
+- **Reading is free, unless the person says not**, on the page. The shape of a call decides, as no
+  list holds every word of a write: a `GET` or `HEAD` is a read only when its path goes from things
+  to things (`/v1/zones/7/records`) and each part of its query says how to look at them. A path that
+  ends in a word nobody knows, a switch nobody knows that is on (`?rotate=1`) and a name that is an
+  order (`?action=`) ask, and so does any word of a write, read as often encoded as it is and
+  whatever its capitals. In doubt it asks: some plain reads get a click. A service that changes
+  something on a `GET` that looks like a read still does. A text that is searched for may hold a
+  word of a write, if not one that erases or an order to a database.
 - **Writing asks first**, for exactly what will go: a signed approval of its own kind (ADR-0003), one
   use, bound to the digest of the calls, the task and the key itself. None is pre-approved. Writes of
   one step go in one request of up to ten, except `DELETE`, which goes alone. Node and cloud both
