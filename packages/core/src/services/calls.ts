@@ -12,7 +12,6 @@ import { markData } from "../mcp/data.ts";
 import { errorOutcome, type ProcessIdentity, type ToolOutcome } from "../mcp/server.ts";
 import { CallError, callService, type ReachOptions } from "../web/call.ts";
 import { hideKey } from "./hide.ts";
-import { readsOnly } from "./reads.ts";
 import type { ServiceKey, ServiceKeys } from "./store.ts";
 
 const ANSWER_BYTES = 2 * 1024 * 1024;
@@ -116,30 +115,26 @@ export class ServiceCalls {
       )
     )
       return refuse("A GET or a HEAD takes no body.", "bad_args");
-    const writes = calls.filter((call) => !readsOnly(call));
-    let clicked = false;
-    if (writes.length || !key.reads) {
-      if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
-        return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
-      const shown = { host, calls };
-      if (!taskId) return refuse("A write needs a task of yours to be approved in.");
-      if (JSON.stringify(shown).length > MAX_SERVICE_SHOWN)
-        return refuse(
-          `Nothing was sent: these calls are too long to show the operator whole. Ask for fewer at once, under ${MAX_SERVICE_SHOWN} characters in all.`,
-          "too_large",
-        );
-      const permit = await this.options.permit({
-        agentId,
-        taskId,
-        ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
-        server: host,
-        tool: "service_call",
-        args: shown,
-        service: { keyId: key.id },
-      });
-      if (!permit.ok) return refuse(permit.message, "needs_approval");
-      clicked = true;
-    }
+    // No name tells what a service does on a call, a GET too: each waits for a click.
+    if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
+      return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
+    const shown = { host, calls };
+    if (!taskId) return refuse("A call needs a task of yours to be approved in.");
+    if (JSON.stringify(shown).length > MAX_SERVICE_SHOWN)
+      return refuse(
+        `Nothing was sent: these calls are too long to show the operator whole. Ask for fewer at once, under ${MAX_SERVICE_SHOWN} characters in all.`,
+        "too_large",
+      );
+    const permit = await this.options.permit({
+      agentId,
+      taskId,
+      ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
+      server: host,
+      tool: "service_call",
+      args: shown,
+      service: { keyId: key.id },
+    });
+    if (!permit.ok) return refuse(permit.message, "needs_approval");
     const said: string[] = [];
     for (const [at, call] of calls.entries()) {
       // Removed, over or changed while it waited: nothing more goes out.
@@ -151,12 +146,11 @@ export class ServiceCalls {
       const { text, fine } = await this.send(host, call, key, {
         agentId,
         keyId: key.id,
-        ...(taskId ? { taskId } : {}),
+        taskId,
         ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
-        clicked,
       });
       said.push(text);
-      if (!fine && writes.length) {
+      if (!fine) {
         const left = calls.length - at - 1;
         if (left)
           said.push(`The other ${left} did not go out. Look at what happened before asking again.`);
@@ -175,8 +169,7 @@ export class ServiceCalls {
     by: LogFields,
   ): Promise<{ text: string; fine: boolean }> {
     const what = `${call.method} ${call.path}`;
-    const write = !readsOnly(call);
-    const told = { host, method: call.method, write, ...by };
+    const told = { host, method: call.method, ...by };
     try {
       const request = requestOf(host, call);
       const answer = await callService(
@@ -215,7 +208,7 @@ export class ServiceCalls {
       else this.log.error("a service call failed on the node", told);
       return {
         fine: false,
-        text: `${what}: ${why}${write ? " It may have gone through: look before asking again." : ""}`,
+        text: `${what}: ${why} It may have gone through: look before asking again.`,
       };
     }
   }

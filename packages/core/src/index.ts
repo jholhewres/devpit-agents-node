@@ -82,7 +82,6 @@ export * from "./secret-parts.ts";
 export * from "./secrets.ts";
 export * from "./services/calls.ts";
 export * from "./services/hide.ts";
-export { readsOnly } from "./services/reads.ts";
 export * from "./services/store.ts";
 export * from "./sessions/action.ts";
 export * from "./sessions/briefs.ts";

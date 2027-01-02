@@ -5,9 +5,9 @@
 - When an agent needs a key or a login from you, this computer's window asks you for it. You see who
   asked, what for and the address the key goes to, and you type it there. It goes only to that
   address, and devpit Agents is told only whether it worked.
-- An agent may use the key of a service without seeing it. You choose how long it is good for, whether
-  it is for one task or all the agent's work, and whether it may read without asking. Each change it
-  makes there waits for your click. Keys kept are listed in Access, where you remove them.
+- An agent may use the key of a service without seeing it. You choose how long it is good for, and
+  whether it is for one task or all the agent's work. Every call to the service waits for your click.
+  Keys kept are listed in Access, where you remove them.
 - The node checks a key before it says it is done: the service refuses without it and takes it with it.
 - Keys kept on this computer are hidden in what an agent's answers send to devpit Agents.
 - On macOS, and on Linux without the app, the window opens from the list of programs.

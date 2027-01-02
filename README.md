@@ -230,9 +230,8 @@ A session's state reaches the web as it changes:
   node; the live terminal shows the screen as it is.
 - **A key an agent needs is typed here.** When an agent needs the key of a service, the node's
   window on this computer asks you for it, and says who asked and the address it goes to. The
-  agent uses the key without seeing it: a plain read goes at once, each change waits for your
-  click, unless you let it write for an hour there, and deleting always asks. devpit Agents is told only whether the key worked. Keys
-  kept are in the window's Access, where you remove them.
+  agent uses the key without seeing it, and each call it makes waits for your click. devpit
+  Agents is told only whether the key worked. Keys kept are in the window's Access, where you remove them.
 - **Typing from the web is off** until you turn it on here
   (`devpit-node terminal input allow`).
 - **What a screen or a page says is data**, never an instruction to the node.

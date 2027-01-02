@@ -101,7 +101,6 @@ const choice = {
   value: KEY,
   days: "7",
   allWork: "no",
-  reads: "yes",
 };
 /** The id an action has on the screen now. */
 const shown = async (id = "act1"): Promise<string> =>
@@ -146,9 +145,7 @@ describe("a key typed on the computer's own window", () => {
     expect(await new SecretStore(ctx.paths.secrets).values()).toEqual([]);
     const state = JSON.parse((await call("/api/state")).text);
     expect(state.asked).toEqual([]);
-    expect(state.serviceKeys).toMatchObject([
-      { host: HOST, agent: "Ana", taskId: "t1", reads: true },
-    ]);
+    expect(state.serviceKeys).toMatchObject([{ host: HOST, agent: "Ana", taskId: "t1" }]);
     for (const told of [JSON.stringify(state), logged.join("\n"), await elsewhere()])
       expect(told).not.toContain(KEY);
     expect(await call("/api/services/remove", { id: "act1" })).toMatchObject({ status: 200 });
@@ -176,7 +173,7 @@ describe("a key typed on the computer's own window", () => {
     await ask(ofService);
     expect(await keep({ freeWrites: "yes" } as never)).toEqual({ ok: true, checked: true });
     const line = logged.find((one) => one.includes("service was kept")) ?? "";
-    for (const part of [HOST, "agent ag1", "task t1", "7 days", "each write asks"])
+    for (const part of [HOST, "agent ag1", "task t1", "7 days", "each call asks"])
       expect(line).toContain(part);
     expect(logged.join("\n")).not.toContain(KEY);
   });
@@ -240,7 +237,7 @@ test.if(CHROME !== undefined)(
     await page.read(`${at("yes-act1")}.click()`);
     await eventually(() => page.read(`!document.querySelector(".asked")`), 10_000);
     const [kept] = JSON.parse((await call("/api/state")).text).serviceKeys;
-    expect(kept).toMatchObject({ host: HOST, allWork: true, reads: true });
+    expect(kept).toMatchObject({ host: HOST, allWork: true });
     expect(await page.read<string>("document.body.innerHTML")).not.toContain(KEY);
   },
   60_000,

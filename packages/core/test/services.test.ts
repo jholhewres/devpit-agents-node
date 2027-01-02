@@ -5,7 +5,6 @@ import type { Permit, WantedCall } from "../src/approvals.ts";
 import type { ProcessIdentity } from "../src/mcp/server.ts";
 import { ServiceCalls } from "../src/services/calls.ts";
 import { hideKey } from "../src/services/hide.ts";
-import { readsOnly } from "../src/services/reads.ts";
 import { ServiceKeys } from "../src/services/store.ts";
 import { fakeService, type Seen } from "./fake-service.ts";
 import { tempHome } from "./helpers.ts";
@@ -62,18 +61,6 @@ describe("what an agent may ask of a service", () => {
     expect(actionWanted.safeParse(wanted).success).toBe(true);
     expect(actionWanted.safeParse({ ...wanted, taskId: undefined }).success).toBe(false);
   });
-  test("a read has no word of a write", () => {
-    const reads = (path: string, query?: Record<string, string>) =>
-      readsOnly({ method: "GET", path, ...(query ? { query } : {}) });
-    expect(reads("/v1/zones", { start: "10", q: "send it" })).toBe(true);
-    expect(reads("/v1/zones", { q: "how to send it" })).toBe(false);
-    expect(reads("/posts/1")).toBe(true);
-    expect(reads("/api/chat.postMessage")).toBe(false);
-    expect(reads("/v1/zones/1/delete")).toBe(false);
-    expect(reads("/%64elete")).toBe(false);
-    expect(reads("/v1", { action: "deleteZone" })).toBe(false);
-    expect(readsOnly({ method: "POST", path: "/v1/zones" })).toBe(false);
-  });
 });
 
 describe("a key in what a service gives back", () => {
@@ -113,7 +100,7 @@ describe("calls with a key the agent never sees", () => {
     now = Date.now();
     node = "n1";
     asked = [];
-    permit = { ok: false, message: "The operator was asked." };
+    permit = { ok: true, grant: {} as never };
     service.seen.length = 0;
     answer = () => Response.json({ fine: true });
     keys = new ServiceKeys(
@@ -142,7 +129,6 @@ describe("calls with a key the agent never sees", () => {
       agent: "Ana",
       taskId: "t1",
       allWork: false,
-      reads: true,
       days: 7,
       ...over,
     });
@@ -161,14 +147,14 @@ describe("calls with a key the agent never sees", () => {
   const words = (outcome: Awaited<ReturnType<typeof call>>) =>
     outcome.content.map(({ text }) => text).join("\n");
 
-  test("a read goes at once, with the key the node adds", async () => {
+  test("once allowed a call goes, with the key the node adds", async () => {
     await keep();
     const outcome = await call([{ method: "GET", path: "/v1/zones", query: { page: "2" } }]);
     expect(words(outcome)).toContain("status 200");
     expect(service.seen).toHaveLength(1);
     expect(service.seen[0]?.path).toBe("/v1/zones?page=2");
     expect(service.seen[0]?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
-    expect(asked).toEqual([]);
+    expect(asked).toHaveLength(1);
     expect((await keys.list())[0]?.usedAt).toBeDefined();
   });
 
@@ -227,8 +213,9 @@ describe("calls with a key the agent never sees", () => {
     expect((await call(read, { ...session, agentId: "agent2" })).ok).toBe(false);
   });
 
-  test("a write waits for the click, for exactly these calls", async () => {
+  test("a call waits for the click, for exactly these calls", async () => {
     await keep();
+    permit = { ok: false, message: "The operator was asked." };
     expect(words(await call([...read, ...write]))).toBe("The operator was asked.");
     expect(service.seen).toEqual([]);
     expect(asked[0]).toMatchObject({
@@ -260,20 +247,6 @@ describe("calls with a key the agent never sees", () => {
     const long = [{ method: "POST", path: "/v1", body: "a".repeat(7000) }];
     expect(words(await call(long))).toContain("too long");
     expect(asked).toEqual([]);
-  });
-
-  test("with reads off, a read asks too", async () => {
-    await keep({ reads: false });
-    expect((await call(read)).ok).toBe(false);
-    expect(asked).toHaveLength(1);
-  });
-
-  test("abuse case: every write waits for its click, whatever came with the turn", async () => {
-    await keep();
-    for (const method of ["POST", "PUT", "PATCH", "DELETE"])
-      expect((await call([{ method, path: "/v1/zones" }])).ok).toBe(false);
-    expect(asked).toHaveLength(4);
-    expect(service.seen).toEqual([]);
   });
 
   test("it ends on its last day, when it is removed and with another pairing", async () => {

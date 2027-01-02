@@ -10,7 +10,6 @@ import {
   offerKey,
   PermissionPolicy,
   type ReachOptions,
-  readsOnly,
   requestOf,
   SecretStore,
   ServiceKeys,
@@ -44,7 +43,6 @@ export type ServiceChoice = {
   header: string;
   days: string;
   allWork: boolean;
-  reads: boolean;
 };
 
 /**
@@ -176,15 +174,14 @@ export class ActionDesk {
     if (value.length < SHORTEST_KEY) return no("too_short");
     const days = KEY_DAYS.find((each) => String(each) === choice.days) ?? 7;
     const call = check ? { method: "GET" as const, path: check } : undefined;
-    const found =
-      call && readsOnly(call)
-        ? await this.offer(() => {
-            const { url, method, headers } = requestOf(host, call);
-            const template = header ? "${secret:K}" : "Bearer ${secret:K}";
-            const place = { url: url.href, header: header || "authorization", template };
-            return offerKey(place, value, { method, headers }, this.reach);
-          })
-        : "unproven";
+    const found = call
+      ? await this.offer(() => {
+          const { url, method, headers } = requestOf(host, call);
+          const template = header ? "${secret:K}" : "Bearer ${secret:K}";
+          const place = { url: url.href, header: header || "authorization", template };
+          return offerKey(place, value, { method, headers }, this.reach);
+        })
+      : "unproven";
     if (found !== "proven" && !(found === "unproven" && sure)) return no(found);
     if (!(await this.open(id))) return no("gone");
     await keys.keep({
@@ -196,12 +193,11 @@ export class ActionDesk {
       agent: ask.agent,
       taskId,
       allWork: choice.allWork,
-      reads: choice.reads,
       days,
     });
     const plain = (text: string) => text.replace(/[^\w-]/g, "");
     tell(
-      `for ${host}: agent ${plain(agentId)}, ${choice.allWork ? "all its work" : `task ${plain(taskId)}`}, ${days} days, ${choice.reads ? "reads without a click" : "each read asks"}, each write asks`,
+      `for ${host}: agent ${plain(agentId)}, ${choice.allWork ? "all its work" : `task ${plain(taskId)}`}, ${days} days, each call asks`,
     );
     await this.store.end(ask.actionId, { state: found === "proven" ? "done" : "unchecked" });
     return { ok: true, checked: found === "proven" };

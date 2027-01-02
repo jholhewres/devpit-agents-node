@@ -80,10 +80,8 @@ Many services have an API and no MCP server here. An agent that needs one asks f
 - **For whom.** The agent that asked, in the task it asked in; with no task there is no such action.
   A tick on the page makes it all the work of that agent, its sessions included. The node knows from
   the turn itself what began it, and refuses a schedule, a message of another agent, a person of a
-  team, a NanoBot and a status check. A report of work it gave out may read, and never writes without a
-  click. Two agents that need one service are two keys.
-  A session may read with a key of all the work whatever opened it, a schedule too, and each of its
-  writes asks.
+  team, a NanoBot and a status check. Two agents that need one service are two keys.
+  A session may ask for calls with a key of all the work whatever opened it, a schedule too.
 - **For how long.** The person picks 1, 7, 30 or 90 days, 7 unless they say. The cloud may end it
   sooner, when the task ends; it can never make it longer. The page lists the keys, with what each is
   for and when it was last used, and removes one at once.
@@ -94,30 +92,25 @@ Many services have an API and no MCP server here. An agent that needs one asks f
   overrides the method. Every address the name has must be the internet's, the connection goes to the
   one checked, and the certificate is checked for that host: no variable turns that off, though the
   person's own may add an authority, as a company's network needs. No redirect is followed: the agent is told there was one.
-- **Reading is free, unless the person says not**, on the page. The shape of a call decides, as no
-  list holds every word of a write: a `GET` or `HEAD` is a read only when its path goes from things
-  to things (`/v1/zones/7/records`) and each part of its query says how to look at them. A word nobody
-  knows asks, wherever in the path it stands and as a name in the query, and so does an answer that is
-  not plain. Of a text that is searched for, one or two words go; a longer one asks. In doubt it asks:
-  many plain reads get a click, such as those of names people choose (`/repos/ana/site`). A service
-  that changes something on a `GET` that looks like a read still does.
-- **Writing asks first**, for exactly what will go: a signed approval of its own kind (ADR-0003), one
-  use, bound to the digest of the calls, the task and the key itself. None is pre-approved, and no choice lets a write go without its click. Writes of
-  one step go in one request of up to ten, except `DELETE`, which goes alone. Node and cloud both
-  refuse to ask for what the card cannot show whole. The use is spent before the first call; the
-  first that is not a 2xx ends it, and nothing is repeated.
+- **Every call asks first**, a `GET` too: no name tells what a service does on it, so none is taken
+  for a read. The click is for exactly what will go: a signed approval of its own kind (ADR-0003),
+  one use, bound to the digest of the calls, the task and the key itself. None is pre-approved, and
+  no choice lets a call go without its click. Calls of one step go in one request of up to ten,
+  except `DELETE`, which goes alone. Node and cloud both refuse to ask for what the card cannot show
+  whole. The use is spent before the first call; the first that is not a 2xx ends it, and nothing is
+  repeated.
 - **What comes back** is the status, the kind and the body, marked as data, with no header. The key
   is hidden in it before it is cut: as it is, in hex, in base64 wherever it starts, as a URL writes
   it, and as JSON, a program or a page of the web escapes it, up to three deep; the rest stays to the
   letter. The end of an answer too long to come whole is left out, as a key could begin there. A key of fewer than 12 characters is not taken: it
   could be guessed by what comes back hidden. In turns, sessions and NanoBots it is hidden as the others are, before any text is cut.
-- **The check** reads one path the agent suggests, shown on the page, under the same rules.
+- **The check** is one `GET` of a path the agent suggests. The page shows it and says who suggested
+  it, and it goes only when the person presses the button that checks and keeps.
 
-What does not hold: a service may have a `GET` that changes something under a harmless name. What an
-agent knows can leave in the path of a read, to that host. A service that gives the key back in a
-form of its own shows it to the agent. **Who has the cloud can use a kept key at its host, reading
-and, as the clicks are signed there, writing, while it lasts**; it never sees the key nor takes it
-elsewhere. Whoever runs as the person's account can read `services.json`, as said below.
+What does not hold: what an agent knows can leave in the path of a call the person lets go. A
+service that gives the key back in a form of its own shows it to the agent. **Who has the cloud can
+use a kept key at its host, as the clicks are signed there, while it lasts**; it never sees the key
+nor takes it elsewhere. Whoever runs as the person's account can read `services.json`, as said below.
 
 ### What the cloud knows
 The title, the steps, the server and key names, and one word: `waiting`, `done`, `unchecked`,

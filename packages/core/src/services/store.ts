@@ -23,8 +23,6 @@ const entry = z.object({
   taskId: entityId,
   /** Good for all the work of its agent, its sessions included, and not that task alone. */
   allWork: z.boolean(),
-  /** A read goes without a click. */
-  reads: z.boolean(),
   expiresAt: instant,
   usedAt: instant.optional(),
 });

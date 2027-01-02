@@ -465,12 +465,11 @@ const TEXTS = {
       suggested: (agent) => "Suggested by the agent “" + agent + "”. Check that this is the service’s own address.",
       type: (end) => "Type “" + end + "” to confirm the address", typeHint: "This computer never sent a key there. An address that only looks right is how keys are stolen.",
       tick: (host) => "“" + host + "” is the address of the service",
-      uses: "The agent never sees the key. It asks this computer for each call, and the key goes only to this address.",
+      uses: "The agent never sees the key. Each call it asks for waits for your click, and the key goes only to this address.",
       how: "How the service takes the key", header: "Header", headerHint: "Leave it empty for the usual way (Authorization: Bearer).",
       forWhat: "What it is good for", work: { task: ["Only the task that asked", "The key ends with it, or on the last day."], all: ["All the work of this agent", "Its next conversations and its sessions too, until the last day."] },
       days: "Good for", day: (n) => many(n, "day", "days"),
-      reads: ["Let it read without asking", "Some services change things even on a read. Turned off, each call waits for your click."],
-      check: (path) => "To check it, this computer reads " + path + " there once without the key and once with it.",
+      check: (path) => "To check it, this computer asks for " + path + " there, once without the key and once with it. The agent suggested that path.",
       why: {
         too_short: "A key of fewer than 12 characters could be guessed by the agent, so it was not kept.", not_confirmed: "The address was not confirmed.", bad_header: "A key cannot go in that header.",
         gone: "This is not waiting any more.", changed: "The address changed. Read it again.", taken: "This name already holds another key, so nothing was kept. Give it another name in the MCP profile, or remove the old one in Access.",
@@ -666,12 +665,11 @@ const TEXTS = {
       suggested: (agent) => "Sugerido pelo agente “" + agent + "”. Confira se este é o endereço do próprio serviço.",
       type: (end) => "Digite “" + end + "” para confirmar o endereço", typeHint: "Este computador nunca mandou uma chave para lá. É com um endereço parecido que roubam chaves.",
       tick: (host) => "“" + host + "” é o endereço do serviço",
-      uses: "O agente nunca vê a chave. Ele pede cada chamada a este computador, e a chave só vai para este endereço.",
+      uses: "O agente nunca vê a chave. Cada chamada que ele pede espera o seu clique, e a chave só vai para este endereço.",
       how: "Como o serviço recebe a chave", header: "Cabeçalho", headerHint: "Deixe vazio para o jeito mais comum (Authorization: Bearer).",
       forWhat: "Para o que ela vale", work: { task: ["Só a tarefa que pediu", "A chave acaba junto com ela ou no último dia."], all: ["Todo o trabalho deste agente", "As próximas conversas e as sessões dele também, até o último dia."] },
       days: "Vale por", day: (n) => many(n, "dia", "dias"),
-      reads: ["Deixar ler sem perguntar", "Há serviços que mudam coisas até numa leitura. Desligado, cada chamada espera o seu clique."],
-      check: (path) => "Para conferir, este computador lê " + path + " lá uma vez sem a chave e uma vez com ela.",
+      check: (path) => "Para conferir, este computador pede " + path + " lá, uma vez sem a chave e uma vez com ela. Foi o agente que sugeriu esse caminho.",
       why: {
         too_short: "Uma chave com menos de 12 caracteres poderia ser adivinhada pelo agente, então não foi guardada.", not_confirmed: "O endereço não foi confirmado.", bad_header: "Uma chave não pode ir nesse cabeçalho.",
         gone: "Isto não está mais esperando.", changed: "O endereço mudou. Leia de novo.", taken: "Este nome já guarda outra chave, então nada foi guardado. Dê outro nome a ela no perfil MCP ou remova a antiga em Acesso.",
@@ -1603,7 +1601,7 @@ const keepKey = (one) => async () => {
   const on = (name) => ($("ask-" + name + "-" + one.id)?.checked ? "yes" : "no");
   const answer = one.kind === "service" ? await ask("/api/actions/service", { id: one.id, host: one.host, value: input?.value || "", ...sure,
     confirm: one.known ? (on("host") === "yes" ? one.host : "") : $("ask-end-" + one.id).value, header: $("ask-header-" + one.id).value, days: chosenIn("ask-days-" + one.id) || "7",
-    allWork: chosenIn("ask-work-" + one.id) === "all" ? "yes" : "no", reads: on("reads") }) : await ask("/api/actions/keep", { id: one.id, origin: one.origin, value: input?.value || "", ...(unproven.has(one.id) ? { sure: "yes" } : {}) });
+    allWork: chosenIn("ask-work-" + one.id) === "all" ? "yes" : "no" }) : await ask("/api/actions/keep", { id: one.id, origin: one.origin, value: input?.value || "", ...(unproven.has(one.id) ? { sure: "yes" } : {}) });
   if (!answer) return;
   askedWrong = answer.ok ? undefined : { id: one.id, text: T.asked.why[answer.why] || said(answer.reason) };
   if (answer.ok) {
@@ -1631,7 +1629,6 @@ const serviceParts = (one) => {
       : h("label", { class: "field" }, h("span", { class: "title" }, T.asked.type(one.host)), h("input", { id: at("end"), class: "input", type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": at("end") + "-hint" }), h("span", { class: "hint", id: at("end") + "-hint" }, T.asked.typeHint)),
     uses: [choices(at("work"), T.asked.forWhat, Object.entries(T.asked.work), "task"),
       h("fieldset", { class: "choices days" }, h("legend", { class: "title" }, T.asked.days), ...[1, 7, 30, 90].map((n) => h("label", { class: "day" }, h("input", { type: "radio", name: at("days"), id: at("days") + n, value: String(n), checked: n === 7 }), T.asked.day(n)))),
-      tickLine(at("reads"), T.asked.reads, { checked: true }),
       h("details", { id: at("how"), open: !!one.header }, h("summary", {}, T.asked.how), h("label", { class: "field" }, h("span", { class: "title" }, T.asked.header), h("input", { id: at("header"), class: "input", type: "text", autocomplete: "off", spellcheck: "false", value: one.header || "" }), h("span", { class: "hint" }, T.asked.headerHint))),
       one.check && h("p", { class: "hint" }, T.asked.check(one.check))],
   };
