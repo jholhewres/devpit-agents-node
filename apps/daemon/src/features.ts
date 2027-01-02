@@ -796,7 +796,7 @@ export async function features(
       node.sayAgain(ENGINE_OPENCODE);
     }),
   );
-  new Actions({
+  const actions = new Actions({
     node,
     store: new ActionStore(ctx.paths.actions),
     services,
@@ -862,6 +862,7 @@ export async function features(
     lookAgain.cancel();
     const cleaned = cleanup.stop();
     updates?.stop();
+    actions.stop();
     stopReporting();
     stopServers();
     await Promise.all([terminals.closeAll(), cleaned]);

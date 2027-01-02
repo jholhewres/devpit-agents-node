@@ -427,7 +427,17 @@ describe.if(hasTmux)("end to end against a local cloud stub", () => {
       expect(existsSync(join(dir, "node", "memory", kept))).toBe(false);
   });
 
-  test("SIGTERM stops the node cleanly and status shows it stopped", async () => {
+  test("SIGTERM stops the node cleanly, a request for the person open, and status shows it stopped", async () => {
+    cloud.send({
+      v: 1,
+      type: "action.ask",
+      actionId: "ask1",
+      agent: "Ana",
+      title: "Key of the DNS service",
+      wanted: { kind: "service", host: "api.example.com", agentId: "a1", taskId: "t1" },
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    await cloud.waitFor("action.state", (m) => m.actionId === "ask1", 10_000);
     run?.kill("SIGTERM");
     const code = await Promise.race([run?.exited, Bun.sleep(10_000).then(() => "timeout")]);
     expect(code).toBe(0);

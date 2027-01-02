@@ -38,6 +38,7 @@ export class Actions {
   private readonly log: Logger;
   private readonly told = new Map<string, string>();
   private stopWatching: (() => void) | undefined;
+  private stopped = false;
   private readonly timer: ReturnType<typeof setInterval>;
   private lane: Promise<unknown> = Promise.resolve();
 
@@ -69,7 +70,8 @@ export class Actions {
     const { store } = this.options;
     const id = ask.actionId;
     if (!(await store.keep(ask))) return this.tell(id, { state: "failed", fault: "failed" });
-    this.stopWatching ??= watchChanges(store.dir, () => void this.look());
+    // One left watching would keep the node's process from ending.
+    if (!this.stopped) this.stopWatching ??= watchChanges(store.dir, () => void this.look());
     const kept = (await store.get(id)) ?? ask;
     if (!(await store.ending(id))) {
       const fault = await this.faultOf(kept.wanted);
@@ -144,6 +146,7 @@ export class Actions {
   }
 
   stop(): void {
+    this.stopped = true;
     clearInterval(this.timer);
     this.stopWatching?.();
   }
