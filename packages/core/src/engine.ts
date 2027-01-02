@@ -7,6 +7,17 @@ import type { InputBlock } from "./turn-images.ts";
 
 type Env = Record<string, string | undefined>;
 
+/** The tokens a CLI told of, by how they were read; a kind it did not tell is left out. */
+export type Counted = {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Of `cacheWrite`, what lasts five minutes and what lasts an hour, as far as the CLI tells them apart. */
+  cacheWrite5m?: number;
+  cacheWrite1h?: number;
+  output?: number;
+};
+
 export type StreamResult = {
   ok: boolean;
   result?: string;
@@ -16,6 +27,8 @@ export type StreamResult = {
   cachedTokens?: number;
   /** Every token of the run, by how it was read; only for the node's own log. */
   tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number };
+  /** By model, all that its process used so far, this answer and those before it. */
+  models?: Record<string, Counted>;
   errorMessage?: string;
   /** Why the node stopped the CLI, when it did: the cloud says it in the operator's language. */
   errorCode?:
@@ -42,9 +55,16 @@ export type StreamItem =
   /**
    * What one message of the model's took: what it read for the first time and what
    * it wrote, not what it read again. `context` is all it was given, read again or not.
-   * Told again, by the same id, with each part of it.
+   * Told again, by the same id, with each part of it. `counted` is the same by how it was
+   * read, without `output` where the CLI does not know it yet.
    */
-  | { kind: "spent"; id: string; tokens: number; context?: number }
+  | {
+      kind: "spent";
+      id: string;
+      tokens: number;
+      context?: number;
+      counted?: Counted & { model?: string };
+    }
   /** The addresses that a search of the CLI's own found, before its `tool_result`. */
   | { kind: "found"; toolUseId: string; urls: string[] }
   /** What the CLI says it started with: its tools and permission mode. */

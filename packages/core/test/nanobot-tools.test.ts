@@ -12,13 +12,14 @@ import {
   RunTools,
   Supervisor,
   streamLogger,
+  UsageLog,
 } from "@devpit/node-core";
 import type { NanobotDone, NanobotStart } from "@devpit/protocol";
 import { missionFiles } from "../src/mission-files.ts";
 import { RunRefused, ToolRun } from "../src/run-tools.ts";
 import type { Page, PageOptions } from "../src/web/page.ts";
 import { fakeBin } from "./fake-bin.ts";
-import { FakeCloud, until } from "./fake-cloud.ts";
+import { eventually, FakeCloud, until } from "./fake-cloud.ts";
 import type { Step } from "./fake-nanobot-cli.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -136,6 +137,7 @@ beforeEach(async () => {
         };
       },
     }),
+    usage: new UsageLog({ dir: paths.usage, logger }),
     get timeoutMs() {
       return timeoutMs;
     },
@@ -158,6 +160,25 @@ afterEach(async () => {
   cloud.stop();
   await home.cleanup();
 });
+
+test("told once more and then stopped, a run's tokens are written as partial", async () => {
+  const counted = async () => {
+    await nanobots.stopAll();
+    const path = join(home.home, "node", "usage", "headless-000001.jsonl");
+    await eventually(() => Bun.file(path).exists());
+    return (await Bun.file(path).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  };
+  await steps([{ answer: "no JSON" }], [{ wait: 30_000 }]);
+  timeoutMs = 6000;
+  expect((await run()).status).toBe("error");
+  // One process, asked twice: its first answer is all that is known.
+  expect(await counted()).toMatchObject([
+    { model: "small-1", tokens: { input: 2, output: 10, cacheWrite: 100 }, partial: true },
+  ]);
+}, 20_000);
 
 describe("a run that searches the web", () => {
   test("brings what it found, with what it called and the tokens it took", async () => {

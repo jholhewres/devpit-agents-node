@@ -106,6 +106,7 @@ export * from "./suggestions.ts";
 export * from "./supervisor.ts";
 export * from "./turns.ts";
 export * from "./unpair.ts";
+export * from "./usage-log.ts";
 export * from "./watch.ts";
 export * from "./web/address.ts";
 export * from "./web/page.ts";

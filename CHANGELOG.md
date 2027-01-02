@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The tokens that NanoBots, memory summaries and memory reviews use are written to a file on this
+  computer, for another program of yours to count. It holds numbers, ids and the model's name, never
+  what was asked or answered, and is not sent to devpit Agents. See `docs/usage-log.md`.
+
 ## 0.8.9
 
 - "Send now" works while an agent's long conversation is being shortened before it reads a report. That

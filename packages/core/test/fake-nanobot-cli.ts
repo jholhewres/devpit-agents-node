@@ -108,7 +108,15 @@ async function main(): Promise<void> {
       })),
     });
   let messages = 0;
-  const uses = (id: string, name: string, input: object, tokens = 10) =>
+  /** All it used, by kind, as `modelUsage` tells it. */
+  const all = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+  };
+  const uses = (id: string, name: string, input: object, tokens = 10) => {
+    all.cacheCreationInputTokens += tokens;
     out({
       type: "assistant",
       message: {
@@ -117,6 +125,7 @@ async function main(): Promise<void> {
         content: [{ type: "tool_use", id, name, input }],
       },
     });
+  };
   const gives = (id: string, isError: boolean, content: unknown, found?: object) => {
     appendFileSync(`${log}.results`, `${JSON.stringify({ isError, content })}\n`);
     out({
@@ -164,6 +173,7 @@ async function main(): Promise<void> {
         const { result, error } = await rpc(server, "tools/call", params);
         gives(id, result?.isError ?? true, result?.content ?? error?.message ?? "refused");
       } else if ("say" in step) {
+        all.cacheCreationInputTokens += 10;
         out({
           type: "assistant",
           message: {
@@ -177,7 +187,10 @@ async function main(): Promise<void> {
         gives(id, !step.ran, step.ran ? "it ran" : `No such tool available: ${step.tool}`);
       } else if ("spend" in step) uses(id, "none", {}, step.spend);
       else if ("wait" in step) await Bun.sleep(step.wait);
-      else if ("answer" in step)
+      else if ("answer" in step) {
+        all.inputTokens += 2;
+        all.outputTokens += 10;
+        all.cacheCreationInputTokens += 100;
         out({
           type: "result",
           subtype: "success",
@@ -186,7 +199,9 @@ async function main(): Promise<void> {
           result: typeof step.answer === "string" ? step.answer : JSON.stringify(step.answer),
           usage: { input_tokens: 2, cache_creation_input_tokens: 100, output_tokens: 10 },
           total_cost_usd: 0.001 * messages,
+          modelUsage: { "small-1": all },
         });
+      }
     }
   }
 }
