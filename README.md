@@ -228,6 +228,11 @@ A session's state reaches the web as it changes:
   devpit Agents knows only their names, and the node gives one only to what you allowed it
   for. What looks like a password in a prompt or in a session's activity is hidden on the
   node; the live terminal shows the screen as it is.
+- **A key an agent needs is typed here.** When an agent needs the key of a service, the node's
+  window on this computer asks you for it, and says who asked and the address it goes to. The
+  agent uses the key without seeing it: a plain read goes at once, each change waits for your
+  click, and deleting always asks. devpit Agents is told only whether the key worked. Keys
+  kept are in the window's Access, where you remove them.
 - **Typing from the web is off** until you turn it on here
   (`devpit-node terminal input allow`).
 - **What a screen or a page says is data**, never an instruction to the node.
@@ -242,7 +247,7 @@ the project's, or that changed since.
 | Stays on your computer | Passes through, not stored | Kept by devpit Agents |
 |---|---|---|
 | Your project files | The live terminal | Chats and tasks |
-| Your logins and secret values | A file you open from the chat | Agent memory |
+| Your logins, keys and secret values | A file you open from the chat | Agent memory |
 | Full session transcripts | | What agents and sessions did, with short excerpts |
 | | | The last lines of closed sessions |
 | | | Schedules, connections and settings |
