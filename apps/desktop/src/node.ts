@@ -28,6 +28,8 @@ export type Status = {
   autostart?: boolean;
   /** A server's service, root's to change. */
   system?: boolean;
+  /** What agents asked that only the person can do, on the page. */
+  asked?: number;
   /** The app can run it: an older version only runs as a service. */
   app?: boolean;
   /** A version let out to this computer; `auto`, that the node installs it by itself once idle. */
@@ -230,6 +232,12 @@ export class LocalNode {
     let soon: ReturnType<typeof setTimeout> | undefined;
     watch(home, (_event, name) => {
       if (name === null || !names.includes(name)) return;
+      clearTimeout(soon);
+      soon = setTimeout(changed, 300);
+    });
+    // A folder of its own, whose changes the home does not tell of.
+    mkdirSync(this.paths.actions, { recursive: true, mode: 0o700 });
+    watch(this.paths.actions, () => {
       clearTimeout(soon);
       soon = setTimeout(changed, 300);
     });

@@ -14,6 +14,8 @@ docs; the ones under "Avoid" mean the same thing and must not be used.
 | **Allow-list** | The folders of a node that agents and sessions may use. Proposed in the web, signed by a device, verified by the node. |
 | **Node settings** | A node's configuration that syncs to the cloud: name, network mode, detected CLIs, allow-list, limits. |
 | **Local secrets** | What never leaves the node: CLI logins and credentials, API keys, env files, the operator's own MCP servers. |
+| **Your action** | Something only the operator can do: steps on a service's site, a key or a login. Keys and logins go in on the computer's own window; the cloud hears only how it went (ADR-0017). |
+| **Service key** | The key of a service with an API, typed by the operator for one agent, which uses it through `service_call` and never reads it. |
 | **Network mode** | How a node reaches the cloud: **relay** (outbound WebSocket to the cloud, the default) or **direct** (over the operator's Tailscale network, for the terminal stream). |
 | **CLI** | An official coding agent binary on the node: `claude` (Claude Code), `codex` (Codex). Always run with the operator's own login. |
 | **Agent** | A persistent assistant with a profile (name, prompt, CLI, model) that holds a conversation. Each agent lives on one node. |

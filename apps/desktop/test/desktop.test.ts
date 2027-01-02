@@ -23,6 +23,14 @@ const labels = (status: Status | undefined) =>
   menuOf(status, words).flatMap((item) => (item.type === "divider" ? [] : [item.label]));
 
 describe("the tray's menu", () => {
+  test("says that something only the person can do waits, and opens the window for it", () => {
+    const [, first] = menuOf({ ...up, asked: 1 }, words);
+    expect(first).toMatchObject({ label: words.asked, action: "open" });
+    expect(labels({ ...up, asked: 0 })).not.toContain(words.asked);
+    // From a node that does not say.
+    expect(labels(up)).not.toContain(words.asked);
+  });
+
   test("says how the node is", () => {
     expect(told(up, words)).toBe("Connected, 2 open sessions");
     expect(told({ ...up, sessions: 0 }, words)).toBe("Connected");

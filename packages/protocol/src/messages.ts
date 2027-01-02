@@ -445,6 +445,11 @@ export const turnStart = message("turn.start", {
     text: text(64_000),
     from: sender.optional(),
     /**
+     * Since 1.2, in a report from the operator: it tells only of what they did with this key of a
+     * service (the action it was typed in), and nobody else's words were added to it.
+     */
+    serviceKey: entityId.optional(),
+    /**
      * Since 1.2, to a node that announces `input.images`: pictures sent before in
      * `turn.image`. One that did not come ends the turn with `image_missing`.
      */

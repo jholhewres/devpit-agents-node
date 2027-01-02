@@ -138,6 +138,14 @@ main[data-alone] > * { width: min(100%, 400px); }
 .alert { padding: 12px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; line-height: 18px; }
 .alert .actions { margin-top: 8px; }
 .alert[data-tone="ok"] { background: var(--ok-soft); color: color-mix(in srgb, var(--ok) 85%, var(--ink)); }
+.asked .host { font: 600 24px/32px var(--mono); overflow-wrap: anywhere; }
+.asked .days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.asked .day { display: inline-flex; align-items: center; gap: 6px; }
+.asked .day input { accent-color: var(--accent); }
+.asked .goes { display: grid; gap: 4px; padding: 14px 16px; border-radius: 12px; background: var(--sunken); box-shadow: 0 0 0 1px var(--line); }
+.asked .goes code { overflow-wrap: anywhere; }
+.says { display: grid; gap: 4px; margin: 0; padding-left: 14px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.says figcaption { font-size: 12px; line-height: 16px; color: var(--muted); }
 .notice { grid-template-columns: 1fr auto; align-items: center; padding: 16px 20px; }
 .notice .hint { margin-top: 4px; }
 .going { width: 18px; height: 18px; border: 2px solid var(--muted); border-bottom-color: transparent; border-radius: 50%; }
@@ -440,6 +448,35 @@ const TEXTS = {
     diagnose: ["Detailed log", "For 30 minutes, to find a problem. It never keeps what was typed."],
     trayTell: "Pausing the agents, going back to the background service and quitting are in the icon beside the clock.",
     placesLead_: "What never leaves this computer, and what goes to devpit Agents.", see: "See",
+    keysTitle: "Keys of services", keysLead: "Keys you typed for an agent to use without seeing them.",
+    keyFor: (k, until, used) => "For “" + k.agent + "”, " + (k.allWork ? "in all its work" : "only in one task") + ". Good until " + until + ". " + (used ? "Last used " + used + "." : "Never used.") + (k.reads ? "" : " Each call asks you."),
+    keyRemove: "Remove", keyRemoveAsk: "Remove this key?", keyRemoveTell: "The agent can no longer call this service. At the service itself the key stays good until you take it away there.",
+    asked: {
+      title: (agent) => "“" + agent + "” needs something only you can do",
+      goes: "The key you type goes to", also: "and is kept on this computer.",
+      named: (server, key) => "In your MCP profile it is the key “" + key + "” of the server “" + server + "”.",
+      known: "This computer already sends a key there.", fresh: "This computer has never sent a key there.",
+      runs: "Whoever runs that address can read the key. If you do not know it, do not type.",
+      never: "devpit never asks here for the password of devpit, of this computer or of another service.",
+      alone: "Sessions at the automatic or full level run as you on this computer and can read the keys kept on it.",
+      says: "Written by the agent", key: "Key", keep: "Check and keep", anyway: "Keep without checking", not: "I will not do this",
+      kept: "Kept. The server took the key.", unchecked: "Kept, but not checked.", declined: "The agent is told you will not do it.",
+      login: (cli, account) => "Sign in to " + cli + (account ? " in the account “" + account + "”" : "") + ". Once you are in, this goes away by itself.", accounts: "Open accounts",
+      suggested: (agent) => "Suggested by the agent “" + agent + "”. Check that this is the service’s own address.",
+      type: (end) => "Type “" + end + "” to confirm the address", typeHint: "This computer never sent a key there. An address that only looks right is how keys are stolen.",
+      tick: (host) => "“" + host + "” is the address of the service",
+      uses: "The agent never sees the key. Each call it asks for waits for your click, and the key goes only to this address.",
+      how: "How the service takes the key", header: "Header", headerHint: "Leave it empty for the usual way (Authorization: Bearer).",
+      forWhat: "What it is good for", work: { task: ["Only the task that asked", "The key ends with it, or on the last day."], all: ["All the work of this agent", "Its next conversations and its sessions too, until the last day."] },
+      days: "Good for", day: (n) => many(n, "day", "days"),
+      check: (path) => "To check it, this computer asks for " + path + " there, once without the key and once with it. The agent suggested that path.",
+      why: {
+        too_short: "A key of fewer than 12 characters could be guessed by the agent, so it was not kept.", not_confirmed: "The address was not confirmed.", bad_header: "A key cannot go in that header.",
+        gone: "This is not waiting any more.", changed: "The address changed. Read it again.", taken: "This name already holds another key, so nothing was kept. Give it another name in the MCP profile, or remove the old one in Access.",
+        not_a_key: "That does not look like a key: it has line breaks or characters a key has not.", closed: "That address is on this computer or on a private network, so nothing was sent.",
+        refused: "The server refused this key, so it was not kept.", unproven: "It was not possible to know whether the server takes this key. You can keep it all the same.",
+      },
+    },
     secretName: "Name, for example NOTES_KEY", secretValue: "Value", secretOrigin: "Address that may receive it", secretOriginHint: "Only for MCP servers on the web, for example https://mcp.example.com. Leave it empty for programs.",
     commandLine: "Command", commandHint: "The program and what follows it, as in a terminal. No shell runs it.", commandAsk: "Allow exactly this?", allow: "Allow",
     saved: "Saved.", notSaved: "Not saved.", add: "Add", remove: "Remove", none: "None",
@@ -611,6 +648,35 @@ const TEXTS = {
     diagnose: ["Registro detalhado", "Por 30 minutos, para achar um problema. Nunca guarda o que foi digitado."],
     trayTell: "Pausar os agentes, voltar ao serviço em segundo plano e sair ficam no ícone ao lado do relógio.",
     placesLead_: "O que nunca sai deste computador, e o que vai para o devpit Agents.", see: "Ver",
+    keysTitle: "Chaves de serviços", keysLead: "Chaves que você digitou para um agente usar sem ver.",
+    keyFor: (k, until, used) => "Para “" + k.agent + "”, " + (k.allWork ? "em todo o trabalho dele" : "só em uma tarefa") + ". Vale até " + until + ". " + (used ? "Último uso: " + used + "." : "Nunca usada.") + (k.reads ? "" : " Cada chamada pergunta a você."),
+    keyRemove: "Remover", keyRemoveAsk: "Remover esta chave?", keyRemoveTell: "O agente não consegue mais chamar este serviço. No próprio serviço, a chave continua valendo até você tirá-la lá.",
+    asked: {
+      title: (agent) => "“" + agent + "” precisa de algo que só você pode fazer",
+      goes: "A chave que você digitar vai para", also: "e fica guardada neste computador.",
+      named: (server, key) => "No seu perfil MCP, é a chave “" + key + "” do servidor “" + server + "”.",
+      known: "Este computador já manda uma chave para lá.", fresh: "Este computador nunca mandou uma chave para lá.",
+      runs: "Quem cuida desse endereço consegue ler a chave. Se você não o conhece, não digite.",
+      never: "O devpit nunca pede aqui a senha do devpit, deste computador ou de outro serviço.",
+      alone: "Sessões no nível automático ou total rodam como você neste computador e conseguem ler as chaves guardadas nele.",
+      says: "Escrito pelo agente", key: "Chave", keep: "Conferir e guardar", anyway: "Guardar sem conferir", not: "Não vou fazer",
+      kept: "Guardada. O servidor aceitou a chave.", unchecked: "Guardada, mas não conferida.", declined: "O agente vai saber que você não fará.",
+      login: (cli, account) => "Entre no " + cli + (account ? ", na conta “" + account + "”" : "") + ". Depois que você entrar, este aviso some sozinho.", accounts: "Abrir contas",
+      suggested: (agent) => "Sugerido pelo agente “" + agent + "”. Confira se este é o endereço do próprio serviço.",
+      type: (end) => "Digite “" + end + "” para confirmar o endereço", typeHint: "Este computador nunca mandou uma chave para lá. É com um endereço parecido que roubam chaves.",
+      tick: (host) => "“" + host + "” é o endereço do serviço",
+      uses: "O agente nunca vê a chave. Cada chamada que ele pede espera o seu clique, e a chave só vai para este endereço.",
+      how: "Como o serviço recebe a chave", header: "Cabeçalho", headerHint: "Deixe vazio para o jeito mais comum (Authorization: Bearer).",
+      forWhat: "Para o que ela vale", work: { task: ["Só a tarefa que pediu", "A chave acaba junto com ela ou no último dia."], all: ["Todo o trabalho deste agente", "As próximas conversas e as sessões dele também, até o último dia."] },
+      days: "Vale por", day: (n) => many(n, "dia", "dias"),
+      check: (path) => "Para conferir, este computador pede " + path + " lá, uma vez sem a chave e uma vez com ela. Foi o agente que sugeriu esse caminho.",
+      why: {
+        too_short: "Uma chave com menos de 12 caracteres poderia ser adivinhada pelo agente, então não foi guardada.", not_confirmed: "O endereço não foi confirmado.", bad_header: "Uma chave não pode ir nesse cabeçalho.",
+        gone: "Isto não está mais esperando.", changed: "O endereço mudou. Leia de novo.", taken: "Este nome já guarda outra chave, então nada foi guardado. Dê outro nome a ela no perfil MCP ou remova a antiga em Acesso.",
+        not_a_key: "Isso não parece uma chave: tem quebra de linha ou caracteres que chave não tem.", closed: "Esse endereço é deste computador ou de uma rede privada, então nada foi enviado.",
+        refused: "O servidor recusou esta chave, então ela não foi guardada.", unproven: "Não deu para saber se o servidor aceita esta chave. Você pode guardar mesmo assim.",
+      },
+    },
     secretName: "Nome, por exemplo NOTAS_CHAVE", secretValue: "Valor", secretOrigin: "Endereço que pode receber", secretOriginHint: "Só para servidores MCP na web, por exemplo https://mcp.exemplo.com. Deixe vazio para programas.",
     commandLine: "Comando", commandHint: "O programa e o que vem depois dele, como em um terminal. Nenhum shell roda isso.", commandAsk: "Permitir exatamente isto?", allow: "Permitir",
     saved: "Salvo.", notSaved: "Não foi salvo.", add: "Adicionar", remove: "Remover", none: "Nenhum",
@@ -1515,18 +1581,92 @@ const TABS = { home: "home", accounts: "user", access: "shield", app: "gear" };
 let drawn = "";
 let shown;
 /** Drawn again only when something it shows changed, so a field being typed in is left alone. */
+/** What only the person can do: the node's words first, the agent's apart, as text. */
+const CLIS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+const unproven = new Set();
+/** When one left the page: the others moved, and a click of that moment was meant for what was there. */
+let askedLeft = -1000;
+let askedOnPage = [];
+const justMoved = () => performance.now() - askedLeft < 800;
+// Nor does a click meant for a card that left land on what moved up in its place.
+$("app").addEventListener("click", (e) => {
+  if (!e.detail || !justMoved()) return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+const keepKey = (one) => async () => {
+  if (justMoved()) return;
+  const input = $("ask-" + one.id);
+  const sure = unproven.has(one.id) ? { sure: "yes" } : {};
+  const on = (name) => ($("ask-" + name + "-" + one.id)?.checked ? "yes" : "no");
+  const answer = one.kind === "service" ? await ask("/api/actions/service", { id: one.id, host: one.host, value: input?.value || "", ...sure,
+    confirm: one.known ? (on("host") === "yes" ? one.host : "") : $("ask-end-" + one.id).value, header: $("ask-header-" + one.id).value, days: chosenIn("ask-days-" + one.id) || "7",
+    allWork: chosenIn("ask-work-" + one.id) === "all" ? "yes" : "no" }) : await ask("/api/actions/keep", { id: one.id, origin: one.origin, value: input?.value || "", ...(unproven.has(one.id) ? { sure: "yes" } : {}) });
+  if (!answer) return;
+  askedWrong = answer.ok ? undefined : { id: one.id, text: T.asked.why[answer.why] || said(answer.reason) };
+  if (answer.ok) {
+    if (input) input.value = "";
+    unproven.delete(one.id);
+    toast(answer.checked ? T.asked.kept : T.asked.unchecked);
+  } else if (answer.why === "unproven") unproven.add(one.id);
+  await refresh();
+};
+const notDone = (one) => async () => {
+  if (justMoved()) return;
+  const answer = await ask("/api/actions/decline", { id: one.id });
+  if (answer?.ok) toast(T.asked.declined);
+  await refresh();
+};
+let askedWrong;
+const tickLine = (id, [title, tell], props = {}) => h("label", { class: "choice" }, h("input", { type: "checkbox", id, "aria-describedby": tell && id + "-tell", ...props }), h("span", { class: "title" }, title), tell && h("span", { class: "hint", id: id + "-tell" }, tell));
+/** Where a key of a service goes and how it may be used: the address is the agent's suggestion. */
+const serviceParts = (one) => {
+  const at = (name) => "ask-" + name + "-" + one.id;
+  return {
+    goes: [h("div", { class: "goes" }, h("p", { class: "hint" }, T.asked.goes), h("p", { class: "host" }, one.host), h("p", { class: "hint" }, T.asked.also)),
+      h("p", {}, h("strong", {}, T.asked.suggested(one.agent)), " ", T.asked.runs), h("p", { class: "hint" }, T.asked.uses), one.alone && h("div", { class: "alert" }, T.asked.alone)],
+    confirm: one.known ? tickLine(at("host"), [T.asked.tick(one.host)])
+      : h("label", { class: "field" }, h("span", { class: "title" }, T.asked.type(one.host)), h("input", { id: at("end"), class: "input", type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": at("end") + "-hint" }), h("span", { class: "hint", id: at("end") + "-hint" }, T.asked.typeHint)),
+    uses: [choices(at("work"), T.asked.forWhat, Object.entries(T.asked.work), "task"),
+      h("fieldset", { class: "choices days" }, h("legend", { class: "title" }, T.asked.days), ...[1, 7, 30, 90].map((n) => h("label", { class: "day" }, h("input", { type: "radio", name: at("days"), id: at("days") + n, value: String(n), checked: n === 7 }), T.asked.day(n)))),
+      h("details", { id: at("how"), open: !!one.header }, h("summary", {}, T.asked.how), h("label", { class: "field" }, h("span", { class: "title" }, T.asked.header), h("input", { id: at("header"), class: "input", type: "text", autocomplete: "off", spellcheck: "false", value: one.header || "" }), h("span", { class: "hint" }, T.asked.headerHint))),
+      one.check && h("p", { class: "hint" }, T.asked.check(one.check))],
+  };
+};
+const serviceKeyCards = (s) => ((s.serviceKeys || []).length ? [h("section", { class: "card", id: "service-keys" }, h("h2", {}, T.keysTitle), h("p", { class: "hint" }, T.keysLead),
+  h("ul", { class: "accs" }, ...s.serviceKeys.map((k) => row(k.host[0].toUpperCase(), k.host, [], T.keyFor(k, day(k.expiresAt), k.usedAt && day(k.usedAt)), button("key-" + k.id, "ghost", T.keyRemove, () => sure(T.keyRemoveAsk, k.host + ". " + T.keyRemoveTell, T.keyRemove, "/api/services/remove", { id: k.id }, "danger"))))))] : []);
+const askedCards = (s) => (s.asked || []).map((one) => h("section", { class: "card asked", id: "asked-" + one.id, "aria-labelledby": "asked-" + one.id + "-title" },
+  h("div", { class: "titled" }, icon(one.kind === "login" ? "user" : "lock"), h("h2", { id: "asked-" + one.id + "-title", tabindex: -1 }, T.asked.title(one.agent))),
+  ...(one.kind === "login" ? [h("p", {}, T.asked.login(CLIS[one.cli], one.account))] : one.kind === "service" ? serviceParts(one).goes : [
+    h("div", { class: "goes" }, h("p", { class: "hint" }, T.asked.goes), h("p", { class: "host" }, one.host), h("p", { class: "hint" }, h("code", {}, one.url)), h("p", { class: "hint" }, T.asked.also)),
+    h("p", {}, one.known ? T.asked.known : h("strong", {}, T.asked.fresh), " ", T.asked.runs),
+    h("p", { class: "hint" }, T.asked.named(one.server, one.key)),
+    one.alone && h("div", { class: "alert" }, T.asked.alone),
+  ]),
+  h("figure", { class: "says" }, h("figcaption", {}, T.asked.says), h("p", {}, one.title), one.why && h("p", { class: "hint" }, one.why)),
+  one.kind === "service" && serviceParts(one).confirm,
+  one.kind !== "login" && h("label", { class: "field" }, h("span", { class: "title" }, T.asked.key),
+    h("input", { id: "ask-" + one.id, class: "input", type: "password", autocomplete: "new-password", spellcheck: "false", maxlength: 4096, "aria-describedby": "ask-" + one.id + "-hint" }), h("span", { class: "hint", id: "ask-" + one.id + "-hint" }, T.keyHint + " " + T.asked.never)),
+  ...(one.kind === "service" ? serviceParts(one).uses : []),
+  askedWrong?.id === one.id && h("p", { class: "wrong", role: "alert" }, askedWrong.text),
+  h("div", { class: "actions" }, busyButton("no-" + one.id, "ghost", T.asked.not, notDone(one)),
+    one.kind === "login" ? button("go-accounts-" + one.id, "primary", T.asked.accounts, () => go("accounts")) : busyButton("yes-" + one.id, "primary", unproven.has(one.id) ? T.asked.anyway : T.asked.keep, keepKey(one)))));
 function render(focus) {
   if (closed || !state) return;
   const now = phase(state);
   const bare = state.ok === false || (view === "home" && !state.paired);
   const { settings, places, runtime: _, disk: __, ...same } = state;
   const rest = view === "home" ? { ...state, places: undefined, settings: undefined } : same;
-  const key = JSON.stringify([view, look, asking, connecting, wrong, settings, rest, view === "home" || view === "accounts" ? [accounts, logins] : 0, [...working], checks]);
+  const key = JSON.stringify([view, look, asking, connecting, wrong, askedWrong, state.asked, state.serviceKeys, [...unproven], settings, rest, view === "home" || view === "accounts" ? [accounts, logins] : 0, [...working], checks]);
   if ((key !== drawn && !document.querySelector("#app .menu")) || focus) {
     drawn = key;
+    const ids = (state.asked || []).map(({ id }) => id);
+    if (askedOnPage.some((id) => !ids.includes(id))) askedLeft = performance.now();
+    askedOnPage = ids;
     const held = focus || document.activeElement?.id;
     const within = $("app").contains(document.activeElement);
     const typed = [...document.querySelectorAll("#app input.input")].filter((field) => field.value !== field.dataset.was).map((field) => [field.id, field.value]);
+    const chosen = [...document.querySelectorAll("#app .asked :is(input[type=checkbox], input[type=radio], details)")].map((at) => [at.id, at.checked, at.disabled, at.open]);
     $("brand").replaceChildren(...(bare ? [] : [h("img", { src: "/mark.png", alt: "", width: 24, height: 24 }), "devpit Agents", h("span", { class: "fine" }, state.version), state.env === "dev" ? h("span", { class: "chip" }, T.dev) : ""]));
     $("tabs").setAttribute("aria-label", T.sections);
     $("tabs").replaceChildren(...(bare ? [] : Object.entries(TABS).map(([name, sign]) => {
@@ -1538,9 +1678,10 @@ function render(focus) {
     $("page").toggleAttribute("data-bare", bare);
     $("tab-" + view)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     $("app").toggleAttribute("data-alone", bare);
-    $("app").replaceChildren(...(bare ? [] : updateNotice(state)), ...(now === "broken" ? brokenCard(state) : view === "accounts" ? accountsCards() : view === "access" ? accessCards(state) : view === "app" ? appCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
+    $("app").replaceChildren(...(bare ? [] : askedCards(state)), ...(bare ? [] : updateNotice(state)), ...(now === "broken" ? brokenCard(state) : view === "accounts" ? accountsCards() : view === "access" ? [...accessCards(state), ...serviceKeyCards(state)] : view === "app" ? appCards(state) : view === "places" ? placesCards(state) : now === "paired" ? computerCards(state) : now === "code" ? codeCard(state) : connectCard(state)));
     for (const field of document.querySelectorAll("#app input.input")) field.dataset.was = field.value;
     for (const [id, value] of typed) if ($(id) && id !== fresh) $(id).value = value;
+    for (const [id, checked, disabled, open] of chosen) if ($(id)) Object.assign($(id), open === undefined ? { checked, disabled } : { open });
     fresh = undefined;
     document.title = $("title").textContent + " · devpit node";
     if (held && $(held)) $(held).focus({ preventScroll: !focus });

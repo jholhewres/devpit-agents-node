@@ -4,6 +4,8 @@ import { basename, join, resolve } from "node:path";
 import {
   type AcpCli,
   AcpEngine,
+  ActionStore,
+  Actions,
   Approvals,
   AssistantAnswers,
   Ceilings,
@@ -29,6 +31,7 @@ import {
   FolderTrust,
   forwardThrough,
   freeNow,
+  HiddenValues,
   inScope,
   keepsCodexKey,
   type Logger,
@@ -56,6 +59,8 @@ import {
   RunTools,
   Sandboxes,
   SecretStore,
+  ServiceCalls,
+  ServiceKeys,
   Sessions,
   SettingSources,
   SpecialistAdmission,
@@ -83,6 +88,7 @@ import {
   AGENTS_PLACEMENT,
   CLI_CONNECTORS,
   CONNECTORS_DELETES_ASK,
+  DEFAULT_PROFILE,
   ENGINE_CODEX,
   ENGINE_OPENCODE,
   MEMORY_CLOUD,
@@ -405,8 +411,15 @@ export async function features(
   revoked = false,
 ): Promise<Features> {
   const credentials = node.credentials;
+  const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
+  const services = new ServiceKeys(ctx.paths.services, () => credentials.nodeId);
+  const keys = () => services.values();
+  const values = async () =>
+    (await Promise.all([secrets, services].map((each) => each.values().catch(() => [])))).flat();
+  const kept = async () => new HiddenValues(await values(), await keys().catch(() => []));
   const approvals = new Approvals({
     node,
+    kept,
     nodeId: credentials.nodeId,
     path: ctx.paths.approvals,
     keysPath: ctx.paths.approvalKeys,
@@ -416,7 +429,7 @@ export async function features(
   node.announce(AGENTS_PLACEMENT);
   const mcp = new McpServer({
     cloudCan: (capability) => node.cloudCan(capability),
-    forward: forwardThrough(node.connection),
+    forward: forwardThrough(node.connection, kept),
     version: VERSION,
     logger,
     connections: new ConnectionRelay({
@@ -435,7 +448,7 @@ export async function features(
     on: () => node.cloudCan(MEMORY_CLOUD),
     online: () => node.connection.online,
     accountId: () => credentials.accountId,
-    forward: forwardThrough(node.connection),
+    forward: forwardThrough(node.connection, kept),
     path: join(ctx.paths.memory, "cloud-saves.json"),
     logger,
   });
@@ -452,7 +465,12 @@ export async function features(
   registerDevflow(mcp, node, ctx.env);
   mcp.start();
 
-  const secrets = new SecretStore(ctx.paths.secrets, warnExposed(logger));
+  const serviceCalls = new ServiceCalls({
+    keys: services,
+    permit: (call) => approvals.permit(call),
+    logger,
+  });
+  mcp.register("service_call", (args, identity) => serviceCalls.answer(args, identity));
   const commands = new McpCommands(ctx.paths.mcpCommands);
   const claudeBin = () => {
     const { claude } = ctx.config;
@@ -552,7 +570,7 @@ export async function features(
   const summariesDir = join(ctx.paths.run, "summaries");
   await rm(summariesDir, { recursive: true, force: true });
   // What these runs and NanoBots use, for another program of the operator's to count.
-  const usage = new UsageLog({ dir: ctx.paths.usage, logger });
+  const usage = new UsageLog({ dir: ctx.paths.usage, logger, hidden: kept });
   const small = {
     node,
     supervisor,
@@ -571,6 +589,8 @@ export async function features(
   const operations = new NanobotOperations(ctx.paths, approvals);
   const nanobots = new Nanobots({
     node,
+    values,
+    keys,
     engines: [codex],
     supervisor,
     clock,
@@ -637,6 +657,8 @@ export async function features(
     ran,
     mcp,
     secrets,
+    values,
+    keys,
     commands,
     cliServers,
     connectors: {
@@ -713,6 +735,7 @@ export async function features(
     cloudMemory,
     tmux,
     secrets,
+    values,
     commands,
     cliServers,
     profiles,
@@ -783,6 +806,28 @@ export async function features(
       node.sayAgain(ENGINE_OPENCODE);
     }),
   );
+  const actions = new Actions({
+    node,
+    store: new ActionStore(ctx.paths.actions),
+    services,
+    secrets,
+    commands,
+    loggedIn: async ({ cli, cliProfile = DEFAULT_PROFILE }) => {
+      if (cli === "codex") return keepsCodexKey(ctx.paths);
+      if (cli === "opencode") {
+        await openCode.look();
+        return node.detection.clis.find(({ name }) => name === cli)?.loggedIn === true;
+      }
+      if (cliProfile === DEFAULT_PROFILE)
+        return profiles.choose([cliProfile]).then(
+          () => true,
+          () => false,
+        );
+      const account = (await profiles.list()).find(({ name }) => name === cliProfile);
+      return account && account.loggedIn === true;
+    },
+    logger,
+  });
   node.announce("cli_servers");
   node.announce(CLI_CONNECTORS);
   node.announce(CONNECTORS_DELETES_ASK);
@@ -827,6 +872,7 @@ export async function features(
     lookAgain.cancel();
     const cleaned = cleanup.stop();
     updates?.stop();
+    actions.stop();
     stopReporting();
     stopServers();
     await Promise.all([terminals.closeAll(), cleaned]);

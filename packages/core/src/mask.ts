@@ -1,3 +1,6 @@
+import { anyCase } from "./hide-values.ts";
+import { partsOf } from "./secret-parts.ts";
+
 /** A part of a text: where it starts and where it ends. */
 type Span = [from: number, to: number];
 
@@ -382,8 +385,7 @@ function joined(spans: Span[]): Span[] {
 const SHORTEST = 6;
 
 function* placesOfLine(line: string, text: string): Generator<Span> {
-  for (let at = text.indexOf(line); at >= 0; at = text.indexOf(line, at + line.length))
-    yield [at, at + line.length];
+  for (const { index, 0: it } of text.matchAll(anyCase(line))) yield [index, index + it.length];
 }
 
 const NEXT_LINE = /[ \t\r]*\n\s*/y;
@@ -422,7 +424,9 @@ function* placesOf(secret: string, text: string): Generator<Span> {
  * secret; it takes a word too many for one before one too few.
  */
 export function masking(known: Iterable<string> = []): Mask {
-  const given = [...new Set(known)].filter((secret) => secret.trim().length >= SHORTEST);
+  const given = [...new Set([...known].flatMap(partsOf))].filter(
+    (secret) => secret.trim().length >= SHORTEST,
+  );
   function* found(text: string, code?: boolean): Generator<Span> {
     for (const secret of given) yield* placesOf(secret, text);
     yield* secretsOf(text, code);

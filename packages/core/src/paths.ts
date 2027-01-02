@@ -12,6 +12,8 @@ export type NodePaths = {
   settings: string;
   allowlist: string;
   secrets: string;
+  /** Keys of services, each for the calls of one agent: no profile names them. */
+  services: string;
   mcpCommands: string;
   /** The operator's consent to typing in live terminals from the web. */
   terminal: string;
@@ -61,6 +63,8 @@ export type NodePaths = {
   usage: string;
   /** Signed Specialists, what they have installed and their reports. */
   specialists: string;
+  /** What only the person can do, asked for and not done yet. */
+  actions: string;
   /** What a team's people have here, each in a folder no other sees. */
   people: string;
   run: string;
@@ -100,6 +104,7 @@ export function nodePaths(home: string): NodePaths {
     settings: join(home, "settings.json"),
     allowlist: join(home, "allowlist.json"),
     secrets: join(home, "secrets.json"),
+    services: join(home, "services.json"),
     mcpCommands: join(home, "mcp-commands.json"),
     terminal: join(home, "terminal.json"),
     folderSuggestions: join(home, "folder-suggestions.json"),
@@ -128,6 +133,7 @@ export function nodePaths(home: string): NodePaths {
     memory: join(home, "memory"),
     usage: join(home, "usage"),
     specialists: join(home, "specialists"),
+    actions: join(home, "actions"),
     people: join(home, "people"),
     run: join(home, "run"),
     owned: join(home, "run", "owned.json"),

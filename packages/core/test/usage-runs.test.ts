@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   Clock,
   DevpitNode,
+  HiddenValues,
   Nanobots,
   nodePaths,
   Reviews,
@@ -30,6 +31,9 @@ let logged: string[];
 
 /** Words of what ran: none may reach the file. */
 const PRIVATE = ["Acme Invoices", "SECRETJOB", "client@example.com", "SECRETITEM", "SECRETANSWER"];
+/** What is kept on this computer: a key of a service and a login. Made up. */
+const KEY = "mk_live_Ab3dEf7hIj9kLm2nOp5q";
+const LOGIN = "Login7pass9word3xyz";
 const order = (runId: string, over: Partial<NanobotStart> = {}): NanobotStart => ({
   v: 1,
   type: "nanobot.start",
@@ -134,7 +138,11 @@ done < "$HOME/$name.$n"`,
   );
   const logger = streamLogger((line) => logged.push(line), "debug");
   usageDir = paths.usage;
-  usage = new UsageLog({ dir: usageDir, logger });
+  usage = new UsageLog({
+    dir: usageDir,
+    logger,
+    hidden: async () => new HiddenValues([LOGIN], [KEY]),
+  });
   const options = {
     node,
     supervisor: new Supervisor({ limit: () => 2, logger, graceMs: 500 }),
@@ -242,6 +250,54 @@ test("one that the node's own stop ends is written before the node is gone", asy
   expect(await lines()).toMatchObject([{ runId: "stop", partial: true }]);
 });
 
+/** A CLI that says a kept key and a login wherever it can. */
+const repeats = (result: string) => [
+  { ...INIT, model: KEY, session_id: KEY },
+  {
+    type: "assistant",
+    message: {
+      ...MESSAGE.message,
+      id: KEY,
+      model: `${KEY}-${LOGIN}`,
+      content: [{ type: "text", text: `${KEY} ${LOGIN}` }],
+    },
+  },
+  answer(
+    { [KEY]: model(30, 10), [`small-${LOGIN}`]: model(20, 5), "small-1": model(5, 2) },
+    { result },
+  ),
+];
+const noKey = async () => {
+  const written = await text();
+  for (const value of [KEY, LOGIN])
+    for (const as of [value, value.toUpperCase(), Buffer.from(value).toString("base64")])
+      expect(written).not.toContain(as);
+};
+
+test("a kept key or login that a NanoBot's CLI repeats is not in the file, and its tokens count", async () => {
+  await says("keys", repeats(JSON.stringify({ ...OUTCOME, summary: `${KEY} ${LOGIN}` })));
+  cloud.send(order("keys", { instruction: `CASE-keys uses ${KEY} and ${LOGIN}` }));
+  expect((await done("keys")).status).toBe("ok");
+  const all = await lines();
+  expect(all.map((l) => [l.model, l.tokens.input])).toEqual([
+    ["***", 30],
+    ["small-***", 20],
+    ["small-1", 5],
+  ]);
+  expect(new Set(all.map((l) => l.key)).size).toBe(3);
+  await noKey();
+});
+
+test("nor one of a run that is stopped, told only by its messages", async () => {
+  await says("cut", repeats("").slice(0, 2), { hang: true });
+  cloud.send(order("cut"));
+  await eventually(() => Bun.file(join(home.home, "cut.hangs")).exists(), 10_000);
+  cloud.send({ v: 1, type: "nanobot.cancel", runId: "cut" });
+  await done("cut");
+  expect((await lines()).map((l) => l.model)).toEqual(["***-***"]);
+  await noKey();
+});
+
 test("two runs at once each have their own line", async () => {
   await says("a", [INIT, answer({ "small-1": model(1, 1) })]);
   await says("b", [INIT, answer({ "small-1": model(2, 2) })]);
@@ -322,6 +378,14 @@ describe.each(MEMORY)("what a run of $source used", ({ source, ended, result, as
     ask("good");
     await until(() => cloud.messages(ended).length === 2);
     expect(await lines()).toHaveLength(2);
+  });
+
+  test("has no kept key or login that the CLI repeats", async () => {
+    await says("keys", repeats(result));
+    ask("keys");
+    await end("keys");
+    expect((await lines()).map((l) => l.model)).toEqual(["***", "small-***", "small-1"]);
+    await noKey();
   });
 
   test("is partial when it failed, and none when nothing is known", async () => {

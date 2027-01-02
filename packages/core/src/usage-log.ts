@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { cliToken } from "@devpit/protocol";
 import type { Counted, Engine, StreamItem } from "./engine.ts";
 import { privateDir } from "./files.ts";
+import type { HiddenValues } from "./hide-values.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 
 /** The version of a line's shape (docs/usage-log.md). */
@@ -174,7 +175,7 @@ export class UsageTally {
  */
 export class UsageLog {
   private readonly log: Logger;
-  private readonly waiting: string[] = [];
+  private readonly waiting: UsageLine[] = [];
   private writing: Promise<void> | undefined;
   private failing = false;
   private lost = 0;
@@ -185,6 +186,8 @@ export class UsageLog {
       logger?: Logger;
       maxBytes?: number;
       maxFiles?: number;
+      /** The keys and logins kept here: a model's name is what a CLI said, and may repeat one. */
+      hidden?: () => Promise<HiddenValues>;
     },
   ) {
     this.log = options.logger ?? silentLogger;
@@ -192,7 +195,7 @@ export class UsageLog {
 
   add(lines: UsageLine[]): void {
     if (!lines.length) return;
-    this.waiting.push(...lines.map((line) => `${JSON.stringify(line)}\n`));
+    this.waiting.push(...lines);
     const over = this.waiting.length - MAX_WAITING;
     if (over > 0) {
       // The oldest go. As many lines go as are told, also when those in front are being written:
@@ -229,7 +232,8 @@ export class UsageLog {
     try {
       while (this.waiting.length) {
         const some = this.waiting.slice(0, BATCH);
-        await this.append(some.join(""));
+        const hidden = await this.options.hidden?.();
+        await this.append(some.map((line) => `${JSON.stringify(told(line, hidden))}\n`).join(""));
         this.waiting.splice(0, some.length);
       }
       if (this.failing) this.log.info("token counts are written again");
@@ -256,6 +260,13 @@ export class UsageLog {
     for (const n of (await numbersIn(dir)).slice(0, -maxFiles))
       await rm(join(dir, nameOf(n)), { force: true }).catch(() => {});
   }
+}
+
+/** The line without a kept value in its model's name. */
+function told(line: UsageLine, hidden?: HiddenValues): UsageLine {
+  if (!line.model || !hidden) return line;
+  const model = hidden.hide(line.model);
+  return model === line.model ? line : { ...line, model, key: `${line.execution}/${model}` };
 }
 
 /** The numbers of the files there, the oldest first. */

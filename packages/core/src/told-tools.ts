@@ -1,5 +1,4 @@
 import { DEVPIT_MCP_NAME, type TurnEvent } from "@devpit/protocol";
-import { ends } from "./cli-output.ts";
 import { toolPrefix } from "./mcp/names.ts";
 
 /** A call the node's own MCP took: the proof that a step of a turn was one of its tools. */
@@ -80,7 +79,7 @@ export class ToldTools {
         this.matched.delete(event.toolUseId);
         this.over.delete(event.toolUseId);
         this.waiting.shift();
-        this.send({ ...event, text: ends(text) });
+        this.send({ ...event, text });
       } else {
         this.waiting.shift();
         this.send(event);

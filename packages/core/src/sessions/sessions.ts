@@ -639,6 +639,8 @@ export type SessionsOptions = {
   /** The terminals they run in. */
   tmux: Panes;
   secrets: SecretStore;
+  /** Every value kept here, to hide them in what leaves. */
+  values?: () => Promise<string[]>;
   /** The operator's MCP allowances (stdio commands, http origins); without it, those servers are refused. */
   commands?: McpCommands;
   /** What the CLI has of its own; without it, a process with any of those switched off loads none. */
@@ -3463,7 +3465,9 @@ export class Sessions {
 
   /** The secrets this node holds, hidden wherever a prompt would show one. */
   private async learnSecrets(): Promise<void> {
-    this.ownSecrets = await this.options.secrets.values().catch(() => this.ownSecrets);
+    this.ownSecrets = await (this.options.values?.() ?? this.options.secrets.values()).catch(
+      () => this.ownSecrets,
+    );
   }
 
   /**

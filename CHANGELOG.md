@@ -1,10 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
+- When an agent needs a key or a login from you, this computer's window asks you for it. You see who
+  asked, what for and the address the key goes to, and you type it there. It goes only to that
+  address, and devpit Agents is told only whether it worked.
+- An agent may use the key of a service without seeing it. You choose how long it is good for, and
+  whether it is for one task or all the agent's work. Every call to the service waits for your click.
+  Keys kept are listed in Access, where you remove them.
+- The node checks a key before it says it is done: the service refuses without it and takes it with it.
+- Keys kept on this computer are hidden in what an agent's answers send to devpit Agents.
+- On macOS, and on Linux without the app, the window opens from the list of programs.
 - The tokens that NanoBots, memory summaries and memory reviews use are written to a file on this
   computer, for another program of yours to count. It holds numbers, ids and the model's name, never
   what was asked or answered, and is not sent to devpit Agents. See `docs/usage-log.md`.
+
+Known issues:
+
+- A key goes only to services on the web, over https. One of a service on your own network is still
+  set up in the window's Advanced section.
 
 ## 0.8.9
 

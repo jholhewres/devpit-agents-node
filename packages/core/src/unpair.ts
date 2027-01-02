@@ -1,7 +1,11 @@
-import { rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { PAIRING_PATHS } from "@devpit/protocol";
+import { alone } from "./alone.ts";
 import { cloudEndpoint } from "./config.ts";
 import { type Credentials, loadCredentials } from "./credentials.ts";
+import { sweepParts } from "./files.ts";
 import type { NodePaths } from "./paths.ts";
 
 export type Unpaired = {
@@ -37,6 +41,21 @@ export async function revokeToken(
   }
 }
 
+/** Erases the keys of services, and what waits for the person. */
+async function eraseKeys(paths: NodePaths): Promise<void> {
+  if (!existsSync(paths.home)) return;
+  // Alone, or one that notes a use of a key would write it back.
+  const erase = async () => {
+    await rm(paths.services, { force: true });
+    await sweepParts(paths.services);
+  };
+  // A lock that cannot be had keeps no key here.
+  await alone(paths.services, erase).catch(erase);
+  // Its folder stays: the app looks at it.
+  for (const name of await readdir(paths.actions).catch(() => [] as string[]))
+    await rm(join(paths.actions, name), { recursive: true, force: true });
+}
+
 /**
  * Ends this node's pairing: asks the cloud to revoke its token, then deletes
  * the token, the node's key and the approvals here whatever it answered. Undefined when there
@@ -48,6 +67,9 @@ export async function unpair(options: {
   timeoutMs?: number;
 }): Promise<Unpaired | undefined> {
   const { paths } = options;
+  // First, and with no pairing too: cut short later, it would leave them here.
+  // What cannot be erased does not keep the token: it is tried again, and told, at the end.
+  await eraseKeys(paths).catch(() => {});
   let found: Credentials | undefined;
   let unreadable = false;
   try {
@@ -56,7 +78,10 @@ export async function unpair(options: {
     // Not one this node would use: there is no token to send, and it goes too.
     unreadable = true;
   }
-  if (!found && !unreadable) return undefined;
+  if (!found && !unreadable) {
+    await eraseKeys(paths);
+    return undefined;
+  }
   const result: Unpaired = {
     ...(found ? { nodeId: found.nodeId } : {}),
     revoked: false,
@@ -71,5 +96,10 @@ export async function unpair(options: {
   await rm(paths.privateKey, { force: true });
   await rm(paths.approvals, { force: true });
   await rm(paths.approvalKeys, { force: true });
+  // One typed meanwhile, while the cloud was asked.
+  await eraseKeys(paths).catch((error: Error) => {
+    const token = result.reason ? ` The token may still be taken: ${result.reason}.` : "";
+    throw new Error(`The keys of services could not be erased: ${error.message}.${token}`);
+  });
   return result;
 }

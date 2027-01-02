@@ -374,6 +374,14 @@ async function checkEntry(path: string, uid: number, own: number | undefined): P
   throw new Error(`${path} goes through too many links`);
 }
 
+/** Erases what a write cut by a crash left beside a file, while no other writes it. */
+export async function sweepParts(path: string): Promise<void> {
+  const start = `${basename(path)}.`;
+  for (const name of await readdir(dirname(path)).catch(() => [] as string[]))
+    if (name.startsWith(start) && name.endsWith(".tmp"))
+      await rm(join(dirname(path), name), { force: true });
+}
+
 /**
  * Writes a file only its owner can read (0600), atomically, in a folder no
  * other account can change, through that folder's real path.
@@ -381,8 +389,14 @@ async function checkEntry(path: string, uid: number, own: number | undefined): P
 export async function writePrivateFile(path: string, data: string): Promise<void> {
   const target = join(await privateDir(dirname(path)), basename(path));
   const tmp = `${target}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
-  await chmod(tmp, 0o600);
+  try {
+    await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
+    await chmod(tmp, 0o600);
+  } catch (error) {
+    // A full disk leaves the start of it, which may be a secret's.
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
   // Windows replaces no file another program has open, as one that reads it does for a moment.
   for (let left = windows ? 40 : 0; ; left--)
     try {

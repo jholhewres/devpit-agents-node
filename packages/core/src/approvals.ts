@@ -1,5 +1,6 @@
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 import {
+  ACTIONS_LOCAL,
   APPROVAL_ARGS_MAX_BYTES,
   APPROVAL_MAX_MS,
   type ApprovalGrant,
@@ -22,6 +23,7 @@ import {
 import { z } from "zod";
 import { alone } from "./alone.ts";
 import { readJson, writePrivateFile } from "./files.ts";
+import type { HiddenValues } from "./hide-values.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { DevpitNode } from "./node.ts";
 
@@ -124,7 +126,11 @@ export function signedBy(publicKey: string, what: { kind: string }, signature: s
 
 /** What a grant lets through, for the log. */
 const whatOf = (grant: ApprovalGrant) => ({
-  ...(grant.kind === "cli" ? { cliServer: grant.server } : { connection: grant.connection }),
+  ...(grant.kind === "cli"
+    ? { cliServer: grant.server }
+    : grant.kind === "service"
+      ? { service: grant.host }
+      : { connection: grant.connection }),
   tool: grant.tool,
 });
 
@@ -144,6 +150,8 @@ export type WantedCall = {
   args: Record<string, unknown>;
   /** The server is the CLI's own, under this profile, and no connection. */
   own?: { cliProfile?: string };
+  /** Calls of the service `server` is the host of, with that very key. */
+  service?: { keyId: string };
 };
 export type Permit = { ok: true; grant: ApprovalGrant } | { ok: false; message: string };
 
@@ -196,6 +204,8 @@ export class Approvals {
       nodeId: string;
       path: string;
       keysPath: string;
+      /** The values kept here: a call that holds one is not told to the cloud. */
+      kept?: () => Promise<HiddenValues>;
       logger?: Logger;
       /** How long a call waits for the cloud's answer. */
       waitMs?: number;
@@ -396,13 +406,19 @@ export class Approvals {
         keys.some((k) => k.publicKey === key) &&
         grant.nodeId === this.options.nodeId &&
         grant.agentId === call.agentId &&
-        (grant.kind === "cli"
-          ? call.own !== undefined &&
-            grant.server === call.server &&
-            grant.cliProfile === call.own.cliProfile
-          : !call.own &&
-            (grant.server ?? CONNECTIONS_NAME) === call.server &&
-            (grant.sessionId ?? call.sessionId) === call.sessionId) &&
+        (grant.kind === "service"
+          ? grant.host === call.server &&
+            grant.keyId === call.service?.keyId &&
+            grant.taskId === call.taskId
+          : !call.service) &&
+        (grant.kind === "service" ||
+          (grant.kind === "cli"
+            ? call.own !== undefined &&
+              grant.server === call.server &&
+              grant.cliProfile === call.own.cliProfile
+            : !call.own &&
+              (grant.server ?? CONNECTIONS_NAME) === call.server &&
+              (grant.sessionId ?? call.sessionId) === call.sessionId)) &&
         grant.tool === call.tool &&
         (grant.argsDigest ?? digest) === digest &&
         (grant.taskId ?? call.taskId) === call.taskId,
@@ -459,13 +475,18 @@ export class Approvals {
   /** Whether this call may go out now; when not, what its agent reads instead of a result. */
   async permit(call: WantedCall): Promise<Permit> {
     const digest = digestOf(call.args);
-    const key = `${call.own ? "cli:" : ""}${call.server}:${call.tool}:${digest}`;
+    const key = `${call.own ? "cli:" : call.service ? "service:" : ""}${call.server}:${call.tool}:${digest}`;
     const no = (message: string): Permit => ({ ok: false, message });
     const held = await this.next(() => this.claim(call, digest));
     if (held) {
       this.asked.get(call.sessionId ?? call.turnId ?? call.agentId)?.delete(key);
       return { ok: true, grant: held };
     }
+    // What is approved is what runs, so nothing of it is hidden: it is not asked for at all.
+    if ((await this.options.kept?.())?.holds(call.args))
+      return no(
+        `${call.tool} did not run: its arguments hold a key kept on this computer, which is never sent to devpit Agents. Leave it out.`,
+      );
     if (Buffer.byteLength(JSON.stringify(call.args)) > APPROVAL_ARGS_MAX_BYTES)
       return no(
         `${call.tool} did not run: it needs the operator's approval, and its arguments are over ${APPROVAL_ARGS_MAX_BYTES / 1024} KB, too large to show them. Make them smaller.`,
@@ -476,6 +497,8 @@ export class Approvals {
     );
     if (!node.connection.online) return unsure;
     if (call.own && !node.cloudCan(CLI_CONNECTORS))
+      return no(`${call.tool} did not run: devpit Agents cannot ask the operator about it yet.`);
+    if (call.service && !node.cloudCan(ACTIONS_LOCAL))
       return no(`${call.tool} did not run: devpit Agents cannot ask the operator about it yet.`);
     const requestId = `rq-${randomBytes(12).toString("hex")}`;
     if (!this.ask(call, key, requestId)) {
@@ -501,12 +524,22 @@ export class Approvals {
           agentId: call.agentId,
           ...(call.sessionId ? { sessionId: call.sessionId } : { turnId: call.turnId }),
           ...(call.taskId ? { taskId: call.taskId } : {}),
-          action: {
-            ...(call.own ? { kind: "cli" as const, ...call.own } : { kind: "connection" as const }),
-            server: call.server,
-            tool: call.tool,
-            argsDigest: digest,
-          },
+          action: call.service
+            ? {
+                kind: "service",
+                host: call.server,
+                keyId: call.service.keyId,
+                tool: call.tool,
+                argsDigest: digest,
+              }
+            : {
+                ...(call.own
+                  ? { kind: "cli" as const, ...call.own }
+                  : { kind: "connection" as const }),
+                server: call.server,
+                tool: call.tool,
+                argsDigest: digest,
+              },
           args: call.args,
           at: new Date().toISOString(),
         });

@@ -1,5 +1,5 @@
 import type { TurnEvent } from "@devpit/protocol";
-import { clip, ends, num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
+import { num, obj, type ServerStatus, startedServers, str } from "../cli-output.ts";
 import type { Counted, StreamItem } from "../engine.ts";
 import { toolPrefix } from "../mcp/names.ts";
 
@@ -167,7 +167,7 @@ export function parseStreamLine(line: string): StreamItem[] {
     const delta = obj(event?.delta);
     if (event?.type === "content_block_delta" && delta?.type === "text_delta") {
       const text = str(delta.text);
-      if (text) items.push({ kind: "event", event: { kind: "text_delta", text: clip(text) } });
+      if (text) items.push({ kind: "event", event: { kind: "text_delta", text } });
     }
     return items;
   }
@@ -203,7 +203,7 @@ export function parseStreamLine(line: string): StreamItem[] {
       if (part.type === "text" && str(part.text)) {
         items.push({
           kind: "event",
-          event: { kind: "text", text: clip(str(part.text) ?? "", 256_000) },
+          event: { kind: "text", text: str(part.text) ?? "" },
         });
       } else if (part.type === "tool_use") {
         items.push({
@@ -242,7 +242,7 @@ export function parseStreamLine(line: string): StreamItem[] {
           kind: "tool_result",
           toolUseId: (str(part.tool_use_id) ?? "").slice(0, 128),
           isError: part.is_error === true,
-          text: ends(toolResultText(part.content)),
+          text: toolResultText(part.content),
         },
       });
     }
@@ -275,7 +275,7 @@ export function parseStreamLine(line: string): StreamItem[] {
       kind: "result",
       result: {
         ok: !isError,
-        ...(result !== undefined ? { result: clip(result, 256_000) } : {}),
+        ...(result !== undefined ? { result } : {}),
         ...(sessionId ? { cliSessionId: sessionId.slice(0, 128) } : {}),
         ...(input !== undefined && output !== undefined
           ? {
@@ -294,13 +294,11 @@ export function parseStreamLine(line: string): StreamItem[] {
         ...(isError
           ? {
               // `errors` quotes what its servers wrote: only the kind of failure is told.
-              errorMessage: clip(
+              errorMessage:
                 result ??
-                  (str(value.subtype)
-                    ? `The CLI ended the turn: ${str(value.subtype)}.`
-                    : "The CLI reported an error."),
-                2000,
-              ),
+                (str(value.subtype)
+                  ? `The CLI ended the turn: ${str(value.subtype)}.`
+                  : "The CLI reported an error."),
             }
           : {}),
         ...(missing ? { conversationMissing: true } : {}),

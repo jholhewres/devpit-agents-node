@@ -1,0 +1,215 @@
+import {
+  MAX_SERVICE_SHOWN,
+  overridesMethod,
+  type ServiceCallAsked,
+  serviceCall,
+  serviceHost,
+} from "@devpit/protocol";
+import { z } from "zod";
+import type { Permit, WantedCall } from "../approvals.ts";
+import { type LogFields, type Logger, silentLogger } from "../logger.ts";
+import { markData } from "../mcp/data.ts";
+import { errorOutcome, type ProcessIdentity, type ToolOutcome } from "../mcp/server.ts";
+import { CallError, callService, type ReachOptions } from "../web/call.ts";
+import { hideKey } from "./hide.ts";
+import type { ServiceKey, ServiceKeys } from "./store.ts";
+
+const ANSWER_BYTES = 2 * 1024 * 1024;
+const ANSWER_CHARS = 60_000;
+const asked = z.object({ host: serviceHost, calls: z.array(serviceCall).min(1).max(10) });
+
+/** Whether a body has the service take the call for one of another method. */
+function bodyOverrides(body: unknown): boolean {
+  const among = (fields: Iterable<[string, unknown]>) =>
+    [...fields].some(([name, value]) => overridesMethod(name, value));
+  if (typeof body !== "string")
+    return typeof body === "object" && body !== null && among(Object.entries(body));
+  if (among(new URLSearchParams(body))) return true;
+  try {
+    const read = JSON.parse(body);
+    return typeof read === "object" && read !== null && among(Object.entries(read));
+  } catch {
+    return false;
+  }
+}
+
+/** The header a key goes in, and what goes with it. */
+export function headerOf(key: Pick<ServiceKey, "header" | "value">): Record<string, string> {
+  return key.header
+    ? { [key.header.toLowerCase()]: key.value }
+    : { authorization: `Bearer ${key.value}` };
+}
+
+export function requestOf(host: string, call: ServiceCallAsked) {
+  const url = new URL(`https://${host}${call.path}`);
+  for (const [name, value] of Object.entries(call.query ?? {}))
+    url.searchParams.append(name, value);
+  // The schema refused what a parser changes: this is for one that reads otherwise.
+  if (url.hostname !== host || url.pathname !== call.path || url.port || url.username)
+    throw new CallError("closed", "That path would lead somewhere else.");
+  const text = typeof call.body === "string" ? call.body : JSON.stringify(call.body);
+  return {
+    url,
+    method: call.method,
+    headers: {
+      accept: "application/json, text/*;q=0.9, */*;q=0.1",
+      ...(call.body === undefined
+        ? {}
+        : {
+            "content-type":
+              typeof call.body === "string" ? "text/plain; charset=utf-8" : "application/json",
+          }),
+    },
+    ...(call.body === undefined ? {} : { body: text }),
+  };
+}
+
+export type ServiceCallsOptions = {
+  keys: ServiceKeys;
+  permit: (call: WantedCall) => Promise<Permit>;
+  logger?: Logger;
+  reach?: ReachOptions;
+};
+
+/**
+ * Calls of a service with a key the person typed for an agent. The agent says what to ask and
+ * reads what comes back; the key, its header and the host are the node's.
+ */
+export class ServiceCalls {
+  private readonly log: Logger;
+
+  constructor(private readonly options: ServiceCallsOptions) {
+    this.log = options.logger ?? silentLogger;
+  }
+
+  async answer(raw: unknown, identity: ProcessIdentity): Promise<ToolOutcome> {
+    const { agentId, taskId, sessionId, turnId, began } = identity;
+    const refuse = (why: string, code = "refused") => {
+      this.log.info("service call refused", { code, ...(agentId ? { agentId } : {}) });
+      return errorOutcome(why, code);
+    };
+    const given = asked.safeParse(raw);
+    if (!given.success)
+      return refuse("Give the host, and each call's method, path, query and body.", "bad_args");
+    const { host, calls } = given.data;
+    const session = identity.category === "session";
+    if (!agentId || identity.personId || identity.checkOnly)
+      return refuse("This work may not use a service's key.");
+    // Work of its own or its chain's: nothing a schedule, another agent or a NanoBot began.
+    if (!session && began !== "operator" && began !== "report")
+      return refuse(
+        "What began this turn may not use a service's key: only the operator's work may.",
+      );
+    const user = { agentId, session, ...(taskId ? { taskId } : {}) };
+    const key = await this.options.keys.of(host, user);
+    if (!key)
+      return refuse(
+        `There is no key for ${host} for this work. Ask the operator for it with action_ask, kind service.`,
+        "no_key",
+      );
+    if (calls.some(({ body }) => bodyOverrides(body)))
+      return refuse("A body that changes the call's method is not sent.", "bad_args");
+    if (
+      calls.some(
+        ({ method, body }) => (method === "GET" || method === "HEAD") && body !== undefined,
+      )
+    )
+      return refuse("A GET or a HEAD takes no body.", "bad_args");
+    // No name tells what a service does on a call, a GET too: each waits for a click.
+    if (calls.length > 1 && calls.some(({ method }) => method === "DELETE"))
+      return refuse("A DELETE goes alone: ask for it by itself.", "bad_args");
+    const shown = { host, calls };
+    if (!taskId) return refuse("A call needs a task of yours to be approved in.");
+    if (JSON.stringify(shown).length > MAX_SERVICE_SHOWN)
+      return refuse(
+        `Nothing was sent: these calls are too long to show the operator whole. Ask for fewer at once, under ${MAX_SERVICE_SHOWN} characters in all.`,
+        "too_large",
+      );
+    const permit = await this.options.permit({
+      agentId,
+      taskId,
+      ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
+      server: host,
+      tool: "service_call",
+      args: shown,
+      service: { keyId: key.id },
+    });
+    if (!permit.ok) return refuse(permit.message, "needs_approval");
+    const said: string[] = [];
+    for (const [at, call] of calls.entries()) {
+      // Removed, over or changed while it waited: nothing more goes out.
+      const now = await this.options.keys.of(host, user);
+      if (now?.id !== key.id || now.value !== key.value) {
+        said.push(`${call.method} ${call.path}: not sent, as the key is gone.`);
+        break;
+      }
+      const { text, fine } = await this.send(host, call, key, {
+        agentId,
+        keyId: key.id,
+        taskId,
+        ...(sessionId ? { sessionId } : turnId ? { turnId } : {}),
+      });
+      said.push(text);
+      if (!fine) {
+        const left = calls.length - at - 1;
+        if (left)
+          said.push(`The other ${left} did not go out. Look at what happened before asking again.`);
+        break;
+      }
+    }
+    await this.options.keys.used(key.id).catch(() => {});
+    return { ok: true, content: said.map((text) => ({ type: "text", text })) };
+  }
+
+  private async send(
+    host: string,
+    call: ServiceCallAsked,
+    key: ServiceKey,
+    /** Whose it is, for the log. */
+    by: LogFields,
+  ): Promise<{ text: string; fine: boolean }> {
+    const what = `${call.method} ${call.path}`;
+    const told = { host, method: call.method, ...by };
+    try {
+      const request = requestOf(host, call);
+      const answer = await callService(
+        { ...request, headers: { ...request.headers, ...headerOf(key) } },
+        { ...this.options.reach, maxBytes: ANSWER_BYTES },
+      );
+      this.log.info("service call", { ...told, status: answer.status });
+      const { status } = answer;
+      const type = answer.type.toLowerCase();
+      const redirect =
+        status >= 300 && status < 400
+          ? " It sends on to another address, which is not followed."
+          : "";
+      const binary =
+        type !== "" &&
+        !/^(?:text\/|application\/(?:[\w.+-]*json|[\w.+-]*xml|javascript|x-www-form-urlencoded|x-ndjson))/.test(
+          type,
+        );
+      const clean = binary ? "" : hideKey(key.value, answer.body, answer.cut);
+      const cut = answer.cut || clean.length > ANSWER_CHARS;
+      const kind = hideKey(key.value, answer.type)
+        .replace(/[^\x20-\x7e]/g, "")
+        .slice(0, 100);
+      return {
+        fine: status >= 200 && status < 300,
+        text: [
+          `${what}: status ${status}${kind ? `, ${kind}` : ""}.${redirect}${binary ? " It is no text, so it is not shown." : ""}${cut ? " Only its start is here." : ""}`,
+          ...(clean ? [markData(clean.slice(0, ANSWER_CHARS), host)] : []),
+        ].join("\n"),
+      };
+    } catch (error) {
+      const why = error instanceof CallError ? error.message : "The node failed.";
+      // It may have reached the service all the same.
+      if (error instanceof CallError)
+        this.log.warn("service call with no answer", { ...told, code: error.code });
+      else this.log.error("a service call failed on the node", told);
+      return {
+        fine: false,
+        text: `${what}: ${why} It may have gone through: look before asking again.`,
+      };
+    }
+  }
+}

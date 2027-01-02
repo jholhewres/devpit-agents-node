@@ -31,9 +31,9 @@ import type { ClaudeProfiles } from "./claude/profiles.ts";
 import { type CliServers, leftOut, straysIn } from "./claude/servers.ts";
 import { ProfileSkills } from "./claude/skills.ts";
 import type { ToolRefresh } from "./claude/tool-refresh.ts";
+import { sized, sizedError, sizedResult } from "./cli-output.ts";
 import { type Alarm, Clock } from "./clock.ts";
 import { Conversations } from "./conversations.ts";
-
 import {
   CliLoginMissing,
   CliMissing,
@@ -45,7 +45,7 @@ import {
 } from "./engine.ts";
 import { shellQuote } from "./exec.ts";
 import { gitBash, guarded } from "./git-bash.ts";
-
+import { HiddenValues } from "./hide-values.ts";
 import { KeptEnds } from "./kept-ends.ts";
 import { type Logger, silentLogger } from "./logger.ts";
 import type { McpCommands } from "./mcp/commands.ts";
@@ -139,6 +139,10 @@ export type TurnsOptions = {
   touched?: TouchedFiles;
   mcp: McpServer;
   secrets: SecretStore;
+  /** Every value kept here, to hide them in what leaves. */
+  values?: () => Promise<string[]>;
+  /** Those of services, which no turn tells in any form. */
+  keys?: () => Promise<string[]>;
   agentsDir: string;
   /** Where the node keeps which config dir each agent's CLI conversations were made under. */
   conversationsDir: string;
@@ -737,10 +741,18 @@ export class Turns {
       ...(agent.cliSessionId ? { resume: agent.cliSessionId } : {}),
     };
     this.running.set(turnId, running);
+    let hidden = new HiddenValues([]);
     let seq = 0;
     const told = new ToldTools((event) => {
       if (running.lost || running.cancelled) return;
-      this.send({ v: PROTOCOL_MAJOR, type: "turn.event", turnId, seq: seq++, event });
+      for (const each of hidden.event(event))
+        this.send({
+          v: PROTOCOL_MAJOR,
+          type: "turn.event",
+          turnId,
+          seq: seq++,
+          event: sized(each),
+        });
     });
     running.told = told;
     const sendEvent = (full: TurnEvent) => {
@@ -847,6 +859,12 @@ export class Turns {
     let cliProfile: string | undefined;
     let atRest: (() => void) | undefined;
     try {
+      // A server may repeat the key it was given: none of them leaves in what the turn tells.
+      // Read only now, as a turn is known from its first moment, or its cancelling is lost.
+      hidden = new HiddenValues(
+        await (this.options.values?.() ?? this.options.secrets.values()).catch(() => []),
+        await this.options.keys?.().catch(() => []),
+      );
       const { personId } = message;
       if (personId && !this.options.people)
         throw new PeopleError("people_not_apart", "This node does not keep people apart.");
@@ -898,6 +916,7 @@ export class Turns {
         agentId: agent.id,
         ...(personId ? { personId } : {}),
         turnId,
+        began: message.input.source,
         ...(isStatusCheck(message.input) ? { checkOnly: true } : {}),
         ...(message.taskId ? { taskId: message.taskId } : {}),
         ...(message.project ? { projectId: message.project.id } : {}),
@@ -1437,7 +1456,14 @@ export class Turns {
           ...by,
         });
       } else if (!lost && finish) {
-        const [status, since, extra] = finish;
+        const [status, since, { result, error, ...rest } = {}] = finish;
+        const extra = {
+          ...rest,
+          ...(result === undefined ? {} : { result: sizedResult(hidden.hide(result)) }),
+          ...(error
+            ? { error: { ...error, message: sizedError(hidden.hide(error.message)) } }
+            : {}),
+        };
         this.kept.add(this.done(turnId, status, since, { ...extra, cliProfile, ...spent, ...by }));
         atRest?.();
       }

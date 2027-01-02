@@ -42,7 +42,7 @@ One for each model of each run, written when the run ends:
 | `runId` | The cloud's id of the NanoBot's run, of the summary or of the review. The cloud may hand the same one out again, which is another `execution` with tokens of its own. |
 | `nanobotId` | The NanoBot's id; only with `nanobot`. |
 | `cli` | `claude` or `codex`. |
-| `model` | As the CLI names it, or `null` when it is not known or does not look like a model's name. Only its form is looked at: a name you gave a deployment of your own is written as it is. |
+| `model` | As the CLI names it, or `null` when it is not known or does not look like a model's name. Only its form is looked at: a name you gave a deployment of your own is written as it is. A key kept on this computer is written as `***`. |
 | `at` | When the run ended, in UTC. |
 | `tokens` | See below. A kind that is not known is left out: that is not zero. |
 | `partial` | `true` when the run may have used more than is written here; otherwise left out. |

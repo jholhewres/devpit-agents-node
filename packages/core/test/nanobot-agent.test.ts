@@ -324,6 +324,15 @@ describe("a NanoBot's run as its agent", () => {
     expect(config).not.toContain(CLOUD);
   });
 
+  test("a key kept here is in no part of what a run tells", async () => {
+    const key = "made-up-key-1234567890";
+    nanobots = new Nanobots({ ...nanobotsOptions(), values: async () => [key] });
+    await steps([{ answer: { kind: "unable", reason: `The gauge refused ${key}.` } }]);
+    const done = await run();
+    expect(done).toMatchObject({ outcome: { reason: "The gauge refused ***." } });
+    expect(JSON.stringify(done)).not.toContain(key);
+  });
+
   test("when the job cannot be done it says why, and is not asked again", async () => {
     await steps([{ answer: { kind: "unable", reason: "The river gauge is offline." } }]);
     expect(await run()).toMatchObject({

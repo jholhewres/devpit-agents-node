@@ -75,6 +75,7 @@ export function menuOf(
   const { version, failed } = status?.update ?? {};
   return [
     { type: "normal", label: told(status, words, hold), enabled: false },
+    ...(status?.asked ? [item("open", words.asked)] : []),
     ...(version && !failed ? [item("open", words.newVersion(version))] : []),
     { type: "divider" },
     item("open", words.open),

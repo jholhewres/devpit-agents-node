@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { readJson, writePrivateFile } from "./files.ts";
+import { alone } from "./alone.ts";
+import { readJson, sweepParts, writePrivateFile } from "./files.ts";
 
 /** The person's own API key for Codex: no MCP server may be given it. */
 export const CODEX_KEY = "CODEX_API_KEY";
@@ -84,28 +85,39 @@ export class SecretStore {
   async set(name: string, value: string, origins: string[] = []): Promise<void> {
     if (!SECRET_NAME.test(name))
       throw new Error("A secret name is A-Z, 0-9 and _, starting with a letter.");
-    const all = await this.read();
-    const previous = Object.hasOwn(all, name) ? (all[name]?.origins ?? []) : [];
-    all[name] = { value, origins: [...new Set([...previous, ...origins.map(normalOrigin)])] };
-    await this.write(all);
+    await alone(this.path, async () => {
+      const all = await this.read();
+      const previous = Object.hasOwn(all, name) ? (all[name]?.origins ?? []) : [];
+      all[name] = { value, origins: [...new Set([...previous, ...origins.map(normalOrigin)])] };
+      await this.write(all);
+    });
   }
 
   /** Lets an http MCP server at `origin` receive the secret. */
   async allow(name: string, origin: string): Promise<boolean> {
-    const all = await this.read();
-    const current = Object.hasOwn(all, name) ? all[name] : undefined;
-    if (!current) return false;
-    current.origins = [...new Set([...current.origins, normalOrigin(origin)])];
-    await this.write(all);
-    return true;
+    return alone(this.path, async () => {
+      const all = await this.read();
+      const current = Object.hasOwn(all, name) ? all[name] : undefined;
+      if (!current) return false;
+      current.origins = [...new Set([...current.origins, normalOrigin(origin)])];
+      await this.write(all);
+      return true;
+    });
+  }
+
+  /** Erases what a crash left of a write. */
+  tidy(): Promise<void> {
+    return alone(this.path, () => sweepParts(this.path));
   }
 
   async remove(name: string): Promise<boolean> {
-    const all = await this.read();
-    if (!Object.hasOwn(all, name)) return false;
-    delete all[name];
-    await this.write(all);
-    return true;
+    return alone(this.path, async () => {
+      const all = await this.read();
+      if (!Object.hasOwn(all, name)) return false;
+      delete all[name];
+      await this.write(all);
+      return true;
+    });
   }
 }
 

@@ -1,3 +1,4 @@
+export * from "./actions.ts";
 export * from "./approvals.ts";
 export * from "./chat-files.ts";
 export * from "./cleanup.ts";
@@ -12,6 +13,7 @@ export * from "./nanobots.ts";
 export * from "./pairing.ts";
 export * from "./placement.ts";
 export * from "./reviews.ts";
+export * from "./services.ts";
 export * from "./specialists.ts";
 export * from "./summaries.ts";
 export {

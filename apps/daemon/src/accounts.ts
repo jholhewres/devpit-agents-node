@@ -24,6 +24,7 @@ import {
   claudeConfigDir,
   commandAccounts,
   exec,
+  HiddenValues,
   hasCommand,
   isProfileName,
   LOGIN_ENV,
@@ -867,7 +868,7 @@ export class Accounts {
     // The provider may repeat what it was given: taken out whole, before anything is cut.
     const told = text(answer.result) || errors || said.stderr.trim();
     const why = keys
-      ? keys.reduce((left, key) => left.replaceAll(key, "***"), told)
+      ? new HiddenValues([], keys).hide(told)
       : told.replaceAll(/[\w.+/=~-]{16,}/g, "***");
     const silent = said.stdout.trim() ? "said something else" : "said nothing";
     return (

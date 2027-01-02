@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 import {
+  ACTION_TOOLS,
+  ACTIONS_LOCAL,
   AGENTS_PLACEMENT,
   type AgentScope,
   CHAT_SEARCH,
@@ -51,6 +53,8 @@ export type ProcessIdentity = {
   checkOnly?: boolean;
   /** Its CLI's own servers are on for it, and the skills of that profile with them. */
   skills?: boolean;
+  /** What began its turn, as the cloud told it. */
+  began?: "operator" | "report" | "peer" | "schedule" | "nanobot";
 };
 
 const CHECK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
@@ -105,7 +109,10 @@ export const atHand = (category: ToolCategory, names: ToolName[]): ToolName[] =>
 /** Tools of something the operator may have installed (ADR-0010): offered only where it is. */
 const OPTIONAL: ReadonlySet<ToolName> = new Set<ToolName>(["devflow_status"]);
 /** Tools only some clouds answer: offered to a process whose cloud announced them. */
-const STANDING: ReadonlySet<ToolName> = new Set<ToolName>(STANDING_TOOLS);
+const SINCE_TOOLS: [string, ReadonlySet<ToolName>][] = [
+  [WORK_STANDING, new Set<ToolName>(STANDING_TOOLS)],
+  [ACTIONS_LOCAL, new Set<ToolName>(ACTION_TOOLS)],
+];
 /** Tools of the CLI's own skills: only for a turn that has them. */
 export const SKILL_TOOLS: readonly ToolName[] = ["skills_list", "skill_read"];
 /** Arguments only some clouds take, by what a cloud announces when it does. */
@@ -129,7 +136,7 @@ export function processTools(
       (searchesChat || name !== "chat_search") &&
       (skills || !SKILL_TOOLS.includes(name)) &&
       !OPTIONAL.has(name) &&
-      !STANDING.has(name),
+      !SINCE_TOOLS.some(([, tools]) => tools.has(name)),
   );
   return checkOnly ? names.filter((name) => CHECK_TOOLS.has(name)) : names;
 }
@@ -438,9 +445,13 @@ export class McpServer {
         identity.skills,
       ),
       ...optional,
-      ...(this.options.cloudCan?.(WORK_STANDING) && !identity.checkOnly
-        ? toolsFor(identity.category).filter((name) => STANDING.has(name))
-        : []),
+      ...(identity.checkOnly
+        ? []
+        : SINCE_TOOLS.flatMap(([since, tools]) =>
+            this.options.cloudCan?.(since)
+              ? toolsFor(identity.category).filter((name) => tools.has(name))
+              : [],
+          )),
     ];
   }
 
@@ -908,7 +919,8 @@ export class McpServer {
           })),
           ...(outcome.next ? [{ type: "text", text: outcome.next }] : []),
         ];
-        served.text = ends(parts.flatMap(({ text }) => text || []).join("\n"));
+        // Whole: what it holds of a key is hidden before any of it is cut.
+        served.text = parts.flatMap(({ text }) => text || []).join("\n");
         return rpcResult(id, {
           content: parts,
           isError: !outcome.ok,

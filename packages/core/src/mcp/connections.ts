@@ -146,12 +146,16 @@ const callResult = z.object({
 /** The words of a name, however it joins them; `URLs` and `imageURLs` keep their `s`. */
 const wordsOf = (name: string) =>
   name
-    .replace(/([A-Z]{2,})s(?![a-z])/g, "$1S")
+    .replace(/(?<![A-Z])([A-Z]{2,})s(?![a-z])/g, "$1S")
     .replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, (_, a, b, c) =>
       c ? `${c}_` : `${a}_${b}`,
     )
     .toUpperCase()
     .split(/[^A-Z0-9]+/);
+
+/** Whether a name or a path says that something is changed. */
+export const namesWrite = (name: string, acts = true): boolean =>
+  wordsOf(name).some((word) => WRITE_WORDS.has(word) || (acts && ACT_WORDS.has(word)));
 
 /** Words of a tool that goes to the web, and of an argument that says where to. */
 const WEB_WORDS = new Set(

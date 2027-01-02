@@ -317,7 +317,7 @@ async function keepMissed(
   body: Record<string, unknown>,
 ): Promise<void> {
   if (!dir || !isAbsolute(dir)) return;
-  const message = typeof body.message === "string" ? body.message.slice(0, 4000) : undefined;
+  const message = typeof body.message === "string" ? wholeWords(body.message, 4000) : undefined;
   await writePrivateFile(
     join(dir, "hook-missed.json"),
     JSON.stringify({

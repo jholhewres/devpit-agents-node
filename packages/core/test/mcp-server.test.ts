@@ -7,7 +7,7 @@ import {
   type ProcessIdentity,
   textOutcome,
 } from "@devpit/node-core";
-import { STANDING_TOOLS, toolCategory, toolsFor } from "@devpit/protocol";
+import { ACTION_TOOLS, STANDING_TOOLS, toolCategory, toolsFor } from "@devpit/protocol";
 import { SKILL_TOOLS } from "../src/mcp/server.ts";
 import { FakeCloud, until } from "./fake-cloud.ts";
 
@@ -186,7 +186,7 @@ describe("devpit MCP", () => {
       // In the catalog for the cloud, and not offered by the node yet; a read-only session's; and
       // those of a program this computer lacks and of a cloud that did not say it answers them.
       const apart: string[] = [
-        ...["chat_search", "read_folders", "devflow_status", ...STANDING_TOOLS],
+        ...["chat_search", "read_folders", "devflow_status", ...STANDING_TOOLS, ...ACTION_TOOLS],
         // Only a turn with what its CLI has of its own.
         ...SKILL_TOOLS,
       ];
